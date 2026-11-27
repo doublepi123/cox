@@ -2628,6 +2628,11 @@ export const zh = {
     "请先保存 API 地址和密钥。只请求模型列表，不进行付费推理探测。Codex 网关须支持 Responses API，Claude 网关须支持 Anthropic Messages API。",
   "Connect an environment to see limits.": "连接环境后即可查看额度。",
   "Connect an environment to see usage.": "连接环境后即可查看用量。",
+  "Could not check this connection's access to diagnostics and usage.":
+    "无法检查此连接的诊断与用量访问权限。",
+  "This environment is not connected.": "此环境尚未连接。",
+  "This connection does not have access to diagnostics and usage.": "此连接无权访问诊断与用量。",
+  "This environment could not report usage.": "此环境无法报告用量。",
   "Select an environment to see limits.": "选择环境以查看额度。",
   "Select an environment to see usage.": "选择环境以查看用量。",
   "API estimate": "API 费用估算",
