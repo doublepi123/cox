@@ -249,10 +249,10 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * Workspace-relative paths must stay inside the root, symlinks included. An
-   * absolute or `~/` path reads a host file in place, such as a report an agent
-   * wrote to a temp directory; it gets no root check. A network path does, since
-   * Windows signs in to its host with the user's NTLM credentials.
+   * `filesystem:read` covers the whole OS account, so a workspace-relative path
+   * may follow a link out of the root, and an absolute or `~/` path reads a host
+   * file in place. A network path must stay inside the root, since Windows signs
+   * in to its host with the user's NTLM credentials.
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
@@ -293,7 +293,7 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath };
+      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -353,7 +353,9 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
-    if (!isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath)) {
+    // A link out of the workspace reads like an absolute path would; writes still refuse it.
+    const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
+    if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -364,6 +366,7 @@ export const make = Effect.gen(function* () {
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
+      outsideRoot,
     };
   });
 
@@ -469,7 +472,13 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          return { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
+          return {
+            relativePath: target.relativePath,
+            contents,
+            byteLength: stat.size,
+            truncated,
+            ...(target.outsideRoot ? { readOnly: true } : {}),
+          };
         }),
       (handle) =>
         handle === null
