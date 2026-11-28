@@ -132,6 +132,18 @@ function lowerCaseRemote(value: string, keepGitSuffix = false): string {
   return keepGitSuffix ? normalized : normalized.replace(/\.git$/, "");
 }
 
+function canonicalPathSegment(segment: string): string {
+  try {
+    return encodeURIComponent(decodeURIComponent(segment).toLowerCase()).toLowerCase();
+  } catch {
+    return segment.toLowerCase();
+  }
+}
+
+export function canonicalRepositoryPath(path: string): string {
+  return path.split("/").map(canonicalPathSegment).join("/");
+}
+
 /**
  * The host and repository path a remote names, lower case and without a port, or null for a
  * remote that names no host, such as a local path.
