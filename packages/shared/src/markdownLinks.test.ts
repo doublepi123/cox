@@ -243,6 +243,42 @@ describe("extractInlineCodeSpans", () => {
 
 describe("extractMarkdownLinkHrefs", () => {
   it.each([
+
+    ["[".repeat(32_000), []],
+    ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
+    ["[[[nested](src/main.ts) [unfinished", ["src/main.ts"]],
+    [
+      "[![a](a.png)](src/index.ts) [![b](b.png)](lib/index.ts)",
+      ["a.png", "src/index.ts", "b.png", "lib/index.ts"],
+    ],
+    [String.raw`[\![a](a.png)](src/index.ts) [label!](ok)`, ["a.png", "ok"]],
+    ["See [the [docs] guide](docs/guide.md) and [[1]](src/a.ts)", ["docs/guide.md", "src/a.ts"]],
+    ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
+    ["[a [b]\n\nc](src/a.ts) [outer [inner]()](src/b.ts)", []],
+    [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
+  ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
+    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
+
+  it.each([
+    ["```md\n- [Setup](./a/README.md)\n```\n\nSee [README.md](./b/README.md)", ["./b/README.md"]],
+    ["Write `[Setup](./a/README.md)` as [README.md](./b/README.md)", ["./b/README.md"]],
+    ["[a `b](./a/README.md)` [c](./b/README.md)", ["./b/README.md"]],
+    ["[`code`](./a/README.md) and [x](<./b/a`b`.md>)", ["./a/README.md", "./b/a`b`.md"]],
+    ["`unclosed [a](./a/README.md)\n\nand` [b](./b/README.md)", ["./a/README.md", "./b/README.md"]],
+    ["~~~\n[a](./a/README.md)\n\n~~~\n[b](./b/README.md)", ["./b/README.md"]],
+    ["Type `` ``` `` then [a](./a/README.md)", ["./a/README.md"]],
+    ["\\``[a](./a/README.md)` [b](./b/README.md)", ["./b/README.md"]],
+    ["```\n```js\n[a](./a/README.md)\n```\n[b](./b/README.md)", ["./b/README.md"]],
+    ["- ```\n  [a](./a/README.md)\n  ```\n\n[b](./b/README.md)", ["./b/README.md"]],
+    ["> ```\n> [a](./a/README.md)\n> ```\n\n[b](./b/README.md)", ["./b/README.md"]],
+    ["- ```\n  [a](./a/README.md)\n\n[b](./b/README.md)", ["./b/README.md"]],
+  ])("skips links inside code in %s", (markdown, hrefs) => {
+    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
+
+  it.each([
+
     [
       String.raw`[one](<./a/doc\> final.ts>) [two](<./b/doc\> final.ts>)`,
       [String.raw`./a/doc\> final.ts`, String.raw`./b/doc\> final.ts`],
