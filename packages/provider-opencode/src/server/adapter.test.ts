@@ -229,6 +229,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       resolveAttachmentPath: () => null,
       ...host,
     } as unknown as ProviderHost.ProviderHost["Service"]),
+    Effect.provide(NodeServices.layer),
   );
   const runtime = yield* adapter.openSession({
     threadId,
@@ -2032,6 +2033,7 @@ describe("OpenCodeAdapterV2", () => {
           paths: { cwd: "/workspace" },
           resolveAttachmentPath: () => null,
         } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provide(NodeServices.layer),
       );
       const threadId = ThreadId.make("thread-opencode-admission-race");
       const providerSessionId = ProviderSessionId.make("session-opencode-admission-race");
@@ -2687,6 +2689,7 @@ describe("OpenCodeAdapterV2", () => {
           paths: { cwd: "/workspace" },
           resolveAttachmentPath: () => null,
         } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provide(NodeServices.layer),
       );
       const threadId = ThreadId.make("thread-opencode-initial-stop");
       const providerSessionId = ProviderSessionId.make("session-opencode-initial-stop");
@@ -3322,6 +3325,7 @@ describe("OpenCodeAdapterV2", () => {
         Layer.mergeAll(
           IdAllocator.layer,
           McpProviderSessions.layer,
+          NodeServices.layer,
           TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
         ),
       ),
