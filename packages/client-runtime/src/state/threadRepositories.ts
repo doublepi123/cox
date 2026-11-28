@@ -14,7 +14,7 @@ import type {
   VcsStatusResult,
   WorkspaceFolder,
 } from "@t3tools/contracts";
-import { isAbsolutePath } from "@t3tools/shared/path";
+import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
 
@@ -120,9 +120,10 @@ export function rewindFileRestore(input: {
 }
 
 function pathSegments(path: string): { root: string; segments: string[] } | undefined {
-  const normalized = path.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0);
-  if (normalized.startsWith("/")) return { root: "/", segments };
+  // A backslash is a separator on Windows but an ordinary filename character on POSIX.
+  if (path.startsWith("/")) return { root: "/", segments: path.split("/").filter(Boolean) };
+  const segments = path.replaceAll("\\", "/").split("/").filter(Boolean);
+  if (path.startsWith("\\")) return { root: "\\", segments };
   const drive = segments[0];
   if (drive === undefined || !/^[a-zA-Z]:$/.test(drive)) return undefined;
   return { root: drive.toLowerCase(), segments: segments.slice(1) };
@@ -149,9 +150,13 @@ function relativeFolderPath(from: string, to: string): string | undefined {
   );
 }
 
-/** Whether a `/`-separated path from a folder stays inside that folder. */
-export function isRelativePathInsideFolder(relativePath: string): boolean {
-  return relativePath !== ".." && !relativePath.startsWith("../") && !isAbsolutePath(relativePath);
+/** Whether a `/`-separated path from `folder` stays inside it; `folder` decides POSIX or Windows. */
+export function isRelativePathInsideFolder(relativePath: string, folder?: string): boolean {
+  return (
+    relativePath !== ".." &&
+    !relativePath.startsWith("../") &&
+    !(folder?.startsWith("/") ? relativePath.startsWith("/") : isAbsolutePath(relativePath))
+  );
 }
 
 function repositoryScope(
@@ -163,7 +168,7 @@ function repositoryScope(
     threadCwd === undefined ? undefined : relativeFolderPath(threadCwd, scope.cwd);
   return {
     scopeId: scope.id,
-    name: scope.label ?? scope.cwd.replaceAll("\\", "/").split("/").findLast(Boolean) ?? scope.cwd,
+    name: scope.label ?? pathSegments(scope.cwd)?.segments.at(-1) ?? fileBasename(scope.cwd),
     repositoryPath,
     cwd: scope.cwd,
     ...(relativePath === undefined ? {} : { relativePath }),
@@ -505,7 +510,7 @@ function taskFolderSections(
     const relative = relativeFolderPath(taskFolder.root, scope.cwd);
     return byPath.has(scope.repositoryPath) ||
       relative === undefined ||
-      !isRelativePathInsideFolder(relative)
+      !isRelativePathInsideFolder(relative, taskFolder.root)
       ? []
       : [
           {
@@ -639,7 +644,7 @@ export function worktreeRepositoryChoices(input: {
         name: folder.name,
         ...(relativePath === undefined ||
         relativePath === "" ||
-        !isRelativePathInsideFolder(relativePath)
+        !isRelativePathInsideFolder(relativePath, input.projectRoot)
           ? {}
           : { relativePath }),
       },
