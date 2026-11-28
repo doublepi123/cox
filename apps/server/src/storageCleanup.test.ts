@@ -60,6 +60,7 @@ import {
   storageCleanupPullRequestMerged,
   storageCleanupThreadIdle,
 } from "./storageCleanup.ts";
+import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -487,17 +488,29 @@ const cleanupFixture = (
               ]
             : outboxStatus !== null && strings.join("").includes("orchestration_v2_effect_outbox")
               ? [{ status: outboxStatus }]
-              : strings.join("").includes("deleted_at IS NOT NULL")
-                ? deletedThreads.map((thread) => ({
-                    payload_json: JSON.stringify(thread),
-                    workspaceRoot: repo,
-                  }))
-                : strings.join("").includes('AS "worktreePath"')
-                  ? [
-                      ...threads.flatMap((thread) => thread.worktreePath ?? []),
-                      ...storedWorktreePaths,
-                    ].map((worktreePath) => ({ worktreePath }))
-                  : [],
+              : strings.join("").includes('thread_id AS "threadId"')
+                ? threads
+                    .map((thread) => ({
+                      threadId: String(thread.id),
+                      deleted: false,
+                    }))
+                    .concat(
+                      deletedThreads.map((thread) => ({
+                        threadId: String(thread.id),
+                        deleted: true,
+                      })),
+                    )
+                : strings.join("").includes("deleted_at IS NOT NULL")
+                  ? deletedThreads.map((thread) => ({
+                      payload_json: JSON.stringify(thread),
+                      workspaceRoot: repo,
+                    }))
+                  : strings.join("").includes('AS "worktreePath"')
+                    ? [
+                        ...threads.flatMap((thread) => thread.worktreePath ?? []),
+                        ...storedWorktreePaths,
+                      ].map((worktreePath) => ({ worktreePath }))
+                    : [],
         )) as unknown as SqlClient.SqlClient),
       Effect.provideService(GitManager.GitManager, {
         invalidateStatus: () => Effect.void,
@@ -662,6 +675,30 @@ const runCleanupTest = <A, E>(
     | Scope.Scope
   >,
 ) => effect.pipe(Effect.provide(cleanupTestLayer), Effect.scoped);
+
+it.live("removes a deleted thread's expired provider event log and keeps a live one", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, config, setThreads, setDeletedThreads, enableFiles } =
+        yield* cleanupFixture();
+      const deletedId = ThreadId.make("deleted");
+      const activeId = ThreadId.make("active");
+      setThreads([shell(), shell({ id: activeId })]);
+      setDeletedThreads([shell({ id: deletedId })]);
+      enableFiles();
+      yield* fs.makeDirectory(config.providerLogsDir, { recursive: true });
+      const deletedLog = providerThreadLogPath(config.providerEventLogPath, deletedId);
+      const activeLog = providerThreadLogPath(config.providerEventLogPath, activeId);
+      for (const file of [deletedLog, activeLog]) {
+        yield* fs.writeFileString(file, "[2026-01-01T00:00:00.000Z] NTIVE: {}\n");
+        yield* fs.utimes(file, 1, 1);
+      }
+      yield* service.runNow;
+      expect(yield* fs.exists(deletedLog)).toBe(false);
+      expect(yield* fs.exists(activeLog)).toBe(true);
+    }),
+  ),
+);
 
 it.live("removes a worktree whose ignored folder holds a gitfile pointing nowhere", () =>
   runCleanupTest(
