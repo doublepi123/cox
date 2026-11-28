@@ -129,6 +129,21 @@ describe("modified Backspace in a list", () => {
   it("leaves an item with text before the caret to the browser", () => {
     expect(press("1. a\n2. b", "Mod-Backspace").handled).toBe(false);
   });
+
+  it("joins a line after a numbered list into its last item, like Backspace", () => {
+    for (const spec of ["Backspace", "Mod-Backspace"]) {
+      const editor = createEditor("1. a\n\nb");
+      const blank = editor.state.doc.child(0).nodeSize;
+      const tr = editor.state.tr.delete(blank, blank + editor.state.doc.child(1).nodeSize);
+      editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, blank + 1)));
+      const event = chord(spec);
+      const handled = editor.extensionManager.plugins.some((plugin) =>
+        plugin.props.handleKeyDown?.call(plugin, editor.view, event),
+      );
+      expect(handled).toBe(true);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe("1. ab");
+    }
+  });
 });
 
 describe("modified Delete in a list", () => {
