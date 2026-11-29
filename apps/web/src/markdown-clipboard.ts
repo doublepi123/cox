@@ -795,20 +795,115 @@ function sanitizedHtmlFrom(container: Element): string {
   return `<meta charset="utf-8">${container.innerHTML}`;
 }
 
-function keepStartListNumbers(range: Range, container: Element): void {
+const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
+const LIST_ITEM_CHECKBOX = ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]';
+
+function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
+  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+}
+
+function enclosingWrappers(node: Node): Element[] {
+  if (isList(node)) return [node];
+  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  const wrappers: Element[] = [];
+  for (let current: Element | null = node; current; current = current.parentElement) {
+    if (!TABLE_CONTAINERS.has(current.tagName)) return [];
+    wrappers.push(current);
+    if (current.tagName === "TABLE") return wrappers;
+  }
+  return [];
+}
+
+const hasTableContent = (element: Element): boolean =>
+  Boolean(element.textContent?.trim()) ||
+  element.querySelector("img, [data-markdown-copy], input") !== null;
+
+// An endpoint can clone empty item or table wrappers at any nesting depth.
+function emptyListBoundary(
+  ancestor: Node,
+  node: Node,
+  offset: number,
+  side: "start" | "end",
+): Element | null {
+  const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
+  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+
+  let boundary: Element | null = null;
+  let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
+  while (node !== ancestor && node.parentNode) {
+    for (let sibling = remaining; sibling; sibling = next(sibling)) {
+      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (
+        sibling instanceof Element &&
+        isSkippedElement(sibling) &&
+        !sibling.hasAttribute("data-markdown-copy") &&
+        !sibling.hasAttribute("data-markdown-details")
+      ) {
+        continue;
+      }
+      return boundary;
+    }
+    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+      boundary = node;
+    } else if (boundary && isList(node)) {
+      boundary = node;
+    } else if (
+      node instanceof Element &&
+      ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
+        ? hasTableContent(node)
+        : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
+    ) {
+      boundary = node;
+    }
+    remaining = next(node);
+    node = node.parentNode;
+  }
+  return boundary;
+}
+
+/** Clones the selection and restores enclosing list markers and table wrappers. */
+function cloneWithListMarkers(range: Range, container: Element): void {
+  const originalAncestor = range.commonAncestorContainer;
+  const start = emptyListBoundary(
+    originalAncestor,
+    range.startContainer,
+    range.startOffset,
+    "start",
+  );
+  const end = emptyListBoundary(originalAncestor, range.endContainer, range.endOffset, "end");
+  if (start || end) {
+    range = range.cloneRange();
+    if (start) range.setStartAfter(start);
+    if (end) range.setEndBefore(end);
+  }
+  const ancestor = range.commonAncestorContainer;
+  const wrappers = enclosingWrappers(ancestor);
+  container.appendChild(range.cloneContents());
+  // Items or table rows copied within one container clone without their enclosing wrapper tags.
+  for (const wrapper of wrappers) {
+    const copy = wrapper.cloneNode(false) as Element;
+    copy.append(...container.childNodes);
+    container.replaceChildren(copy);
+  }
+  // The start's ancestors below the cloned top clone as the fragment's first-child chain.
+  const top = wrappers.at(-1)?.parentNode ?? ancestor;
   const chain: Node[] = [];
-  for (
-    let node: Node | null = range.startContainer;
-    node && node !== range.commonAncestorContainer;
-    node = node.parentNode
-  ) {
+  for (let node: Node | null = range.startContainer; node && node !== top; node = node.parentNode) {
     chain.unshift(node);
   }
   let clone: Node | null = container;
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element) || source.tagName !== "OL")
+    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (source.tagName === "LI" && clone.tagName === "LI") {
+      const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
+      if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
+        // Keep the first-child chain intact for nested items.
+        clone.append(checkbox.cloneNode(false));
+      }
       continue;
+    }
+    if (source.tagName !== "OL") continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
     if (!firstCopied) continue;
     const shown = numberedListItems(source).find(
@@ -821,6 +916,10 @@ function keepStartListNumbers(range: Range, container: Element): void {
       clone.setAttribute("start", String(shown.number));
     }
   }
+  if (wrappers.at(-1)?.tagName === "TABLE") {
+    const cells = container.querySelectorAll("th, td");
+    if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
+  }
 }
 
 export function chatMarkdownClipboardPayload(
@@ -829,11 +928,10 @@ export function chatMarkdownClipboardPayload(
   const texts: string[] = [];
   const htmls: string[] = [];
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    const range = selection.getRangeAt(index);
+    const range = selection.getRangeAt(index).cloneRange();
     if (range.collapsed) continue;
     const container = document.createElement("div");
-    container.appendChild(range.cloneContents());
-    keepStartListNumbers(range, container);
+    cloneWithListMarkers(range, container);
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
       indentation.remove();
     }
