@@ -9,7 +9,11 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { AsyncResult } from "effect/reactivity";
 
-const discovery = vi.hoisted(() => ({ value: undefined as unknown, lookupRepository: vi.fn() }));
+const discovery = vi.hoisted(() => ({
+  value: undefined as unknown,
+  lookupRepository: vi.fn(),
+  isBrowsePending: false,
+}));
 const githubAvailable = {
   versionControlSystems: [],
   sourceControlProviders: [
@@ -116,11 +120,41 @@ vi.mock("../state/filesystem", async (original) => ({
 }));
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
-  useEnvironmentQuery: () => ({ data: discovery.value, isLoading: false }),
+  useEnvironmentQuery: () => ({
+    data: discovery.value,
+    isLoading: false,
+    isPending: discovery.isBrowsePending,
+  }),
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));
+
+it.each([
+  { isBrowsePending: false, leavesInput: true },
+  { isBrowsePending: true, leavesInput: false },
+])(
+  "Tab with nothing to complete in the folder path: %j",
+  async ({ isBrowsePending, leavesInput }) => {
+    discovery.isBrowsePending = isBrowsePending;
+    using _pending = {
+      [Symbol.dispose]: () => {
+        discovery.isBrowsePending = false;
+      },
+    };
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: "add-project" }));
+    await page.getByText("Local folder", { exact: true }).click();
+    const input = page.getByRole("combobox");
+    await input.fill("/workspace/zzz");
+    await userEvent.keyboard("{Tab}");
+    if (leavesInput) {
+      await expect.element(input).not.toHaveFocus();
+      expect(page.getByRole("dialog").element().contains(document.activeElement)).toBe(true);
+    } else await expect.element(input).toHaveFocus();
+    await expect.element(input).toHaveValue("/workspace/zzz");
+  },
+);
 
 // The real palette and Base UI input must agree that confirming composition is typing.
 describe.each(["repository", "folder", "destination"] as const)("add-project %s", (step) => {
