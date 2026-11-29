@@ -13,7 +13,12 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
-import { FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
+import {
+  FileSurfaceAction,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+  selectRenderedContentOnSelectAll,
+} from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { openPdf } from "./pdfDocument";
 import {
@@ -564,7 +569,9 @@ export default function PdfViewer(props: {
             event.preventDefault();
             event.stopPropagation();
             find.current?.focus();
+            return;
           }
+          selectRenderedContentOnSelectAll(event);
         }}
       >
         {error ? (
