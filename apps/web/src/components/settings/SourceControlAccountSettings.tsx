@@ -24,9 +24,10 @@ function RedactedLogin(props: {
   readonly account: string;
   readonly revealed: boolean;
   readonly label?: string;
+  readonly onToggle?: () => void;
 }) {
   const { t } = useTranslation();
-  return props.revealed ? (
+  const content = props.revealed ? (
     <span className="min-w-0 truncate font-mono text-2xs">{props.account}</span>
   ) : (
     <span className="min-w-0 truncate font-mono text-2xs">
@@ -35,6 +36,23 @@ function RedactedLogin(props: {
       </span>
       <span className="sr-only">{props.label ?? t("Hidden account")}</span>
     </span>
+  );
+  return props.onToggle ? (
+    <button
+      type="button"
+      className="min-w-0 cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      aria-label={
+        props.revealed
+          ? t("Toggle source control account visibility: {account}", { account: props.account })
+          : t("Toggle source control account visibility")
+      }
+      aria-pressed={props.revealed}
+      onClick={props.onToggle}
+    >
+      {content}
+    </button>
+  ) : (
+    content
   );
 }
 
@@ -129,7 +147,11 @@ export function SourceControlAccountSettings({
                 {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
                   <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                     <span>{t("Signed in as")}</span>
-                    <RedactedLogin revealed={revealed} account={group.selectable[0]} />
+                    <RedactedLogin
+                      revealed={revealed}
+                      account={group.selectable[0]}
+                      onToggle={() => setRevealed((current) => !current)}
+                    />
                   </p>
                 ) : null}
               </div>
@@ -228,7 +250,11 @@ export function SourceControlAccountSettings({
                 key={entry.account}
                 className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground/70"
               >
-                <RedactedLogin revealed={revealed} account={entry.account} />
+                <RedactedLogin
+                  revealed={revealed}
+                  account={entry.account}
+                  onToggle={() => setRevealed((current) => !current)}
+                />
                 <span>
                   {t("can't be used:")}{" "}
                   {entry.error ?? t("{host} reports this login as invalid.", { host: cliName })}
