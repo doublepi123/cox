@@ -5,6 +5,8 @@ import { isSshRemoteUrl } from "./sourceControl.ts";
 describe("isSshRemoteUrl", () => {
   it.each([
     ["gitserver:repo.git", true],
+    ["buildbox:/srv//git/repo.git", true],
+    ["buildbox:/srv/git/repo.git//", true],
     ["gitserver:team/repo.git", true],
     ["ssh.dev.azure.com:v3/Org/My Project/My Repo", true],
     ["gitserver:/srv/git/repo.git", true],
