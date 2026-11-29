@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -108,7 +109,12 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         ).pipe(
           Effect.provide(
             ProjectionMaintenance.layer.pipe(
-              Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+              Layer.provide(
+                Layer.merge(
+                  EventStore.layer,
+                  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+                ),
+              ),
               Layer.provideMerge(Sqlite.layerFromPath(dbPath)),
             ),
           ),

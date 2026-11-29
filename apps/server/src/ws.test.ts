@@ -1331,7 +1331,12 @@ it.effect("thread resume across compacted history keeps message order and final 
   }).pipe(
     Effect.provide(
       ProjectionMaintenance.layer.pipe(
-        Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+        Layer.provide(
+          Layer.merge(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+          ),
+        ),
         Layer.provideMerge(ReplayTestLayer),
       ),
     ),

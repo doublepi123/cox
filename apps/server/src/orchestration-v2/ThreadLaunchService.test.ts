@@ -267,7 +267,10 @@ function makeHarness(options: HarnessOptions = {}) {
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
         NodeServices.layer,
         IdAllocator.layer,
       ),

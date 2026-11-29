@@ -19,6 +19,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -32,7 +33,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const database = SqlitePersistence.layerMemory;
 const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
-const projectionStoreProvided = ProjectionStore.layer.pipe(Layer.provideMerge(database));
+const projectionStoreProvided = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provideMerge(database),
+);
 const stores = Layer.mergeAll(database, eventStoreProvided, projectionStoreProvided);
 const layerTest = Layer.mergeAll(
   stores,
