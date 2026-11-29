@@ -157,8 +157,8 @@ export function parseGitRemoteRepository(
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
       const url = new URL(value.trim().toLowerCase());
-      const rawPath = url.pathname.replace(/\/+$/, "");
-      const repositorySegments = (options?.keepGitSuffix ? rawPath : rawPath.replace(/\.git$/, ""))
+      const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
+      const repositorySegments = (options?.keepGitSuffix ? path : path.replace(/\.git$/, ""))
         .split("/")
         .filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
