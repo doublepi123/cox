@@ -194,6 +194,19 @@ function odfListStart(node: XmlNode | undefined): number | undefined {
   const value = Number(start);
   return value >= 0 && value <= 2_147_483_647 ? value : undefined;
 }
+// Writer hides text whose character style sets text:display="none"; a style without it inherits from its
+// parent style, and a span whose styles set nothing inherits from the enclosing span.
+// ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
+function odfSpanHidden(styles: ReadonlyMap<string, XmlNode>, name = ""): boolean | undefined {
+  let style = styles.get(`auto\n${name}`) ?? styles.get(`span\n${name}`);
+  for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
+    seen.add(style);
+    const display = find(style, "style:text-properties")[0]?.attrs["text:display"]?.trim();
+    if (display) return display === "none";
+    style = styles.get(`span\n${style.attrs["style:parent-style-name"] ?? ""}`);
+  }
+  return undefined;
+}
 async function odfHtml(
   node: XmlNode,
   archive: JSZip,
@@ -203,7 +216,15 @@ async function odfHtml(
   list: readonly [string, number] = ["", 0],
   inOrderedList = false,
   listEnds = new Map<string, number>(),
+  hidden = false,
 ): Promise<string> {
+  if (
+    hidden &&
+    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+      node.name,
+    )
+  )
+    return "";
   if (node.name === "#text") return pipe(text(node), escape, boundedMarkup);
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
@@ -247,6 +268,10 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  const childHidden =
+    node.name === "text:span"
+      ? (odfSpanHidden(listStyles, node.attrs["text:style-name"]) ?? hidden)
+      : hidden;
   const repeatedRow =
     node.name === "table:table-row"
       ? Number(node.attrs["table:number-rows-repeated"]) > 1
@@ -278,6 +303,7 @@ async function odfHtml(
       nextList,
       numberingLevel !== undefined,
       listEnds,
+      childHidden,
     );
   const tags: Record<string, string> = {
     "text:p": "p",
@@ -292,7 +318,7 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (!tag) return children;
+  if (!tag || (tag === "span" && childHidden)) return children;
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -415,7 +441,7 @@ export async function openDocument(
   if (!pages.length || pages.length > 500)
     throw new Error("This document has no pages or too many pages to preview.");
   const listStyles = new Map<string, XmlNode>();
-  if (find(root, "text:list").length) {
+  if (find(root, "text:list").length || kind === "odt") {
     const styles = await archive.file("styles.xml")?.async("string");
     let named: XmlNode[] = [];
     if (styles) {
@@ -430,6 +456,14 @@ export async function openDocument(
     )) {
       if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
     }
+    if (kind === "odt")
+      for (const [prefix, part] of [
+        ...named.map((part) => ["span", part] as const),
+        ["auto", root] as const,
+      ])
+        for (const style of find(part, "style:style", "office:body"))
+          if (style.attrs["style:family"] === "text" && style.attrs["style:name"])
+            listStyles.set(`${prefix}\n${style.attrs["style:name"]}`, style);
   }
   const rendered = [];
   for (const [index, page] of pages.entries()) {
