@@ -79,6 +79,11 @@ const PREVIEW_BLOCK_TAGS = new Set([
 
 function commentPreviewText(node: Nodes): string {
   if (node.type === "text") return node.value;
+  if (
+    node.type === "element" &&
+    (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
+  )
+    return "";
   if (node.type === "element" && node.tagName === "img") {
     return typeof node.properties.alt === "string" ? node.properties.alt : "";
   }

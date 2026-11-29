@@ -50,6 +50,10 @@ describe("pullRequestMarkdownExtensions", () => {
 
 describe("pullRequestCommentPreview", () => {
   it.each([
+    [
+      "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
+      "Checked the cache first and it was stale.",
+    ],
     ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
     [
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
