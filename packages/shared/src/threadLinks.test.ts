@@ -103,6 +103,27 @@ describe("thread links", () => {
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
   });
 
+  it("keeps balanced and escaped parentheses in unbracketed thread destinations", () => {
+    for (const threadId of ["mcp:launch:qa(1)", "feature(a(b))"]) {
+      const link = `[Original](t3-thread://v2/there/${threadId})`;
+      expect(threadLinkRefs(link, local)).toEqual([ref("there", threadId)]);
+      expect(relabelThreadLinks(link, local, () => "Renamed")).toBe(
+        `[Renamed](<t3-thread://v2/there/${threadId}>)`,
+      );
+      expect(relabelThreadLinks(link, local, () => undefined)).toBe("Original");
+    }
+    const escaped = "[Original](t3-thread://v2/there/feature\\(test\\))";
+    expect(threadLinkRefs(escaped, local)).toEqual([ref("there", "feature(test)")]);
+    expect(relabelThreadLinks(escaped, local, () => undefined)).toBe("Original");
+    for (const unchanged of [
+      "[Original](t3-thread://v2/there/feature(test)",
+      '[<t3-thread://v2/local/t>](t3-thread://v2/local/id "Title")',
+    ]) {
+      expect(threadLinkRefs(unchanged, local)).toEqual([]);
+      expect(relabelThreadLinks(unchanged, local, () => "Renamed")).toBe(unchanged);
+    }
+  });
+
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
     expect(
       relabelThreadLinks(

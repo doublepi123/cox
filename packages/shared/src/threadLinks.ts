@@ -45,7 +45,7 @@ const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 // nothing, code is literal, and a link to anywhere else keeps a thread URL in its label or href.
 const ESCAPED_CHARACTER = String.raw`\\[!-/:-@[-\`{-~]`;
 const LINK_PATTERNS = [
-  String.raw`\[(?<label>${LABEL})\]\((?:<(?<angleHref>${THREAD_HREF}[^\s<>]+)>|(?<href>${THREAD_HREF}[^\s>)]+))\)`,
+  String.raw`\[(?<label>${LABEL})\]\((?:<(?<angleHref>${THREAD_HREF}[^\s<>]+)>\)|(?<customHref>${THREAD_HREF}))`,
   String.raw`\[${LABEL}\]\((?:<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+)>`,
 ].join("|");
@@ -284,6 +284,21 @@ function parsedSkippedRanges(markdown: string) {
   return ranges;
 }
 
+function readDestination(markdown: string, start: number, fallback: number) {
+  for (let i = start, depth = 0; i < markdown.length; i++) {
+    const ch = markdown[i];
+    if (ch === "\\" && /[!-/:-@[-`{-~]/.test(markdown[i + 1] ?? "")) i++;
+    else if (ch === "(") depth++;
+    else if (ch === ")" && depth-- === 0)
+      return { href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"), end: i + 1 };
+    else if (ch !== undefined && /[\s\p{Cc}]/u.test(ch)) {
+      const title = depth === 0 ? /^[ \t]+(?:"[^"\n]*"|'[^'\n]*')\)/.exec(markdown.slice(i)) : null;
+      return { href: undefined, end: title ? i + title[0].length : fallback };
+    }
+  }
+  return { href: undefined, end: fallback };
+}
+
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
@@ -322,7 +337,14 @@ export function replaceThreadLinks(
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
       continue;
     }
-    const href = match.groups?.angleHref ?? match.groups?.href ?? match.groups?.autolink;
+    let href = match.groups?.angleHref ?? match.groups?.autolink;
+    if (match.groups?.customHref) {
+      ({ href, end: pattern.lastIndex } = readDestination(
+        markdown,
+        pattern.lastIndex - match.groups.customHref.length,
+        match.index + 1,
+      ));
+    }
     const link = href === undefined ? null : parseThreadLinkHref(href);
     const label = match.groups?.label;
     const rewritten =
@@ -331,7 +353,7 @@ export function replaceThreadLinks(
         : replace(link, label && markdown.slice(match.index + 1, match.index + 1 + label.length));
     if (rewritten === undefined) continue;
     result += markdown.slice(cursor, match.index) + rewritten;
-    cursor = match.index + match[0].length;
+    cursor = pattern.lastIndex;
   }
   return cursor === 0 ? markdown : result + markdown.slice(cursor);
 }
