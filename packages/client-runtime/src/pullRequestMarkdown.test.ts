@@ -242,6 +242,38 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("splits a lone-CR body into lines, so a video after its fence still lifts out", () => {
+    const crBody = [
+      "```text",
+      "https://example.com/sample.mp4",
+      "```",
+      "",
+      "https://example.com/actual.mp4",
+      "",
+      "- [ ] Done",
+    ].join("\r");
+    expect(splitPullRequestBody(crBody)).toEqual([
+      {
+        id: "markdown:0",
+        kind: "markdown",
+        text: "```text\nhttps://example.com/sample.mp4\n```",
+        sourceOffset: 0,
+      },
+      {
+        id: "attachment:1",
+        kind: "attachment",
+        url: "https://example.com/actual.mp4",
+        media: "video",
+      },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: "- [ ] Done",
+        sourceOffset: crBody.indexOf("- [ ] Done"),
+      },
+    ]);
+  });
+
   it("treats an info-string fence as a nested opener, not a close", () => {
     const body = "```\n```javascript\nhttps://example.com/demo.mp4\n```";
     expect(splitPullRequestBody(body)).toEqual([

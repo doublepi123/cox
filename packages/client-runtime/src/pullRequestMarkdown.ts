@@ -230,7 +230,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
   };
 
-  const lines = body.split("\n");
+  const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
