@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -497,4 +498,111 @@ it.effect("show gives the latest run's last error only when that run did not com
     }
     assert.lengthOf(calls, 1);
   }),
+);
+
+it("titles from a long first line without splitting an emoji", () => {
+  const title = titleFromMessage(`${"a".repeat(78)}😀 and the rest of a long first line`);
+  assert.strictEqual(title, `${"a".repeat(78)}…`);
+});
+
+it("titles from a long first line without cutting a combining mark off its letter", () => {
+  const title = titleFromMessage(`${"a".repeat(78)}कि and the rest of a long first line`);
+  assert.strictEqual(title, `${"a".repeat(78)}…`);
+  const decomposed = titleFromMessage(`${"a".repeat(78)}e\u0301 and the rest of a long first line`);
+  assert.strictEqual(decomposed, `${"a".repeat(78)}…`);
+});
+
+const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
+  assert.strictEqual(Number(exitCode), 0, `git ${args.join(" ")}`);
+});
+
+const commitAll = (cwd: string) =>
+  Effect.andThen(
+    git(cwd, ["add", "."]),
+    git(cwd, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.test",
+      "commit",
+      "--quiet",
+      "-m",
+      "initial",
+    ]),
+  );
+
+it.live("resolves a path inside a git worktree of the project's repository to that project", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-worktree-" });
+    const repo = path.join(root, "sample");
+    const worktree = path.join(root, "worktrees", "sample", "t3-8ff64c24");
+    const feature = path.join(root, "wt", "feature");
+    const featureWorktree = path.join(root, "worktrees", "feature", "t3-1a2b3c4d");
+    yield* fileSystem.makeDirectory(path.join(repo, "pkg"), { recursive: true });
+    yield* fileSystem.writeFileString(path.join(repo, "pkg", "index.ts"), "export {};\n");
+    yield* git(repo, ["init", "--quiet", "-b", "main"]);
+    yield* commitAll(repo);
+    yield* git(repo, ["worktree", "add", "--quiet", "-b", "t3/8ff64c24", worktree]);
+    yield* git(repo, ["worktree", "add", "--quiet", "-b", "feature", feature]);
+    yield* git(feature, ["worktree", "add", "--quiet", "-b", "t3/1a2b3c4d", featureWorktree]);
+
+    const project = (id: string, workspaceRoot: string) => ({
+      id: ProjectId.make(id),
+      title: path.basename(workspaceRoot),
+      workspaceRoot,
+    });
+    const sample = project("project-sample", repo);
+    const featureProject = project("project-feature", feature);
+    const resolveFrom = (
+      projects: ReadonlyArray<ReturnType<typeof project>>,
+      workingDirectory: string,
+      identifier = ".",
+    ) =>
+      resolveProject(
+        scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] }).tools,
+        identifier,
+      ).pipe(Effect.provideService(HostProcess.WorkingDirectory, workingDirectory));
+
+    assert.deepStrictEqual(yield* resolveFrom([sample], worktree), sample);
+    assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
+    assert.deepStrictEqual(yield* resolveFrom([sample], worktree, "pkg/index.ts"), sample);
+    const worktreeAlias = path.join(root, "worktree-alias");
+    yield* fileSystem.symlink(worktree, worktreeAlias);
+    assert.deepStrictEqual(
+      yield* resolveFrom([sample], worktreeAlias, "pkg/not-created/yet.ts"),
+      sample,
+    );
+    assert.deepStrictEqual(yield* resolveFrom([featureProject], featureWorktree), featureProject);
+    const ambiguous = yield* Effect.flip(resolveFrom([sample, featureProject], featureWorktree));
+    assert.strictEqual(ambiguous._tag, "ThreadUsageError");
+    assert.include(ambiguous.message, "sample (project-sample)");
+    assert.include(ambiguous.message, "feature (project-feature)");
+
+    const aliasRoot = path.join(root, "sample-alias");
+    yield* fileSystem.symlink(repo, aliasRoot);
+    const alias = project("project-alias", aliasRoot);
+    const nested = project("project-nested", path.join(repo, "pkg"));
+    assert.deepStrictEqual(
+      yield* resolveFrom([sample, alias, nested], path.join(worktree, "pkg")),
+      nested,
+    );
+    const aliased = yield* Effect.flip(resolveFrom([sample, alias], worktree));
+    assert.strictEqual(aliased._tag, "ThreadUsageError");
+    assert.include(aliased.message, "sample (project-sample)");
+    assert.include(aliased.message, "sample-alias (project-alias)");
+
+    // A moved checkout stays listed as prunable, even once its old path exists again.
+    yield* fileSystem.rename(feature, path.join(root, "moved-feature"));
+    yield* fileSystem.makeDirectory(feature);
+    assert.deepStrictEqual(yield* resolveFrom([sample, featureProject], featureWorktree), sample);
+
+    // An inherited relative GIT_DIR resolves against Git's cwd, where no repository is.
+    vi.stubEnv("GIT_DIR", ".git");
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
