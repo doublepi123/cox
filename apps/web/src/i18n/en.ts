@@ -4771,6 +4771,7 @@ export const en = {
   "Take control to respond.": "Take control to respond.",
   "Floating browser preview": "Floating browser preview",
   "Browser preview actions": "Browser preview actions",
+  "Open preview": "Open preview",
   "Open preview in panel": "Open preview in panel",
   "Open in panel": "Open in panel",
   "Close popped-out preview": "Close popped-out preview",

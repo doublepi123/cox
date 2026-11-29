@@ -4610,6 +4610,7 @@ export const zh = {
   "Take control to respond.": "接管控制后即可响应。",
   "Floating browser preview": "悬浮浏览器预览",
   "Browser preview actions": "浏览器预览操作",
+  "Open preview": "打开预览",
   "Open preview in panel": "在面板中打开预览",
   "Open in panel": "在面板中打开",
   "Close popped-out preview": "关闭独立窗口预览",
