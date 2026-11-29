@@ -1,3 +1,4 @@
+import { useClientSettings } from "../hooks/useSettings";
 import { translateCurrent, useTranslation } from "../i18n";
 import { type SlowRpcAckRequest, subscribeSlowRpcAckRequests } from "../rpc/requestLatencyState";
 import { toastManager } from "./ui/toast";
@@ -18,6 +19,13 @@ function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): strin
 
 function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRequest> }) {
   const { t: translateUi } = useTranslation();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const formatter = new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+  });
   return (
     <ul className="space-y-2.5 text-xs text-muted-foreground">
       {requests.map((request) => (
@@ -27,7 +35,7 @@ function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRe
         >
           <div className="wrap-break-word font-medium text-foreground">{request.tag}</div>
           <div className="mt-0.5 text-3xs opacity-75">
-            {translateUi("Started")} {new Date(request.startedAt).toLocaleTimeString()}
+            {translateUi("Started")} {formatter.format(new Date(request.startedAt))}
           </div>
         </li>
       ))}
