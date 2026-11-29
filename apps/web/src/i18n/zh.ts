@@ -1,4 +1,13 @@
 export const zh = {
+  "Machine load": "机器负载",
+  "{count} CPU": "{count} 个 CPU",
+  "{count} CPUs": "{count} 个 CPU",
+  "{available} available": "可用 {available}",
+  "{free} free": "剩余 {free}",
+  "Where Cox keeps its data and worktrees": "Cox 存放数据和工作树的位置",
+  "Work waits for a free CPU or for the disk, so agents run slowly.":
+    "任务正在等待空闲的 CPU 或磁盘，导致智能体运行缓慢。",
+  "Agents keep waiting while the system frees up memory.": "智能体正在等待系统释放内存。",
   "Almost out of disk space": "磁盘空间即将用尽",
   "Machine overloaded": "机器负载过高",
   "{name} is almost out of disk space": "{name} 的磁盘空间即将用尽",
