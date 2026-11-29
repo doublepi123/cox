@@ -47,8 +47,10 @@ const makeHarness = Effect.fn(function* (options: {
   readonly previousSession?: ReturnType<typeof openSnapshot>;
   readonly opening?: Deferred.Deferred<void>;
   readonly shell?: string | null;
+  readonly trigger?: "setup" | "settle";
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+  const closed: Array<string | undefined> = [];
   const writes = yield* Queue.unbounded<string>();
   const outputLines = yield* Queue.unbounded<string>();
   let session = options.previousSession;
@@ -77,8 +79,9 @@ const makeHarness = Effect.fn(function* (options: {
         return () => listeners.delete(listener);
       }),
     write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
-    close: () =>
+    close: (input) =>
       Effect.sync(() => {
+        closed.push(input.terminalId);
         session = undefined;
       }).pipe(
         Effect.andThen(
@@ -87,6 +90,7 @@ const makeHarness = Effect.fn(function* (options: {
           }),
         ),
       ),
+    // As if a prompt hook were still running: the idle check keeps the shell.
     closeIdle: () => Effect.void,
     closeOnSettle: () => Effect.void,
   });
@@ -106,6 +110,7 @@ const makeHarness = Effect.fn(function* (options: {
   const start = runner.runForThread({
     threadId,
     worktreePath: "/repo/.cox/worktrees/feature",
+    ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -117,13 +122,14 @@ const makeHarness = Effect.fn(function* (options: {
           command: options.command ?? "vp i",
           icon: "configure",
           runOnWorktreeCreate: true,
+          ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
         },
       ],
     },
   });
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
-  return { start, listeners, writes, outputLines, emit, openedSessions };
+  return { start, listeners, writes, outputLines, emit, openedSessions, closed };
 });
 
 const setup = Effect.fn(function* (
@@ -132,6 +138,7 @@ const setup = Effect.fn(function* (
     readonly history?: string;
     readonly previousSession?: ReturnType<typeof openSnapshot>;
     readonly shell?: string | null;
+    readonly trigger?: "setup" | "settle";
   } = {},
 ) {
   const harness = yield* makeHarness(options);
@@ -176,6 +183,22 @@ describe("ProjectSetupScriptRunner", () => {
           `print $"\\n${sentinel}($__t3c)"`,
         ].join("; ")}\r`,
       );
+    }),
+  );
+
+  it.effect("closes a successful settle shell even while its prompt is still busy", () =>
+    Effect.gen(function* () {
+      const { result, completion, writes, emit, closed } = yield* setup({ trigger: "settle" });
+      if (result.status !== "started") return yield* Effect.die("settle did not start");
+      const settleEvent = { ...event, terminalId: result.terminalId };
+      yield* emit({ ...settleEvent, type: "output", data: "% \x1b[?2004h" });
+      const sentinel = (yield* Queue.take(writes)).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      // No prompt follows: the prompt hook is still running when the wait for it ends.
+      yield* emit({ ...settleEvent, type: "output", data: `\r\n${sentinel}0\r\n` });
+      const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
+      expect(closed).toEqual([result.terminalId]);
     }),
   );
 
