@@ -189,11 +189,26 @@ it.effect("selects the registered symlink alias and the deepest nested project",
       { id: ProjectId.make("root"), title: "Root", workspaceRoot: root },
       { id: ProjectId.make("alias"), title: "Alias", workspaceRoot: alias },
       { id: ProjectId.make("nested"), title: "Nested", workspaceRoot: nested },
+      {
+        id: ProjectId.make("absent-project"),
+        title: "Absent",
+        workspaceRoot: path.join(alias, "absent"),
+      },
+      {
+        id: ProjectId.make("physical-absent-project"),
+        title: "Physical absent",
+        workspaceRoot: path.join(root, "absent"),
+      },
     ];
     for (const [identifier, expected] of [
       [root, "root"],
       [alias, "alias"],
       [path.join(alias, "nested"), "nested"],
+      [path.join(alias, "nested", "not-created", "plan.ts"), "nested"],
+      [path.join(alias, "not-created", "plan.ts"), "alias"],
+      [path.join(alias, "absent", "plan.ts"), "absent-project"],
+      [path.join(alias, "absent"), "absent-project"],
+      [path.join(root, "absent", "plan.ts"), "physical-absent-project"],
     ] as const) {
       const { tools } = scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] });
       const project = yield* resolveProject(tools, identifier);
