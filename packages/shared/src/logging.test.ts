@@ -159,7 +159,7 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
 });
 
 describe("RotatingFileSink", () => {
-  it("never reports a rotation failure after successfully appending a chunk", () => {
+  it("restores the active log when rotating the oldest backup fails", () => {
     const directory = makeTempDirectory();
     const filePath = NodePath.join(directory, "log.ndjson");
     NodeFS.mkdirSync(`${filePath}.1`);
@@ -175,6 +175,7 @@ describe("RotatingFileSink", () => {
     expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
     const thrown = captureError(() => sink.write("next"));
     expect(thrown).toMatchObject({ operation: "rotate", filePath });
-    expect(NodeFS.readFileSync(`${filePath}.rotating`, "utf8")).toBe("oversized");
+    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
+    expect(NodeFS.existsSync(`${filePath}.rotating`)).toBe(false);
   });
 });
