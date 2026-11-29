@@ -164,6 +164,17 @@ function renderedCodeBlock(lines: ReadonlyArray<string>): FakeElement {
 }
 
 describe("serializeRenderedMarkdownFragment", () => {
+  it("leaves closing brackets in prose and escapes them in link labels", () => {
+    const prose = new FakeElement("DIV").append(new FakeText("Tags [WIP] and [done]"));
+    expect(serializeRenderedMarkdownFragment(asNode(prose))).toBe("Tags \\[WIP] and \\[done]");
+    const link = new FakeElement("A", [], { href: "https://example.com" }).append(
+      new FakeText("array[index]"),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(link)))).toBe(
+      "[array\\[index\\]](https://example.com)",
+    );
+  });
+
   it("copies a popover context reference once, without its details or nested label", () => {
     const reference = "[Review comment](t3-context://v1/review-comment/review-1)";
     const container = new FakeElement("DIV").append(
