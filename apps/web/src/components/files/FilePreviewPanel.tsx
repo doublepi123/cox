@@ -1765,6 +1765,7 @@ function FilePreviewPanelContent({
               sizeBytes={file.data?.byteLength ?? 0}
               onPostRender={fileLineReveal("codeView")}
               workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -2007,15 +2008,16 @@ export function WorkspaceLargeTextPreview(
     environmentId: EnvironmentId;
     absolutePath: string;
     draftCwd: string | null;
+    refreshRevision?: number;
   },
 ) {
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const [revision, setRevision] = useState(0);
-  // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
+  // Each workspace mutation or manual refresh re-mints the URL, so an edited file loads its new bytes.
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId ?? null, props.refreshRevision ?? 0),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
@@ -2023,9 +2025,10 @@ export function WorkspaceLargeTextPreview(
     resource,
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : null,
     revision,
+    props.refreshRevision ?? 0,
   ]);
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && loaded?.revision !== contentRevision) {
+  if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
     setLoaded({ revision: contentRevision, url: assetUrl.url });
   }
   if (assetUrl._tag === "Failure")
