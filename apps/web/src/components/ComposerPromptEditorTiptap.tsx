@@ -74,7 +74,7 @@ import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
 } from "~/composer-markdown-source";
-import { MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -705,6 +705,34 @@ function isInCodeBlock(view: EditorView): boolean {
   return view.state.selection.$from.parent.type.spec.code === true;
 }
 
+/** Pasted links stay literal in code, including inline code shown as its Markdown source. */
+function isInCode(view: EditorView): boolean {
+  if (isInCodeBlock(view)) return true;
+  const {
+    selection: { $from },
+    schema,
+  } = view.state;
+  if (schema.marks.code?.isInSet($from.marks())) return true;
+  const sourceType = schema.marks[MARKDOWN_SOURCE_MARK];
+  if (!sourceType) return false;
+  const regions: { from: number; to: number }[] = [];
+  $from.parent.forEach((child, offset) => {
+    if (!sourceType.isInSet(child.marks)) return;
+    const last = regions.at(-1);
+    if (last?.to === offset) last.to += child.nodeSize;
+    else regions.push({ from: offset, to: offset + child.nodeSize });
+  });
+  const caret = $from.parentOffset;
+  const region = regions.find(({ from, to }) => from <= caret && caret <= to);
+  if (!region) return false;
+  // Shown source keeps its delimiters as text, so parse it to see whether the caret sits in a code span.
+  const units = inlineMarkdownUnitMarks(
+    $from.parent.textBetween(region.from, region.to, undefined, "￼"),
+  );
+  const at = caret - region.from;
+  return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
+}
+
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
 
 const ComposerChipSelectionExtension = Extension.create({
@@ -1138,6 +1166,7 @@ function ComposerPromptEditorTiptapInner(
     const pastedText = clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
     if (!pastedText) return false;
     const onNewLine = newLineAt !== undefined;
+    const inCode = !onNewLine && isInCode(view);
     // Paste verbatim inside fences; markdown parsing would split blocks and create unsupported chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
@@ -1149,6 +1178,11 @@ function ComposerPromptEditorTiptapInner(
       );
       return true;
     }
+    const importFragment = readCallbacks().importContextFragment;
+    let text =
+      !literalText && !plainTextOnly && !inCode
+        ? importPastedComposerText(clipboardData, importFragment)
+        : pastedText;
     // Shown Markdown source is parsed when the caret leaves, so paste one line into it as text.
     const sourceType = view.state.schema.marks[MARKDOWN_SOURCE_MARK];
     const { from: pasteFrom, to: pasteTo, $from: $pasteFrom } = view.state.selection;
@@ -1160,22 +1194,17 @@ function ComposerPromptEditorTiptapInner(
         view.state.doc.rangeHasMark(pasteFrom, pasteTo, sourceType));
     if (
       pastesIntoShownSource &&
-      !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      !text.includes("\n") &&
+      collectComposerPromptInlineTokens(`${text}\n`).length === 0
     ) {
       view.dispatch(
         markAsClipboardEdit(
-          view.state.tr.insertText(pastedText, pasteFrom, pasteTo),
+          view.state.tr.insertText(text, pasteFrom, pasteTo),
           "paste",
         ).scrollIntoView(),
       );
       return true;
     }
-    const importFragment = readCallbacks().importContextFragment;
-    let text =
-      !literalText && !plainTextOnly
-        ? importPastedComposerText(clipboardData, importFragment)
-        : pastedText;
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" || (token?.type === "skill" && skillLabelFor(token.value) !== null);
@@ -2024,7 +2053,7 @@ function ComposerPromptEditorTiptapInner(
               onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
               onBlur={onPageScrollRelease}
               onPasteCapture={(event) => {
-                if (onPaste(event, editor !== null && isInCodeBlock(editor.view))) {
+                if (onPaste(event, editor !== null && isInCode(editor.view))) {
                   plainPastes.current.add(event.nativeEvent);
                 }
               }}
