@@ -185,7 +185,7 @@ export function PullRequestThreadDialog({
   const errorMessage =
     validationMessage ??
     (checkoutError?.target === checkoutTarget ? checkoutError.message : null) ??
-    (resolvedPullRequest === null && parsedReference === parsedDebouncedReference
+    (!isResolving && resolvedPullRequest === null && parsedReference === parsedDebouncedReference
       ? pullRequestResolution.error
       : null);
 
