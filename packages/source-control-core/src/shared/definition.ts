@@ -10,6 +10,7 @@ import {
   TrimmedString,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl, parseGitRemoteRepository } from "@t3tools/shared/git";
+import { userlessScpRemoteHost } from "@t3tools/shared/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -500,8 +501,8 @@ function scpRemoteHost(remote: string): string | null {
   if (hasBracketedHost(remote) || hasBracketedHost(userHost)) return null;
   if (userHost.startsWith("-") || remote.startsWith("-", colon + 1)) return null;
   const at = userHost.lastIndexOf("@");
-  const host = at > 0 ? userHost.slice(at + 1) : "";
-  return host.trim().length > 0 ? host : null;
+  if (at <= 0) return userlessScpRemoteHost(remote);
+  return userHost.slice(at + 1).toLowerCase();
 }
 
 /** Null when the remote names no host, such as a local path. */
