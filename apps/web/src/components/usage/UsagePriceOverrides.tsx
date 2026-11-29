@@ -340,7 +340,7 @@ export function UsagePriceOverrides({
                       <span className="flex min-w-0 items-center gap-3">
                         <span className="min-w-0 flex-1 truncate">{environment.label}</span>
                         {environment.unavailable ? (
-                          <span className="text-xs text-muted-foreground">
+                          <span className="text-xs text-muted-foreground sm:flex-1">
                             {environment.unavailable}
                           </span>
                         ) : null}
