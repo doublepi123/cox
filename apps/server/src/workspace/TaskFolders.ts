@@ -294,6 +294,16 @@ const make = Effect.gen(function* () {
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
   const isRepository = (folder: string) => exists(path.join(folder, ".git"));
+  const occupied = Effect.fnUntraced(function* (target: string) {
+    if (!(yield* exists(target))) return false;
+    const isDirectory = (yield* fileSystem.stat(target).pipe(Effect.option)).pipe(
+      Option.exists((info) => info.type === "Directory"),
+    );
+    if (!isDirectory) return true;
+    return (
+      (yield* fileSystem.readDirectory(target).pipe(Effect.orElseSucceed(() => [""]))).length > 0
+    );
+  });
   const trackedFolders = (project: {
     readonly workspaceRoot: string;
     readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
@@ -1369,9 +1379,14 @@ const make = Effect.gen(function* () {
           !taskFolder.projectIsWorktree &&
           isWithinRoot(path, repositoryPath, taskFolder.projectRoot) &&
           repositoryPath !== taskFolder.projectRoot;
+        // The link can be the path itself or a folder above it.
+        const linkedTo = insideLinkedProject
+          ? yield* fileSystem.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
         const wasLinked =
-          insideLinkedProject &&
-          Option.isSome(yield* fileSystem.readLink(worktreePath).pipe(Effect.option));
+          linkedTo !== null &&
+          linkedTo ===
+            (yield* fileSystem.realPath(repositoryPath).pipe(Effect.orElseSucceed(() => null)));
         const opened = insideLinkedProject
           ? yield* openLinkedPath(
               taskFolder.projectRoot,
@@ -1379,15 +1394,8 @@ const make = Effect.gen(function* () {
               path.relative(taskFolder.projectRoot, repositoryPath),
             ).pipe(Effect.mapError(fail("add-repository", "Could not prepare the folder")))
           : true;
-        const occupied =
-          !opened ||
-          ((yield* exists(worktreePath)) &&
-            ((yield* fileSystem.stat(worktreePath).pipe(Effect.option)).pipe(
-              Option.exists((info) => info.type !== "Directory"),
-            ) ||
-              (yield* fileSystem.readDirectory(worktreePath).pipe(Effect.orElseSucceed(() => [""])))
-                .length > 0));
-        if (occupied)
+        const blocked = !opened || (yield* occupied(worktreePath));
+        if (blocked)
           return yield* refuse(`${worktreePath} already holds files, so no worktree can go there.`);
         // The link the worktree took the place of comes back when the worktree does not stay.
         const relink = wasLinked
@@ -1423,7 +1431,22 @@ const make = Effect.gen(function* () {
             });
           }
         }).pipe(
-          Effect.onError(() => relink),
+          // Git keeps a worktree whose post-checkout hook failed; nothing records it, so it goes.
+          Effect.onError(() =>
+            occupied(worktreePath).pipe(
+              Effect.flatMap((left) =>
+                left
+                  ? removeCheckout(
+                      { repositoryPath, worktreePath },
+                      true,
+                      existing ? undefined : branch,
+                    )
+                  : Effect.void,
+              ),
+              Effect.ignoreCause({ log: true }),
+              Effect.andThen(relink),
+            ),
+          ),
           Effect.mapError(fail("add-repository", `Could not create the ${folder.name} worktree`)),
         );
         const updated: TaskFolder = {
