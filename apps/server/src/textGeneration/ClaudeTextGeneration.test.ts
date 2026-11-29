@@ -72,6 +72,7 @@ function withFakeClaudeEnv<A, E, R>(
     configDirMustBe?: string;
     cwdMustNotBe?: string;
     settingsLog?: string;
+    cwdLog?: string;
     expectedTools?: string;
     claudeConfig?: Partial<ClaudeSettings>;
     modelCatalog?: ClaudeModelCatalog;
@@ -95,6 +96,7 @@ function withFakeClaudeEnv<A, E, R>(
     const previousConfigDirMustBe = process.env.T3_FAKE_CLAUDE_CONFIG_DIR_MUST_BE;
     const previousCwdMustNotBe = process.env.T3_FAKE_CLAUDE_CWD_MUST_NOT_BE;
     const previousSettingsLog = process.env.COX_FAKE_CLAUDE_SETTINGS_LOG;
+    const previousCwdLog = process.env.COX_FAKE_CLAUDE_CWD_LOG;
     const previousExpectedTools = process.env.COX_FAKE_CLAUDE_EXPECTED_TOOLS;
 
     yield* Effect.acquireRelease(
@@ -146,6 +148,8 @@ function withFakeClaudeEnv<A, E, R>(
 
         if (input.settingsLog === undefined) delete process.env.COX_FAKE_CLAUDE_SETTINGS_LOG;
         else process.env.COX_FAKE_CLAUDE_SETTINGS_LOG = input.settingsLog;
+        if (input.cwdLog === undefined) delete process.env.COX_FAKE_CLAUDE_CWD_LOG;
+        else process.env.COX_FAKE_CLAUDE_CWD_LOG = input.cwdLog;
         if (input.expectedTools === undefined) delete process.env.COX_FAKE_CLAUDE_EXPECTED_TOOLS;
         else process.env.COX_FAKE_CLAUDE_EXPECTED_TOOLS = input.expectedTools;
 
@@ -210,6 +214,8 @@ function withFakeClaudeEnv<A, E, R>(
 
           if (previousSettingsLog === undefined) delete process.env.COX_FAKE_CLAUDE_SETTINGS_LOG;
           else process.env.COX_FAKE_CLAUDE_SETTINGS_LOG = previousSettingsLog;
+          if (previousCwdLog === undefined) delete process.env.COX_FAKE_CLAUDE_CWD_LOG;
+          else process.env.COX_FAKE_CLAUDE_CWD_LOG = previousCwdLog;
           if (previousExpectedTools === undefined)
             delete process.env.COX_FAKE_CLAUDE_EXPECTED_TOOLS;
           else process.env.COX_FAKE_CLAUDE_EXPECTED_TOOLS = previousExpectedTools;
@@ -326,6 +332,41 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         permissions: { deny: ["Read(./private/**)", "Read(./keys/**)"] },
         disableAllHooks: true,
       });
+    }),
+  );
+
+  it.effect("generates thread titles from one fixed folder instead of a new one per title", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const cwdLog = path.join(serverConfig.providerStatusCacheDir, "title-cwd.log");
+      const output = JSON.stringify({ structured_output: { title: "Fixed folder" } });
+      yield* withFakeClaudeEnv({ output, cwdLog }, (textGeneration) =>
+        textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "First title",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+        }),
+      );
+      yield* withFakeClaudeEnv({ output, cwdLog }, (textGeneration) =>
+        textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Second title",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+        }),
+      );
+      const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
+      expect((yield* fs.readFileString(cwdLog)).trim().split("\n")).toEqual([
+        titleDirectory,
+        titleDirectory,
+      ]);
     }),
   );
 

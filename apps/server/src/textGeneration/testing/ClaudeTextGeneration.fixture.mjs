@@ -49,6 +49,9 @@ const cwdMustNotBe = process.env.T3_FAKE_CLAUDE_CWD_MUST_NOT_BE;
 if (cwdMustNotBe && NodeFS.realpathSync(process.cwd()) === NodeFS.realpathSync(cwdMustNotBe)) {
   fail("text generation ran in the project directory", 11);
 }
+if (process.env.COX_FAKE_CLAUDE_CWD_LOG) {
+  NodeFS.appendFileSync(process.env.COX_FAKE_CLAUDE_CWD_LOG, `${process.cwd()}\n`);
+}
 
 let stdinContent = "";
 if (!process.stdin.isTTY) {
