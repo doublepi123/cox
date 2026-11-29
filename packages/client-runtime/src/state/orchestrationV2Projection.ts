@@ -257,6 +257,47 @@ function upsertVisibleTurnItem(
   return updated;
 }
 
+// A user item retained for a queued run stays hidden until the run leaves the
+// queue, and its update can arrive before or after that run update. Items in
+// `turnItems` were loaded or streamed, so they skip the partial-window check;
+// items never received stay absent.
+function restoreQueuedUserItems(
+  projection: OrchestrationV2ThreadProjection,
+  runId?: OrchestrationV2Run["id"],
+): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  let visibleTurnItems = projection.visibleTurnItems;
+  for (const item of projection.turnItems) {
+    if (
+      (runId !== undefined && item.runId !== runId) ||
+      item.type !== "user_message" ||
+      item.inputIntent !== "queued_turn"
+    )
+      continue;
+    if (!shouldShowLocalTurnItem(projection, item)) continue;
+    visibleTurnItems = upsertVisibleTurnItem(
+      { ...projection, visibleTurnItems },
+      item,
+      false,
+      null,
+    );
+  }
+  return visibleTurnItems;
+}
+
+// Older caches can retain delivered queued input hidden by the former visibility rule.
+// Request cards retained outside the window must not be pulled into the timeline.
+export function restoreCachedProjectionVisibility(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  const visibleTurnItems = restoreQueuedUserItems({
+    ...projection,
+    visibleTurnItems: activeVisibleTurnItems(projection),
+  });
+  return visibleTurnItems === projection.visibleTurnItems
+    ? projection
+    : { ...projection, visibleTurnItems };
+}
+
 export function applyOrchestrationV2ProjectionEvent(
   projection: OrchestrationV2ThreadProjection | null,
   event: OrchestrationV2DomainEvent,
