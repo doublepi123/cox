@@ -27,7 +27,7 @@ import { resolveDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import { formatFileChangeLine } from "./V2ItemInspector.logic";
+import { fileSearchInspectorShowsPattern, formatFileChangeLine } from "./V2ItemInspector.logic";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
@@ -362,11 +362,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         </div>
       ) : null}
 
-      {/* The row label already shows the pattern unless the provider titled the search itself. */}
-      {item.type === "file_search" &&
-      item.pattern?.trim() &&
-      item.title &&
-      !item.title.includes(item.pattern.trim()) ? (
+      {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
         <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
       ) : null}
 
