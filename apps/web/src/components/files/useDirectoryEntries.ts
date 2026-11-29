@@ -155,6 +155,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       if (path !== "" && reachableDirectories.has(path)) stale.current.add(path);
     }
     void load("", true);
+    for (const path of errors.keys()) revalidate(path);
   };
 
   /** Reads again the stale listings that put a row on screen: the directory and its ancestors. */
