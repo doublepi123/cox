@@ -17,6 +17,8 @@ describe("classifyChangedFile", () => {
     ["dist/app.MIN.JS", "generated"],
     ["src/agent.eval.ts", "tests"],
     ["evals/title-generation.ts", "tests"],
+    ["src/transport_tests.rs", "tests"],
+    ["src/latest_tests_helper.rs", "code"],
     ["README.md", "docs"],
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
