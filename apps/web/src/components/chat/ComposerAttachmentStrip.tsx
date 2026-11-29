@@ -778,7 +778,6 @@ export function ComposerFolderPicker({
                 key={entry.fullPath}
                 type="button"
                 variant="ghost"
-                className="justify-start"
                 onClick={() => setPath(entry.fullPath)}
               >
                 <FolderIcon /> {entry.name}

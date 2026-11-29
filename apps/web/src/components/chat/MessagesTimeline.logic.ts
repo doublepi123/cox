@@ -2103,9 +2103,10 @@ export function deriveMessagesTimelineRows(input: {
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
-          const displayLabel = toolGroupAction(singleEntry) === "edit"
-            ? summarizeToolGroup(visibleGroupedEntries).summary
-            : singleToolCallLabel(singleEntry);
+          const displayLabel =
+            toolGroupAction(singleEntry) === "edit"
+              ? summarizeToolGroup(visibleGroupedEntries).summary
+              : singleToolCallLabel(singleEntry);
           nextRows.push({
             kind: "work",
             id: timelineEntry.id,

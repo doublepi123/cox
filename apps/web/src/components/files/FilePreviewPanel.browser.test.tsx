@@ -1,5 +1,10 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { AuthFilesystemWriteScope, EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  EnvironmentId,
+  ThreadId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -47,7 +52,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentScope: (_environmentId, scope) => scope !== AuthFilesystemWriteScope || state.canWriteFiles,
+  useEnvironmentScope: (_environmentId, scope) =>
+    scope !== AuthFilesystemWriteScope || state.canWriteFiles,
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),

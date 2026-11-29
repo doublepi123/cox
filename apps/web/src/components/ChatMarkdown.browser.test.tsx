@@ -10,7 +10,10 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
-import { chatMarkdownClipboardPayload, serializeRenderedMarkdownFragment } from "../markdown-clipboard";
+import {
+  chatMarkdownClipboardPayload,
+  serializeRenderedMarkdownFragment,
+} from "../markdown-clipboard";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 
 const deniedVideoEnvironment = EnvironmentId.make("denied-video-environment");
@@ -842,7 +845,6 @@ it("preserves typed list values and the first copied item number", async () => {
     selection.removeAllRanges();
   }
 });
-
 
 it.each([
   {

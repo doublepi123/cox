@@ -103,7 +103,9 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
   const root = summary.element();
   const canvas = root.querySelector("canvas")!;
   await vi.waitFor(() => {
-    expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[3]).toBeGreaterThan(0);
+    const pixel = canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data;
+    expect(pixel[3]).toBeGreaterThan(0);
+    expect(Array.from(pixel.slice(0, 3))).not.toEqual([255, 255, 255]);
   });
   // Synthetic pointer events have no browser pointer to capture.
   using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});

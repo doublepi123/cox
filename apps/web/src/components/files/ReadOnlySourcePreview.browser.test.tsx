@@ -67,8 +67,7 @@ describe("ReadOnlySourcePreview", () => {
 
     // Mod+A on a non-editable button inside the Find panel selects the source file, not page chrome.
     const searchPanel = findInput!.getRootNode() as ShadowRoot;
-    const matchCaseButton =
-      searchPanel.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    const matchCaseButton = searchPanel.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
     matchCaseButton.focus();
     expect(searchPanel.activeElement).toBe(matchCaseButton);
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");

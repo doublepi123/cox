@@ -428,7 +428,8 @@ function odsCellText(cell: XmlNode): string {
 }
 function odsColumnRunEnd(node: XmlNode, start: number): number {
   const end = start + repeat(node.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
-  if (!Number.isSafeInteger(end)) throw new Error("This document contains invalid repeated content.");
+  if (!Number.isSafeInteger(end))
+    throw new Error("This document contains invalid repeated content.");
   return end;
 }
 export async function openDocument(
