@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Tooltip, TooltipTrigger, TooltipPopup, TooltipProvider } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -908,7 +908,7 @@ export function ThreadRelationshipsPanel(props: {
   };
 
   return (
-    <>
+    <TooltipProvider>
       {lineageVisible ? (
         <ThreadDetailsSection
           headingId="thread-details-lineage-heading"
@@ -1001,6 +1001,6 @@ export function ThreadRelationshipsPanel(props: {
           </ThreadLineageGroup>
         </ThreadDetailsSection>
       ) : null}
-    </>
+    </TooltipProvider>
   );
 }

@@ -3,7 +3,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { flushSync } from "react-dom";
 import { AudioPreview } from "../files/AudioPreview";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   ComposerContextId,
   EnvironmentId,
@@ -2202,4 +2202,34 @@ it("keeps an unavailable viewed image inside the 10rem work-log strip", async ()
   expect(size.height).toBeLessThanOrEqual(161);
   expect(size.width).toBeLessThanOrEqual(285);
   expect(Math.abs(size.width / size.height - 16 / 9)).toBeLessThan(0.02);
+});
+
+it("opens adjacent subagent previews without repeating the hover delay", async () => {
+  const entries = ["Review implementation", "Check edge cases"].map((title, index) => ({
+    kind: "event" as const,
+    id: `hover-agent-${index}`,
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: `hover-item-${index}`,
+      subagentId: `hover-agent-${index}`,
+      title,
+      providerInstanceId: "codex",
+      driver: "codex",
+      origin: "app_owned",
+      childThreadId: `child-${index}`,
+      result: `Result for ${title}`,
+    }),
+  }));
+  await using screen = await renderTimeline(entries);
+  await screen.getByRole("button", { name: /Worked for/ }).click();
+  await screen.getByRole("button", { name: "2 subagents", exact: true }).click();
+  using _timers = fakeTimers();
+  const first = screen.getByRole("button", { name: "Open Review implementation" });
+  const second = screen.getByRole("button", { name: "Open Check edge cases" });
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
 });

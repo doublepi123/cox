@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({ projection: null as unknown, commandSucceeds: false }));
 
@@ -330,4 +330,52 @@ it("shows how long a running remote subagent has been running, as a local one do
   // Assert synchronously: expect.element polls on timers this test fakes.
   const row = screen.getByRole("button", { name: new RegExp(remoteTitle) });
   expect(row.element().textContent).toContain("12m");
+});
+
+it("shares the hover delay between adjacent lineage rows", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const { updatedAt } = projection.thread;
+  state.projection = {
+    ...projection,
+    subagents: ["First agent", "Second agent"].map((title, index) => ({
+      id: NodeId.make("hover-agent-" + index),
+      threadId: projection.thread.id,
+      runId: null,
+      parentNodeId: NodeId.make("parent"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: "codex",
+      providerInstanceId: projection.thread.providerInstanceId,
+      providerThreadId: null,
+      childThreadId: ThreadId.make("hover-child-" + index),
+      nativeTaskRef: null,
+      prompt: title,
+      title,
+      model: null,
+      status: "completed",
+      result: title,
+      startedAt: null,
+      completedAt: updatedAt,
+      updatedAt,
+    })),
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  using _timers = fakeTimers();
+  const first = screen.getByRole("button", { name: /^First agent/ });
+  const second = screen.getByRole("button", { name: /^Second agent/ });
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
 });
