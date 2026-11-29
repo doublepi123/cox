@@ -22,6 +22,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
  * bare uuid. The id is never rewritten, so permission checks keyed on it still
  * hold; the miss only names a live thread the caller could read by its full id.
  */
+const launchHash = /^[0-9a-f]{64}$/;
+
 export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")(function* (
   threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
   threadId: ThreadId,
@@ -30,11 +32,12 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   const delegatedPrefix = "thread:delegated-task:";
   const suffix = threadId.slice(delegatedPrefix.length);
   const encoded = suffix.isWellFormed() ? encodeURIComponent(suffix) : suffix;
+  // A launched thread's id is a 64-hex hash under mcp:launch:, which agents paste bare too.
   const suggested = threadId.startsWith(delegatedPrefix)
     ? encoded === suffix
       ? undefined
       : ThreadId.make(`${delegatedPrefix}${encoded}`)
-    : ThreadId.make(`mcp:${threadId}`);
+    : ThreadId.make(`mcp:${launchHash.test(threadId) ? "launch:" : ""}${threadId}`);
   const shell =
     suggested === undefined
       ? null
