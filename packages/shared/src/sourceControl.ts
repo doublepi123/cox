@@ -1,4 +1,4 @@
-const SCP_SSH_REMOTE_PATTERN = /^[a-zA-Z0-9._-]+@([^:/]+):/;
+const SCP_SSH_REMOTE_PATTERN = /^[^-@/\\:\s][^/\\:\s]*@[^@:/\\\s]+:/;
 const USERLESS_SCP_SSH_REMOTE_PATTERN =
   /^([^@:/\\\s]{2,}):(?!:)\/?(?:[^/\s]| )+(?:\/(?:[^/\s]| )+)*\/?$/u;
 
