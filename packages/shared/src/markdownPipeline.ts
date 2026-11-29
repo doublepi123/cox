@@ -19,6 +19,8 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import {
   remarkEnableLeadingWhitespace,
@@ -275,6 +277,8 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
+  remarkCjkFriendly,
+  remarkCjkFriendlyGfmStrikethrough,
   remarkKeepWindowsPaths,
   remarkEndAutolinksAtCjkPunctuation,
   remarkGithubAlerts,
@@ -288,6 +292,8 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkGfm,
+  remarkCjkFriendly,
+  remarkCjkFriendlyGfmStrikethrough,
   remarkKeepLeadingWhitespace,
   remarkKeepWindowsPaths,
   remarkEndAutolinksAtCjkPunctuation,
@@ -306,6 +312,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
 export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkEnableOrderedListNumbers,
   [remarkGfm, { singleTilde: false }],
+  [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
   remarkEnableLeadingWhitespace,
 ];
 

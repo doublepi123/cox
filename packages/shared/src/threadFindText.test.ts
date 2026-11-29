@@ -79,6 +79,12 @@ it("excludes repeated legacy attachments containing literal context tags", () =>
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
+it("indexes CJK emphasis and strikethrough next to punctuation", () => {
+  expect(assistantSegments("**已返回总部工作。**据美联社报道 and ~~删除。~~后续")).toEqual([
+    "已返回总部工作。据美联社报道 and 删除。后续",
+  ]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
