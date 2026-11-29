@@ -1,4 +1,3 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parse, type ParseError } from "jsonc-parser";
 
 import {
@@ -165,12 +164,21 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
+const themeNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export function truncateThemeName(value: string): string {
+  let end = 0;
+  for (const { index, segment } of themeNameGraphemes.segment(value)) {
+    if (index + segment.length > 48) return value.slice(0, end);
+    end = index + segment.length;
+  }
+  return value;
+}
+
 function resolveName(value: Record<string, unknown>): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
-    const humanized = humanizeThemeName(candidate);
-    if (humanized.length > 0)
-      return humanized.slice(0, splitsSurrogatePair(humanized, 48) ? 47 : 48);
+    const humanized = truncateThemeName(humanizeThemeName(candidate));
+    if (humanized.length > 0) return humanized;
   }
   return "VS Code theme";
 }
@@ -443,7 +451,7 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = [...label];
+  const base = Array.from(themeNameGraphemes.segment(label), ({ segment }) => segment);
   while (base.length > 0) {
     const stem = base.join("").trimEnd();
     const name = `${stem}${suffix}`;
@@ -463,7 +471,7 @@ export function resolveThemeLabelCollisions(
     try {
       return parseThemeFile({
         version: THEME_FILE_VERSION,
-        name: name.slice(0, splitsSurrogatePair(name, 48) ? 47 : 48),
+        name: truncateThemeName(name),
         appearance: theme.appearance,
         colors: theme.colors,
         ...(theme.variants ? { variants: theme.variants } : {}),

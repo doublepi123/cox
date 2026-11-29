@@ -1,5 +1,4 @@
 import { translateCurrent, useTranslation } from "../../i18n";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -17,6 +16,7 @@ import {
 import {
   humanizeThemeName,
   numberedThemeName,
+  truncateThemeName,
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
@@ -312,9 +312,7 @@ function ThemeImportBody({
     theme: ThemeDefinition,
     preferredName?: string | null,
   ): ThemeDefinition => {
-    const name = preferredName
-      ?.slice(0, splitsSurrogatePair(preferredName, 48) ? 47 : 48)
-      .trimEnd();
+    const name = preferredName ? truncateThemeName(preferredName).trimEnd() : null;
     if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
       const candidate = parseThemeFile({
         version: THEME_FILE_VERSION,
