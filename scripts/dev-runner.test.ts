@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vite-plus/test";
-import { createServer } from "node:net";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { createServer, Server } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { assertLocalPortAvailable, createDevConfig, parsePort } from "./dev-runner.ts";
+import {
+  assertLocalPortAvailable,
+  createDevConfig,
+  parsePort,
+  resolveDevPorts,
+} from "./dev-runner.ts";
 
 describe("local development configuration", () => {
   it("isolates Cox state and ignores inherited remote configuration", () => {
@@ -49,6 +54,31 @@ describe("local development configuration", () => {
     expect(() => createDevConfig("dev:desktop")).toThrow("Unsupported");
     for (const port of ["", "0", "80", "65536", "12.5", "NaN", "5733x"]) {
       expect(() => parsePort(port, 4773)).toThrow("port");
+    }
+  });
+
+  it.each(["EPERM", "EACCES"])("skips an OS-reserved default port (%s)", async (code) => {
+    const listen = Server.prototype.listen;
+    const spy = vi.spyOn(Server.prototype, "listen").mockImplementation(function (
+      this: Server,
+      ...args
+    ) {
+      const [port] = args;
+      if (port === 4773) {
+        process.nextTick(() => this.emit("error", Object.assign(new Error(code), { code })));
+        return this;
+      }
+      return Reflect.apply(listen, this, args);
+    });
+    try {
+      const selected = await resolveDevPorts(createDevConfig("dev:server", {}));
+      expect(selected.serverPort).toBe(4774);
+      expect(selected.env.COX_PORT).toBe("4774");
+      await expect(
+        resolveDevPorts(createDevConfig("dev:server", { COX_SERVER_PORT: "4773" })),
+      ).rejects.toThrow("Port 4773 is unavailable");
+    } finally {
+      spy.mockRestore();
     }
   });
 

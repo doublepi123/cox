@@ -58,10 +58,11 @@ export function createDevConfig(
 export const assertLocalPortAvailable = (port: number) =>
   new Promise<void>((resolve, reject) => {
     const server = createServer();
-    server.once("error", () =>
+    server.once("error", (cause) =>
       reject(
         new Error(
           `Port ${port} is unavailable. Choose another Cox port; do not stop unrelated services.`,
+          { cause },
         ),
       ),
     );
@@ -70,9 +71,54 @@ export const assertLocalPortAvailable = (port: number) =>
     );
   });
 
-export async function runDev(config: ReturnType<typeof createDevConfig>): Promise<number> {
-  if (config.mode !== "dev:web") await assertLocalPortAvailable(config.serverPort);
-  if (config.mode !== "dev:server") await assertLocalPortAvailable(config.webPort);
+export async function resolveDevPorts(config: ReturnType<typeof createDevConfig>) {
+  const denied = (error: unknown) => {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "EACCES" || cause.code === "EPERM")
+    );
+  };
+  const choose = async (initial: number, other: number, explicit: boolean) => {
+    for (let port = initial; port <= 65535; port++) {
+      if (port === other) continue;
+      try {
+        await assertLocalPortAvailable(port);
+        return port;
+      } catch (error) {
+        if (explicit || !denied(error)) throw error;
+        try {
+          await assertLocalPortAvailable(0);
+        } catch {
+          throw error;
+        }
+      }
+    }
+    throw new Error(`No usable Cox port from ${initial} through 65535.`);
+  };
+  const serverPort =
+    config.mode === "dev:web"
+      ? config.serverPort
+      : await choose(config.serverPort, config.webPort, config.env.COX_SERVER_PORT !== undefined);
+  const webPort =
+    config.mode === "dev:server"
+      ? config.webPort
+      : await choose(config.webPort, serverPort, config.env.COX_WEB_PORT !== undefined);
+  if (serverPort === config.serverPort && webPort === config.webPort) return config;
+  return createDevConfig(
+    config.mode,
+    {
+      ...config.env,
+      COX_SERVER_PORT: String(serverPort),
+      COX_WEB_PORT: String(webPort),
+    },
+    config.root,
+  );
+}
+
+export async function runDev(initial: ReturnType<typeof createDevConfig>): Promise<number> {
+  const config = await resolveDevPorts(initial);
   const releaseLock =
     config.mode === "dev:web"
       ? undefined
