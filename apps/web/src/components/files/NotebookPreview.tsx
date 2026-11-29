@@ -1,6 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { Button } from "~/components/ui/button";
@@ -8,6 +8,14 @@ import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
 import { FileSurfaceNotice } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+
+const savedPositions = createPositionMemory<{
+  readonly visible: number;
+  readonly cell: number;
+  readonly offset: number;
+}>();
+const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
@@ -28,8 +36,31 @@ export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
 }) {
-  const [visible, setVisible] = useState(20);
+  const positionKey = useContext(PreviewPositionKey);
+  const [saved] = useState(() => savedPositions.get(positionKey));
+  const [visible, setVisible] = useState(saved?.visible ?? 20);
   const scroll = useRef<HTMLDivElement>(null);
+  const savePosition = (root: HTMLElement, expanded: number) => {
+    const top = root.getBoundingClientRect().top;
+    const cells = Array.from(cellsOf(root));
+    const cell = Math.max(
+      0,
+      cells.findIndex((node) => node.getBoundingClientRect().bottom > top),
+    );
+    savedPositions.set(positionKey, {
+      visible: expanded,
+      cell,
+      offset: top - (cells[cell]?.getBoundingClientRect().top ?? top),
+    });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
+  useLayoutEffect(() => {
+    const root = scroll.current;
+    const cell = saved && root ? cellsOf(root)[saved.cell] : undefined;
+    if (!root || !saved || !cell) return;
+    root.scrollTop +=
+      cell.getBoundingClientRect().top - root.getBoundingClientRect().top + saved.offset;
+  }, [saved]);
   const [outputView, setOutputView] = useState(() => ({
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
@@ -94,7 +125,11 @@ export default function NotebookPreview(props: {
           : ""}
       </div>
       <FileSurfaceNotice>Saved outputs only. Code is never executed.</FileSurfaceNotice>
-      <div ref={scroll} className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
+      <div
+        ref={scroll}
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
+        onScroll={(event) => savePosition(event.currentTarget, visible)}
+      >
         <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
           {props.notebook.cells.slice(0, visible).map((cell, index) => (
             <section
@@ -162,7 +197,14 @@ export default function NotebookPreview(props: {
             <p className="text-sm text-muted-foreground">This notebook is empty.</p>
           ) : null}
           {visible < props.notebook.cells.length ? (
-            <Button variant="outline" size="sm" onClick={() => setVisible((count) => count + 20)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (scroll.current) savePosition(scroll.current, visible + 20);
+                setVisible(visible + 20);
+              }}
+            >
               Show more cells ({props.notebook.cells.length - visible} remaining)
             </Button>
           ) : null}

@@ -5,9 +5,10 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 
 import VirtualTablePreview from "./VirtualTablePreview";
+import { PreviewPositionKey } from "./previewPosition";
 
 import {
   Select,
@@ -94,6 +95,7 @@ function ExtendedOfficeViewer(props: {
   const [count, setCount] = useState(0);
   const [fileSize, setFileSize] = useState(props.sizeBytes);
   const [page, setPage] = useState(0);
+  const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -312,19 +314,23 @@ function ExtendedOfficeViewer(props: {
           {sheet.rowCount === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">This sheet is empty.</p>
           ) : (
-            <VirtualTablePreview
-              key={page}
-              name={`${props.name}: ${sheet.name}`}
-              count={sheet.rowCount}
-              columns={sheet.columns}
-              getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
-              loadPage={(index) => {
-                const key = `${page}:${index}`;
-                if (pendingPages.current.has(key)) return;
-                pendingPages.current.add(key);
-                workerRef.current?.postMessage({ type: "sheet-page", sheet: page, index });
-              }}
-            />
+            <PreviewPositionKey
+              value={filePositionKey === null ? null : `${filePositionKey}:${page}`}
+            >
+              <VirtualTablePreview
+                key={page}
+                name={`${props.name}: ${sheet.name}`}
+                count={sheet.rowCount}
+                columns={sheet.columns}
+                getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
+                loadPage={(index) => {
+                  const key = `${page}:${index}`;
+                  if (pendingPages.current.has(key)) return;
+                  pendingPages.current.add(key);
+                  workerRef.current?.postMessage({ type: "sheet-page", sheet: page, index });
+                }}
+              />
+            </PreviewPositionKey>
           )}
         </>
       ) : (
