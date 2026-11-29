@@ -56,6 +56,7 @@ import {
   usageWindowUrl,
 } from "./config.ts";
 import { desktopConnectionError, desktopText } from "./native-text.ts";
+import { resolveSpellCheckerLanguages } from "./window/SpellCheckerLanguages.ts";
 import {
   ComputerEngineExitError,
   computerStopChord,
@@ -503,6 +504,15 @@ function createDesktopWindow(
       ],
     },
   });
+  if (process.platform !== "darwin") {
+    const windowSession = target.webContents.session;
+    const languages = resolveSpellCheckerLanguages(
+      windowSession.getSpellCheckerLanguages(),
+      app.getPreferredSystemLanguages(),
+      windowSession.availableSpellCheckerLanguages,
+    );
+    if (languages) windowSession.setSpellCheckerLanguages(languages);
+  }
   target.webContents.on("context-menu", (_event, { linkURL }) => {
     const link = URL.parse(linkURL);
     if (link?.protocol !== "mailto:" || link.pathname === "") return;

@@ -52,6 +52,9 @@ class TestContents extends EventEmitter {
 function createSession() {
   return {
     setPermissionCheckHandler: vi.fn(),
+    getSpellCheckerLanguages: () => ["en-US"],
+    availableSpellCheckerLanguages: ["en-US", "en-GB"],
+    setSpellCheckerLanguages: vi.fn(),
     setPermissionRequestHandler: vi.fn(),
     clearStorageData: vi.fn(async () => {}),
     clearCache: vi.fn(async () => {}),
@@ -418,6 +421,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("desktop connection manager windows", () => {
+  it("sets the Windows Chromium spellchecker to the OS languages", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    fixture.locale = "en-GB";
+    await start();
+    expect(primary().webContents.session.setSpellCheckerLanguages).toHaveBeenCalledWith(["en-GB"]);
+  });
+
   it("uses the PATH from a login shell that needs more than five seconds", async () => {
     Object.defineProperty(process, "platform", { value: "darwin" });
     fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
