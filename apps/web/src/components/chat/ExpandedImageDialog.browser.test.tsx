@@ -6,6 +6,16 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
+const downloadMedia = vi.hoisted(() => vi.fn());
+vi.mock("../media/mediaContent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../media/mediaContent")>()),
+  downloadMedia,
+}));
+vi.mock("../../localApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../localApi")>()),
+  readLocalApi: () => ({ contextMenu: { show: async () => "save" } }),
+}));
+
 const PIXEL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -17,6 +27,62 @@ const snapShotSource: SnapShotSource = {
 };
 
 describe("ExpandedImageDialog", () => {
+  it("downloads an annotated GIF with the edited PNG filename", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "sample.gif", { type: "image/png" });
+    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    const edit = { file, name: "sample.gif", mimeType: "image/png", save };
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src, name: "sample.gif", mimeType: "image/png", edit }], index: 0 }}
+        onClose={vi.fn()}
+      />,
+      // The dialog renders no links and reads no route.
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
+    const overlay = screen.getByRole("img", { name: "Draw on sample.gif" });
+    await expect.element(overlay).toBeVisible();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + x,
+        y: frame.top + y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const strokeCount = () => overlay.element().querySelectorAll(":scope > path").length;
+    const drawStroke = async (yOffset: number) => {
+      const before = strokeCount();
+      const box = overlay.element().getBoundingClientRect();
+      await mouse("mousePressed", box.left + 10, box.top + yOffset);
+      await mouse("mouseMoved", box.left + 40, box.top + yOffset);
+      await mouse("mouseReleased", box.left + 40, box.top + yOffset);
+      await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
+    };
+    await drawStroke(12);
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const [edited] = save.mock.calls[0]!;
+    expect(edited.name).toBe("sample.png");
+    expect(edited.type).toBe("image/png");
+    expect(Array.from(new Uint8Array(await edited.arrayBuffer()).slice(0, 8))).toEqual([
+      137, 80, 78, 71, 13, 10, 26, 10,
+    ]);
+    const image = screen.getByRole("img", { name: "sample.png", exact: true });
+    await expect.element(image).toBeVisible();
+    image
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(downloadMedia).toHaveBeenCalledWith(src, "sample.png"));
+  });
+
   it("fits a workspace SVG to the viewer without enlarging the next raster image", async () => {
     const src = URL.createObjectURL(
       new Blob(
