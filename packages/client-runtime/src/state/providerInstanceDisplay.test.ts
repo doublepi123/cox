@@ -12,6 +12,10 @@ const codex = ProviderDriverKind.make("codex");
 const acpRegistry = ProviderDriverKind.make("acpRegistry");
 
 describe("providerInstanceInitials", () => {
+  it("keeps combining marks that have no precomposed form on their letter", () => {
+    expect(providerInstanceInitials("हिन्दी Codex")).toBe("हिC");
+    expect(providerInstanceInitials("ที่บ้าน")).toBe("ที่บ้");
+  });
   it("treats punctuation and camel-case humps as word breaks but keeps apostrophes between letters", () => {
     expect(providerInstanceInitials("Codex (hub)")).toBe("CH");
     expect(providerInstanceInitials("work_codex")).toBe("WC");
