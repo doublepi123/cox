@@ -68,12 +68,16 @@ function baseName(path: string): string {
   return stripExtension(path.split("/").at(-1) ?? "");
 }
 
-function resolveRelative(fromPath: string, specifier: string): string {
+function resolveRelative(fromPath: string, specifier: string): string | null {
   const segments = fromPath.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
     if (part === "." || part === "") continue;
-    if (part === "..") segments.pop();
-    else segments.push(part);
+    if (part === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
   }
   return segments.join("/");
 }
@@ -89,23 +93,23 @@ function importedPaths(
 ): ReadonlySet<string> {
   const imported = new Set<string>();
   for (const line of lines) {
-    IMPORT_SPECIFIER.lastIndex = 0;
-    let match = IMPORT_SPECIFIER.exec(line);
-    while (match !== null) {
+    for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       const specifier = (match[1] ?? "").replace(/\?.*$/, "");
       const isRelative = specifier.startsWith(".");
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
+      if (specifier === "" || resolvedPath === null) continue;
       // Module-map keys omit extensions, which can differ from disk.
       const extension = MODULE_EXTENSIONS.find((candidate) => resolvedPath.endsWith(candidate));
       const resolved =
         extension === undefined ? resolvedPath : resolvedPath.slice(0, -extension.length);
       const target =
-        (exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
-        byModulePath.get(resolved) ??
-        byModulePath.get(`${resolved}/index`) ??
-        (isRelative ? undefined : byBaseName.get(baseName(resolved)));
+        resolvedPath === ""
+          ? byModulePath.get("index")
+          : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
+            byModulePath.get(resolved) ??
+            byModulePath.get(`${resolved}/index`) ??
+            (isRelative ? undefined : byBaseName.get(baseName(resolved))));
       if (target !== undefined && target !== path) imported.add(target);
-      match = IMPORT_SPECIFIER.exec(line);
     }
   }
   return imported;
