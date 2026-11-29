@@ -81,15 +81,17 @@ function importedPaths(
     let match = IMPORT_SPECIFIER.exec(line);
     while (match !== null) {
       const specifier = (match[1] ?? "").replace(/\?.*$/, "");
-      const resolvedPath = specifier.startsWith(".") ? resolveRelative(path, specifier) : specifier;
+      const isRelative = specifier.startsWith(".");
+      const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       // Module-map keys omit extensions, which can differ from disk.
       const extension = MODULE_EXTENSIONS.find((candidate) => resolvedPath.endsWith(candidate));
-      const resolved = extension === undefined ? resolvedPath : resolvedPath.slice(0, -extension.length);
+      const resolved =
+        extension === undefined ? resolvedPath : resolvedPath.slice(0, -extension.length);
       const target =
         (exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
         byModulePath.get(resolved) ??
         byModulePath.get(`${resolved}/index`) ??
-        byBaseName.get(baseName(resolved));
+        (isRelative ? undefined : byBaseName.get(baseName(resolved)));
       if (target !== undefined && target !== path) imported.add(target);
       match = IMPORT_SPECIFIER.exec(line);
     }
