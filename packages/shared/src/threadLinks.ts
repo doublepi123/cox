@@ -333,7 +333,7 @@ function parsedLinkSource(markdown: string) {
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(markdown);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if ((!scanCode && !scanLabels) || markdown.includes(">".repeat(1024))) {
+  if (!scanCode && !scanLabels) {
     return { source, links, skippedRanges: undefined };
   }
 
