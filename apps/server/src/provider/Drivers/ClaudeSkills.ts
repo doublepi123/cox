@@ -175,6 +175,14 @@ const findRepositoryRoot = Effect.fn("findRepositoryRoot")(function* (
   }
 });
 
+/** Reads a `.git` file's target. Only line breaks end it: `.` skips U+2028, which a path may hold. */
+const parseGitfileTarget = (contents: string): string | undefined => {
+  const prefix = "gitdir: ";
+  if (!contents.startsWith(prefix)) return undefined;
+  const target = contents.slice(prefix.length).replace(/[\r\n]+$/u, "");
+  return target === "" ? undefined : target;
+};
+
 const findPluginRepositoryRoot = Effect.fn("findPluginRepositoryRoot")(function* (cwd: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -183,8 +191,9 @@ const findPluginRepositoryRoot = Effect.fn("findPluginRepositoryRoot")(function*
   const gitFile = yield* fileSystem
     .readFileString(path.join(root, ".git"))
     .pipe(Effect.orElseSucceed(() => ""));
-  if (!gitFile.trim().startsWith("gitdir:")) return root;
-  const gitDirectory = path.resolve(root, gitFile.trim().slice(7).trim());
+  const gitFileTarget = parseGitfileTarget(gitFile);
+  if (gitFileTarget === undefined) return root;
+  const gitDirectory = path.resolve(root, gitFileTarget);
   const commonFile = yield* fileSystem
     .readFileString(path.join(gitDirectory, "commondir"))
     .pipe(Effect.orElseSucceed(() => ""));
