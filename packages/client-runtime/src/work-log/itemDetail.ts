@@ -60,7 +60,7 @@ function textFromBlocks(
         .filter(Boolean)
         .join("\n");
     }
-    return text?.trim() ? text : null;
+    return text;
   }
   return null;
 }
