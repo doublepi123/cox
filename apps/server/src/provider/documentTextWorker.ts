@@ -300,6 +300,15 @@ function xml(source: string, extension: string): XmlNode {
       if (base?.hasText && reading?.hasText) node.children = [base, "(", reading, ")"];
     }
     if (
+      odfSpaces &&
+      node.name === "ruby" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS
+    ) {
+      const base = children(node).find((child) => child.name === "ruby-base");
+      const reading = children(node).find((child) => child.name === "ruby-text");
+      if (base?.hasText && reading?.hasText) node.children = [base, "(", reading, ")"];
+    }
+    if (
       extension === ".odt" &&
       node.name === "note" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS
