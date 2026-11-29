@@ -401,13 +401,39 @@ describe("thread links", () => {
     );
   });
 
+  it("keeps Markdown reference link definitions intact when relabeling", () => {
+    const href = "t3-thread://v2/local/demo";
+    for (const markdown of [
+      "[Review][thread]\n\n[thread]: " + href,
+      "[Review][thread]\n\n[thread]:" + href,
+      "[Review][thread]\n\n[thread]: <" + href + ">",
+      "[Review][thread]\n\n[thread]:\n  <" + href + ">",
+      "[Review][thread]\n\n  [thread]: <" + href + '> "Demo"',
+      "> [Review][thread]\n>\n> [thread]: <" + href + ">",
+    ]) {
+      for (const title of [() => "Demo", () => undefined]) {
+        expect(relabelThreadLinks(markdown, local, title)).toBe(markdown);
+      }
+    }
+    const definition = "[Review][thread]\n\n[thread]: <" + href + ">";
+    expect(relabelThreadLinks(definition + "\n\nSee <" + href + ">", local, () => "Demo")).toBe(
+      definition + "\n\nSee [Demo](" + href + ")",
+    );
+    expect(relabelThreadLinks("Intro\n[thread]: <" + href + ">", local, () => "Demo")).toBe(
+      "Intro\n[thread]: [Demo](" + href + ")",
+    );
+  });
+
   it("encodes whitespace in Markdown destinations without changing the thread ID", () => {
     const link = formatThreadLink(ref("local", "work item"));
     expect(link).toBe("<t3-thread://v2/local/work%20item>");
     expect(parseThreadLinkHref("t3-thread://v2/local/work%20item")).toEqual(
       ref("local", "work%20item"),
     );
-    expect(threadLinkRefs(link, local)).toEqual([ref("local", "work%20item"), ref("local", "work item")]);
+    expect(threadLinkRefs(link, local)).toEqual([
+      ref("local", "work%20item"),
+      ref("local", "work item"),
+    ]);
   });
 
   it("formats a label that would otherwise break the Markdown link", () => {
