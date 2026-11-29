@@ -598,6 +598,138 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("never pairs a settings read with the token of a save it overlapped", () => {
+    // Set once a save stores "new-token": its next secret read waits until released.
+    let paused:
+      | { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+      | undefined;
+    let pauseNextGet: typeof paused;
+    const layerSecret = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+        ...store,
+        set: (name: string, value: Uint8Array) =>
+          store.set(name, value).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (new TextDecoder().decode(value) === "new-token") pauseNextGet = paused;
+              }),
+            ),
+          ),
+        get: (name: string) =>
+          Effect.suspend(() => {
+            const held = pauseNextGet;
+            pauseNextGet = undefined;
+            return held === undefined
+              ? store.get(name)
+              : Deferred.succeed(held.entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(held.release)),
+                  Effect.andThen(store.get(name)),
+                );
+          }),
+      })),
+    ).pipe(Layer.provide(ServerSecretStore.layer));
+    const layerSettings = ServerSettingsModule.layer.pipe(
+      Layer.provide(layerSecret),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), { prefix: "cox-settings-secret-race-test-" }),
+        ),
+      ),
+    );
+    const id = ModelServiceId.make("racing-secrets");
+    const endpoint = (settings: ServerSettings) => {
+      const saved = settings.modelServices[id];
+      return `${saved?.baseUrl} ${saved?.apiKey}`;
+    };
+    // A client edits the service it last read, as the settings form does.
+    const save = (baseUrl: string, apiKey: string) =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const current = yield* serverSettings.getSettings;
+        const latest =
+          ServerSettingsModule.redactServerSettingsForClient(current).modelServices[id];
+        return yield* serverSettings.updateSettings({
+          modelServices: {
+            [id]:
+              latest === undefined
+                ? decodeModelService({
+                    name: "Private service",
+                    baseUrl,
+                    protocols: ["openai-chat"],
+                    apiKey,
+                    models: [{ id: "Model", capabilities: null }],
+                  })
+                : { ...latest, baseUrl, apiKey },
+          },
+        });
+      });
+    return Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* save("https://old.example/v1", "old-token");
+      paused = { entered: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() };
+
+      // The save stops after storing the new token, before it updates the settings.
+      const saving = yield* save("https://new.example/v1", "new-token").pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(paused.entered);
+      const read = endpoint(yield* serverSettings.getSettings);
+      yield* Deferred.succeed(paused.release, undefined);
+      yield* Fiber.join(saving);
+
+      assert.equal(read, "https://old.example/v1 old-token");
+      assert.equal(endpoint(yield* serverSettings.getSettings), "https://new.example/v1 new-token");
+    }).pipe(Effect.provide(layerSettings));
+  });
+
+  it.effect("sends each change with the token saved alongside it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const changes = yield* serverSettings.subscribeChanges;
+        const id = ModelServiceId.make("changed-secrets");
+        const save = (baseUrl: string, apiKey: string) =>
+          Effect.gen(function* () {
+            const current = yield* serverSettings.getSettings;
+            const latest =
+              ServerSettingsModule.redactServerSettingsForClient(current).modelServices[id];
+            return yield* serverSettings.updateSettings({
+              modelServices: {
+                [id]:
+                  latest === undefined
+                    ? decodeModelService({
+                        name: "Private service",
+                        baseUrl,
+                        protocols: ["openai-chat"],
+                        apiKey,
+                        models: [{ id: "Model", capabilities: null }],
+                      })
+                    : { ...latest, baseUrl, apiKey },
+              },
+            });
+          });
+
+        // Both saves land before the first change is read.
+        yield* save("https://old.example/v1", "old-token");
+        yield* save("https://new.example/v1", "new-token");
+
+        const received = yield* changes.pipe(Stream.take(2), Stream.runCollect);
+        assert.deepEqual(
+          Array.from(received, (settings) => {
+            const saved = settings.modelServices[id];
+            return [saved?.baseUrl, saved?.apiKey];
+          }),
+          [
+            ["https://old.example/v1", "old-token"],
+            ["https://new.example/v1", "new-token"],
+          ],
+        );
+      }),
+    ).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("moves an idle compaction mode saved in the legacy switch to its own field", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
