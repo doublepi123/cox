@@ -73,6 +73,7 @@ function selectionsByProvider(
   return result;
 }
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { beginDraftBranchPick } from "./components/draftBranchPick";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -1045,6 +1046,27 @@ describe("composerDraftStore project draft thread mapping", () => {
       Object.values(merged.draftThreadsByThreadKey).find((draft) => draft.threadId === threadId)
         ?.worktreeName,
     ).toBe("feat/named");
+  });
+
+  it("discards a pending checkout when the draft moves away and back", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const finish = beginDraftBranchPick(draftId);
+    store.setProjectDraftThreadId(otherProjectRef, draftId, { threadId });
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    expect(finish()).toBe(false);
+  });
+
+  it("gives a newer checkout precedence and cancels it when workspace mode changes", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId, envMode: "local" });
+    const earlier = beginDraftBranchPick(draftId);
+    const later = beginDraftBranchPick(draftId);
+    expect(earlier()).toBe(false);
+    expect(later()).toBe(true);
+    const finish = beginDraftBranchPick(draftId);
+    store.setDraftThreadContext(draftId, { envMode: "worktree" });
+    expect(finish()).toBe(false);
   });
 
   it("removes a draft's previous project mapping when retargeted in place", () => {

@@ -32,6 +32,7 @@ import {
 } from "react";
 
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { beginDraftBranchPick, stopDraftBranchPick } from "./draftBranchPick";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
@@ -392,9 +393,23 @@ export function BranchToolbarBranchSelector({
     startBranchActionTransition(action);
   };
 
+  const draftKey = () =>
+    hasServerThread
+      ? null
+      : (draftId ?? useComposerDraftStore.getState().getDraftIdByRef(threadRef));
+  const stopDraftPick = () => {
+    const key = draftKey();
+    if (key !== null) stopDraftBranchPick(key);
+  };
+  const beginDraftPick = () => {
+    const key = draftKey();
+    return key === null ? () => hasServerThread : beginDraftBranchPick(key);
+  };
+
   const selectBranch = (refName: VcsRef) => {
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
 
+    stopDraftPick();
     if (isSelectingWorktreeBase) {
       setThreadBranch(refName.name, null);
       setIsBranchMenuOpen(false);
@@ -423,6 +438,7 @@ export function BranchToolbarBranchSelector({
     onComposerFocusRequest?.();
 
     runBranchAction(async () => {
+      const finishPick = beginDraftPick();
       const previousBranch = resolvedActiveBranch;
       setOptimisticBranch(selectedBranchName);
       const checkoutResult = await switchRef({
@@ -432,6 +448,7 @@ export function BranchToolbarBranchSelector({
           refName: refName.name,
         },
       });
+      const shouldApply = finishPick();
       if (checkoutResult._tag === "Success") {
         const nextBranchName = refName.isRemote
           ? (checkoutResult.value.refName ?? selectedBranchName)
@@ -444,11 +461,13 @@ export function BranchToolbarBranchSelector({
             branch: nextBranchName,
           });
         }
-        setOptimisticBranch(nextBranchName);
-        setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath);
+        if (shouldApply) {
+          setOptimisticBranch(nextBranchName);
+          setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath);
+        }
         return;
       }
-      setOptimisticBranch(previousBranch);
+      if (shouldApply) setOptimisticBranch(previousBranch);
       if (!isAtomCommandInterrupted(checkoutResult)) {
         toastManager.add(
           stackedThreadToast({
@@ -470,6 +489,7 @@ export function BranchToolbarBranchSelector({
     onComposerFocusRequest?.();
 
     runBranchAction(async () => {
+      const finishPick = beginDraftPick();
       const previousBranch = resolvedActiveBranch;
       setOptimisticBranch(name);
       const createBranchResult = await createRefMutation({
@@ -480,6 +500,7 @@ export function BranchToolbarBranchSelector({
           switchRef: true,
         },
       });
+      const shouldApply = finishPick();
       if (createBranchResult._tag === "Success") {
         setCheckoutBranch({
           environmentId,
@@ -487,11 +508,13 @@ export function BranchToolbarBranchSelector({
           previous: canonicalActiveBranch,
           branch: createBranchResult.value.refName,
         });
-        setOptimisticBranch(createBranchResult.value.refName);
-        setThreadBranch(createBranchResult.value.refName, activeWorktreePath);
+        if (shouldApply) {
+          setOptimisticBranch(createBranchResult.value.refName);
+          setThreadBranch(createBranchResult.value.refName, activeWorktreePath);
+        }
         return;
       }
-      setOptimisticBranch(previousBranch);
+      if (shouldApply) setOptimisticBranch(previousBranch);
       if (!isAtomCommandInterrupted(createBranchResult)) {
         toastManager.add(
           stackedThreadToast({
@@ -601,6 +624,7 @@ export function BranchToolbarBranchSelector({
 
   function selectPickerItem(itemValue: string) {
     if (itemValue === checkoutPullRequestItemValue && prReference && onCheckoutPullRequestRequest) {
+      stopDraftPick();
       handleOpenChange(false);
       onComposerFocusRequest?.();
       onCheckoutPullRequestRequest(prReference);
