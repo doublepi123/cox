@@ -8,8 +8,16 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { CircleAlertIcon, ImageIcon, PaperclipIcon, PlayIcon, XIcon } from "lucide-react";
-import { useRef } from "react";
+import {
+  CircleAlertIcon,
+  FileIcon,
+  FolderIcon,
+  ImageIcon,
+  PaperclipIcon,
+  PlayIcon,
+  XIcon,
+} from "lucide-react";
+import { useRef, useState } from "react";
 
 import {
   type ComposerFileAttachment,
@@ -28,6 +36,10 @@ import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
+import { useEnvironmentQuery } from "../../state/query";
 
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -640,9 +652,11 @@ export function ComposerQueuedAttachmentRow({
 export function ComposerAttachButton({
   addComposerAttachments,
   focusComposer,
+  onPickFolder,
 }: {
   readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
   readonly focusComposer: () => void;
+  readonly onPickFolder?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -664,22 +678,124 @@ export function ComposerAttachButton({
           });
         }}
       />
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => inputRef.current?.click()}
-            aria-label={t("Attach files")}
-          />
-        }
-        label={t("Attach files")}
-      >
-        {/* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */}
-        <PaperclipIcon className="translate-y-px" />
-      </SharedTooltipTrigger>
+      {onPickFolder ? (
+        <Menu>
+          <SharedTooltipTrigger
+            render={
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("Attach files or a folder")}
+                  />
+                }
+              />
+            }
+            label={t("Attach files or a folder")}
+          >
+            <PaperclipIcon className="translate-y-px" />
+          </SharedTooltipTrigger>
+          <MenuPopup align="start" {...composerFloatingLayerProps}>
+            <MenuItem onClick={() => inputRef.current?.click()}>
+              <FileIcon />
+              {t("Files…")}
+            </MenuItem>
+            <MenuItem onClick={onPickFolder}>
+              <FolderIcon />
+              {t("Folder…")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => inputRef.current?.click()}
+              aria-label={t("Attach files")}
+            />
+          }
+          label={t("Attach files")}
+        >
+          <PaperclipIcon className="translate-y-px" />
+        </SharedTooltipTrigger>
+      )}
     </>
+  );
+}
+
+export function ComposerFolderPicker({
+  environmentId,
+  cwd,
+  onClose,
+  onPick,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string | null;
+  readonly onClose: () => void;
+  readonly onPick: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { canReadFiles, isPending, error } = useFilesystemReadAccess(environmentId);
+  const [path, setPath] = useState(cwd ?? "~");
+  const folderPath = path.trim();
+  const partialPath =
+    folderPath === "~" || /[\\/]$/.test(folderPath) ? folderPath : folderPath + "/";
+  const browse = useEnvironmentQuery(
+    canReadFiles && folderPath
+      ? filesystemEnvironment.browse({
+          environmentId,
+          input: { partialPath, ...(cwd ? { cwd } : {}) },
+        })
+      : null,
+  );
+  const folder = browse.data;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup {...composerFloatingLayerProps}>
+        <DialogTitle>{t("Attach folder")}</DialogTitle>
+        <Input
+          aria-label={t("Folder path")}
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
+        />
+        {isPending || browse.isPending ? <p>{t("Loading folders…")}</p> : null}
+        {error || browse.error ? <p role="alert">{t("Could not open this folder.")}</p> : null}
+        {folder ? (
+          <div className="flex max-h-52 flex-col overflow-y-auto">
+            {folder.entries.map((entry) => (
+              <Button
+                key={entry.fullPath}
+                type="button"
+                variant="ghost"
+                className="justify-start"
+                onClick={() => setPath(entry.fullPath)}
+              >
+                <FolderIcon /> {entry.name}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+        <Button
+          type="button"
+          disabled={!folder || browse.isPending}
+          onClick={() => {
+            if (folder) onPick(folder.parentPath);
+          }}
+        >
+          {t("Attach folder")}
+        </Button>
+      </DialogPopup>
+    </Dialog>
   );
 }

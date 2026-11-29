@@ -207,6 +207,7 @@ import {
 } from "./ComposerCommandMenu";
 import {
   ComposerAttachButton,
+  ComposerFolderPicker,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
   ComposerFilePreviewDialog,
@@ -2564,6 +2565,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+  const [folderPickerTarget, setFolderPickerTarget] = useState<string | null>(null);
+  const isLocalFolderTarget = folderDropTarget({ environmentId, primaryEnvironmentId }) === "local";
+  const addComposerFolderPath = (path: string) => {
+    const inserted = insertComposerTextAtEndStable(`${serializeComposerFileLink(path)} `, {
+      ensureLeadingBoundary: true,
+    });
+    if (!inserted) {
+      toastManager.add({
+        type: "error",
+        title: "Unable to add folder",
+        description: "The composer is busy; try again once it is ready.",
+      });
+    }
+    return inserted;
+  };
   const addComposerFolders = (folders: File[]) => {
     const target = folderDropTarget({
       environmentId,
@@ -2586,17 +2602,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         continue;
       }
-      const inserted = insertComposerTextAtEndStable(`${serializeComposerFileLink(path)} `, {
-        ensureLeadingBoundary: true,
-      });
-      if (!inserted) {
-        toastManager.add({
-          type: "error",
-          title: "Unable to add folder",
-          description: "The composer is busy; try again once it is ready.",
-        });
-        break;
-      }
+      if (!addComposerFolderPath(path)) break;
     }
     focusComposer();
   };
@@ -3203,10 +3209,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      addComposerAttachments={addComposerAttachments}
-      focusComposer={focusComposer}
-    />
+    <>
+      <ComposerAttachButton
+        addComposerAttachments={addComposerAttachments}
+        focusComposer={focusComposer}
+        onPickFolder={
+          isLocalFolderTarget ? () => setFolderPickerTarget(attachmentTargetKey) : undefined
+        }
+      />
+      {isLocalFolderTarget && folderPickerTarget === attachmentTargetKey ? (
+        <ComposerFolderPicker
+          environmentId={environmentId}
+          cwd={gitCwd}
+          onClose={() => setFolderPickerTarget(null)}
+          onPick={(path) => {
+            if (folderPickerTarget !== attachmentTargetKeyRef.current) return;
+            if (addComposerFolderPath(path)) setFolderPickerTarget(null);
+          }}
+        />
+      ) : null}
+    </>
   ) : null;
   return (
     <form
