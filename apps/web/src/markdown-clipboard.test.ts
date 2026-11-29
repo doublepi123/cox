@@ -672,6 +672,38 @@ describe("copying a table as CSV", () => {
     vi.unstubAllGlobals();
   });
 
+  it("counts emoji and CJK as two columns, and digits and combining marks as one", () => {
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(new FakeElement("TH").append(new FakeText("ID")), td(new FakeText("Value"))),
+      ),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("🇺🇸")), td(new FakeText("x"))),
+        row(td(new FakeText("1️⃣")), td(new FakeText("y"))),
+        row(td(new FakeText("1")), td(new FakeText("z"))),
+        row(td(new FakeText("𠮷")), td(new FakeText("w"))),
+        row(td(new FakeText("𛀀")), td(new FakeText("v"))),
+        row(td(new FakeText("A\u3099")), td(new FakeText("u"))),
+      ),
+    );
+
+    const { text } = serializeTableElementForChat(table as unknown as Element);
+    expect(text).toBe(
+      [
+        "```",
+        "ID  Value",
+        "--  -----",
+        "🇺🇸  x",
+        "1️⃣  y",
+        "1   z",
+        "𠮷  w",
+        "𛀀  v",
+        "A\u3099   u",
+        "```",
+      ].join("\n"),
+    );
+  });
+
   it("separates line breaks and block edges, and leaves out hidden elements", () => {
     const table = new FakeElement("TABLE").append(
       new FakeElement("THEAD").append(
