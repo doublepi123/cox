@@ -133,6 +133,7 @@ describe("runMigrations", () => {
         [97, "ForkHistoryMembership"],
         [98, "LayoutCommandApprovals"],
         [99, "TurnItemTypeStatusIndex"],
+        [100, "ActiveShellIndexIndexes"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
@@ -160,6 +161,15 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(
         foreignKeys.map((row) => ({ table: row.table, on_delete: row.on_delete })),
         [{ table: "auth_sessions", on_delete: "CASCADE" }],
+      );
+
+      const shellIndexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND tbl_name = 'orchestration_v2_projection_threads' AND sql IS NOT NULL
+      `;
+      assert.include(
+        shellIndexes.map((row) => row.name),
+        "orchestration_v2_projection_threads_active_shell_idx",
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
