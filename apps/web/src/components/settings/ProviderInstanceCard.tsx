@@ -949,6 +949,27 @@ export function ProviderInstanceCard({
       <span className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dot)} aria-hidden />
     ) : null;
   const needsAttention = statusKey === "warning" || statusKey === "error";
+  const versionUpdateButton =
+    versionAdvisory && onRunVersionAction ? (
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={isUpdating}
+        onClick={onRunVersionAction}
+      >
+        {isUpdating ? <Spinner /> : <DownloadIcon />}
+        {isUpdating
+          ? t("Updating")
+          : versionAdvisory.targetVersion
+            ? t("Install {name}", {
+                name:
+                  getProviderVersionLabel(versionAdvisory.targetVersion) ??
+                  versionAdvisory.targetVersion,
+              })
+            : t("Update now")}
+      </Button>
+    ) : null;
   const statusDiagnostic = hasCompatibilityWarning && needsAttention ? summary.detail : null;
   const inlineStatusDetail = hasCompatibilityWarning
     ? compatibility?.status === "broken"
@@ -1024,28 +1045,7 @@ export function ProviderInstanceCard({
                 {versionAdvisory.detail}
               </p>
             </div>
-            {onRunVersionAction ? (
-              <div className="grid">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={isUpdating}
-                  onClick={onRunVersionAction}
-                >
-                  {isUpdating ? <Spinner /> : <DownloadIcon />}
-                  {isUpdating
-                    ? t("Updating")
-                    : versionAdvisory.targetVersion
-                      ? t("Install {name}", {
-                          name:
-                            getProviderVersionLabel(versionAdvisory.targetVersion) ??
-                            versionAdvisory.targetVersion,
-                        })
-                      : t("Update now")}
-                </Button>
-              </div>
-            ) : null}
+            {onRunVersionAction ? <div className="grid">{versionUpdateButton}</div> : null}
             {updateProgress || updateProblem ? (
               <p
                 aria-live="polite"
@@ -1253,6 +1253,9 @@ export function ProviderInstanceCard({
           {editorStatusNode}
         </div>
       </ProviderStatusDiagnostic>
+      {versionUpdateButton ? (
+        <div className="flex flex-wrap items-center gap-2 pt-1">{versionUpdateButton}</div>
+      ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
           <p>{urlAuthAction.message}</p>

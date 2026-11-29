@@ -575,4 +575,27 @@ describe("EnvironmentProviderSettings routing", () => {
       {},
     );
   });
+
+  it("shows an inline Update now button in the provider status section when a CLI update is available", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: codex,
+          enabled: true,
+          config: { enabled: true, setupMode: "existing" },
+        },
+      },
+    };
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    const updateButton = page.getByRole("button", { name: "Update now" });
+    await expect.element(updateButton).toBeVisible();
+    await userEvent.click(updateButton);
+
+    expect(state.updateProvider).toHaveBeenCalledTimes(1);
+  });
 });
