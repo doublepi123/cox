@@ -317,8 +317,8 @@ export const zh = {
   "Oh My Pi": "Oh My Pi",
   "Installing Oh My Pi…": "正在安装 Oh My Pi…",
   "Oh My Pi {version} is installed.": "已安装 Oh My Pi {version}。",
-  "Install Oh My Pi and its required Bun runtime in Cox's tools directory.":
-    "在 Cox 工具目录中安装 Oh My Pi 及其所需的 Bun 运行时。",
+  "Install Oh My Pi and the runtime it needs in Cox's tools directory.":
+    "在 Cox 工具目录中安装 Oh My Pi 及其所需的运行时。",
   "Enable Oh My Pi": "启用 Oh My Pi",
   "Update Oh My Pi": "更新 Oh My Pi",
   "Install Oh My Pi": "安装 Oh My Pi",

@@ -339,8 +339,8 @@ export const en = {
   "Oh My Pi": "Oh My Pi",
   "Installing Oh My Pi…": "Installing Oh My Pi…",
   "Oh My Pi {version} is installed.": "Oh My Pi {version} is installed.",
-  "Install Oh My Pi and its required Bun runtime in Cox's tools directory.":
-    "Install Oh My Pi and its required Bun runtime in Cox's tools directory.",
+  "Install Oh My Pi and the runtime it needs in Cox's tools directory.":
+    "Install Oh My Pi and the runtime it needs in Cox's tools directory.",
   "Enable Oh My Pi": "Enable Oh My Pi",
   "Update Oh My Pi": "Update Oh My Pi",
   "Install Oh My Pi": "Install Oh My Pi",

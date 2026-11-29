@@ -58,7 +58,7 @@ const SETUP_COPY = {
     runtime: "Oh My Pi",
     installing: "Installing Oh My Pi…",
     installed: "Oh My Pi {version} is installed.",
-    description: "Install Oh My Pi and its required Bun runtime in Cox's tools directory.",
+    description: "Install Oh My Pi and the runtime it needs in Cox's tools directory.",
     enable: "Enable Oh My Pi",
     update: "Update Oh My Pi",
     install: "Install Oh My Pi",
