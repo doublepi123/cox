@@ -91,6 +91,10 @@ type SidebarInstanceContextProps = {
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
+const SidebarMobileContext = React.createContext<Pick<
+  SidebarContextProps,
+  "isMobile" | "setOpenMobile"
+> | null>(null);
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
 
 function useSidebar() {
@@ -99,6 +103,12 @@ function useSidebar() {
     throw new Error("useSidebar must be used within a SidebarProvider.");
   }
 
+  return context;
+}
+
+function useSidebarMobile() {
+  const context = React.use(SidebarMobileContext);
+  if (!context) throw new Error("useSidebarMobile must be used within a SidebarProvider.");
   return context;
 }
 
@@ -228,31 +238,37 @@ function SidebarProvider({
     onCollapse: store.onCollapse,
   };
 
+  const mobileContextValue = React.useMemo(
+    () => ({ isMobile, setOpenMobile: store.setOpenMobile }),
+    [isMobile, store],
+  );
   return (
     <SidebarContext value={contextValue}>
-      <div
-        className={cn(
-          "group/sidebar-wrapper flex min-h-svh w-full",
-          viewport && "h-dvh! min-h-0!",
-          SIDEBAR_TITLEBAR_CONTROL_SIZE,
-          className,
-        )}
-        data-sidebar-state={state}
-        data-mobile-sheet={isMobile && mobileSheetMounted ? "open" : undefined}
-        data-slot="sidebar-wrapper"
-        style={
-          {
-            "--sidebar-width": SIDEBAR_WIDTH,
-            "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-            "--workspace-titlebar-content-left":
-              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
-            ...style,
-          } as React.CSSProperties
-        }
-        {...props}
-      >
-        {children}
-      </div>
+      <SidebarMobileContext value={mobileContextValue}>
+        <div
+          className={cn(
+            "group/sidebar-wrapper flex min-h-svh w-full",
+            viewport && "h-dvh! min-h-0!",
+            SIDEBAR_TITLEBAR_CONTROL_SIZE,
+            className,
+          )}
+          data-sidebar-state={state}
+          data-mobile-sheet={isMobile && mobileSheetMounted ? "open" : undefined}
+          data-slot="sidebar-wrapper"
+          style={
+            {
+              "--sidebar-width": SIDEBAR_WIDTH,
+              "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+              "--workspace-titlebar-content-left":
+                "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
+              ...style,
+            } as React.CSSProperties
+          }
+          {...props}
+        >
+          {children}
+        </div>
+      </SidebarMobileContext>
     </SidebarContext>
   );
 }
@@ -1050,5 +1066,6 @@ export {
   SidebarRail,
   SidebarTrigger,
   useSidebar,
+  useSidebarMobile,
   useSidebarVisibility,
 };
