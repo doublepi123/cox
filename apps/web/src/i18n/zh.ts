@@ -2404,6 +2404,7 @@ export const zh = {
   Amount: "数量",
   Increase: "增加",
   "Hidden account": "已隐藏账户",
+  "Copy for chat apps": "复制到聊天应用",
   "Agent tasks": "智能体任务",
   "All done": "全部完成",
   "Expand tasks, {done} of {total} completed": "展开任务，已完成 {done}/{total}",
