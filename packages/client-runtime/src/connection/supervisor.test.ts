@@ -120,6 +120,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly initialConfig?: (attempt: number) => Effect.Effect<ServerConfig, ConnectionAttemptError>;
   readonly checkHost?: (prepared: PreparedConnection) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly inboundFrames?: Effect.Effect<number>;
+  readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
   readonly lastInboundFrameAt?: Effect.Effect<number>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
@@ -173,6 +174,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         ready: options?.ready?.(attempt) ?? Effect.void,
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
+        awaitingReply: options?.awaitingReply?.(attempt) ?? Effect.succeed(false),
         ...(options?.lastInboundFrameAt ? { lastInboundFrameAt: options.lastInboundFrameAt } : {}),
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
@@ -892,6 +894,7 @@ describe("EnvironmentSupervisor", () => {
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
     readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
+    readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
   }) =>
     Effect.gen(function* () {
       const hostChecks = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -899,6 +902,7 @@ describe("EnvironmentSupervisor", () => {
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
         probe: options?.probe ?? ((attempt) => (attempt === 1 ? Effect.never : Effect.void)),
+        ...(options?.awaitingReply ? { awaitingReply: options.awaitingReply } : {}),
         checkHost: (prepared) =>
           Ref.updateAndGet(hostChecks, (checks) => [...checks, prepared.target._tag]).pipe(
             Effect.map((checks) => options?.checkHost?.(checks.length) ?? "answered"),
@@ -906,6 +910,23 @@ describe("EnvironmentSupervisor", () => {
       });
       return { ...harness, hostChecks };
     });
+
+  it.effect("replaces a socket that stalls in the foreground before the ping timeout", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeSilentSocketHarness({
+        awaitingReply: (attempt) => Effect.succeed(attempt === 1),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("10 seconds");
+
+      expect(yield* Ref.get(harness.hostChecks)).toHaveLength(1);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 
   it.effect("replaces a silent socket even while the network reports offline", () =>
     Effect.gen(function* () {

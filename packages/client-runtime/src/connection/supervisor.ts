@@ -44,6 +44,7 @@ const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 const SHORT_RESUME_PROBE_TIMEOUT = "3 seconds";
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const LIVENESS_CHECK_EVERY = "1 second";
+const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
 // the host answers while the socket stays silent, the socket is dead.
@@ -62,6 +63,8 @@ type SupervisorSignal =
   | { readonly _tag: "RetryRequested" }
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup };
+
+type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -404,14 +407,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
   });
 
-  const connectedLeaseEnd = (next: SupervisorSignal) =>
+  const connectedLeaseEnd = (next: ConnectedLeaseSignal) =>
     Effect.succeed(next._tag === "DisconnectRequested" ? ("end" as const) : undefined);
 
-  const isLongResume = (signal: SupervisorSignal) =>
+  const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
-  const probeTimeoutFor = (next: SupervisorSignal): Duration.Input | undefined => {
+  const probeTimeoutFor = (next: ConnectedLeaseSignal): Duration.Input | undefined => {
     switch (next._tag) {
+      case "RequestUnanswered":
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
@@ -482,8 +486,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
       ),
     );
+    const requestUnanswered = Effect.gen(function* () {
+      let awaitingAtFrames: number | undefined;
+      for (;;) {
+        yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
+        const frames = yield* lease.session.inboundFrames;
+        if (awaitingAtFrames === frames) return { _tag: "RequestUnanswered" } as const;
+        awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
+      }
+    });
     for (;;) {
-      const next = yield* takeSignal;
+      const next = yield* Effect.raceFirst(takeSignal, requestUnanswered);
       const end = yield* connectedLeaseEnd(next);
       if (end !== undefined) {
         return false;
@@ -505,7 +518,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       // A short return to the app allows a busy host 3 seconds.
       // A busy host can answer a fresh request before a queued probe.
-      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: SupervisorSignal) {
+      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag === "Wakeup" && signal.reason === "application-active") return;
         if (silentSocket !== undefined) {
           recheck = true;
