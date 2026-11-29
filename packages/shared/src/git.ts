@@ -127,21 +127,28 @@ export function isTemporaryWorktreeBranch(refName: string): boolean {
   return TEMP_WORKTREE_BRANCH_PATTERN.test(refName.trim().toLowerCase());
 }
 
-function lowerCaseRemote(value: string, keepGitSuffix = false): string {
-  const normalized = value.trim().replace(/\/+$/g, "").toLowerCase();
-  return keepGitSuffix ? normalized : normalized.replace(/\.git$/, "");
-}
+const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");
 
 function canonicalPathSegment(segment: string): string {
   try {
+    // Lowercase before encoding: lowercasing the escape `%C3%84` never reaches the `Ä` it names.
     return encodeURIComponent(decodeURIComponent(segment).toLowerCase()).toLowerCase();
   } catch {
     return segment.toLowerCase();
   }
 }
 
+/**
+ * A repository path in one lower-case spelling. Remotes, browsers and agents escape a name
+ * differently (`a%20(b)`, `a%20%28b%29`, `a (b)`), and keys built from them are compared as text.
+ */
 export function canonicalRepositoryPath(path: string): string {
   return path.split("/").map(canonicalPathSegment).join("/");
+}
+
+function lowerCaseRemote(value: string, keepGitSuffix = false): string {
+  const normalized = value.trim().replace(/\/+$/g, "").toLowerCase();
+  return keepGitSuffix ? normalized : normalized.replace(/\.git$/, "");
 }
 
 /**
@@ -152,17 +159,19 @@ export function parseGitRemoteRepository(
   value: string,
   options?: { readonly keepGitSuffix?: boolean },
 ): { readonly host: string; readonly path: string } | null {
-  const normalized = lowerCaseRemote(value, options?.keepGitSuffix);
+  const normalized = lowerCaseRemote(value, true);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
       const url = new URL(value.trim().toLowerCase());
-      const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
-      const repositorySegments = (options?.keepGitSuffix ? path : path.replace(/\.git$/, ""))
-        .split("/")
-        .filter((segment) => segment.length > 0);
+      const rawPath = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
+      const repositorySegments = rawPath.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
-        return { host: url.hostname, path: repositorySegments.join("/") };
+        const path = repositorySegments.join("/");
+        return {
+          host: url.hostname,
+          path: options?.keepGitSuffix ? path : stripGitSuffix(path).replace(/\/+$/, ""),
+        };
       }
     } catch {
       return null;
@@ -176,12 +185,17 @@ export function parseGitRemoteRepository(
         normalized,
       );
   const scpHost = scpStyleHostAndPath?.[1];
-  const scpPath = scpStyleHostAndPath?.[2]?.replaceAll(" ", "%20");
+  const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  if (!scpHost.startsWith("[")) return { host: scpHost, path: scpPath };
+  const path = (options?.keepGitSuffix ? scpPath : stripGitSuffix(scpPath))
+    .replace(/\/+$/, "")
+    .split(/([?#=])/u)
+    .map((part) => (/^[?#=]$/u.test(part) ? part : canonicalRepositoryPath(part)))
+    .join("");
+  if (!scpHost.startsWith("[")) return { host: scpHost, path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
-    return { host: new URL(`ssh://${scpHost}`).hostname, path: scpPath };
+    return { host: new URL(`ssh://${scpHost}`).hostname, path };
   } catch {
     return null;
   }

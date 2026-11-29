@@ -44,6 +44,22 @@ describe("worktree branch names", () => {
 });
 
 describe("normalizeGitRemoteUrl", () => {
+  it.each([
+    ["/home/me/project/.git", "/home/me/project/.git"],
+    ["/home/me/project/.git/", "/home/me/project/%2Egit"],
+    ["/project/.git", "/project/.git"],
+  ])("matches SCP checkout path %s to SSH URL path %s", (scpPath, sshPath) => {
+    expect(normalizeGitRemoteUrl(`git@forge.example:${scpPath}`)).toBe(
+      normalizeGitRemoteUrl(`ssh://git@forge.example${sshPath}`),
+    );
+  });
+
+  it("decodes percent-encoded SCP paths like their ssh:// spelling", () => {
+    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/Org/My%20Project/My%20Repo")).toBe(
+      normalizeGitRemoteUrl("ssh://git@ssh.dev.azure.com/v3/Org/My%20Project/My%20Repo"),
+    );
+  });
+
   it("keys an SCP-like remote with spaces in its path like its URL spelling", () => {
     expect(normalizeGitRemoteUrl("git@forge.example:team/My Repo.git")).toBe(
       normalizeGitRemoteUrl("ssh://git@forge.example/team/My Repo.git"),
