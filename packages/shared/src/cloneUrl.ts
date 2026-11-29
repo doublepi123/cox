@@ -76,6 +76,14 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   }
 }
 
+/**
+ * Git sends SCP paths verbatim, so a `?` starts a pasted query only in the last segment or
+ * before a `key=`, as in `repo.git?ref=feature/main`.
+ */
+export function withoutScpQuery(path: string): string {
+  return path.replace(/\?(?:[^/]*\/*|[^/=]*=.*)$/, "");
+}
+
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
@@ -83,7 +91,9 @@ const WINDOWS_DEVICE_NAME =
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = parsed.path.split(isScpLikeCloneUrl(url.trim()) ? "?" : /[?#]/, 1)[0]!;
+  let repositoryPath = isScpLikeCloneUrl(url.trim())
+    ? withoutScpQuery(parsed.path)
+    : parsed.path.split(/[?#]/, 1)[0]!;
   if (SSH_URL.test(url.trim()) || HTTPS_URL.test(url.trim())) {
     try {
       repositoryPath = decodeURIComponent(repositoryPath);

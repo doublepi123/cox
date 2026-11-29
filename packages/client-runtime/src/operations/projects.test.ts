@@ -16,6 +16,24 @@ import type { EnvironmentProject } from "../state/models.ts";
 import { isFilesystemBrowseQuery } from "../state/projects.ts";
 
 describe("add project shared logic", () => {
+  it("keeps a literal ? in an SCP parent folder when naming the clone folder", () => {
+    for (const url of [
+      "git@forge.example:team?lab/repo.git",
+      "forge.example:team?lab/repo.git",
+      "DOMAIN\\user@forge.example:team?lab/repo.git",
+    ]) {
+      expect(getCloneDirectoryPath(url, false)).toBe("repo");
+      expect(getCloneDirectoryPath(url, true)).toBe("repo");
+    }
+    for (const [url, path] of [
+      ["git@forge.example:team/what?.git", "forge.example/team/what"],
+      ["git@forge.example:team/what?.git/", "forge.example/team/what"],
+      ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
+    ] as const) {
+      expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
+      expect(getCloneDirectoryPath(url, true)).toBe(path);
+    }
+  });
   it("starts the picker on a browsable path under home for a bare relative base", () => {
     expect(isFilesystemBrowseQuery(getAddProjectInitialQuery("Desktop/dev"))).toBe(true);
     expect(getAddProjectInitialQuery(" Desktop/dev ")).toBe("~/Desktop/dev/");
