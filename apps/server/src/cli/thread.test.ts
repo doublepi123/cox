@@ -183,8 +183,16 @@ it.effect("selects the registered symlink alias and the deepest nested project",
     const root = path.join(dir, "root");
     const alias = path.join(dir, "alias");
     const nested = path.join(root, "nested");
+    const linkedModels = path.join(root, "src", "models");
+    const outsideDir = path.join(dir, "outside");
+    const cwd = path.join(dir, "cwd");
     yield* fs.makeDirectory(nested, { recursive: true });
+    yield* fs.makeDirectory(linkedModels, { recursive: true });
+    yield* fs.makeDirectory(outsideDir);
+    yield* fs.makeDirectory(cwd);
     yield* fs.symlink(root, alias);
+    yield* fs.symlink(linkedModels, path.join(cwd, "models"));
+    yield* fs.symlink(outsideDir, path.join(cwd, "outside"));
     const projects = [
       { id: ProjectId.make("root"), title: "Root", workspaceRoot: root },
       { id: ProjectId.make("alias"), title: "Alias", workspaceRoot: alias },
@@ -199,6 +207,11 @@ it.effect("selects the registered symlink alias and the deepest nested project",
         title: "Physical absent",
         workspaceRoot: path.join(root, "absent"),
       },
+      {
+        id: ProjectId.make("outside-absent-project"),
+        title: "Outside absent",
+        workspaceRoot: path.join(cwd, "outside", "absent"),
+      },
     ];
     for (const [identifier, expected] of [
       [root, "root"],
@@ -209,6 +222,9 @@ it.effect("selects the registered symlink alias and the deepest nested project",
       [path.join(alias, "absent", "plan.ts"), "absent-project"],
       [path.join(alias, "absent"), "absent-project"],
       [path.join(root, "absent", "plan.ts"), "physical-absent-project"],
+      // A link inside an unregistered folder selects the project that holds its target.
+      [path.join(cwd, "models", "new.ts"), "root"],
+      [path.join(cwd, "outside", "absent", "new.ts"), "outside-absent-project"],
     ] as const) {
       const { tools } = scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] });
       const project = yield* resolveProject(tools, identifier);
