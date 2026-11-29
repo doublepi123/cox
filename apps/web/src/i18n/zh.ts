@@ -3645,6 +3645,7 @@ export const zh = {
   Thinking: "思考中",
   Connected: "已连接",
   Connecting: "正在连接",
+  Reconnecting: "正在重新连接",
   Disconnected: "已断开",
   Terminal: "终端",
   "New terminal": "新建终端",

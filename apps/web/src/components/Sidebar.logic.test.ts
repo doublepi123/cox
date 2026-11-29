@@ -313,6 +313,26 @@ describe("resolveSidebarThreadStatus", () => {
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
 
+  it("shows connection recovery instead of stale work while a run is active", () => {
+    expect(resolveSidebarThreadStatus({ ...idle, runtime, connectionPhase: "reconnecting" })).toBe(
+      "reconnecting",
+    );
+    expect(resolveSidebarThreadStatus({ ...idle, runtime, connectionPhase: "offline" })).toBe(
+      "offline",
+    );
+    expect(
+      resolveSidebarThreadStatus({
+        ...idle,
+        runtime,
+        connectionPhase: "reconnecting",
+        hasPendingApprovals: true,
+      }),
+    ).toBe("approval");
+    expect(resolveSidebarThreadStatus({ ...idle, runtime: null, connectionPhase: "offline" })).toBe(
+      "ready",
+    );
+  });
+
   it("prioritizes awaiting input over a running runtime, below approval", () => {
     expect(
       resolveSidebarThreadStatus({

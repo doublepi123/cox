@@ -3835,6 +3835,7 @@ export const en = {
   Thinking: "Thinking",
   Connected: "Connected",
   Connecting: "Connecting",
+  Reconnecting: "Reconnecting",
   Disconnected: "Disconnected",
   Terminal: "Terminal",
   "New terminal": "New terminal",
