@@ -2047,15 +2047,24 @@ export function WorkspaceLargeTextPreview(
   if (assetUrl._tag !== "Success" || loaded === null) return <FileSurfaceLoading />;
   const src = `${loaded.url}${loaded.url.includes("?") ? "&" : "?"}revision=${encodeURIComponent(loaded.revision)}`;
   return (
-    <LargeFilePreview
-      {...props}
-      workspaceMutationId={assetRevision}
-      key={src}
-      src={src}
-      onRetry={() => {
-        setRevision((value) => value + 1);
-        void refreshAssetUrl();
-      }}
-    />
+    <PreviewPositionKey
+      value={previewPositionKey(
+        props.environmentId,
+        props.threadRef.threadId,
+        props.draftCwd ?? "",
+        props.absolutePath,
+      )}
+    >
+      <LargeFilePreview
+        {...props}
+        workspaceMutationId={assetRevision}
+        key={src}
+        src={src}
+        onRetry={() => {
+          setRevision((value) => value + 1);
+          void refreshAssetUrl();
+        }}
+      />
+    </PreviewPositionKey>
   );
 }
