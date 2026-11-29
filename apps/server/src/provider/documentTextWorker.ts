@@ -559,9 +559,9 @@ function xml(
       (extension === ".odt" &&
         node.name === "section" &&
         isHiddenOdfSection(tag.name, tag.attributes, [...stack, node])) ||
-      // Calc anchors floating shapes inside cells; their text is not cell data.
+      // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
-        parent.name === "table-cell" &&
+        stack.some((ancestor) => ancestor.name === "table-cell") &&
         namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS)
     ) {
       parent.children.pop();
