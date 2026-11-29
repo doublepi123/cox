@@ -1,3 +1,6 @@
+import { AppRouteModal } from "../AppRouteModal";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { ThemeLibrary } from "./ThemeSettings";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -382,4 +385,82 @@ it("names an oversized file in a batch import in the UI language", async () => {
     .toHaveTextContent(
       "huge.json: 该文件大小为 1024 KB。主题文件通常仅为几 KB，因此未读取此文件（限制为 256 KB）。",
     );
+});
+
+it("closes an open theme variant radial picker on Escape before closing Settings", async () => {
+  const collection = { id: "acme.cat", label: "Catppuccin" };
+  const customThemes = [
+    {
+      ...parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Catppuccin Latte",
+        appearance: "light",
+        colors: { accent: "#3b82f6" },
+      }),
+      collection,
+    },
+    { ...parseThemeFile(theme("Catppuccin Mocha")), collection },
+    { ...parseThemeFile(theme("Catppuccin Frappe", "#f97316")), collection },
+  ];
+  const renderSettings = (key: string) => (
+    <SharedTooltipProvider>
+      <AppRouteModal key={key} label="Settings">
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={customThemes}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </AppRouteModal>
+    </SharedTooltipProvider>
+  );
+
+  await using screen = await render(renderSettings("multi"), { router: "/settings/appearance" });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+
+  const darkPicker = page.getByRole("button", {
+    name: "Choose dark variant, 2 options, currently Mocha",
+  });
+  const mochaOption = page.getByRole("button", { name: "Use Mocha for dark mode" });
+  (darkPicker.element() as HTMLElement).focus();
+  await expect.element(mochaOption).toHaveStyle({ opacity: "1", pointerEvents: "auto" });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(mochaOption).toHaveStyle({ opacity: "0", pointerEvents: "none" });
+  await expect.element(darkPicker).toHaveFocus();
+  await expect.element(settings).toHaveAttribute("data-open");
+
+  await userEvent.tab();
+  await expect.element(mochaOption).toHaveFocus();
+  await expect.element(mochaOption).toHaveStyle({ opacity: "1", pointerEvents: "auto" });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(mochaOption).toHaveStyle({ opacity: "0", pointerEvents: "none" });
+  await expect.element(darkPicker).toHaveFocus();
+  await expect.element(settings).toHaveAttribute("data-open");
+
+  (settings.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+
+  await screen.rerender(renderSettings("single"));
+  await expect.element(settings).toHaveFocus();
+
+  const lightVariant = page.getByRole("button", { name: "Use light variant, currently Latte" });
+  (lightVariant.element() as HTMLElement).focus();
+  const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  lightVariant.element().dispatchEvent(key);
+  if (settings.query() !== null) {
+    (settings.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+  }
+  await expect.element(settings).not.toBeInTheDocument();
 });
