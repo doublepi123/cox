@@ -867,7 +867,13 @@ const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 
 const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lenientUtf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-const gb18030Decoder = new TextDecoder("gb18030", { ignoreBOM: true });
+const gb18030Decoder = (() => {
+  try {
+    return new TextDecoder("gb18030", { ignoreBOM: true });
+  } catch {
+    return null;
+  }
+})();
 
 // A byte cap can cut the last UTF-8 character; that tail is not evidence of another encoding.
 const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
@@ -885,8 +891,10 @@ const decodeUtf8OrGb18030 = (bytes: Uint8Array, truncated: boolean): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    const fallback = gb18030Decoder.decode(bytes);
-    return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
+    const fallback = gb18030Decoder?.decode(bytes);
+    return fallback === undefined || fallback.includes("\uFFFD")
+      ? lenientUtf8Decoder.decode(bytes)
+      : fallback;
   }
 };
 

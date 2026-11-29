@@ -186,13 +186,37 @@ const agreedPrice = (entries: ReadonlyArray<CatalogEntry>) => {
   return first && entries.every((entry) => Equal.equals(first, entry.price)) ? first : undefined;
 };
 
+function averagePaidPrice(entries: ReadonlyArray<CatalogEntry>): ModelTokenPrice | undefined {
+  const paid = entries.flatMap((entry) =>
+    entry.price &&
+    (entry.price.inputCostPerMillionTokens > 0 || entry.price.outputCostPerMillionTokens > 0)
+      ? [entry.price]
+      : [],
+  );
+  if (!paid.length) return undefined;
+  const mean = (key: keyof ModelTokenPrice) => {
+    const values = paid.flatMap((price) => (price[key] === undefined ? [] : [price[key]]));
+    return values.length
+      ? values.reduce((sum, value) => sum + value, 0) / values.length
+      : undefined;
+  };
+  const cacheRead = mean("cacheReadCostPerMillionTokens");
+  const cacheWrite = mean("cacheWriteCostPerMillionTokens");
+  return {
+    inputCostPerMillionTokens: mean("inputCostPerMillionTokens")!,
+    outputCostPerMillionTokens: mean("outputCostPerMillionTokens")!,
+    ...(cacheRead === undefined ? {} : { cacheReadCostPerMillionTokens: cacheRead }),
+    ...(cacheWrite === undefined ? {} : { cacheWriteCostPerMillionTokens: cacheWrite }),
+  };
+}
+
 export function syncModelPriceFromModelsDev(
   model: ModelServiceModel,
   catalog: ModelsDevCatalog,
   baseUrl: string,
 ): ModelServiceModel {
   const { direct, entries } = modelsDevCandidates(model, catalog, baseUrl);
-  const price = agreedPrice(direct) ?? agreedPrice(entries);
+  const price = agreedPrice(direct) ?? agreedPrice(entries) ?? averagePaidPrice(entries);
   if (Equal.equals(price, model.modelsDevPrice)) return model;
   const { modelsDevPrice: _previous, ...rest } = model;
   return price ? { ...rest, modelsDevPrice: price } : rest;

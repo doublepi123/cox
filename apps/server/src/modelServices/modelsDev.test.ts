@@ -33,13 +33,25 @@ const enrich = (id: string) =>
   enrichModelFromModelsDev({ id, name: id, capabilities: null }, catalog, "https://proxy.test/v1");
 
 describe("models.dev model metadata", () => {
-  it("uses provider-specific prices and leaves conflicting exact matches unpriced", () => {
+  it("uses provider-specific prices and averages paid prices for conflicting exact matches", () => {
     const cost = { input: 0, output: 3.5, cache_read: 0.25, cache_write: 1 };
     const index = parseModelsDevCatalog({
       gateway: { api: "https://gateway.test", models: { same: { id: "same", cost } } },
       other: {
         api: "https://other.test",
-        models: { same: { id: "same", cost: { ...cost, input: 2 } } },
+        models: { same: { id: "same", cost: { input: 2, output: 4.5, cache_read: 0.75 } } },
+      },
+      plan: {
+        api: "https://plan.test",
+        models: { same: { id: "same", cost: { input: 0, output: 0, cache_read: 0 } } },
+      },
+      unpriced: { api: "https://unpriced.test", models: { same: { id: "same" } } },
+      free: {
+        api: "https://free.test",
+        models: {
+          free: { id: "free", cost: { input: 0, output: 0 } },
+          other: { id: "free", cost: { input: 0, output: 0, cache_read: 0 } },
+        },
       },
     });
     const model = { id: "same", capabilities: null };
@@ -49,8 +61,15 @@ describe("models.dev model metadata", () => {
       cacheReadCostPerMillionTokens: 0.25,
       cacheWriteCostPerMillionTokens: 1,
     });
+    expect(enrichModelFromModelsDev(model, index, "https://no-match.test").modelsDevPrice).toEqual({
+      inputCostPerMillionTokens: 1,
+      outputCostPerMillionTokens: 4,
+      cacheReadCostPerMillionTokens: 0.5,
+      cacheWriteCostPerMillionTokens: 1,
+    });
     expect(
-      enrichModelFromModelsDev(model, index, "https://no-match.test").modelsDevPrice,
+      enrichModelFromModelsDev({ id: "free", capabilities: null }, index, "https://no-match.test")
+        .modelsDevPrice,
     ).toBeUndefined();
   });
 
