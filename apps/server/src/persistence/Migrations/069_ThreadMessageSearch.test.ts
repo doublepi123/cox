@@ -176,8 +176,6 @@ it.effect.each(["message", "thread"])(
         `;
       }
       yield* runMigrations({ toMigrationInclusive: 84 });
-      // Migration 85's index still stops on a damaged user message, a separate fix.
-      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'corrupt-user'`;
       yield* runMigrations();
       const indexed = () =>
         sql<{ readonly messageId: string }>`
