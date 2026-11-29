@@ -1,11 +1,24 @@
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({ projection: null as unknown, commandSucceeds: false }));
+const state = vi.hoisted(() => ({
+  projection: null as unknown,
+  commandSucceeds: false,
+  relatedShells: [] as unknown[],
+  providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+}));
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
@@ -17,13 +30,15 @@ vi.mock(import("../../state/entities"), () => ({
   useThreadProjection: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
-    state.projection === null ? [] : [(state.projection as { thread: unknown }).thread]) as never,
+    state.projection === null
+      ? []
+      : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
   useProjects: (() => []) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: (() => null) as never,
-  useEnvironmentProviders: (() => new Map()) as never,
+  useEnvironmentProviders: () => state.providers,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
   useArchivedThreadSnapshots: (() => ({ snapshots: [] })) as never,
@@ -88,6 +103,8 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
 
 function setup() {
   state.commandSucceeds = false;
+  state.relatedShells = [];
+  state.providers.clear();
   state.projection = {
     thread: {
       id: threadId,
@@ -378,4 +395,96 @@ it("shares the hover delay between adjacent lineage rows", async () => {
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("updates the lineage hover card when a delegated child changes Fast mode", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const childId = ThreadId.make("opus-child");
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const model = "claude-opus-5-5";
+  const title = "Opus child";
+  const selection = (fastMode: boolean) => ({
+    instanceId,
+    model,
+    options: [{ id: "fastMode", value: fastMode }],
+  });
+  const provider: ServerProvider = {
+    instanceId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(projection.thread.updatedAt),
+    models: [
+      {
+        slug: model,
+        name: "Opus 5.5",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        },
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+  };
+  state.providers.set(environmentId, [provider]);
+  state.projection = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("agent"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        childThreadId: childId,
+        providerThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Inspect the change",
+        title,
+        origin: "app_owned",
+        createdBy: "agent",
+        status: "running",
+        driver: provider.driver,
+        providerInstanceId: instanceId,
+        model,
+        modelSelection: selection(false),
+        result: null,
+        startedAt: projection.thread.updatedAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  } satisfies OrchestrationV2ThreadProjection;
+  const childShell = (fastMode: boolean) => ({
+    ...projection.thread,
+    id: childId,
+    title,
+    providerInstanceId: instanceId,
+    modelSelection: selection(fastMode),
+    lineage: { parentThreadId: projection.thread.id, relationshipToParent: "subagent" },
+  });
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />
+  );
+
+  state.relatedShells = [childShell(true)];
+  await using screen = await render(panel());
+  await userEvent.hover(screen.getByText(title, { exact: true }));
+  const popup = page.getByText("Opus 5.5", { exact: true });
+  const fast = page.getByText("Fast mode on", { exact: true });
+  await expect.element(fast).toBeInTheDocument();
+
+  state.relatedShells = [childShell(false)];
+  await screen.rerender(panel());
+  await expect.element(popup).toBeVisible();
+  await expect.element(fast).not.toBeInTheDocument();
 });
