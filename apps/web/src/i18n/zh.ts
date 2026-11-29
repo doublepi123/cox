@@ -2723,6 +2723,8 @@ export const zh = {
   "Runs on its own": "独立运行",
   "Open parent": "打开父对话",
   "Run interrupted": "任务已中断",
+  "Stopped by user": "由用户停止",
+  "Stopped by the provider": "由提供方停止",
   "Created thread": "已创建对话",
   "Using ChatGPT plan": "正在使用 ChatGPT 订阅",
   "Notice details": "提示详情",

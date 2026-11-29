@@ -1,4 +1,5 @@
 import { useTranslation } from "../../i18n";
+import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t3tools/contracts";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -67,6 +68,13 @@ import { T3Wordmark } from "../T3Wordmark";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
+// The server writes these when no one gave a reason; anything else is an agent's own words.
+function runStopReasonDetail(reason: string, t: (message: string) => string): string {
+  if (reason === RUN_STOPPED_BY_USER_REASON) return t("Stopped by user");
+  if (reason === RUN_STOPPED_BY_PROVIDER_REASON) return t("Stopped by the provider");
+  return reason;
+}
+
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
   readonly environmentId: EnvironmentId;
@@ -80,7 +88,7 @@ export function V2LifecycleRow(props: {
     return (
       <TimelineSystemDivider
         label={t("Run interrupted")}
-        detail={item.message}
+        detail={runStopReasonDetail(item.message, t)}
         icon={CircleStopIcon}
         wrapDetail
       />

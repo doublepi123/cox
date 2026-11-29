@@ -2888,6 +2888,8 @@ export const en = {
   "Runs on its own": "Runs on its own",
   "Open parent": "Open parent",
   "Run interrupted": "Run interrupted",
+  "Stopped by user": "Stopped by user",
+  "Stopped by the provider": "Stopped by the provider",
   "Created thread": "Created thread",
   "Using ChatGPT plan": "Using ChatGPT plan",
   "Notice details": "Notice details",
