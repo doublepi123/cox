@@ -26,6 +26,7 @@ export function TimelineRowTimestamp({
   const { language } = useTranslation();
   return (
     <SharedTooltipTrigger
+      holdPositionOnExit={!alwaysVisible}
       render={
         <span
           className={cn(
