@@ -193,10 +193,16 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-export function formatAttachmentSize(sizeBytes: number): string {
-  if (sizeBytes === 0) return "0 bytes";
+export function formatAttachmentSize(
+  sizeBytes: number,
+  translate: (key: string, values: { size: string }) => string = (key, { size }) =>
+    key.replace("{size}", size),
+): string {
+  if (sizeBytes === 0) return translate("{size} bytes", { size: "0" });
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
-  return kilobytes >= 1024 ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB` : `${kilobytes} KB`;
+  return kilobytes >= 1024
+    ? translate("{size} MB", { size: (sizeBytes / (1024 * 1024)).toFixed(1) })
+    : translate("{size} KB", { size: String(kilobytes) });
 }
 
 export function fileAttachmentTooLargeMessage(name: string, maxUploadBytes: number): string {

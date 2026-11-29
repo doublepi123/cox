@@ -243,10 +243,11 @@ function useUploadStatusSuffix(
 }
 
 function attachmentTooltip(
-  attachment: Pick<ComposerImageContextAttachment | ComposerFileAttachment, "name" | "sizeBytes">,
+  attachment: Pick<ComposerImageContextAttachment | ComposerFileAttachment, "name">,
   upload: AttachmentUploadState | undefined,
+  size: string,
 ): string {
-  const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes)];
+  const lines = [attachment.name, size];
   if (upload?.status === "failed") lines.push("", upload.reason);
   return lines.join("\n");
 }
@@ -257,20 +258,22 @@ function ImageContextChip(props: {
 }) {
   const actions = use(ComposerContextActionsContext);
   const suffix = useUploadStatusSuffix(props.record.id, props.upload);
+  const { t } = useTranslation();
+  const size = formatAttachmentSize(props.record.sizeBytes, t);
   return (
     <SharedTooltipTrigger
       render={
         <ImageChipButton
           name={props.record.name}
           previewUrl={props.record.previewUrl}
-          size={formatAttachmentSize(props.record.sizeBytes)}
+          size={size}
           suffix={suffix}
           onClick={() => actions.expandImage(props.record.id)}
         />
       }
       side="top"
       textFormat="pre"
-      label={<>{attachmentTooltip(props.record, props.upload)}</>}
+      label={<>{attachmentTooltip(props.record, props.upload, size)}</>}
     />
   );
 }
@@ -284,7 +287,8 @@ function FileContextChip(props: {
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
   const suffix = needsReattach ? "attach again" : uploadSuffix;
-  const size = formatAttachmentSize(props.record.sizeBytes);
+  const { t } = useTranslation();
+  const size = formatAttachmentSize(props.record.sizeBytes, t);
   const isVideo = videoMimeType(props.record) !== null;
   return (
     <FileChip
@@ -314,7 +318,7 @@ function FileContextChip(props: {
       tooltip={
         needsReattach
           ? `${props.record.name} was not saved with this draft. Attach it again to send it.`
-          : attachmentTooltip(props.record, props.upload)
+          : attachmentTooltip(props.record, props.upload, size)
       }
     />
   );

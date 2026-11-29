@@ -30,6 +30,8 @@ export const en = {
   "Another copy is in progress.": "Another copy is in progress.",
   "Could not copy file": "Could not copy file",
   "File ready to copy. Press Copy again.": "File ready to copy. Press Copy again.",
+  "{size} KB": "{size} KB",
+  "{size} MB": "{size} MB",
   "{start} to {end}": "{start} to {end}",
   "{count} addition": "{count} addition",
   "{count} additions": "{count} additions",

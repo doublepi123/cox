@@ -38,6 +38,8 @@ export const zh = {
   "Another copy is in progress.": "另一项复制正在进行中。",
   "Could not copy file": "无法复制文件",
   "File ready to copy. Press Copy again.": "文件已准备就绪，请再次复制。",
+  "{size} KB": "{size} KB",
+  "{size} MB": "{size} MB",
   "{start} to {end}": "{start} 至 {end}",
   "{count} addition": "新增 {count} 行",
   "{count} additions": "新增 {count} 行",
