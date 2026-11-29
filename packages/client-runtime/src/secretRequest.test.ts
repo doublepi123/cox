@@ -81,6 +81,15 @@ describe("secretRequestLink", () => {
       "Open this link and sign in: https://a.dev/x?s=1. Then paste the code.",
       "https://a.dev/x?s=1",
     ],
+    ["Open https://[2001:db8::1]:8443/setup to continue.", "https://[2001:db8::1]:8443/setup"],
+    [
+      "Visit https://example.org/setup?scope[]=repo to continue.",
+      "https://example.org/setup?scope[]=repo",
+    ],
+    [
+      "Open [https://a.dev/x?scope[]=repo](https://a.dev/x?scope[]=repo) and sign in.",
+      "https://a.dev/x?scope[]=repo",
+    ],
     ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
     ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
