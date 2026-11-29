@@ -32,6 +32,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 type TextPart =
   | string
   | typeof CELL_START
@@ -86,7 +87,7 @@ interface XmlNode {
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
   epubBlock?: boolean;
-  odfTextBox?: boolean;
+  odfInlineParagraphs?: boolean;
 }
 
 function separateRubyReadings(ruby: XmlNode) {
@@ -187,7 +188,7 @@ function xml(source: string, extension: string): XmlNode {
     stack.at(-1)!.children.push(node);
     stack.push(node);
     if (odfSpaces && node.name === "text-box" && namespaceOf(tag.name, stack) === ODF_DRAW_NS)
-      node.odfTextBox = true;
+      node.odfInlineParagraphs = true;
     if (htmlEntities && node.name === "semantics" && namespaceOf(tag.name, stack) === MATHML_NS)
       node.mathmlFirstChildSeen = false;
     if (
@@ -277,6 +278,19 @@ function xml(source: string, extension: string): XmlNode {
       const reading = children(node).find((child) => child.name === "rt");
       if (base?.hasText && reading?.hasText) node.children = [base, "(", reading, ")"];
     }
+    if (
+      extension === ".odt" &&
+      node.name === "note" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS
+    ) {
+      const parts = children(node);
+      const citation = parts.find((child) => child.name === "note-citation");
+      const body = parts.find((child) => child.name === "note-body");
+      if (citation?.hasText && body?.hasText) {
+        body.odfInlineParagraphs = true;
+        node.children = ["[", citation, ": ", body, "]"];
+      }
+    }
     if (htmlEntities && node.name === "ruby" && stack[1]?.name === "html")
       separateRubyReadings(node);
     const alt = tag.attributes.alt;
@@ -336,8 +350,8 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   }
   // Word text boxes hold their own paragraphs inside the anchoring paragraph.
   if (node.name === "txbxContent") yield* paragraphs(node);
-  else if (node.odfTextBox) {
-    // An ODF box can sit inline, so only add breaks between its own paragraphs.
+  else if (node.odfInlineParagraphs) {
+    // ODF boxes and notes can sit inline, so only add breaks between their own paragraphs.
     let seenParagraph = false;
     for (const child of node.children) {
       if (typeof child === "string") {
