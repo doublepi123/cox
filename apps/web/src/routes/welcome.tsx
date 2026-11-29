@@ -18,8 +18,9 @@ function WelcomeRouteView() {
   const { authGateState } = Route.useRouteContext();
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
-  const resumeEnvironmentId = hash.startsWith("agents:")
-    ? Option.getOrUndefined(decodeEnvironmentId(hash.slice("agents:".length)))
+  const entry = /^(agents|projects):(.+)$/.exec(hash);
+  const resumeEnvironmentId = entry?.[2]
+    ? Option.getOrUndefined(decodeEnvironmentId(entry[2]))
     : undefined;
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
@@ -33,6 +34,7 @@ function WelcomeRouteView() {
         <WelcomeWizard
           localAvailable={localAvailable}
           resumeEnvironmentId={resumeEnvironmentId}
+          initialStep={entry?.[1] === "projects" && resumeEnvironmentId ? "import" : "agents"}
           onDone={async (projectRef) => {
             setDismissed(true);
             if (projectRef !== undefined) {

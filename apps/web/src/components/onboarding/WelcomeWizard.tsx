@@ -107,13 +107,15 @@ export function WelcomeWizard({
   localAvailable: _localAvailable,
   onDone,
   resumeEnvironmentId,
+  initialStep = "agents",
 }: {
   readonly localAvailable: boolean;
   readonly resumeEnvironmentId?: EnvironmentId | undefined;
+  readonly initialStep?: WizardStep;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [step, setStep] = useState<WizardStep>("agents");
+  const [step, setStep] = useState<WizardStep>(initialStep);
   const [isImporting, setIsImporting] = useState(false);
   const finishingPromiseRef = useRef<Promise<boolean> | null>(null);
   const completionErrorToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
