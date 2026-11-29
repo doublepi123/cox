@@ -62,7 +62,7 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
   try {
     if (protocol === "ssh") {
-      if (/[?#]/u.test(parsed.path)) return null;
+      if (/[?#]/u.test(url)) return null;
       const path = decodeURIComponent(parsed.path);
       if (/\p{Cc}/u.test(path)) return null;
       return `git@${parsed.host}:${path}`;
