@@ -2014,11 +2014,8 @@ export function WorkspaceLargeTextPreview(
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const [revision, setRevision] = useState(0);
   // Each workspace mutation or manual refresh re-mints the URL, so an edited file loads its new bytes.
-  const assetUrl = useAssetUrlState(
-    props.environmentId,
-    resource,
-    withRefreshRevision(props.workspaceMutationId ?? null, props.refreshRevision ?? 0),
-  );
+  const assetRevision = withRefreshRevision(props.workspaceMutationId ?? null, props.refreshRevision ?? 0);
+  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
     props.environmentId,
@@ -2046,6 +2043,7 @@ export function WorkspaceLargeTextPreview(
   return (
     <LargeFilePreview
       {...props}
+      workspaceMutationId={assetRevision}
       key={src}
       src={src}
       onRetry={() => {
