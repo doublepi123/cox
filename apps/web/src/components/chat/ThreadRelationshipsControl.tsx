@@ -39,6 +39,7 @@ import {
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -58,7 +59,7 @@ import {
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -75,6 +76,8 @@ import {
   deriveProviderInstanceEntries,
 } from "../../providerInstances";
 import { threadEnvironment } from "../../state/threads";
+import { useEnvironmentQuery } from "../../state/query";
+import { threadFamilies } from "../../state/threads";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AgentElapsed } from "./AgentElapsed";
@@ -269,6 +272,34 @@ function currentSubagent<Agent extends RuntimeSubagent>(
  * A task delegated to a linked environment. It has no thread here, so it opens
  * the thread there, when this client is connected to that environment.
  */
+function LineageSubagentTooltip({
+  childRef,
+  ...props
+}: Omit<ComponentProps<typeof SubagentTooltipContent>, "provider"> & {
+  readonly childRef: ScopedThreadRef;
+}) {
+  // Idle children may be omitted from the shell. Read their family only while the card is open.
+  const family = useEnvironmentQuery(
+    props.origin === "app_owned" && props.childThread === undefined
+      ? threadFamilies.familyAtom(childRef.environmentId, childRef.threadId)
+      : null,
+  );
+  const child =
+    props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
+  const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
+  const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
+  return (
+    <SubagentTooltipContent
+      {...props}
+      model={selection?.model ?? props.model}
+      providerInstanceId={providerInstanceId}
+      modelSelection={selection ?? props.modelSelection}
+      provider={props.providers?.find((provider) => provider.instanceId === providerInstanceId)}
+      childThread={child}
+    />
+  );
+}
+
 function RemoteSubagentRow(props: {
   readonly agent: OrchestrationV2Subagent & {
     readonly remoteChild: OrchestrationV2RemoteTaskChild;
@@ -278,6 +309,16 @@ function RemoteSubagentRow(props: {
   const navigate = useNavigate();
   const environment = useEnvironment(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
+  const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
+  const child = useQuietThreadShell(childRef);
+  const titles = useEnvironmentQuery(
+    environment?.connection.phase === "connected" && child === null
+      ? orchestrationEnvironment.threadLinkMetadata({
+          environmentId: childRef.environmentId,
+          input: { threadIds: [childRef.threadId] },
+        })
+      : null,
+  );
   const status = props.agent.status;
   const failed = status === "failed";
   const timing = {
@@ -287,7 +328,8 @@ function RemoteSubagentRow(props: {
   };
   const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
-    title: props.agent.title ?? "Subagent",
+    title:
+      child?.title ?? titles.data?.[childRef.threadId]?.title ?? props.agent.title ?? "Subagent",
     isSubagent: true,
   });
   return (
@@ -716,13 +758,13 @@ export function ThreadRelationshipsPanel(props: {
     const relationshipHint = translateUi(RELATIONSHIP_HINTS[relationship]);
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
-      <SubagentTooltipContent
+      <LineageSubagentTooltip
+        childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
-        model={childSelection?.model ?? agent.model}
-        providerInstanceId={childSelection?.instanceId ?? agent.providerInstanceId}
+        model={agent.model}
+        providerInstanceId={agent.providerInstanceId}
         origin={agent.origin}
-        modelSelection={childSelection ?? agent.modelSelection}
-        provider={provider}
+        modelSelection={agent.modelSelection}
         providers={providers}
         driver={providerDriver}
         elapsed={<AgentElapsed agent={agent} />}

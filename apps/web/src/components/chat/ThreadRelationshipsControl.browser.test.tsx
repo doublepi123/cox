@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -17,7 +18,15 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
+  family: null as OrchestrationV2ThreadFamily | null,
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+}));
+
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((query: unknown) => ({
+    data: query === null ? null : state.family,
+  })) as never,
 }));
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -52,7 +61,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
-import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
@@ -104,6 +113,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
 function setup() {
   state.commandSucceeds = false;
   state.relatedShells = [];
+  state.family = null;
   state.providers.clear();
   state.projection = {
     thread: {
@@ -397,7 +407,7 @@ it("shares the hover delay between adjacent lineage rows", async () => {
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
 
-it("updates the lineage hover card when a delegated child changes Fast mode", async () => {
+it("shows the current Fast mode while a child runs and after its shell is omitted", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
   const childId = ThreadId.make("opus-child");
@@ -432,7 +442,7 @@ it("updates the lineage hover card when a delegated child changes Fast mode", as
     skills: [],
   };
   state.providers.set(environmentId, [provider]);
-  state.projection = {
+  const running = {
     ...projection,
     subagents: [
       {
@@ -459,14 +469,19 @@ it("updates the lineage hover card when a delegated child changes Fast mode", as
       },
     ],
   } satisfies OrchestrationV2ThreadProjection;
-  const childShell = (fastMode: boolean) => ({
-    ...projection.thread,
-    id: childId,
-    title,
-    providerInstanceId: instanceId,
-    modelSelection: selection(fastMode),
-    lineage: { parentThreadId: projection.thread.id, relationshipToParent: "subagent" },
-  });
+  state.projection = running;
+  const childShell = (fastMode: boolean) =>
+    makeThreadFixture({
+      id: childId,
+      title,
+      providerInstanceId: instanceId,
+      modelSelection: selection(fastMode),
+      lineage: {
+        parentThreadId: projection.thread.id,
+        rootThreadId: projection.thread.id,
+        relationshipToParent: "subagent",
+      },
+    }).source;
   const panel = () => (
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -487,4 +502,23 @@ it("updates the lineage hover card when a delegated child changes Fast mode", as
   await screen.rerender(panel());
   await expect.element(popup).toBeVisible();
   await expect.element(fast).not.toBeInTheDocument();
+
+  state.relatedShells = [childShell(true)];
+  await screen.rerender(panel());
+  await expect.element(fast).toBeInTheDocument();
+
+  state.projection = {
+    ...running,
+    subagents: running.subagents.map((agent) => ({
+      ...agent,
+      status: "completed",
+      completedAt: projection.thread.updatedAt,
+    })),
+  } satisfies OrchestrationV2ThreadProjection;
+  state.relatedShells = [];
+  state.family = { snapshotSequence: 1, threads: [childShell(true)] };
+  await screen.rerender(panel());
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await userEvent.hover(screen.getByText(title, { exact: true }));
+  await expect.element(fast).toBeInTheDocument();
 });
