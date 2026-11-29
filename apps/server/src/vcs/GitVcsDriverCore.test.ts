@@ -268,6 +268,55 @@ describe("Git output collection", () => {
       ),
     ),
   );
+
+  it.effect("falls back to UTF-8 when Node has no GB18030 decoder", () =>
+    Effect.gen(function* () {
+      const FullTextDecoder = globalThis.TextDecoder;
+      vi.stubGlobal(
+        "TextDecoder",
+        class extends FullTextDecoder {
+          constructor(...args: ConstructorParameters<typeof FullTextDecoder>) {
+            const [label] = args;
+            if (label === "gb18030") {
+              throw new RangeError(`The "${label}" encoding is not supported`);
+            }
+            super(...args);
+          }
+        },
+      );
+      vi.resetModules();
+      const reducedIcuCore = yield* Effect.promise(() => import("./GitVcsDriverCore.ts")).pipe(
+        Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
+      );
+      const gbkStdout = Buffer.from("d6d0cec40a", "hex");
+      const driver = yield* reducedIcuCore.makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                stdout: Stream.make(Uint8Array.from(gbkStdout)),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      const result = yield* driver.execute({
+        operation: "test.reducedIcuGitOutput",
+        cwd: "/repo",
+        args: ["show"],
+      });
+      assert.equal(result.stdout, new FullTextDecoder().decode(gbkStdout));
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });
 
 const makeTmpDir = (
