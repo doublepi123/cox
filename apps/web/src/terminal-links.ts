@@ -51,6 +51,7 @@ const QUOTED_FILE_PATH_PATTERN =
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
@@ -81,6 +82,10 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
   trimUnbalanced("[", "]");
   trimUnbalanced("{", "}");
   return output.slice(0, end);
+}
+
+function toPosition(_: string, row: string, column?: string): string {
+  return column === undefined ? `:${row}` : `:${row}:${column}`;
 }
 
 function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
@@ -117,9 +122,9 @@ function collectMatches(
         : undefined;
     const located =
       kind === "path" && quotedPath === undefined
-        ? trimmed.replace(PARENTHESIZED_POSITION_PATTERN, (_, row: string, column?: string) =>
-            column === undefined ? `:${row}` : `:${row}:${column}`,
-          )
+        ? trimmed
+            .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
+            .replace(BRACKETED_POSITION_PATTERN, toPosition)
         : trimmed;
     const candidate: TerminalLinkMatch = {
       kind,
