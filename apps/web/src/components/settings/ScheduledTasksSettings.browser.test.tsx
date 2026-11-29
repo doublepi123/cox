@@ -459,6 +459,16 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(name).toHaveValue("My draft");
   });
 
+  it("names the Delete action in the UI language", async () => {
+    setup();
+    setLanguagePreference("zh");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    await using screen = await render(<ScheduledTasksSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Review issues 的操作" }));
+
+    await expect.element(page.getByRole("menuitem", { name: "删除", exact: true })).toBeVisible();
+  });
+
   it("keeps a new task's draft when the user clicks outside the editor", async () => {
     setup();
     await using _screen = await render(<ScheduledTasksSettings />);
