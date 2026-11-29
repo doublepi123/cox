@@ -16,6 +16,9 @@ import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
+import { HttpClient, HttpClientResponse } from "effect/http";
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCryptoBytes from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CommandResolutionCache, resolveCommandPath } from "@t3tools/shared/shell";
 import { makeOmpInstallation } from "./installation.ts";
@@ -34,6 +37,8 @@ const assertPath = (
 const makeHarness = Effect.fn("OmpInstallation.test.harness")(function* (
   options: {
     readonly hostBunVersion?: string;
+    readonly isMusl?: boolean;
+    readonly checksumMismatch?: boolean;
     readonly stagedBunVersion?: string;
     readonly ompVersion?: string;
     readonly customBinary?: boolean | string;
@@ -152,7 +157,9 @@ const makeHarness = Effect.fn("OmpInstallation.test.harness")(function* (
             ? `${bunMatch[1]}\n`
             : ompMatch
               ? `omp/${ompMatch[1]}\n`
-              : "unrecognized\n";
+              : contents.startsWith("standalone-omp-")
+                ? `omp ${contents.slice("standalone-omp-".length)}\n`
+                : "unrecognized\n";
         }
       }
       const blocked = installing && (bunInstall ? blockedBun : blockedOmp);
@@ -187,6 +194,30 @@ const makeHarness = Effect.fn("OmpInstallation.test.harness")(function* (
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(CommandResolutionCache, commandCache),
+      Effect.provideService(HostProcess.IsMusl, options.isMusl ?? false),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            if (request.url === "https://api.github.com/repos/can1357/oh-my-pi/releases/latest")
+              return HttpClientResponse.fromWeb(request, Response.json({ tag_name: "v18.21.0" }));
+            const bytes = Buffer.from("standalone-omp-18.21.0");
+            const checksum = NodeCryptoBytes.createHash("sha256").update(bytes).digest("hex");
+            if (request.url.endsWith("SHA256SUMS.txt"))
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  `${options.checksumMismatch ? "0".repeat(64) : checksum}  omp-linux-musl-x64\n`,
+                ),
+              );
+            return Object.defineProperty(
+              HttpClientResponse.fromWeb(request, new Response(null)),
+              "stream",
+              { value: Stream.succeed(bytes) },
+            );
+          }),
+        ),
+      ),
     );
   const installation = yield* build();
   type Installation = typeof installation;
@@ -226,6 +257,60 @@ const makeHarness = Effect.fn("OmpInstallation.test.harness")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Omp installation", (it) => {
+  it.effect("selects the standalone musl release and verifies its SHA-256 checksum", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const h = yield* makeHarness({ isMusl: true });
+      yield* h.installation.start;
+      const state = yield* h.terminalState();
+      assert.equal(state.phase, "succeeded");
+      assert.equal(state.installedVersion, "18.21.0");
+      assert.equal(state.source, "managed");
+      assert.equal(state.canRemove, true);
+      assertPath(state.executablePath, h.installation.executablePath);
+      assert.isTrue(h.probes.some((probe) => probe.endsWith("/omp")));
+      assert.isFalse(h.calls.some((args) => args[0] === "install"));
+      assert.isTrue(yield* fs.exists(h.installation.executablePath));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects a musl checksum mismatch without replacing the active binary", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const retryHarness = yield* makeHarness({ isMusl: true, checksumMismatch: true });
+      yield* fs.makeDirectory(retryHarness.instanceDirectory, { recursive: true });
+      const previous = path.join(retryHarness.instanceDirectory, "previous");
+      yield* fs.makeDirectory(previous);
+      yield* fs.writeFileString(path.join(previous, "omp"), "previous-install");
+      yield* fs.symlink(previous, path.join(retryHarness.instanceDirectory, "current"));
+      yield* retryHarness.installation.start;
+      const state = yield* retryHarness.terminalState();
+      assert.equal(state.phase, "failed");
+      assert.include(state.message ?? "", "SHA-256");
+      assert.equal(
+        yield* fs.readFileString(path.join(retryHarness.instanceDirectory, "current", "omp")),
+        "previous-install",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the npm and Bun installation path on glibc Linux", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* h.installation.start;
+      assert.equal((yield* h.terminalState()).phase, "succeeded");
+      assert.isTrue(h.bunCalls().length > 0);
+      assert.isTrue(
+        h.calls.some((args) => args.includes(`@oh-my-pi/pi-coding-agent@${OMP_INSTALL_SPEC}`)),
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.scoped,
+    ),
+  );
+
   it.effect(
     "stages the managed Bun runtime and installs the pinned omp package when Bun is absent",
     () =>

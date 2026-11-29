@@ -15,6 +15,13 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   },
 );
 
+export const IsMusl = Context.Reference<boolean>("@t3tools/shared/HostProcess/IsMusl", {
+  defaultValue: () =>
+    process.platform === "linux" &&
+    (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)
+      ?.header?.glibcVersionRuntime === undefined,
+});
+
 export const Hostname = Context.Reference<string>("@t3tools/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
 });
