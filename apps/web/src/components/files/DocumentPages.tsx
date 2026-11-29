@@ -51,6 +51,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "rt",
       "rp",
     ],
+    ADD_ATTR: (attribute, tag) => attribute === "type" && tag === "ol",
     ALLOWED_ATTR: [
       "src",
       "alt",

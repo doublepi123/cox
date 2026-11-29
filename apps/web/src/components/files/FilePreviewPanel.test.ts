@@ -1643,6 +1643,16 @@ it("maps ODT heading outline levels to HTML heading tags", async () => {
     "<h1>1</h1><h2>2</h2><h3>3</h3><h6>6</h6><h6>10</h6><h2>0</h2><h2>1.5</h2><h2>abc</h2><h2>none</h2>",
   );
 });
+it.each(["a", "I"])("preserves ODT list marker format %s", async (format) => {
+  const content =
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+    `<office:automatic-styles><text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="${format}"/></text:list-style></office:automatic-styles>` +
+    '<office:body><office:text><text:list text:style-name="Steps"><text:list-item><text:p>Review</text:p></text:list-item></text:list></office:text></office:body></office:document-content>';
+  const result = await openDocument(new JSZip().file("content.xml", content), "odt");
+  if (result.type !== "document") throw new Error("Expected document");
+  expect(result.pages[0]?.html).toContain(`<ol type="${format}"><li>`);
+});
+
 it("maps ODT numbered list styles to ordered lists and preserves nested levels", async () => {
   const ns =
     'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
