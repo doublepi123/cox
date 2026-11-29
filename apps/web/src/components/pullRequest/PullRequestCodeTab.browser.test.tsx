@@ -15,79 +15,90 @@ import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-const { diffAtom, onlyTestFilesDiffAtom, pagedDiffAtom, orderDiffAtom, reviewDiffAtom } =
-  await vi.hoisted(async () => {
-    const { AsyncResult, Atom } = await import("effect/reactivity");
-    const filePatch = (path: string) =>
-      [
-        `diff --git a/${path} b/${path}`,
-        "index 1111111..2222222 100644",
-        `--- a/${path}`,
-        `+++ b/${path}`,
-        "@@ -1,6 +1,6 @@",
-        "-before()",
-        "+after()",
-        " one()",
-        " two()",
-        " three()",
-        " four()",
-        " five()",
-        "",
-      ].join("\n");
-    const firstPage: PullRequestDiffResult = {
-      patch: filePatch("a.ts"),
-      truncated: false,
-      nextCursor: null,
-    };
-    const pages: Record<string, PullRequestDiffResult> = {
-      first: {
-        patch: Array.from({ length: 40 }, (_, index) => filePatch(`early-${index}.ts`)).join(""),
-        truncated: true,
-        nextCursor: "page-2",
-      },
-      "page-2": { patch: filePatch("late.ts"), truncated: false, nextCursor: null },
-    };
-    return {
-      // An environment query whose refetch returns equal content hands back the previous value
-      // itself, so a refresh publishes a new result around the very same page.
-      diffAtom: Atom.make(() => AsyncResult.success(firstPage)),
-      onlyTestFilesDiffAtom: Atom.make(
-        AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
+const {
+  diffAtom,
+  onlyTestFilesDiffAtom,
+  pagedDiffAtom,
+  orderDiffAtom,
+  reviewDiffAtom,
+  viewedFilesAtom,
+} = await vi.hoisted(async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const filePatch = (path: string) =>
+    [
+      `diff --git a/${path} b/${path}`,
+      "index 1111111..2222222 100644",
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -1,6 +1,6 @@",
+      "-before()",
+      "+after()",
+      " one()",
+      " two()",
+      " three()",
+      " four()",
+      " five()",
+      "",
+    ].join("\n");
+  const firstPage: PullRequestDiffResult = {
+    patch: filePatch("a.ts"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const pages: Record<string, PullRequestDiffResult> = {
+    first: {
+      patch: Array.from({ length: 40 }, (_, index) => filePatch(`early-${index}.ts`)).join(""),
+      truncated: true,
+      nextCursor: "page-2",
+    },
+    "page-2": { patch: filePatch("late.ts"), truncated: false, nextCursor: null },
+  };
+  return {
+    // An environment query whose refetch returns equal content hands back the previous value
+    // itself, so a refresh publishes a new result around the very same page.
+    diffAtom: Atom.make(() => AsyncResult.success(firstPage)),
+    viewedFilesAtom: Atom.make(() =>
+      AsyncResult.success({
+        files: mocks.viewedFixture ? [{ path: "a.ts", state: "viewed" }] : [],
+        truncated: false,
+      }),
+    ),
+    onlyTestFilesDiffAtom: Atom.make(
+      AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
+    ),
+    reviewDiffAtom: Atom.make(() =>
+      AsyncResult.success(
+        mocks.refreshed ? { ...firstPage, patch: firstPage.patch + filePatch("b.ts") } : firstPage,
       ),
-      reviewDiffAtom: Atom.make(() =>
-        AsyncResult.success(
-          mocks.refreshed
-            ? { ...firstPage, patch: firstPage.patch + filePatch("b.ts") }
-            : firstPage,
-        ),
-      ),
-      orderDiffAtom: Atom.make(() =>
-        AsyncResult.success({
-          patch: [
-            "src/c.browser.test.tsx",
-            "src/b.test.ts",
-            "src/a.logic.test.ts",
-            "src/c.tsx",
-            "src/b.ts",
-            "src/a.logic.ts",
-          ]
-            .map(filePatch)
-            .join(""),
-          truncated: false,
-          nextCursor: null,
-        }),
-      ),
-      pagedDiffAtom: Atom.family((cursor: string) =>
-        Atom.make(() => AsyncResult.success(pages[cursor]!)),
-      ),
-    };
-  });
+    ),
+    orderDiffAtom: Atom.make(() =>
+      AsyncResult.success({
+        patch: [
+          "src/c.browser.test.tsx",
+          "src/b.test.ts",
+          "src/a.logic.test.ts",
+          "src/c.tsx",
+          "src/b.ts",
+          "src/a.logic.ts",
+        ]
+          .map(filePatch)
+          .join(""),
+        truncated: false,
+        nextCursor: null,
+      }),
+    ),
+    pagedDiffAtom: Atom.family((cursor: string) =>
+      Atom.make(() => AsyncResult.success(pages[cursor]!)),
+    ),
+  };
+});
 
 const mocks = vi.hoisted(() => ({
   paged: false,
   orderFixture: false,
   onlyTestFiles: false,
   reviewFixture: false,
+  viewedFixture: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
 }));
@@ -102,6 +113,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      filesViewed: (() => viewedFilesAtom) as never,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
@@ -239,6 +251,26 @@ it("keeps tests in source order when a source basename contains a dot", async ()
     });
   } finally {
     await screen.getByRole("button", { name: "Hide file tree" }).click();
+  }
+});
+
+it("hides viewed files and restores them from the empty state", async () => {
+  setup({ paged: false });
+  mocks.viewedFixture = true;
+  using _fixture = {
+    [Symbol.dispose]: () => {
+      mocks.viewedFixture = false;
+    },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0, null, true), { container });
+  await screen.getByRole("button", { name: "Hide viewed files", exact: true }).click();
+  try {
+    await expect.element(screen.getByText("Viewed files are hidden.")).toBeVisible();
+  } finally {
+    await screen.getByRole("button", { name: "Show viewed files", exact: true }).first().click();
+    await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).toBeVisible();
   }
 });
 

@@ -23,6 +23,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   Columns2Icon,
+  EyeOffIcon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
   InfoIcon,
@@ -427,6 +428,12 @@ function PullRequestCodeTab({
     Schema.Boolean,
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
+  const [hideViewedFiles, setHideViewedFiles] = useLocalStorage(
+    "cox.pullRequestHideViewedFiles",
+    false,
+    Schema.Boolean,
+  );
+  const [keptViewedPaths, setKeptViewedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
@@ -455,6 +462,7 @@ function PullRequestCodeTab({
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
+    setKeptViewedPaths(new Set());
     setDraft(null);
     setSelectedLines(null);
     setToggledFiles(new Set());
@@ -616,13 +624,26 @@ function PullRequestCodeTab({
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
   // A requested file stays visible so a jump to a hidden test still lands.
-  const files = hideTestFiles
+  const filesWithTestsFilter = hideTestFiles
     ? loadedFiles.filter((file) => {
         const path = resolveFileDiffPath(file);
         return path === revealRequest?.path || !isTestChangedFile(path);
       })
     : loadedFiles;
-  const hiddenTestFileCount = loadedFiles.length - files.length;
+  const hiddenTestFileCount = loadedFiles.length - filesWithTestsFilter.length;
+  const filterViewed = filesViewedEnabled && hideViewedFiles;
+  const files = filterViewed
+    ? filesWithTestsFilter.filter((file) => {
+        const path = resolveFileDiffPath(file);
+        return (
+          !isFileViewed(path) ||
+          path === revealRequest?.path ||
+          keptViewedPaths.has(path) ||
+          buildFileDiffIdentityKey(file) === draft?.identityKey
+        );
+      })
+    : filesWithTestsFilter;
+  const hiddenViewedCount = filesWithTestsFilter.length - files.length;
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
   const draftFile =
     draft === null
@@ -836,6 +857,9 @@ function PullRequestCodeTab({
       extendRange ? lastViewedFileKey : null,
     );
     setLastViewedFileKey(fileKey);
+    if (viewed && filterViewed) {
+      setKeptViewedPaths((current) => new Set([...current, ...range.map((file) => file.path)]));
+    }
     for (const file of range) {
       setViewed(file.path, viewed, commit === null ? file.fileDiff.newObjectId : undefined);
     }
@@ -1161,7 +1185,7 @@ function PullRequestCodeTab({
   const selectedCommit = orderedCommits.find((entry) => entry.oid === commit);
   const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : "All commits";
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
-  const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
+  const scopeFileCount = hideTestFiles || filterViewed ? 0 : (reportedFileCount ?? 0);
   const fileCount = Math.max(scopeFileCount, files.length);
   const fileCountSuffix =
     nextCursor !== null && (scopeFileCount === 0 || scopeFileCount < fileCount) ? "+" : "";
@@ -1169,6 +1193,7 @@ function PullRequestCodeTab({
     viewedFilesStore === "host" &&
     commit === null &&
     !hideTestFiles &&
+    !filterViewed &&
     filesViewed.viewedCount <= fileCount;
   const viewedCount = usePullRequestViewedCount
     ? filesViewed.viewedCount
@@ -1494,6 +1519,26 @@ function PullRequestCodeTab({
             />
           </SharedTooltipTrigger>
         ) : null}
+        {filesViewedEnabled && (filesViewed.viewedCount > 0 || hideViewedFiles) ? (
+          <SharedTooltipTrigger
+            render={
+              <Toggle
+                aria-label={hideViewedFiles ? t("Show viewed files") : t("Hide viewed files")}
+                variant="ghost"
+                size="sm"
+                pressed={hideViewedFiles}
+                onPressedChange={(pressed) => {
+                  setKeptViewedPaths(new Set());
+                  setHideViewedFiles(Boolean(pressed));
+                }}
+              />
+            }
+            side="top"
+            label={hideViewedFiles ? t("Show viewed files") : t("Hide viewed files")}
+          >
+            <EyeOffIcon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : null}
         {testFileCount > 0 ? (
           <SharedTooltipTrigger
             render={
@@ -1587,6 +1632,16 @@ function PullRequestCodeTab({
   }
 
   if (items.length === 0 && nextCursor === null) {
+    if (hiddenViewedCount > 0) {
+      return withToolbar(
+        <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
+          <p>{t("Viewed files are hidden.")}</p>
+          <InlineButton onClick={() => setHideViewedFiles(false)}>
+            {t("Show viewed files")}
+          </InlineButton>
+        </div>,
+      );
+    }
     if (hiddenTestFilesLabel !== null && files.length === 0) {
       return withToolbar(
         <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
