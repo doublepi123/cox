@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -34,10 +35,16 @@ import * as Stream from "effect/Stream";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
+
+const isProjectionStoreThreadNotFoundError = Schema.is(
+  ProjectionStore.ProjectionStoreThreadNotFoundError,
+);
 
 const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
 const CLAUDE_SESSION_ID_PATTERN =
@@ -201,6 +208,43 @@ function historyTruncatedEvent(input: {
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const reimportDeletedThread = Effect.fn("AgentSessionImporter.reimportDeletedThread")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    }): Effect.fn.Return<
+      ReadonlyArray<OrchestrationV2StoredEvent> | null,
+      | ProjectionMaintenance.ProjectionMaintenanceError
+      | EventSink.EventSinkV2Error
+      | Orchestrator.OrchestratorProjectionError
+      | IdAllocator.IdAllocatorV2AllocationError
+      | Orchestrator.OrchestratorV2Error
+    > {
+      yield* maintenance.purgeDeletedThread(input.threadId);
+      // The purge leaves a thread that a live fork still shows or that queued teardown still
+      // reads; its title marks one that ran. That teardown works by thread id, so it must not
+      // find the thread restored.
+      const kept = yield* orchestrator.getThreadRecords(input.threadId, []);
+      if (
+        kept.thread.deletedAt === null ||
+        kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
+      ) {
+        return null;
+      }
+      // The tombstone keeps the first import's creation event, and its id with it.
+      return yield* eventSink.write({
+        unlessNativeThreadOwned: input.providerThread,
+        events: yield* Effect.forEach(input.events, (event) =>
+          Effect.map(idAllocator.allocate.event({ threadId: input.threadId }), (id) => ({
+            ...event,
+            id,
+          })),
+        ),
+      });
+    },
+  );
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -233,7 +277,8 @@ const make = Effect.gen(function* () {
           (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
         ),
       );
-    const completedSources = runtimeRows.flatMap((runtime) => {
+    // A deleted thread's transcripts are not imported any more, so the scan reads them again.
+    const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
       const payload = decodeImportedTranscriptPayload(runtime.runtimePayload);
       if (
         Option.isNone(payload) ||
@@ -241,10 +286,25 @@ const make = Effect.gen(function* () {
         normalizeProjectPathForComparison(payload.value.cwd) !==
           normalizeProjectPathForComparison(project.workspaceRoot)
       ) {
-        return [];
+        return Effect.succeed<ReadonlyArray<AgentSessionImportSource>>([]);
       }
-      return payload.value.importedTranscripts ?? [];
-    });
+      const importedTranscripts = payload.value.importedTranscripts ?? [];
+      if (importedTranscripts.length === 0) {
+        return Effect.succeed<ReadonlyArray<AgentSessionImportSource>>([]);
+      }
+      return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
+        Effect.map(({ thread }) =>
+          thread.projectId === input.projectId && thread.deletedAt === null
+            ? importedTranscripts
+            : [],
+        ),
+        Effect.catch((cause) =>
+          isProjectionStoreThreadNotFoundError(cause.cause)
+            ? Effect.succeed<ReadonlyArray<AgentSessionImportSource>>([])
+            : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
+        ),
+      );
+    })).flat();
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
@@ -305,7 +365,7 @@ const make = Effect.gen(function* () {
             { onConflict: "ignore" },
           );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
-          if (Option.isSome(existing)) {
+          if (Option.isSome(existing) && existing.value.thread.deletedAt === null) {
             if (existing.value.thread.projectId !== input.projectId) {
               return yield* new AgentSessionThreadProjectConflictError({
                 threadId,
@@ -430,40 +490,46 @@ const make = Effect.gen(function* () {
             updatedAt,
           };
 
-          const committed = yield* eventSink.write({
-            unlessNativeThreadOwned: providerThread,
-            events: [
-              {
-                id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
-                type: "thread.created",
+          const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+            {
+              id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+              type: "thread.created",
+              threadId,
+              providerInstanceId: thread.providerInstanceId,
+              occurredAt: createdAt,
+              payload: appThread,
+            },
+            ...(thread.omittedMessageCount > 0
+              ? [
+                  historyTruncatedEvent({
+                    threadId,
+                    at: createdAt,
+                    omittedMessageCount: thread.omittedMessageCount,
+                  }),
+                ]
+              : []),
+            ...thread.messages.flatMap((message, index) =>
+              messageEvents({ threadId, index, message }),
+            ),
+            {
+              id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
+              type: "provider-thread.updated",
+              threadId,
+              driver,
+              providerInstanceId: thread.providerInstanceId,
+              occurredAt: updatedAt,
+              payload: providerThread,
+            },
+          ];
+          const committed: ReadonlyArray<OrchestrationV2StoredEvent> | null = Option.isNone(
+            existing,
+          )
+            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
+            : yield* threadCommands.withLock(
                 threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: createdAt,
-                payload: appThread,
-              },
-              ...(thread.omittedMessageCount > 0
-                ? [
-                    historyTruncatedEvent({
-                      threadId,
-                      at: createdAt,
-                      omittedMessageCount: thread.omittedMessageCount,
-                    }),
-                  ]
-                : []),
-              ...thread.messages.flatMap((message, index) =>
-                messageEvents({ threadId, index, message }),
-              ),
-              {
-                id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
-                type: "provider-thread.updated",
-                threadId,
-                driver,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: updatedAt,
-                payload: providerThread,
-              },
-            ],
-          });
+                reimportDeletedThread({ threadId, providerThread, events }),
+              );
+          if (committed === null) return false;
           if (committed.length === 0) return null;
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });

@@ -269,6 +269,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       IdAllocator.layer,
       ProviderSessionRuntime.layer,
       ThreadCommandExecutor.layer,
+      layerProjectionMaintenanceProvided,
     ),
   ),
 );

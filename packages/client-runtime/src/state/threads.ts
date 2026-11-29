@@ -1021,6 +1021,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   yield* markSynchronizing;
   let httpMisses = 0;
+  // An import can bring a deleted thread back under its id, so a deletion kept from an
+  // earlier mount asks the server once, over HTTP, before it parks.
+  let recheckDeletion = initialState.status === "deleted";
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
     const delay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
@@ -1039,7 +1042,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
         let current = yield* SubscriptionRef.get(state);
-        if (current.status === "deleted" && httpMisses === 0) {
+        // A delete event already cleared this thread. Park without opening the socket.
+        if (current.status === "deleted" && httpMisses === 0 && !recheckDeletion) {
           return yield* Effect.never;
         }
 
@@ -1068,6 +1072,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
+              recheckDeletion = false;
               if (canLoadHistory && httpResult.history !== undefined) {
                 yield* Ref.set(acceptsBoundedSocketSnapshots, true);
               }
@@ -1096,6 +1101,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               break;
             }
             case "missing": {
+              if (recheckDeletion) {
+                recheckDeletion = false;
+                return yield* Effect.never;
+              }
               if (current.status !== "deleted") yield* setDeleted();
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
               yield* Effect.sleep(
@@ -1105,6 +1114,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return yield* Effect.never;
             }
             case "unavailable": {
+              if (recheckDeletion) {
+                recheckDeletion = false;
+                return yield* Effect.never;
+              }
               break;
             }
           }
