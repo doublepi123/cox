@@ -2444,10 +2444,11 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5"><li value="4">Step</li></ol><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
+    expect(doc.querySelector("ol")?.outerHTML).toBe('<ol start="5"><li value="4">Step</li></ol>');
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -3377,6 +3378,32 @@ it.each([
   if (result.type !== "document") throw new Error("Expected rich text document");
   const html = result.pages.map((page) => page.html).join("");
   expect(new DOMParser().parseFromString(html, "text/html").body.textContent).toBe(expected);
+});
+
+it("renders the explicit number on the first item in an ODT attachment", async () => {
+  const file = await new JSZip()
+    .file(
+      "content.xml",
+      `<office:document-content><office:automatic-styles><text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="Steps"><text:list-item text:start-value="4"><text:p>Review the draft</text:p></text:list-item><text:list-item><text:p>Send the draft</text:p></text:list-item></text:list></office:text></office:body></office:document-content>`,
+    )
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="steps.odt"
+      mimeType="application/vnd.oasis.opendocument.text"
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await vi.waitFor(
+    () => {
+      const html = screen.container.querySelector("iframe")?.srcdoc ?? "";
+      const item = new DOMParser().parseFromString(html, "text/html").querySelector("ol li");
+      expect(item?.textContent).toBe("Review the draft");
+      expect(item?.getAttribute("value")).toBe("4");
+    },
+    { timeout: 10_000 },
+  );
 });
 
 it.each(["odt", "odp", "rtf"] as const)("preserves rendered %s spaces and tabs", async (kind) => {
