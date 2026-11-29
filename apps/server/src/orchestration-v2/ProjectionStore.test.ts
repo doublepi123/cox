@@ -8755,3 +8755,63 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 });
+
+it.effect("the owed-task hold starts from settled subagents, not every turn item", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:owed-task-hold-plan");
+    const now = DateTime.makeUnsafe("2026-10-01T00:00:00Z");
+    yield* store.apply({
+      id: EventId.make("event:owed-task-hold-plan:thread"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:owed-task-hold-plan"),
+        title: "Owed task hold plan",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const { statements, tracer } = traceSqlStatements();
+    yield* store.getThreadShell(threadId).pipe(Effect.withTracer(tracer));
+    const shellPendingQuery = statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_subagents task"),
+    );
+    assert.isDefined(shellPendingQuery);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${shellPendingQuery}`,
+    )).flatMap((row) => (row.detail.startsWith("SEARCH ") ? [row.detail] : []));
+    const holdStart = plan.findIndex((detail) => detail.startsWith("SEARCH task "));
+    assert.isAtLeast(holdStart, 0);
+    const [taskLookup, runLookup, itemLookup] = plan.slice(holdStart, holdStart + 3);
+    assert.include(taskLookup, "orchestration_v2_projection_subagents_settled_idx");
+    assert.include(
+      runLookup,
+      "SEARCH r USING INDEX sqlite_autoindex_orchestration_v2_projection_runs_1",
+    );
+    assert.include(
+      itemLookup,
+      "SEARCH i USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
