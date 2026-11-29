@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.2.51 — 2026-11-29
+
+- Port the November 29 T3 batch: 474 of 580 upstream commits ported and 13 already covered by
+  Cox; see `docs/upstream-audit-2026-11-29`. Effect moves to 4.1.6 and commands launch through its
+  proxy process.
+- Threads carry their own MCP servers and skills with settings defaults. MCP servers reference
+  environment variables instead of stored keys, and agents can add or switch a server for one
+  project.
+- Cox warns when the machine is short on memory or disk, or overloaded, in the sidebar and Thread
+  Details, and `cox_environment_read` reports the machine's load to agents.
+- Save files from chat and the file panel to your machine, draw on image attachments before
+  sending, open Markdown files as a rendered preview, attach a folder from the composer, customize
+  sidebar thread rows and snooze a thread indefinitely.
+- Azure DevOps CLI commands are scoped from the checkout's remotes.
+- Cox starts on Node builds without GB18030 support, and imported models.dev prices average paid
+  prices when providers disagree.
+- Fixes for Antigravity, Claude, Codex, Cursor, OpenCode and Pi sessions, delegated tasks, Office,
+  EPUB and RTF attachment text, pull requests, localization and many previews.
+
+## Desktop 0.2.45 — 2026-11-29
+
+- Spellcheck follows the operating system's languages on Windows and Linux.
+
 ## 0.2.50 — 2026-11-28
 
 - OMO Native waits for its session transcript header before a turn starts, so a first turn no
