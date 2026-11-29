@@ -311,7 +311,7 @@ function xml(
           // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
           return (htmlEntities &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
-            ((extension === ".odt" || wordStyles !== undefined) && local === "xmlns")
+            ((odfSpaces || wordStyles !== undefined) && local === "xmlns")
             ? [[key, String(value)]]
             : [
                 [key, String(value)],
@@ -505,7 +505,11 @@ function xml(
         stack.some((ancestor) => ancestor.name === "notes")) ||
       (extension === ".odt" &&
         node.name === "section" &&
-        isHiddenOdfSection(tag.name, tag.attributes, [...stack, node]))
+        isHiddenOdfSection(tag.name, tag.attributes, [...stack, node])) ||
+      // Calc anchors floating shapes inside cells; their text is not cell data.
+      (extension === ".ods" &&
+        parent.name === "table-cell" &&
+        namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS)
     ) {
       parent.children.pop();
       return;
