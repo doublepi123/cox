@@ -328,6 +328,10 @@ describe("source control host search items", () => {
     expect(searchSettings(title).map((item) => item.id)).toContain("storage-worktrees");
   });
 
+  it("finds the ChatGPT account row by its title", () => {
+    expect(searchSettings("ChatGPT account")[0]?.id).toBe("providers");
+  });
+
   it("finds the built-in hosts by their own words", () => {
     expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
     expect(searchSettings("ghes").map((item) => item.id)).toContain(
