@@ -26,6 +26,10 @@ export const en = {
     "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
   "Using {usage} while this machine is overloaded. Stopping it helps the rest.":
     "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
+  "The file is unavailable.": "The file is unavailable.",
+  "Another copy is in progress.": "Another copy is in progress.",
+  "Could not copy file": "Could not copy file",
+  "File ready to copy. Press Copy again.": "File ready to copy. Press Copy again.",
   "{count} start": "{count} start",
   "{count} starts": "{count} starts",
   "{count} exit": "{count} exit",

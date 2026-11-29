@@ -34,6 +34,10 @@ export const zh = {
     "内存正在拖慢智能体，而它占用了 {usage}。停止它可以帮助其余智能体。",
   "Using {usage} while this machine is overloaded. Stopping it helps the rest.":
     "这台机器负载过高，而它占用了 {usage}。停止它可以帮助其余智能体。",
+  "The file is unavailable.": "文件不可用。",
+  "Another copy is in progress.": "另一项复制正在进行中。",
+  "Could not copy file": "无法复制文件",
+  "File ready to copy. Press Copy again.": "文件已准备就绪，请再次复制。",
   "{count} start": "启动 {count} 个",
   "{count} starts": "启动 {count} 个",
   "{count} exit": "退出 {count} 个",

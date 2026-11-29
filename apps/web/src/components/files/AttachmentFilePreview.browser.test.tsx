@@ -4222,3 +4222,24 @@ it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () =
   expect(selection).not.toContain("Surrounding chat thread.");
   expect(selection).not.toContain("notes.md");
 });
+
+it("copies CSV rows outside the viewport after Select All", async () => {
+  const csv =
+    "name,city\n" +
+    Array.from({ length: 500 }, (_, index) => `name-${index},city-${index}`).join("\n");
+  await using screen = await render(
+    <div style={{ display: "flex", flexDirection: "column", height: 200 }}>
+      <LargeTextViewer name="cities.csv" text={csv} delimiter="," />
+    </div>,
+  );
+  const first = screen.getByText("city-0", { exact: true });
+  await expect.element(first).toBeVisible();
+  expect(screen.getByText("city-499", { exact: true }).query()).toBeNull();
+  await userEvent.click(first);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  const clipboardData = new DataTransfer();
+  first
+    .element()
+    .dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
+  expect(clipboardData.getData("text/plain")).toBe(csv);
+});
