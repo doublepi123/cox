@@ -49,7 +49,6 @@ import { type RefObject, useRef } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
   addPreparingComposerImages,
-  cancelHeldComposerSend,
   joinPreparedImagesToDraft,
   isPreparingComposerImage,
   movedPreparingImageThread,
@@ -323,9 +322,19 @@ export function useComposerAttachmentIntake(input: {
                 : [],
         ),
     );
+    const errors = [...compressionErrors]
+      .filter(([id]) => isPreparingComposerImage(completionKey, id))
+      .map(([, message]) => message)
+      .slice(-1);
+    if (rejectedNames.length > 0) {
+      errors.push(
+        `${rejectedNames.join(", ")} could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
+      );
+    }
     const stillPreparingIds = removePreparingComposerImages(
       completionKey,
       new Set(preparingImages.map(({ id }) => id)),
+      { cancelSubmission: errors.length > 0 },
     );
     if (questionAttachmentTarget && !movedThread) {
       changeQuestionAttachmentPreparation(questionAttachmentTarget, -stillPreparingIds.size);
@@ -349,17 +358,7 @@ export function useComposerAttachmentIntake(input: {
     // now other work (a failed send, an overlapping paste) may have set a
     // thread error this call knows nothing about, and clearing it would
     // swallow that message.
-    const errors = [...compressionErrors]
-      .filter(([id]) => stillPreparingIds.has(id))
-      .map(([, message]) => message)
-      .slice(-1);
-    if (rejectedNames.length > 0) {
-      errors.push(
-        `${rejectedNames.join(", ")} could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
-      );
-    }
     if (errors.length > 0) {
-      cancelHeldComposerSend(completionKey);
       setThreadError(threadId, errors.join("\n"));
     }
     if (movedThread && storedImages.length > 0) {
