@@ -1,3 +1,4 @@
+import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
 import { type UserInputAttachmentAnswerPayload } from "@t3tools/contracts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -7,7 +8,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 export function getQuestionAnswerText(value: unknown): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return composerContextProviderTextForDisplay(value);
   if (Array.isArray(value)) return value.map(getQuestionAnswerText).filter(Boolean).join(", ");
   const nested = record(value);
   return nested ? getQuestionAnswerText(nested.answers) : "";
