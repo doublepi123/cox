@@ -88,6 +88,7 @@ interface XmlNode {
   mathmlFirstChildSeen?: boolean;
   epubBlock?: boolean;
   odfInlineParagraphs?: boolean;
+  odfParagraphHidden?: boolean;
 }
 
 function separateRubyReadings(ruby: XmlNode) {
@@ -207,6 +208,22 @@ function xml(source: string, extension: string): XmlNode {
     stack.push(node);
     if (odfSpaces && node.name === "text-box" && namespaceOf(tag.name, stack) === ODF_DRAW_NS)
       node.odfInlineParagraphs = true;
+    if (
+      extension === ".odt" &&
+      node.name === "hidden-paragraph" &&
+      namespaceOf(tag.name, stack) === ODF_TEXT_NS
+    ) {
+      const paragraph = stack.findLast(
+        (ancestor) => ancestor.name === "p" || ancestor.name === "h",
+      );
+      // A visible field keeps the paragraph visible even if another field hides it.
+      if (paragraph && paragraph.odfParagraphHidden !== false) {
+        const visibility = Object.entries(tag.attributes).find(
+          ([name]) => name.endsWith(":is-hidden") && namespaceOf(name, stack) === ODF_TEXT_NS,
+        )?.[1];
+        paragraph.odfParagraphHidden = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u.test(visibility ?? "");
+      }
+    }
     if (htmlEntities && node.name === "semantics" && namespaceOf(tag.name, stack) === MATHML_NS)
       node.mathmlFirstChildSeen = false;
     if (
@@ -256,6 +273,7 @@ function xml(source: string, extension: string): XmlNode {
     // Keep one when no Choice carries text, such as a chart with a VML caption.
     if (
       node.pptxHidden ||
+      (node.odfParagraphHidden && namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS) ||
       isMathmlAlternative ||
       (htmlEntities &&
         node.name === "template" &&
