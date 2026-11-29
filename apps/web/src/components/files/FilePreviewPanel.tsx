@@ -1845,6 +1845,7 @@ function FilePreviewPanelContent({
                 name={relativePath}
                 text={file.data.contents}
                 delimiter={tableDelimiter}
+                truncated={file.data.truncated}
               />
             ) : file.data.truncated ||
               file.data.readOnly === true ||
