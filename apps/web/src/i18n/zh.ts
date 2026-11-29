@@ -4761,4 +4761,28 @@ export const zh = {
   "DeepSeek Harness home": "DeepSeek Harness 主目录",
   "Optional. Settings, credentials and sessions directory. Defaults to ~/.dsh.":
     "可选。设置、凭据和会话所在目录，默认 ~/.dsh。",
+  "Set up": "设置",
+  "Usage access": "用量访问",
+  "Usage access for {provider}": "{provider} 的用量访问",
+  "Could not save usage access": "无法保存用量访问设置",
+  "Don't allow": "不允许",
+  Allow: "允许",
+  "Show agent usage?": "显示智能体用量吗？",
+  "Cox reads these from each agent, system-wide. Pick which agents to allow.":
+    "Cox 会在整个系统范围内读取每个智能体的这些内容。请选择允许哪些智能体。",
+  "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.":
+    "读取其会话历史，以及其登录信息，用于将限额关联到你的账户并向 Anthropic 查询你的重置额度。",
+  "Reads its session history, and its sign-in to ask xAI for your credits.":
+    "读取其会话历史，以及其登录信息，用于向 xAI 查询你的额度。",
+  "Reads its usage database, and its Go key to ask OpenCode for your Go limits.":
+    "读取其用量数据库，以及其 Go 密钥，用于向 OpenCode 查询你的 Go 限额。",
+  "Reads its conversation history.": "读取其对话历史。",
+  "Asks Cursor for your account's usage, using the API key you gave Cox.":
+    "使用你提供给 Cox 的 API 密钥，向 Cursor 查询你账户的用量。",
+  "Reads its session history.": "读取其会话历史。",
+  "Session history and sign-in": "会话历史和登录信息",
+  "Usage database and Go key": "用量数据库和 Go 密钥",
+  "Conversation history": "对话历史",
+  "Account usage from Cursor": "来自 Cursor 的账户用量",
+  "Allow usage access to show this agent's limits.": "允许访问用量以显示此智能体的限额。",
 } as const;

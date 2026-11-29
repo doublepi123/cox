@@ -4905,4 +4905,29 @@ export const en = {
   "DeepSeek Harness home": "DeepSeek Harness home",
   "Optional. Settings, credentials and sessions directory. Defaults to ~/.dsh.":
     "Optional. Settings, credentials and sessions directory. Defaults to ~/.dsh.",
+  "Set up": "Set up",
+  "Usage access": "Usage access",
+  "Usage access for {provider}": "Usage access for {provider}",
+  "Could not save usage access": "Could not save usage access",
+  "Don't allow": "Don't allow",
+  Allow: "Allow",
+  "Show agent usage?": "Show agent usage?",
+  "Cox reads these from each agent, system-wide. Pick which agents to allow.":
+    "Cox reads these from each agent, system-wide. Pick which agents to allow.",
+  "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.":
+    "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.",
+  "Reads its session history, and its sign-in to ask xAI for your credits.":
+    "Reads its session history, and its sign-in to ask xAI for your credits.",
+  "Reads its usage database, and its Go key to ask OpenCode for your Go limits.":
+    "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
+  "Reads its conversation history.": "Reads its conversation history.",
+  "Asks Cursor for your account's usage, using the API key you gave Cox.":
+    "Asks Cursor for your account's usage, using the API key you gave Cox.",
+  "Reads its session history.": "Reads its session history.",
+  "Session history and sign-in": "Session history and sign-in",
+  "Usage database and Go key": "Usage database and Go key",
+  "Conversation history": "Conversation history",
+  "Account usage from Cursor": "Account usage from Cursor",
+  "Allow usage access to show this agent's limits.":
+    "Allow usage access to show this agent's limits.",
 } as const;

@@ -84,6 +84,7 @@ const create = (
 ) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
+    usageAccess: Effect.succeed(true),
     displayName: undefined,
     environment,
     enabled: true,
@@ -866,6 +867,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       };
       const instance = yield* OpenCodeDriver.create({
         instanceId: ProviderInstanceId.make("opencode-usage-recovery"),
+        usageAccess: Effect.succeed(true),
         displayName: undefined,
         environment: [
           {
@@ -1084,6 +1086,7 @@ it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
         const binaryPath = npmGlobalInstall(NodePath.join(root, "v1"), ["opencode-ai"], "opencode");
         const instance = yield* OpenCodeDriver.create({
           instanceId: ProviderInstanceId.make("opencode-update"),
+          usageAccess: Effect.succeed(true),
           displayName: undefined,
           environment: [],
           enabled: true,

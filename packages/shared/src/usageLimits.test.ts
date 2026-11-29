@@ -21,6 +21,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  limitsNotice,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -152,6 +153,21 @@ describe("new thread model fallback", () => {
         ],
       }).selection,
     ).toEqual(usesFallback ? fallback : defaultSelection);
+  });
+});
+
+describe("limitsNotice", () => {
+  it("asks for usage access before reporting limits it could not read", () => {
+    expect(
+      limitsNotice({
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        windows: [],
+        needsUsageAccess: true,
+      }),
+    ).toBe("Allow usage access to show this agent's limits.");
+    expect(limitsNotice({ checkedAt: "2026-11-01T00:00:00.000Z", windows: [] })).toBe(
+      "No limits reported.",
+    );
   });
 });
 
