@@ -144,6 +144,14 @@ describe("orderDiffFiles", () => {
     }
   });
 
+  it("orders an exact extension match before its importer", () => {
+    expect(order([file("a.js", ['import "./z.mjs";']), file("z.mjs"), file("z.js")])).toEqual([
+      "z.js",
+      "z.mjs",
+      "a.js",
+    ]);
+  });
+
   it("keeps the tiers apart and orders tests by the source they cover", () => {
     expect(
       order([
