@@ -27,6 +27,7 @@ export function ProviderSubagentBar(props: {
   const announcement = formatProviderSubagentStatus(
     status === null ? null : { ...status, startedAt: null },
     0,
+    translateUi,
   );
 
   // Sized by the composer, not the viewport: a docked side panel narrows the
@@ -55,7 +56,7 @@ export function ProviderSubagentBar(props: {
           )}
         </span>
         <span
-          ref={tickTextContent((nowMs) => formatProviderSubagentStatus(status, nowMs), live)}
+          ref={tickTextContent((nowMs) => formatProviderSubagentStatus(status, nowMs, translateUi), live)}
           aria-hidden
           className="min-w-0 max-w-full truncate text-muted-foreground tabular-nums @max-[560px]/composer-surface:text-xs"
         />

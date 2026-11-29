@@ -28,6 +28,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatModelSelectionEffort,
+  formatProviderSubagentStatus,
   formatSubagentEffort,
   presentPendingBackgroundWork,
   presentProviderGoal,
@@ -37,6 +38,15 @@ import {
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
+
+const translateJapanese = (
+  message: string,
+  values?: Readonly<Record<string, string | number>>,
+): string => {
+  const translated = message === "{minutes}m {seconds}s" ? "{minutes}分{seconds}秒" : message;
+  return translated.replace(/\{(\w+)\}/g, (_, key: string) => String(values?.[key] ?? `{${key}}`));
+};
+
 
 function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
   return {
@@ -730,11 +740,33 @@ describe("formatModelSelectionEffort", () => {
 });
 
 describe("presentProviderGoal", () => {
+  it("localizes goal and subagent durations", () => {
+    expect(
+      presentProviderGoal(
+        { objective: "Ship the feature", status: "paused", timeUsedSeconds: 125 },
+        false,
+        translateJapanese,
+      ).usage,
+    ).toBe("2分5秒");
+    expect(
+      formatProviderSubagentStatus(
+        {
+          status: "completed",
+          startedAt: "2026-07-28T10:00:00.000Z",
+          completedAt: "2026-07-28T10:02:05.000Z",
+        },
+        0,
+        translateJapanese,
+      ),
+    ).toBe("Completed in 2分5秒");
+  });
+
   it("rolls token counts that round to 1000k over to 1m", () => {
     const usage = (tokensUsed: number) =>
       presentProviderGoal(
         { objective: "Ship the feature", status: "active", tokensUsed, tokenBudget: 2_000_000 },
         true,
+        translateJapanese,
       ).usage;
     expect(usage(999_499)).toBe("999k / 2m tokens");
     expect(usage(999_500)).toBe("1m / 2m tokens");
@@ -749,6 +781,7 @@ describe("presentProviderGoal", () => {
           tokenBudget: 999_500,
         },
         false,
+        translateJapanese,
       ).usage,
     ).toBe("1m / 1m tokens");
   });

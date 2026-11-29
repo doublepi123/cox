@@ -238,10 +238,11 @@ export function goalNowItem(input: {
   readonly threadId: ThreadId;
   readonly goal: OrchestrationV2ProviderGoal;
   readonly isWorking: boolean;
+  readonly translate: Parameters<typeof presentProviderGoal>[2];
   readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
 }): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking);
+  const presentation = presentProviderGoal(input.goal, isWorking, input.translate);
   return {
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,

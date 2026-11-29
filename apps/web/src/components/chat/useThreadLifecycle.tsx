@@ -1,4 +1,6 @@
+import { useTranslation } from "../../i18n";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
@@ -136,6 +138,7 @@ interface ThreadLifecycleInput {
  * banners, opening related threads, and standalone slash commands.
  */
 export function useThreadLifecycle(input: ThreadLifecycleInput) {
+  const { t: translateUi } = useTranslation();
   const {
     environmentId,
     routeThreadKey,
@@ -544,6 +547,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadId: activeThread.id,
           goal: activeGoal,
           isWorking,
+          translate: translateUi,
           onSendCommand: sendStandaloneCommandStable,
         })
       : null;

@@ -37,7 +37,7 @@ import {
   getProviderOptionStatedValue,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -377,6 +377,7 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
 export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
+  translate: Parameters<typeof formatWorkflowDuration>[1],
 ): string {
   if (status === null) return "Starting";
   const label = SUBAGENT_STATUS_LABELS[status.status];
@@ -389,8 +390,11 @@ export function formatProviderSubagentStatus(
       ? Number.NaN
       : Date.parse(status.completedAt);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return label;
-  const elapsed = formatDuration(Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000));
-  return live ? `${label} ${elapsed}` : `${label} in ${elapsed}`;
+  const elapsed = formatWorkflowDuration(
+    Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000),
+    translate,
+  );
+  return translate(live ? "{label} {elapsed}" : "{label} in {elapsed}", { label, elapsed });
 }
 
 export function deriveThreadRuntime(
@@ -711,6 +715,7 @@ function formatGoalTokens(tokens: number): string {
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
+  translate: Parameters<typeof formatWorkflowDuration>[1],
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
@@ -721,7 +726,7 @@ export function presentProviderGoal(
     );
   }
   if (goal.timeUsedSeconds !== undefined && goal.timeUsedSeconds >= 60) {
-    usage.push(formatDuration(goal.timeUsedSeconds * 1_000));
+    usage.push(formatWorkflowDuration(goal.timeUsedSeconds * 1_000, translate));
   }
   if (goal.checks !== undefined && goal.checks > 0) {
     usage.push(`${goal.checks} ${goal.checks === 1 ? "check" : "checks"}`);
