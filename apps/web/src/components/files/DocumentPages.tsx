@@ -47,6 +47,9 @@ export function sanitizeDocumentHtml(source: string): string {
       "dt",
       "dd",
       "img",
+      "ruby",
+      "rt",
+      "rp",
     ],
     ALLOWED_ATTR: [
       "src",

@@ -676,6 +676,12 @@ describe("bounded binary previews", () => {
       }
     }
   });
+
+  it("keeps ruby readings above their base text", () => {
+    expect(
+      sanitizeDocumentHtml("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>"),
+    ).toBe("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>");
+  });
 });
 import {
   OFFICE_PREVIEW_MAX_COLUMNS,
