@@ -527,3 +527,79 @@ it.effect("sql: a finished subagent thread settles while its parent stays active
     assert.deepEqual(ids, [child]);
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: a link card stops asking once a later run completes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("link-card");
+    const cardAt = DateTime.add(old, { minutes: 1 });
+    const firstRunId = yield* createRun(threadId, "completed", 1);
+    yield* store.apply({
+      id: EventId.make("event:link-card"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: cardAt,
+      payload: {
+        id: TurnItemId.make("item:link-card"),
+        threadId,
+        runId: firstRunId,
+        nodeId: NodeId.make("node:link-card"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "link_request",
+        status: "waiting",
+        title: null,
+        startedAt: cardAt,
+        completedAt: null,
+        updatedAt: cardAt,
+        reason: "Run the suite there.",
+        linkStatus: "pending",
+      },
+    });
+    const assertAsking = (expected: boolean) =>
+      Effect.gen(function* () {
+        const snapshot = yield* store.getShellSnapshot();
+        const shell = snapshot.threads.find((thread) => thread.id === threadId)!;
+        const projection = yield* store.getThreadProjection(threadId);
+        for (const candidate of [shell, ProjectionStore.threadShellFromProjection(projection)]) {
+          assert.equal(candidate.pendingRuntimeRequest?.id, expected ? "item:link-card" : null);
+        }
+        const ids = yield* store
+          .getSettlementCandidates()
+          .pipe(Effect.map((rows) => rows.map((row) => row.id)));
+        assert.deepEqual(ids, expected ? [] : [threadId]);
+      });
+    yield* assertAsking(true);
+
+    // Another thread's agent writes in (cox_thread_send) and the thread runs a turn to completion.
+    const laterAt = DateTime.add(cardAt, { seconds: 1 });
+    const laterRunId = RunId.make("run:later");
+    yield* store.apply({
+      id: EventId.make("event:run:later"),
+      type: "run.created",
+      threadId,
+      occurredAt: laterAt,
+      payload: {
+        id: laterRunId,
+        threadId,
+        ordinal: 2,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:agent-writes"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: laterAt,
+        startedAt: laterAt,
+        completedAt: laterAt,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* assertAsking(false);
+  }).pipe(Effect.provide(layerSql)),
+);
