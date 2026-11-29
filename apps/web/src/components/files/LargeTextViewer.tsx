@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n";
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
@@ -78,6 +79,7 @@ export default function LargeTextViewer(props: {
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
 }) {
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
@@ -260,9 +262,11 @@ export default function LargeTextViewer(props: {
       >
         {meta.complete ? (
           <>
-            {Math.max(0, meta.count - (props.delimiter && meta.count ? 1 : 0)).toLocaleString()}{" "}
+            {countFormat.format(Math.max(0, meta.count - (props.delimiter && meta.count ? 1 : 0)))}{" "}
             {props.delimiter ? "rows" : "lines"}
-            {props.delimiter ? ` · ${meta.count ? meta.columns.toLocaleString() : 0} columns` : ""}
+            {props.delimiter
+              ? ` · ${countFormat.format(meta.count ? meta.columns : 0)} columns`
+              : ""}
             {meta.sizeBytes !== undefined
               ? ` · ${meta.sizeBytes === 0 ? "0 bytes" : formatAttachmentSize(meta.sizeBytes)}`
               : null}

@@ -73,6 +73,7 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "~/themePalette";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
+import { setLanguagePreference } from "~/i18n";
 import LargeTextViewer from "./LargeTextViewer";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { OfficeFilePreview } from "./OfficeFilePreview";
@@ -1315,6 +1316,22 @@ describe("large text preview recovery", () => {
       expect(hasBanner()).toBe(truncated);
     },
   );
+
+  it("formats the line count with the selected app locale", async () => {
+    const numberFormat = vi.spyOn(Intl, "NumberFormat");
+    setLanguagePreference("zh");
+    try {
+      await using screen = await render(
+        <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />,
+      );
+      const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+      await vi.waitFor(() => expect(status()).toMatch(/^1,234 /));
+      expect(numberFormat).toHaveBeenCalledWith("zh");
+    } finally {
+      numberFormat.mockRestore();
+      setLanguagePreference("system");
+    }
+  });
 
   it("reloads a partial page when the indexed row count grows", async () => {
     const load = vi.fn();
