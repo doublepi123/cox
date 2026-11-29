@@ -2,6 +2,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PullRequestUpdateMethod } from "@t3tools/contracts";
 import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { useFormattingLocale } from "~/i18n";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -31,10 +32,11 @@ function PullRequestBaseFreshnessWarning({
   readonly className?: string;
   readonly children?: ReactNode;
 }) {
+  const locale = useFormattingLocale();
   const behind =
     freshness.behindBy === null
       ? ""
-      : ` by ${freshness.behindBy.toLocaleString()} ${
+      : ` by ${new Intl.NumberFormat(locale).format(freshness.behindBy)} ${
           freshness.behindBy === 1 ? "commit" : "commits"
         }`;
   const summary = `This branch is out-of-date with ${baseBranch}${behind}.`;
