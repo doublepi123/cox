@@ -408,10 +408,17 @@ export async function openDocument(
     const tables = find(root, "table:table");
     if (!tables.length || tables.length > 100)
       throw new Error("This workbook has no sheets or too many sheets to preview.");
+    const hidden = new Set<string>();
+    for (const style of find(root, "style:style", "office:body"))
+      if (style.attrs["style:family"] === "table" && style.attrs["style:name"])
+        if (find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false")
+          hidden.add(style.attrs["style:name"]);
+    const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
+    if (!visible.length) throw new Error("This workbook has no visible sheets to preview.");
     let cellBytes = 0;
     return {
       type: "ods",
-      sheets: tables.map((table, index) => {
+      sheets: visible.map((table, index) => {
         const rows: string[][] = [];
         let truncated = false;
         let pendingEmptyRows = 0;
