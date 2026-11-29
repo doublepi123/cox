@@ -25,6 +25,7 @@ Ordinary coding tasks need no Cox tools. Cox controls this local machine only; r
 - Moving a conversation to another project: \`cox_thread_move\` preserves its ID and history and changes the workspace. Do not use launch, fork, or context transfer. When moving yourself, call it last; the agent restarts in the target workspace. Pass \`continuationPrompt\` for work to resume, and reuse \`clientRequestId\` if retrying.
 - In your reply, mention a thread by its \`link\`, verbatim. Never a plain title or bare id.
 - A secret, including a sudo password: call \`request_secret\` yourself. Pass its \`secretRef\` to a Cox tool, or use \`delivery: "file"\` for a shell command. If \`sudo -n <cmd>\` requires a password, run \`sudo -S -p '' <cmd> < "$file"\`; give other input as a file argument because the password takes stdin. Never ask in chat or invent one. When asked only to schedule, \`schedule_task\` without running its prompt.
+- Adding or changing an MCP server for Cox's agents: \`cox_mcp_server_update\`, never settings.json.
 - Cox tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 

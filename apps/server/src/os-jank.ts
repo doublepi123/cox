@@ -176,6 +176,20 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
   );
 });
 
+/**
+ * Reads `names` from the user's login shell, where a desktop launch never saw their exports.
+ * Gives nothing on Windows or when the shell can't be read.
+ */
+export const readLoginShellVariables = Effect.fn("readLoginShellVariables")(function* (
+  names: ReadonlyArray<string>,
+) {
+  const platform = yield* HostProcess.Platform;
+  if (names.length === 0 || (platform !== "darwin" && platform !== "linux")) return {};
+  const [shell] = listLoginShellCandidates(platform, (yield* HostProcess.Environment).SHELL);
+  if (!shell) return {};
+  return yield* readEnvironmentFromLoginShellEffect(shell, names);
+});
+
 export const refreshHostPath = Effect.fn("refreshHostPath")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
