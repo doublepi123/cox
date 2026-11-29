@@ -141,6 +141,24 @@ describe("ThemeImportDialog", () => {
     }
   });
 
+  it("reformats the count when the app language changes", async () => {
+    searchOpenVsxThemes.mockReset().mockResolvedValue([{ ...extension, downloadCount: 1_200_000 }]);
+    setLanguagePreference("en");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    await userEvent.fill(page.getByRole("searchbox"), "night");
+    await expect.element(page.getByText("acme · 1.2M downloads", { exact: true })).toBeVisible();
+    setLanguagePreference("zh");
+    await expect.element(page.getByText("acme · 120万 次下载", { exact: true })).toBeVisible();
+  });
+
   // StrictMode replays ref attach/detach on mount, which must not end the session.
   it("searches Open VSX under StrictMode", async () => {
     searchOpenVsxThemes.mockReset();

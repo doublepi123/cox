@@ -1,4 +1,4 @@
-import { translateCurrent, useTranslation } from "../../i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "../../i18n";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
@@ -31,10 +31,6 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 
-const DOWNLOAD_FORMAT = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
   { value: "downloadCount", label: "Most downloaded" },
@@ -238,6 +234,10 @@ export function ThemeSearchSection({
   onInstalled: (themes: ReadonlyArray<ThemeDefinition>, context: { updated: boolean }) => void;
 }) {
   const { t } = useTranslation();
+  const downloadFormat = new Intl.NumberFormat(useFormattingLocale(), {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<OpenVsxThemeSort>("downloadCount");
   const [results, setResults] = useState<ReadonlyArray<OpenVsxThemeExtension> | null>(null);
@@ -432,7 +432,7 @@ export function ThemeSearchSection({
                         {t(
                           extension.downloadCount === 1 ? "{count} download" : "{count} downloads",
                           {
-                            count: DOWNLOAD_FORMAT.format(extension.downloadCount),
+                            count: downloadFormat.format(extension.downloadCount),
                           },
                         )}
                       </p>
