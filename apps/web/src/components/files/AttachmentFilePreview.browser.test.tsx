@@ -1,4 +1,5 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
+import { setLanguagePreference } from "~/i18n";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -688,6 +689,58 @@ import {
   type OfficeWorkerRequest,
   type OfficeWorkerResult,
 } from "./officePreviewProtocol";
+
+it("formats archive and SQLite counts and dates in the app language, not the browser's", async () => {
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const zip = new JSZip();
+  const date = new Date("2026-11-25T12:00:00Z");
+  for (let i = 0; i < 1000; i++) {
+    zip.file(`items/f-${i}.txt`, "", { createFolders: false, date });
+  }
+  const archiveSrc = URL.createObjectURL(
+    new Blob([await zip.generateAsync({ type: "arraybuffer", compression: "STORE" })]),
+  );
+  const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+    import("sql.js"),
+    import("sql.js/dist/sql-wasm.wasm?url"),
+  ]);
+  const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+  const database = new SQL.Database();
+  database.run(
+    "CREATE TABLE items (id INTEGER); WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1050) INSERT INTO items SELECT x FROM cnt;",
+  );
+  const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+  database.close();
+  try {
+    {
+      await using screen = await render(
+        <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("1,000 entries");
+        expect(
+          [...screen.container.querySelectorAll("tbody td")].map((cell) =>
+            cell.textContent?.trim(),
+          ),
+        ).toContain(new Intl.DateTimeFormat("zh", { timeZone: "UTC" }).format(date));
+      }, 10_000);
+    }
+    {
+      await using screen = await render(
+        <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("items (1,050 rows)");
+        expect(screen.container.textContent).toContain("1–50 of 1,050");
+        expect(screen.container.textContent).toContain("1,050 rows · 1 column");
+      }, 10_000);
+    }
+  } finally {
+    URL.revokeObjectURL(archiveSrc);
+    URL.revokeObjectURL(sqliteSrc);
+  }
+});
 
 describe("large text preview recovery", () => {
   it("retains the workspace viewer across URL renewals and reloads revisions and manual refreshes", async () => {

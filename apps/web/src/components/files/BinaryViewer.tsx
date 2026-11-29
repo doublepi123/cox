@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Read-only cells retain their database row and column positions. */
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
@@ -36,8 +36,8 @@ type Archive = Extract<BinaryWorkerResult, { type: "archive" }>;
 type Database = Extract<BinaryWorkerResult, { type: "sqlite" }>;
 type Rows = Extract<BinaryWorkerResult, { type: "rows" }>;
 
-const countLabel = (count: number, one: string, many: string) =>
-  `${count.toLocaleString()} ${count === 1 ? one : many}`;
+const countLabel = (count: number, one: string, many: string, format: Intl.NumberFormat) =>
+  `${format.format(count)} ${count === 1 ? one : many}`;
 
 function ArchiveFile(props: { readonly path: string; readonly bytes: Uint8Array<ArrayBuffer> }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -83,6 +83,8 @@ export default function BinaryViewer(props: {
   readonly onRetry?: () => void;
 }) {
   const { t } = useTranslation();
+  const locale = useFormattingLocale();
+  const numberFormat = new Intl.NumberFormat(locale);
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [archive, setArchive] = useState<Archive | null>(null);
   const [database, setDatabase] = useState<Database | null>(null);
@@ -224,7 +226,7 @@ export default function BinaryViewer(props: {
             {selectedPath ?? (folder || "Archive contents")}
           </span>
           <span className="shrink-0 text-muted-foreground">
-            {countLabel(archive.entries.length, "entry", "entries")}
+            {countLabel(archive.entries.length, "entry", "entries", numberFormat)}
             {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes)}` : ""}
           </span>
         </div>
@@ -241,13 +243,13 @@ export default function BinaryViewer(props: {
               >
                 <SelectTrigger aria-label="Table" aria-disabled={busy} aria-busy={busy} size="xs">
                   <SelectValue>
-                    {table.name} ({countLabel(table.count, "row", "rows")})
+                    {table.name} ({countLabel(table.count, "row", "rows", numberFormat)})
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {database.tables.map((item) => (
                     <SelectItem key={item.name} value={item.name}>
-                      {item.name} ({countLabel(item.count, "row", "rows")})
+                      {item.name} ({countLabel(item.count, "row", "rows", numberFormat)})
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -263,7 +265,7 @@ export default function BinaryViewer(props: {
             <span className="shrink-0 tabular-nums" aria-live="polite">
               {table.count === 0
                 ? "0 rows"
-                : `${page * SQLITE_PAGE_SIZE + 1}–${Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE)} of ${table.count.toLocaleString()}`}
+                : `${numberFormat.format(page * SQLITE_PAGE_SIZE + 1)}–${numberFormat.format(Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE))} of ${numberFormat.format(table.count)}`}
             </span>
             <FileSurfaceAction
               label="Next rows"
@@ -277,8 +279,10 @@ export default function BinaryViewer(props: {
             className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
             role="status"
           >
-            {countLabel(table.count, "row", "rows")} ·{" "}
-            {rows ? countLabel(rows.columns.length, "column", "columns") : "… columns"}
+            {countLabel(table.count, "row", "rows", numberFormat)} ·{" "}
+            {rows
+              ? countLabel(rows.columns.length, "column", "columns", numberFormat)
+              : "… columns"}
             {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes)}` : ""}
           </div>
           <FileSurfaceNotice>
@@ -357,7 +361,7 @@ export default function BinaryViewer(props: {
                       : formatAttachmentSize(item.size)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
-                    {formatArchiveModifiedDate(item.modified)}
+                    {formatArchiveModifiedDate(item.modified, locale)}
                   </td>
                 </tr>
               ))}
