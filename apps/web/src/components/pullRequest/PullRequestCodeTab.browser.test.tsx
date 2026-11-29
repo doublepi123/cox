@@ -9,6 +9,7 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
+import { RegistryProvider } from "@effect/atom-react";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -311,6 +312,54 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("2 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+});
+
+// regression: a source file's fold was keyed by the whole patch's hash, so any refresh dropped it
+it("keeps a source file expanded when a background refresh changes another file", async () => {
+  setup({ paged: false });
+  mocks.reviewFixture = true;
+  mocks.refreshed = false;
+  using _fixture = {
+    [Symbol.dispose]() {
+      mocks.reviewFixture = false;
+      mocks.refreshed = false;
+    },
+  };
+  // Its own registry, so the refreshed patch an earlier test cached is not the starting diff.
+  const backgroundTab = (backgroundRefreshToken: number) => (
+    <RegistryProvider>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        detail={detail}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        backgroundRefreshToken={backgroundRefreshToken}
+      />
+    </RegistryProvider>
+  );
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(backgroundTab(0), { container });
+  await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+  const diffToggle = async (path: string) => {
+    const header = screen.getByText(path, { exact: true }).first();
+    await expect.element(header).toBeVisible();
+    const { host } = header.element().getRootNode() as ShadowRoot;
+    return page.elementLocator(host).getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  };
+  const toggle = await diffToggle("a.ts");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+
+  mocks.refreshed = true;
+  await screen.rerender(backgroundTab(1));
+
+  await expect.element(screen.getByText("2 files", { exact: true })).toBeVisible();
+  await expect.element(await diffToggle("a.ts")).toHaveAttribute("aria-expanded", "true");
 });
 
 it("keeps the diff after a refresh that brings back the same page", async () => {

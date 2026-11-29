@@ -766,7 +766,11 @@ function PullRequestCodeTab({
 
   const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = annotatedFiles.map(
     ({ fileKey, path, fileDiff, annotations, annotationsVersion }) => {
-      const collapsed = isFileDiffCollapsed(fileKey, effectiveFoldOverride, toggledFiles);
+      const collapsed = isFileDiffCollapsed(
+        buildFileDiffIdentityKey(fileDiff),
+        effectiveFoldOverride,
+        toggledFiles,
+      );
       const viewedMark = filesViewedEnabled
         ? `e${isFileViewed(path) ? "v" : ""}${isFileViewedStale(path) ? "s" : ""}`
         : "";
@@ -807,13 +811,19 @@ function PullRequestCodeTab({
     );
   };
 
-  const toggleFile = (fileKey: string) =>
+  const foldKeyByItem = new Map(
+    items.map((item) => [item.id, buildFileDiffIdentityKey(item.fileDiff)]),
+  );
+  const toggleFile = (itemId: string) => {
+    const fileKey = foldKeyByItem.get(itemId);
+    if (fileKey === undefined) return;
     setToggledFiles((current) => {
       const next = new Set(current);
       if (next.has(fileKey)) next.delete(fileKey);
       else next.add(fileKey);
       return next;
     });
+  };
 
   const setFileViewed = (fileKey: string, viewed: boolean, extendRange: boolean) => {
     const range = getFileViewedRange(
@@ -828,7 +838,12 @@ function PullRequestCodeTab({
     setToggledFiles((current) =>
       range.reduce(
         (next, file) =>
-          toggleFileDiffFoldForViewed(file.fileKey, viewed, effectiveFoldOverride, next),
+          toggleFileDiffFoldForViewed(
+            buildFileDiffIdentityKey(file.fileDiff),
+            viewed,
+            effectiveFoldOverride,
+            next,
+          ),
         current,
       ),
     );
@@ -846,7 +861,12 @@ function PullRequestCodeTab({
     // Unfold only: a second reveal before the unfold renders must not fold the file again.
     if (item.collapsed === true) {
       setToggledFiles((current) =>
-        toggleFileDiffFoldForViewed(item.id, false, effectiveFoldOverride, current),
+        toggleFileDiffFoldForViewed(
+          buildFileDiffIdentityKey(item.fileDiff),
+          false,
+          effectiveFoldOverride,
+          current,
+        ),
       );
     }
     codeViewReveal.request(item.id);
@@ -1688,11 +1708,13 @@ function PullRequestCodeTab({
                 renderHeaderMetadata={renderHeaderMetadata}
                 renderAnnotation={renderAnnotation}
                 // Find may repeat requests before render; only unfold, never toggle.
-                onRevealSearchMatch={(item) =>
-                  setToggledFiles((current) =>
-                    toggleFileDiffFoldForViewed(item.id, false, effectiveFoldOverride, current),
-                  )
-                }
+                onRevealSearchMatch={(item) => {
+                  const key = foldKeyByItem.get(item.id);
+                  if (key !== undefined)
+                    setToggledFiles((current) =>
+                      toggleFileDiffFoldForViewed(key, false, effectiveFoldOverride, current),
+                    );
+                }}
                 unsafeCSSExtra={REPLACE_FILE_COUNTS_CSS}
               />
             </FileViewedToggleContext>
