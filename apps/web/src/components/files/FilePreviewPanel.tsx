@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { DownloadIcon, CopyIcon, CheckIcon } from "lucide-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
@@ -1227,6 +1227,7 @@ function FilePreviewPanelContent({
   workspaceMutationId,
 }: FilePreviewPanelProps) {
   const { t } = useTranslation();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
@@ -1674,7 +1675,8 @@ function FilePreviewPanelContent({
       file.data?.truncated &&
       renderMermaid ? (
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
-          Preview limited to the first 1 MB of a {file.data.byteLength.toLocaleString()} byte file.
+          Preview limited to the first 1 MB of a {sizeFormat.format(file.data.byteLength)} byte
+          file.
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -2014,7 +2016,10 @@ export function WorkspaceLargeTextPreview(
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const [revision, setRevision] = useState(0);
   // Each workspace mutation or manual refresh re-mints the URL, so an edited file loads its new bytes.
-  const assetRevision = withRefreshRevision(props.workspaceMutationId ?? null, props.refreshRevision ?? 0);
+  const assetRevision = withRefreshRevision(
+    props.workspaceMutationId ?? null,
+    props.refreshRevision ?? 0,
+  );
   const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([

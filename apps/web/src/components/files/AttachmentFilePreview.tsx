@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -92,6 +92,7 @@ export function AttachmentFilePreview(props: {
   onClose?: () => void;
 }) {
   const { t } = useTranslation();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
@@ -457,7 +458,7 @@ export function AttachmentFilePreview(props: {
       {content?.truncated ? (
         <FileSurfaceNotice>
           Preview limited to the first 1 MB
-          {props.sizeBytes > 0 ? ` of a ${props.sizeBytes.toLocaleString()} byte file` : ""}. Save
+          {props.sizeBytes > 0 ? ` of a ${sizeFormat.format(props.sizeBytes)} byte file` : ""}. Save
           the file to read it in full.
         </FileSurfaceNotice>
       ) : null}

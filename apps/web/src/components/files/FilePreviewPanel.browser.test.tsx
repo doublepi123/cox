@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { setLanguagePreference } from "~/i18n";
 import { isMacPlatform } from "~/lib/utils";
 import {
   createWorkspaceFocusController,
@@ -708,7 +709,9 @@ describe("workspace browser preview refresh", () => {
       };
     };
 
-    await using screen = await render(filePreview(relativePath, null, threadRef, workspaceMutationId));
+    await using screen = await render(
+      filePreview(relativePath, null, threadRef, workspaceMutationId),
+    );
     const shownIframeSrc = () =>
       screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v1Url)).toBe(true));
@@ -774,7 +777,9 @@ describe("workspace large file preview refresh", () => {
       return Promise.resolve(new Response("", { status: 404 }));
     });
 
-    await using screen = await render(filePreview("large.md", null, threadRef, workspaceMutationId));
+    await using screen = await render(
+      filePreview("large.md", null, threadRef, workspaceMutationId),
+    );
     await expect.element(screen.getByText("Initial large body.")).toBeVisible();
 
     waitingForRefresh = true;
@@ -1461,4 +1466,20 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
       expect(raw, `raw:${language}`).toBe(1);
     });
   }
+});
+
+it("groups a truncated workspace preview byte count with the app locale", async () => {
+  using _settings = setup();
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  using format = vi.spyOn(Intl, "NumberFormat");
+  state.file = {
+    relativePath: "flow.mmd",
+    contents: "graph TD\n  A --> B\n",
+    byteLength: 2_345_678,
+    truncated: true,
+  };
+  await using screen = await render(filePreview("flow.mmd"));
+  await expect.element(screen.getByText(/2,345,678 byte file/)).toBeVisible();
+  expect(format).toHaveBeenCalledWith("zh");
 });

@@ -4157,3 +4157,22 @@ it.each([
     await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
   },
 );
+
+it("groups a truncated attachment byte count with the app locale", async () => {
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  using format = vi.spyOn(Intl, "NumberFormat");
+  const file = new Blob(["a".repeat(2_345_678)], { type: "text/markdown" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="notes.md"
+      mimeType="text/markdown"
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("2,345,678 byte file"), {
+    timeout: 10_000,
+  });
+  expect(format).toHaveBeenCalledWith("zh");
+});
