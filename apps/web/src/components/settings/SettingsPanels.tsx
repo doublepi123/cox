@@ -54,7 +54,9 @@ import {
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isMacPlatform } from "../../lib/utils";
-import { useEnvironmentProviders } from "../../state/environments";
+import { localEnvironmentMcpUrl } from "@t3tools/client-runtime/connection";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useEnvironmentProviders, usePrimaryEnvironment } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -1764,6 +1766,9 @@ export function MaintenanceSettingsPanel() {
 }
 export function AboutSettingsPanel() {
   const { t: translateUi } = useTranslation();
+  const environment = usePrimaryEnvironment();
+  const url = environment ? localEnvironmentMcpUrl({ entry: environment.entry }) : null;
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={translateUi("App")}>
@@ -1774,6 +1779,19 @@ export function AboutSettingsPanel() {
         />
       </SettingsSection>
 
+      {url ? (
+        <SettingsSection title={translateUi("MCP URL")}>
+          <SettingsRow
+            {...searchableSetting("mcp-url")}
+            description={<code className="break-all">{url}</code>}
+            control={
+              <Button size="sm" variant="outline" onClick={() => copyToClipboard(url)}>
+                {translateUi(isCopied ? "Copied" : "Copy")}
+              </Button>
+            }
+          />
+        </SettingsSection>
+      ) : null}
       <LocalServiceUpdates />
       <DesktopUpdates />
       <SettingsSection id="legal" title={translateUi("Legal")}>

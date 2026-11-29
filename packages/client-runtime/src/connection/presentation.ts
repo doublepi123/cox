@@ -1,3 +1,4 @@
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import type { ServerConfig } from "@t3tools/contracts";
 
 import type { ConnectionCatalogEntry } from "./catalog.ts";
@@ -97,6 +98,18 @@ export function environmentMcpUrl(input: {
   readonly connectedTarget?: ConnectionTarget | null;
 }): string | null {
   return mcpUrlFromBase(input.entry.target.httpBaseUrl);
+}
+
+export function localEnvironmentMcpUrl(input: {
+  readonly entry: ConnectionCatalogEntry;
+}): string | null {
+  const value = environmentMcpUrl(input);
+  if (value === null) return null;
+  const url = new URL(value);
+  return url.protocol === "https:" ||
+    (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    ? value
+    : null;
 }
 
 function mcpUrlFromBase(httpBaseUrl: string): string | null {

@@ -703,6 +703,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["generated thread titles prompt custom style naming rename regenerate"],
   },
   {
+    id: "mcp-url",
+    title: "MCP URL",
+    to: "/settings/about",
+    searchTerms: ["outside agents chatgpt claude codex oauth server address copy"],
+  },
+  {
     id: "app-version",
     title: "Version",
     to: "/settings/about",
