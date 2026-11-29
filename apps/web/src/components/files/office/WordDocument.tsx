@@ -3,7 +3,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { FileSurfaceLoading } from "../fileSurfaceChrome";
+import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import {
@@ -96,21 +96,27 @@ export default function WordDocument(props: {
       .catch(onError);
   };
   return (
-    <OfficePages
-      pages={opened.pages}
-      paint={opened.paint}
-      label="Page"
-      scrollRef={scroll}
-      onError={onError}
-      overlay={(index) => (
-        <WordTextLayer
-          engine={opened.engine}
-          index={index}
-          page={opened.pages[index]}
-          follow={follow}
-        />
-      )}
-    />
+    <div
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
+      onKeyDown={selectRenderedContentOnSelectAll}
+    >
+      <OfficePages
+        pages={opened.pages}
+        paint={opened.paint}
+        label="Page"
+        scrollRef={scroll}
+        onError={onError}
+        overlay={(index) => (
+          <WordTextLayer
+            engine={opened.engine}
+            index={index}
+            page={opened.pages[index]}
+            follow={follow}
+          />
+        )}
+      />
+    </div>
   );
 }
 
