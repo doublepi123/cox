@@ -761,7 +761,8 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, singleToken);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        found = findMessageToken(text, (folded ??= foldInPlace(text)), foldedToken, singleToken);
+        found =
+          findMessageToken(text, (folded ??= foldInPlace(text)), foldedToken, singleToken) ?? found;
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;
