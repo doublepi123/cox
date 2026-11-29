@@ -203,16 +203,34 @@ function orderByImports(
   return ordered;
 }
 
-function testedSourcePosition(path: string, sourcePositions: ReadonlyMap<string, number>): number {
-  let name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
-  while (name.length > 0) {
-    const position = sourcePositions.get(name);
+// `a.logic.test.ts` covers `a.logic.ts` while `a.browser.test.ts` covers `a.ts`, so the longest
+// dotted prefix that names a source file wins, and a source beside the test wins over a same-named
+// one in another folder.
+function testedSourcePosition(
+  path: string,
+  sourcePositions: ReadonlyMap<string, number>,
+  pathPositions: ReadonlyMap<string, number>,
+): number {
+  const directory = path.slice(0, path.lastIndexOf("/") + 1);
+  const name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
+  return (
+    longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
+    longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
+    Number.MAX_SAFE_INTEGER
+  );
+}
+
+function longestPrefixPosition(
+  name: string,
+  positionOf: (prefix: string) => number | undefined,
+): number | undefined {
+  for (let prefix = name; ;) {
+    const position = positionOf(prefix);
     if (position !== undefined) return position;
-    const dot = name.lastIndexOf(".");
-    if (dot <= 0) break;
-    name = name.slice(0, dot);
+    const dot = prefix.lastIndexOf(".");
+    if (dot <= 0) return undefined;
+    prefix = prefix.slice(0, dot);
   }
-  return Number.MAX_SAFE_INTEGER;
 }
 
 export function orderDiffFiles(
@@ -253,15 +271,17 @@ export function orderDiffFiles(
   const orderedSource = orderByImports(sourcePaths, imports);
 
   const sourcePositions = new Map<string, number>();
+  const pathPositions = new Map<string, number>();
   orderedSource.forEach((path, index) => {
     const base = baseName(path);
     if (!sourcePositions.has(base)) sourcePositions.set(base, index);
+    pathPositions.set(stripExtension(path), index);
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")
     .sort((left, right) => {
-      const leftPosition = testedSourcePosition(left, sourcePositions);
-      const rightPosition = testedSourcePosition(right, sourcePositions);
+      const leftPosition = testedSourcePosition(left, sourcePositions, pathPositions);
+      const rightPosition = testedSourcePosition(right, sourcePositions, pathPositions);
       return leftPosition - rightPosition || left.localeCompare(right);
     });
 
