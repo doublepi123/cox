@@ -24,11 +24,14 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
+  useAssetUrlRefresh: () => refreshAssetUrl,
   useAssetUrlState: (_environmentId, resource) => {
     if (resource) state.assetResources.push(resource);
     return state.assetUrl;
   },
 }));
+
+const refreshAssetUrl = async () => (state.assetUrl._tag === "Success" ? state.assetUrl.url : null);
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -642,6 +645,25 @@ describe("source file scroll", () => {
       expect(box.top).toBeGreaterThanOrEqual(viewport.top);
       expect(box.bottom).toBeLessThanOrEqual(viewport.bottom);
     }, wait);
+  });
+});
+
+describe("save file", () => {
+  it("offers one Save file, whether the toolbar or the preview provides it", async () => {
+    using _settings = setup();
+    state.file = { relativePath: "notes.txt", contents: "notes", byteLength: 5, truncated: false };
+    await using screen = await render(filePreview("notes.txt"));
+    const save = screen.getByRole("button", { name: "Save file", exact: true });
+    await expect.element(save).toBeVisible();
+
+    state.assetUrl = {
+      _tag: "Success",
+      url: "data:application/rtf,%7B%5Crtf1%20notes%7D",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    await screen.rerender(filePreview("notes.rtf"));
+    await expect.element(save).toBeVisible();
+    expect(save.elements()).toHaveLength(1);
   });
 });
 

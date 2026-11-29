@@ -3904,6 +3904,7 @@ export const zh = {
   Create: "创建",
   "Copy URL": "复制 URL",
   "Open file": "打开文件",
+  "Save file": "保存文件",
   "Close tab": "关闭标签页",
   Restart: "重启",
   "Connected to local server": "已连接到本地服务器",

@@ -4126,6 +4126,7 @@ export const en = {
   Create: "Create",
   "Copy URL": "Copy URL",
   "Open file": "Open file",
+  "Save file": "Save file",
   "Close tab": "Close tab",
   Restart: "Restart",
   "Connected to local server": "Connected to local server",
