@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.52 — 2026-11-29
+
+- Oh My Pi installs as the verified standalone musl binary on Alpine and other musl Linux hosts,
+  such as the local environment in CoCode; other platforms keep the npm and Bun install.
+
 ## 0.2.51 — 2026-11-29
 
 - Port the November 29 T3 batch: 474 of 580 upstream commits ported and 13 already covered by
