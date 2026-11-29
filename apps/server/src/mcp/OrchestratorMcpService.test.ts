@@ -2744,6 +2744,45 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(child.model, selection.model);
             assert.deepEqual(yield* service.createThreads(scope, request), first);
 
+            for (const [index, titleCase] of [
+              {
+                prompt: "Review the auth flow\n\nPay special attention to token renewal.",
+                expected: "Review the auth flow",
+              },
+              {
+                prompt: "Review the auth flow\rPay special attention to token renewal.",
+                expected: "Review the auth flow",
+              },
+              {
+                prompt: "Review the auth flow\u2028Pay special attention to token renewal.",
+                expected: "Review the auth flow",
+              },
+              {
+                prompt: `\n\n  ${"a".repeat(80)}  \nmore`,
+                expected: "a".repeat(80),
+              },
+              {
+                title: "Auth review",
+                prompt: "Review the auth flow\nmore",
+                expected: "Auth review",
+              },
+            ].entries()) {
+              const created = yield* service.createThreads(scope, {
+                threads: [
+                  {
+                    ...request.threads[0]!,
+                    ...(titleCase.title === undefined ? {} : { title: titleCase.title }),
+                    prompt: titleCase.prompt,
+                  },
+                ],
+                clientRequestId: `first-line-title-${index}`,
+              });
+              const projection = yield* orchestrator.getThreadProjection(
+                created.threads[0]!.threadId,
+              );
+              assert.equal(projection.thread.title, titleCase.expected);
+            }
+
             // The creation receipt exists, but this prompt has not been accepted yet.
             const withPrompt = {
               ...request,
@@ -3402,7 +3441,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                     getThreadShell: () => Effect.succeed(null),
                   }),
                   ServerSettings.layerTest(),
-                  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({
+                    getProviders: Effect.succeed([]),
+                  }),
                   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
                     list: () => Effect.succeed([]),
                   }),
