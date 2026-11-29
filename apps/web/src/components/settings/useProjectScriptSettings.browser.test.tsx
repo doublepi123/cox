@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { act, render } from "../../../test/render";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -7,6 +8,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -43,6 +45,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
+import { useProjectScriptEditing } from "../chat/useProjectScriptEditing";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 
 const environmentId = EnvironmentId.make("remote");
@@ -207,4 +210,64 @@ describe("useProjectScriptSettings", () => {
       expect(commands.upsertKeybinding).not.toHaveBeenCalled();
     },
   );
+});
+
+it("keeps both project actions when imports overlap", async () => {
+  const project = {
+    id: ProjectId.make("overlap"),
+    environmentId,
+    title: "Demo",
+    workspaceRoot: "/workspace",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    scripts: [],
+  };
+  const settings = DEFAULT_UNIFIED_SETTINGS;
+  let editing: ReturnType<typeof useProjectScriptEditing> | undefined;
+  function ImportProbe() {
+    const next = useProjectScriptEditing({ environmentId, project, settings });
+    useEffect(() => {
+      editing = next;
+    }, [next]);
+    return null;
+  }
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const writes: ProjectScript[][] = [];
+  commands.updateSettings.mockReset().mockImplementation(
+    async (request: {
+      input: {
+        patch: {
+          projectSettingsOverrides?: Record<string, { defaultProjectScripts: ProjectScript[] }>;
+          projectScriptOverrides?: Record<string, ProjectScript[]>;
+        };
+      };
+    }) => {
+      const saved =
+        request.input.patch.projectSettingsOverrides?.[project.id]?.defaultProjectScripts ??
+        request.input.patch.projectScriptOverrides?.[project.id] ??
+        [];
+      writes.push(saved);
+      if (writes.length === 1) await hold;
+      return AsyncResult.success({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectScriptOverrides: { [project.id]: saved },
+        projectSettingsOverrides: { [project.id]: { defaultProjectScripts: saved } },
+      });
+    },
+  );
+  await using _screen = await render(<ImportProbe />);
+  const first = editing!.saveProjectScript({ ...input, name: "Shared build" });
+  const second = editing!.saveProjectScript({ ...input, name: "Shared checks" });
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  finish();
+  await Promise.all([first, second]);
+  expect(writes.map((scripts) => scripts.map((script) => script.name))).toEqual([
+    ["Shared build"],
+    ["Shared build", "Shared checks"],
+  ]);
 });
