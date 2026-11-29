@@ -401,6 +401,15 @@ describe("thread links", () => {
     );
   });
 
+  it("encodes whitespace in Markdown destinations without changing the thread ID", () => {
+    const link = formatThreadLink(ref("local", "work item"));
+    expect(link).toBe("<t3-thread://v2/local/work%20item>");
+    expect(parseThreadLinkHref("t3-thread://v2/local/work%20item")).toEqual(
+      ref("local", "work%20item"),
+    );
+    expect(threadLinkRefs(link, local)).toEqual([ref("local", "work%20item"), ref("local", "work item")]);
+  });
+
   it("formats a label that would otherwise break the Markdown link", () => {
     expect(formatThreadLink(ref("e", "t1"), "Fix [ci] \\ build")).toBe(
       "[Fix ci build](t3-thread://v2/e/t1)",
