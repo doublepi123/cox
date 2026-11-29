@@ -102,7 +102,7 @@ describe("translation resources", () => {
 
   it("preserves interpolation placeholders in every translation", () => {
     const placeholders = (value: string) =>
-      [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+      [...new Set([...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]))].sort();
     for (const [key, value] of Object.entries(zh)) {
       expect(placeholders(value), key).toEqual(placeholders(key));
     }

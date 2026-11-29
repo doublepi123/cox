@@ -1,4 +1,33 @@
 export const en = {
+  "Agent tasks": "Agent tasks",
+  "Agents keep waiting while the system frees up memory.": "Agents keep waiting while the system frees up memory.",
+  "All done": "All done",
+  "Collapse tasks, {done} of {total} completed": "Collapse tasks, {done} of {total} completed",
+  "Copy for chat apps": "Copy for chat apps",
+  "Could not check this connection's access to diagnostics and usage.":
+    "Could not check this connection's access to diagnostics and usage.",
+  "Expand tasks, {done} of {total} completed": "Expand tasks, {done} of {total} completed",
+  "MCP URL": "MCP URL",
+  "Machine load": "Machine load",
+  "Maximize panel": "Maximize panel",
+  "Maximize panel ({shortcut})": "Maximize panel ({shortcut})",
+  "Not started": "Not started",
+  "Restore panel size": "Restore panel size",
+  "Restore panel size ({shortcut})": "Restore panel size ({shortcut})",
+  "Sidebar thread rows": "Sidebar thread rows",
+  "This connection does not have access to diagnostics and usage.":
+    "This connection does not have access to diagnostics and usage.",
+  "This environment could not report usage.": "This environment could not report usage.",
+  "This environment is not connected.": "This environment is not connected.",
+  "Toggle source control account visibility: {account}":
+    "Toggle source control account visibility: {account}",
+  "Where Cox keeps its data and worktrees": "Where Cox keeps its data and worktrees",
+  "Work waits for a free CPU or for the disk, so agents run slowly.":
+    "Work waits for a free CPU or for the disk, so agents run slowly.",
+  "{available} available": "{available} available",
+  "{count} CPU": "{count} CPU",
+  "{count} CPUs": "{count} CPUs",
+  "{free} free": "{free} free",
   "Almost out of disk space": "Almost out of disk space",
   "Machine overloaded": "Machine overloaded",
   "{name} is almost out of disk space": "{name} is almost out of disk space",
