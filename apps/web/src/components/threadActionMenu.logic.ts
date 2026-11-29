@@ -18,7 +18,7 @@ export function formatSnoozePresetMenuLabel(preset: SnoozePreset, language: Lang
   const label = duration
     ? translate(language, `In {count} ${duration[2]}`, { count: duration[1]! })
     : translate(language, preset.label);
-  return `${label} (${preset.whenLabel})`;
+  return preset.whenLabel ? `${label} (${preset.whenLabel})` : label;
 }
 
 export type ThreadActionMenuId =

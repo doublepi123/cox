@@ -3713,6 +3713,7 @@ export const zh = {
   "Text generation model": "文本生成模型",
   "Background activity": "后台活动",
   "Snooze until limits reset": "暂缓至额度重置",
+  Indefinitely: "无限期",
   "Snooze options": "暂缓选项",
   "Plan mode (legacy)": "计划模式（旧版）",
   Legacy: "旧版功能",

@@ -3904,6 +3904,7 @@ export const en = {
   "Text generation model": "Text generation model",
   "Background activity": "Background activity",
   "Snooze until limits reset": "Snooze until limits reset",
+  Indefinitely: "Indefinitely",
   "Snooze options": "Snooze options",
   "Plan mode (legacy)": "Plan mode (legacy)",
   Legacy: "Legacy",
