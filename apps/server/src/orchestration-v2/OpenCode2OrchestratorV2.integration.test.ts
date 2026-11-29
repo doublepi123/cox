@@ -65,6 +65,7 @@ const mcpRules = (name: string) => [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "cox-*", resource: "*", effect: "deny" },
   { action: `cox-thread_${name}_*`, resource: "*", effect: "allow" },
+  { action: "coxu-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 

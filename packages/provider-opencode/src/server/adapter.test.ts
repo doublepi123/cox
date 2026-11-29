@@ -610,7 +610,10 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(childUpdates().length, 2);
       assert.equal(permissionAction(childRules, "bash"), "ask");
       assert.equal(permissionAction(childRules, "task"), "deny");
-      assert.deepStrictEqual(childRules, openCodeChildPermissionRules(supervised, [taskDeny]));
+      assert.deepStrictEqual(
+        childRules,
+        openCodeChildPermissionRules(openCodePermissionRules(supervised), [taskDeny]),
+      );
 
       yield* harness.runtime.resumeThread({
         providerThread: harness.providerThread,
@@ -3427,9 +3430,10 @@ describe("OpenCodeAdapterV2", () => {
   });
 
   it("preserves OpenCode's recursion guard on task-created child sessions", () => {
-    const childRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const childRules = openCodeChildPermissionRules(
+      openCodePermissionRules(runtimePolicy("full-access")),
+      [{ permission: "task", pattern: "*", action: "deny" }],
+    );
 
     assert.equal(permissionAction(childRules, "read"), "allow");
     assert.equal(permissionAction(childRules, "bash"), "allow");
@@ -3437,18 +3441,22 @@ describe("OpenCodeAdapterV2", () => {
 
     const approvalRequiredPolicy = runtimePolicy("approval-required");
     const parentRules = openCodePermissionRules(approvalRequiredPolicy);
-    const childApprovalRules = openCodeChildPermissionRules(approvalRequiredPolicy, [
-      ...parentRules.filter((rule) => rule.action === "deny"),
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const childApprovalRules = openCodeChildPermissionRules(
+      openCodePermissionRules(approvalRequiredPolicy),
+      [
+        ...parentRules.filter((rule) => rule.action === "deny"),
+        { permission: "task", pattern: "*", action: "deny" },
+      ],
+    );
     assert.equal(permissionAction(childApprovalRules, "bash"), "ask");
     assert.equal(permissionAction(childApprovalRules, "task"), "deny");
 
-    const fullAccessChildRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const fullAccessChildRules = openCodeChildPermissionRules(
+      openCodePermissionRules(runtimePolicy("full-access")),
+      [{ permission: "task", pattern: "*", action: "deny" }],
+    );
     const reappliedRules = openCodeChildPermissionRules(
-      approvalRequiredPolicy,
+      openCodePermissionRules(approvalRequiredPolicy),
       fullAccessChildRules,
       openCodePermissionRules(runtimePolicy("full-access")),
     );
