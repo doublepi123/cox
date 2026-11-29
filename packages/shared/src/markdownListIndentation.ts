@@ -73,11 +73,12 @@ function parseRecoveredMarkdown(
   const blocks = document.children?.filter(
     (node) => (node.position?.start?.offset ?? 0) >= refs.length,
   );
-  const paragraph = blocks?.[0];
-  const children = paragraph?.type === "paragraph" ? paragraph.children : undefined;
+  const block = blocks?.[0];
+  const children = block?.children;
   const first = children?.[0];
   if (
     !blocks ||
+    (block?.type !== "paragraph" && block?.type !== "heading") ||
     !children ||
     first?.type !== "text" ||
     typeof first.value !== "string" ||
@@ -90,8 +91,7 @@ function parseRecoveredMarkdown(
   return {
     blocks: [
       {
-        ...paragraph,
-        type: "paragraph",
+        ...block,
         children: [...(firstValue ? [{ ...first, value: firstValue }] : []), ...children.slice(1)],
       },
       ...blocks.slice(1),
