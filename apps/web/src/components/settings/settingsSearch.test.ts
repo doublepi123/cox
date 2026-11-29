@@ -193,6 +193,15 @@ describe("searchSettings", () => {
     expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
   });
 
+  it("finds the project page for its Pin switch", () => {
+    for (const query of ["pin", "pin project", "pinned projects"]) {
+      expect(
+        searchSettings(query).map((item) => item.id),
+        query,
+      ).toContain("project-overview");
+    }
+  });
+
   it("keeps catalog result ids unique", () => {
     expect(searchSettings("fallback model")[0]).toMatchObject({
       id: "fallback-model",
