@@ -505,11 +505,17 @@ function OpenCommandPaletteDialog(props: {
     await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     return true;
   };
+  const openSyncedProject = async (
+    projectRef: ScopedProjectRef,
+    project: EnvironmentProject | null,
+  ) => {
+    if (project && (await moveDraftToAddedProject(project))) return;
+    await handleNewThread(projectRef);
+  };
   const openAddedProject = async (projectRef: ScopedProjectRef): Promise<void> => {
     const project =
       addProjectDraftId === null ? null : await waitForProject(projectRef, 3_000).catch(() => null);
-    if (project && (await moveDraftToAddedProject(project))) return;
-    await handleNewThread(projectRef);
+    await openSyncedProject(projectRef, project);
   };
   const createNewProject = useNewProject(openAddedProject);
   const cloneLookupGeneration = useRef(0);
@@ -703,7 +709,7 @@ function OpenCommandPaletteDialog(props: {
   useEffect(
     () => () => {
       browseNavigation.invalidate();
-      // A replaced or closed session must not report its in-flight lookup.
+      // A replaced or closed session must not report its in-flight lookup or clone start.
       cloneLookupGeneration.current += 1;
     },
     [browseNavigation],
@@ -1956,6 +1962,7 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectCloning(true);
     const requestedId = newProjectId();
     const { session } = useCommandPaletteStore.getState();
+    const flowGeneration = cloneLookupGeneration.current;
     let dismissed = false;
     const stopWatching = useCommandPaletteStore.subscribe((state) => {
       if (!state.open || state.mode !== "command" || state.session !== session) dismissed = true;
@@ -1995,12 +2002,15 @@ function OpenCommandPaletteDialog(props: {
         addProjectCloneFlow.environmentId,
         startResult.value.projectId,
       );
-      await waitForProject(projectRef, 3_000).catch(() => null);
-      if (dismissed) return;
+      const project = await waitForProject(
+        projectRef,
+        addProjectDraftId === null ? 3_000 : 6_000,
+      ).catch(() => null);
+      if (dismissed || cloneLookupGeneration.current !== flowGeneration) return;
       silenceProjectCloneToasts(projectRef);
       stopWatching();
       setOpen(false);
-      return settlePromise(() => openAddedProject(projectRef));
+      return settlePromise(() => openSyncedProject(projectRef, project));
     };
     const navigationResult = await navigateAfterClone().finally(() => {
       stopWatching();
