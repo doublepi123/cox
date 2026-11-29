@@ -627,12 +627,11 @@ function xml(
     }
     if (
       odfSpaces &&
-      node.name === "frame" &&
-      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
-      children(node).some((child) => child.name === "image")
+      node.name !== "page" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
-      // An image frame's SVG title and description are its alternative text. They stand in only
-      // for themselves, so a text box in the frame and text inside the image still read as text.
+      // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
+      // alternative text. They stand in only for themselves, so text in the object still reads as text.
       const labels = children(node).filter(
         (child) => child.name === "title" || child.name === "desc",
       );
