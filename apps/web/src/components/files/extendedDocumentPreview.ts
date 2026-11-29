@@ -610,12 +610,20 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
       .slice(0, 40) || "text";
   const cells: NotebookCell[] = notebook.cells.map((value) => {
     const cell = record(value);
-    const outputs = Array.isArray(cell.outputs) ? cell.outputs : [];
-    if (outputs.length > 100) throw new Error("A notebook cell has too many outputs to preview.");
+    const groups = notebookOutputGroups(
+      Array.isArray(cell.outputs) ? cell.outputs : [],
+      notebookText,
+    );
+    const outputs = [];
+    for (const group of groups) {
+      if (outputs.length >= 100)
+        throw new Error("A notebook cell has too many outputs to preview.");
+      outputs.push(group);
+    }
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
-      outputs: Array.from(notebookOutputGroups(outputs, notebookText), (group) => {
+      outputs: Array.from(outputs, (group) => {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
