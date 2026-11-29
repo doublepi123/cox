@@ -9,6 +9,7 @@ const BOOTSTRAP_PREFIX_WHITESPACE =
 export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(`
   CASE
+    WHEN NOT json_valid(${row}.payload_json) THEN NULL
     WHEN substr(json_extract(${row}.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
       THEN ltrim(substr(json_extract(${row}.payload_json, '$.text'), 12), '${BOOTSTRAP_PREFIX_WHITESPACE}')
     ELSE json_extract(${row}.payload_json, '$.text')
@@ -24,6 +25,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   sql`
   ${sql.literal(`
   ${row}.streaming = 0
+  AND json_valid(${row}.payload_json)
   AND (
     ${row}.role = 'assistant'
     OR (
@@ -34,6 +36,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS subagent_threads
     WHERE subagent_threads.thread_id = ${row}.thread_id
+      AND json_valid(subagent_threads.payload_json)
       AND json_extract(subagent_threads.payload_json, '$.lineage.relationshipToParent') = 'subagent'
   )
 `)}
@@ -72,6 +75,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
         AND (
           old.streaming IS NOT new.streaming
           OR old.role IS NOT new.role
+          OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
           OR json_extract(old.payload_json, '$.text') IS NOT json_extract(new.payload_json, '$.text')
           OR json_extract(old.payload_json, '$.createdBy')
             IS NOT json_extract(new.payload_json, '$.createdBy')
