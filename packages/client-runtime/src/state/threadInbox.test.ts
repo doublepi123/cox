@@ -182,6 +182,35 @@ describe("createInboxReturnTracker", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("keeps a thread working when a background subagent finishes after its turn", () => {
+    const tracker = createInboxReturnTracker();
+    const latestRun = {
+      runId: RunId.make("launched-subagent"),
+      status: "completed" as const,
+      requestedAt: "1970-01-01T00:00:02.000Z",
+      startedAt: "1970-01-01T00:00:02.000Z",
+      completedAt: "1970-01-01T00:00:09.000Z",
+      assistantMessageId: null,
+    };
+    const runtime = thread("a", true).runtime!;
+    const waitingOnSubagent = {
+      ...thread("a", false),
+      latestRun,
+      runtime: { ...runtime, status: "idle" as const },
+    };
+    const subagentFinished = {
+      ...waitingOnSubagent,
+      runtime: { ...runtime, status: "completed" as const },
+    };
+    expect(isThreadWorking(waitingOnSubagent)).toBe(true);
+    tracker.observe([waitingOnSubagent]);
+    vi.setSystemTime(200_000);
+    tracker.observe([waitingOnSubagent]);
+    tracker.observe([subagentFinished]);
+    expect(tracker.isWorking(subagentFinished)).toBe(true);
+    expect(tracker.returnedAt(subagentFinished)).toBeUndefined();
+  });
+
   it("stamps only stable returns and sorts them in their actual return order", () => {
     const tracker = createInboxReturnTracker();
     const a = { ...thread("a", false), createdAt: "1970-01-01T00:00:00Z" };
