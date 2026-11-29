@@ -3365,6 +3365,74 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(updated.webhookUrl, undefined);
       }),
     );
+
+    it.effect.each([
+      ["CR", "\r"],
+      ["Unicode line separator", "\u2028"],
+      ["Unicode paragraph separator", "\u2029"],
+    ] as const)("stops a prompt-derived title at a %s", ([, newline]) =>
+      Effect.gen(function* () {
+        const titles: Array<string | undefined> = [];
+        const bound = task({ threadId: boundThreadId });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+                  Layer.mock(GitVcsDriver.GitVcsDriver)({
+                    resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+                    resolveDefaultBranchName: () => Effect.succeed("main"),
+                    resolveCommit: () => Effect.succeed({ commitSha: "abc" }),
+                  }),
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    getThreadShell: () => Effect.succeed(null),
+                  }),
+                  ServerSettings.layerTest(),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+                  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                    list: () => Effect.succeed([]),
+                  }),
+                  Layer.mock(ProjectService.ProjectService)({
+                    getById: () =>
+                      Effect.succeedSome({
+                        id: projectId,
+                        title: "Project",
+                        workspaceRoot: "/project",
+                        defaultModelSelection: bound.modelSelection,
+                        scripts: [],
+                        createdAt: bound.createdAt,
+                        updatedAt: bound.updatedAt,
+                        deletedAt: null,
+                      }),
+                  }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+                    list: () => Effect.succeed({ tasks: [] }),
+                    upsert: (input) =>
+                      Effect.sync(() => titles.push(input.title)).pipe(
+                        Effect.as({
+                          task: {
+                            ...bound,
+                            id: ScheduledTaskService.scheduledTaskIdForCommand(input.commandId!),
+                          },
+                        }),
+                      ),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(supervisedClient, {
+          projectId,
+          prompt: `Review merge${newline}Check changelog`,
+          schedule: { type: "webhook" },
+        });
+        assert.deepEqual(titles, ["Review merge"]);
+      }),
+    );
   });
   it.effect(
     "reports the child run's selection after a restart and the thread selection before launch",
