@@ -36,6 +36,21 @@ describe("orderDiffFiles", () => {
     ).toEqual([...source, ...tests, ...generated]);
   });
 
+  it.each([
+    "bun.lock",
+    "deno.lock",
+    "npm-shrinkwrap.json",
+    "poetry.lock",
+    "Pipfile.lock",
+    "flake.lock",
+  ])("places the %s lockfile after source like other lockfiles", (lockfile) => {
+    expect(order([file(lockfile), file("package.json"), file("src/index.ts")])).toEqual([
+      "package.json",
+      "src/index.ts",
+      lockfile,
+    ]);
+  });
+
   it("resolves a specifier that climbs out of the importer's directory", () => {
     expect(
       order([file("src/ui/a.ts", ['import { b } from "../lib/b";']), file("src/lib/b.ts")]),
