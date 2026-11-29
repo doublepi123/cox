@@ -20,6 +20,27 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "machineLoad", label: "Machine load", defaultVisible: false },
 ] as const;
 
+export const THREAD_DETAILS_GROUPS = [
+  "environment",
+  "branch",
+  "tasks",
+  "subagents",
+  "servers",
+  "automations",
+  "lineage",
+  "agentTasks",
+  "usage",
+  "context",
+  "machineLoad",
+] as const;
+
+export function resolveThreadDetailsOrder(stored: readonly string[]) {
+  return [...new Set([...stored, ...THREAD_DETAILS_GROUPS])].flatMap((id) => {
+    const group = THREAD_DETAILS_GROUPS.find((candidate) => candidate === id);
+    return group === undefined ? [] : [group];
+  });
+}
+
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
@@ -64,5 +85,6 @@ export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibi
 /** Also clears the retired Labs flag, so Usage and Context return to off. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},
+  threadDetailsOrder: [],
   threadDetailsUsageEnabled: false,
 } satisfies Partial<ClientSettings>;

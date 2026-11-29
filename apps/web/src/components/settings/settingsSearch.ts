@@ -328,6 +328,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["wide full width inline page render chart dashboard artifact centered"],
   },
   {
+    id: "sidebar-row-layout",
+    title: "Sidebar thread rows",
+    to: "/settings/appearance",
+    searchTerms: ["customize reorder hide branch project provider sidebar cards"],
+  },
+  {
     id: "thread-details-items",
     title: "Thread details",
     to: "/settings/appearance",

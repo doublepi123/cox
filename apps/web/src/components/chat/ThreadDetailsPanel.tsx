@@ -15,7 +15,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import BaseGitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
-import { memo, useState, type ComponentProps } from "react";
+import { Fragment, memo, useState, type ComponentProps } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -35,13 +35,16 @@ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
-import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
+import {
+  resolveThreadDetailsOrder,
+  resolveThreadDetailsVisibility,
+  THREAD_DETAILS_ITEMS,
+} from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { ThreadDetailsPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -96,6 +99,7 @@ interface ThreadDetailsPanelProps extends Pick<
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const { t } = useTranslation();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const order = useClientSettings((settings) => settings.threadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
@@ -156,9 +160,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
-        .map((item) => item.id)
-        .join(",")}
+      contentKey={
+        order.join(",") +
+        THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+          .map((item) => item.id)
+          .join(",")
+      }
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -195,6 +202,143 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             (visible.gitActions || (visible.changes && folderIsRepo)),
           // Also for a project that tracks nothing: a thread can change a submodule.
           repositories: offersGit && density !== "essential" && visible.gitActions,
+        };
+        const sections = {
+          environment:
+            show.environment || show.openIn || show.scripts ? (
+              <ThreadDetailsSection
+                headingId="thread-details-workspace-heading"
+                title={t("Workspace")}
+                separated={false}
+                showHeading={false}
+              >
+                <div className="flex flex-col">
+                  {show.environment ? (
+                    <BranchToolbar
+                      layout="panel"
+                      panelSection="workspace"
+                      availableEnvironments={props.availableEnvironments}
+                      {...branchToolbarProps}
+                      showGitControls={props.offersWorkspaceModes}
+                    />
+                  ) : null}
+
+                  {show.openIn ? (
+                    <OpenInPicker
+                      keybindings={props.keybindings}
+                      environmentId={props.environmentId}
+                      availableEditors={props.availableEditors}
+                      openInCwd={props.gitCwd}
+                      enableShortcut={props.openInShortcutEnabled}
+                      displayMode="panel"
+                    />
+                  ) : null}
+
+                  {show.scripts && props.activeProjectScripts ? (
+                    <ProjectScriptsControl
+                      environmentId={props.environmentId}
+                      displayMode="panel"
+                      scripts={props.activeProjectScripts}
+                      fileScripts={t3File.scripts}
+                      onActionsMenuOpen={t3File.refresh}
+                      preferredScriptId={props.preferredScriptId}
+                      onRunScript={props.onRunProjectScript}
+                      onAddScript={props.onAddProjectScript}
+                      onUpdateScript={props.onUpdateProjectScript}
+                      onDeleteScript={props.onDeleteProjectScript}
+                    />
+                  ) : null}
+                </div>
+              </ThreadDetailsSection>
+            ) : null,
+          branch:
+            show.branch || show.pullRequests || show.git || show.repositories ? (
+              <ThreadDetailsSection
+                headingId="thread-details-version-control-heading"
+                title={t("Version Control")}
+                showHeading={false}
+                separated={density === "full"}
+              >
+                <div className="flex flex-col">
+                  {show.branch ? (
+                    <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
+                  ) : null}
+                  {show.git ? (
+                    <GitActionsControl
+                      compact={density !== "full"}
+                      showActions={visible.gitActions}
+                      showChanges={visible.changes}
+                      gitCwd={props.gitCwd}
+                      name={props.activeProjectName ?? ""}
+                      activeThreadRef={activeThreadRef}
+                      {...(props.draftId ? { draftId: props.draftId } : {})}
+                      {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                    />
+                  ) : null}
+                  {show.repositories ? (
+                    <ThreadRepositorySections
+                      environmentId={props.environmentId}
+                      threadId={props.threadId}
+                      projectId={props.projectId}
+                      isServerThread={props.isServerThread}
+                      threadCwd={props.gitCwd}
+                      taskFolder={taskFolder}
+                      reachesTracked={
+                        props.worktreePath === null ? tracksFolders : taskFolder !== null
+                      }
+                      onTaskFolderChange={taskFolderQuery.refresh}
+                      explainsEmpty={!folderIsRepo}
+                      showActions={visible.gitActions}
+                    />
+                  ) : null}
+                </div>
+              </ThreadDetailsSection>
+            ) : null,
+          tasks:
+            !props.draftId && visible.tasks ? (
+              <ThreadTasksPanel environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null,
+          subagents:
+            !props.draftId && visible.subagents ? (
+              <>
+                <OmoDagPanel environmentId={props.environmentId} threadId={props.threadId} />
+                <ThreadSubagentsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              </>
+            ) : null,
+          servers:
+            density === "full" && !props.draftId && visible.servers ? (
+              <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null,
+          automations:
+            density === "full" && !props.draftId && visible.automations ? (
+              <ThreadAutomationsPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+              />
+            ) : null,
+          lineage:
+            density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
+              <ThreadRelationshipsPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                showLineage={visible.lineage}
+                showSideChats={visible.sideChats}
+              />
+            ) : null,
+          agentTasks:
+            visible.agentTasks && props.taskList ? (
+              <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
+            ) : null,
+          machineLoad:
+            visible.machineLoad ? <ThreadDetailsMachineLoad environmentId={props.environmentId} /> : null,
+          usage: visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null,
+          context:
+            visible.context && props.usage.contextWindow ? (
+              <ThreadDetailsContext usage={props.usage.contextWindow} />
+            ) : null,
         };
         return (
           <>

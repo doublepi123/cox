@@ -730,3 +730,28 @@ it("previews six project threads before showing the rest", async () => {
   await expect.element(more).toBeVisible();
   expect(rowCount()).toBe(before);
 });
+
+it("moves the sidebar title into the top line and hides the project name", async () => {
+  const previous = getClientSettings();
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarRowLayout: { top: ["title", "time"], hidden: ["projectName"] },
+  });
+  const web = project("web");
+  vi.mocked(useProjects).mockReturnValue([web]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(web.id, 1)]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await vi.waitFor(() =>
+    expect(
+      screen.container.querySelector(
+        '[data-sidebar-layout-line="top"] [data-sidebar-layout-item="title"]',
+      ),
+    ).not.toBeNull(),
+  );
+  expect(screen.container.querySelector('[data-sidebar-layout-item="projectName"]')).toBeNull();
+});

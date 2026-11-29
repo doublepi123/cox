@@ -1,3 +1,4 @@
+import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { getLanguage, useTranslation } from "../i18n";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
@@ -75,6 +76,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useMemo,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -1000,6 +1002,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useBoringSidebarEnabled();
+  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const rowLayout = useMemo(() => resolveSidebarRowLayout(storedRowLayout), [storedRowLayout]);
   const legacySidebarEnabled = useClientSettings((settings) => settings.legacySidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
@@ -3496,6 +3500,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             thread={thread}
                             variant={rowVariant}
+                            layout={rowLayout}
                             navigationParent={
                               folderRow ??
                               (section === "working" ||
