@@ -1793,6 +1793,72 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }),
   );
 
+  it.effect("skips the settle script for a subagent in its parent's worktree", () =>
+    Effect.gen(function* () {
+      const parent = appThread("subagent-parent", "settled", "/worktrees/parent");
+      const subagent = (id: string, worktreePath: string) => ({
+        ...appThread(id, "settled", worktreePath),
+        lineage: {
+          parentThreadId: parent.id,
+          relationshipToParent: "subagent" as const,
+          rootThreadId: parent.id,
+        },
+      });
+      const shared = subagent("subagent-shared", "/worktrees/parent");
+      const own = subagent("subagent-own", "/worktrees/own");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [parent, shared, own],
+        existingWorktreePaths: ["/worktrees/parent", "/worktrees/own"],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        // Events run in order, so the first run belongs to the second event
+        // only if the shared-worktree child was skipped. Both still close.
+        yield* fixture.publishEvent(settledEvent(shared));
+        yield* fixture.publishEvent(settledEvent(own));
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: shared.id });
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: own.id });
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("skips the settle script for a fork or side chat in its source's worktree", () =>
+    Effect.gen(function* () {
+      const source = appThread("fork-source", "active", "/worktrees/source");
+      const child = (id: string, worktreePath: string, sideChat: boolean) => ({
+        ...appThread(id, "settled", worktreePath),
+        lineage: {
+          parentThreadId: source.id,
+          relationshipToParent: "fork" as const,
+          rootThreadId: source.id,
+          ...(sideChat ? { sideChat: true } : {}),
+        },
+      });
+      const fork = child("fork-shared", "/worktrees/source", false);
+      const sideChat = child("side-chat-shared", "/worktrees/source", true);
+      const own = child("fork-own", "/worktrees/own", false);
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [source, fork, sideChat, own],
+        existingWorktreePaths: ["/worktrees/source", "/worktrees/own"],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        // The worktree belongs to the source, so only the fork with its own worktree runs it.
+        yield* fixture.publishEvent(settledEvent(fork));
+        yield* fixture.publishEvent(settledEvent(sideChat));
+        yield* fixture.publishEvent(settledEvent(own));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("runs the settle script once when a settlement is re-emitted", () =>
     Effect.scoped(
       Effect.gen(function* () {
