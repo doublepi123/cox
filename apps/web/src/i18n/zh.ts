@@ -2404,6 +2404,10 @@ export const zh = {
   Amount: "数量",
   Increase: "增加",
   "Hidden account": "已隐藏账户",
+  "Agent tasks": "智能体任务",
+  "All done": "全部完成",
+  "Expand tasks, {done} of {total} completed": "展开任务，已完成 {done}/{total}",
+  "Collapse tasks, {done} of {total} completed": "折叠任务，已完成 {done}/{total}",
   "Toggle source control account visibility: {account}": "切换源代码管理账户可见性：{account}",
   "on the server host, then rescan to choose accounts here.":
     "在服务器主机上运行，然后重新扫描以在此选择账户。",
