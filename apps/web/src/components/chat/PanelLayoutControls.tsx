@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon } from "lucide-react";
 import { Maximize2, Minimize2 } from "lucide";
@@ -141,16 +142,24 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,
   onToggle,
+  shortcutLabel,
 }: {
   maximized: boolean;
   onToggle: () => void;
+  shortcutLabel: string | null;
 }) {
-  const label = maximized ? "Restore panel size" : "Maximize panel";
+  const { t } = useTranslation();
+  const label = t(maximized ? "Restore panel size" : "Maximize panel");
+  const tooltipLabel = shortcutLabel
+    ? t(maximized ? "Restore panel size ({shortcut})" : "Maximize panel ({shortcut})", {
+        shortcut: shortcutLabel,
+      })
+    : label;
   return (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0 [-webkit-app-region:no-drag]" />}
       side="bottom"
-      label={label}
+      label={tooltipLabel}
     >
       {
         <Toggle
@@ -186,6 +195,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly animationsActive: boolean;
   readonly maximized: boolean;
   readonly onToggleMaximized: () => void;
+  readonly maximizeShortcutLabel?: string | null;
   readonly children: ReactNode;
 }) {
   return (
@@ -211,6 +221,7 @@ export function WorkspaceTitlebarControls(props: {
           <RightPanelMaximizeControl
             maximized={props.maximized}
             onToggle={props.onToggleMaximized}
+            shortcutLabel={props.maximizeShortcutLabel ?? null}
           />
         </span>
       ) : null}
