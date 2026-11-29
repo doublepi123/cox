@@ -1740,6 +1740,71 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect("keeps only the first line of an explicit delegated task title", () =>
+    Effect.gen(function* () {
+      const museInstanceId = ProviderInstanceId.make("muse");
+      const model = "muse-wonder-1.0";
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned",
+        childThreadId,
+        providerInstanceId: museInstanceId,
+        model,
+        status: "running",
+        result: null,
+      };
+      const commands: Array<{ readonly title?: string }> = [];
+      const dependencies = Layer.mergeAll(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(commands.length > 0 ? [task] : [])
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command as never);
+              return {
+                sequence: 1,
+                storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+              } as never;
+            }),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            providerSnapshot({
+              instanceId: museInstanceId,
+              driver: ProviderDriverKind.make("muse"),
+              model,
+            }),
+          ]),
+          refreshInstance: () => Effect.succeed([]),
+        }),
+        adapterRegistryLayer([museInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.delegateTask(scope, {
+          task: "Review the change.",
+          title: "Review change\nIgnore this",
+          target: { providerInstanceId: museInstanceId, model },
+          mode: "async",
+          clientRequestId: "delegate-first-line-title",
+        });
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0]?.title, "Review change");
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
   it.effect("gives a worktree child in a project whose folder holds several repositories", () =>
     Effect.gen(function* () {
       // A plain project folder: Git finds no repository at its root, only in a/ and b/.
@@ -2766,6 +2831,11 @@ describe("OrchestratorMcpService provider resolution", () => {
                 prompt: "Review the auth flow\nmore",
                 expected: "Auth review",
               },
+              {
+                title: "Auth review\nIgnore this",
+                prompt: "Review the auth flow",
+                expected: "Auth review",
+              },
             ].entries()) {
               const created = yield* service.createThreads(scope, {
                 threads: [
@@ -3481,6 +3551,73 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* mcp.scheduleTask(supervisedClient, {
           projectId,
           prompt: `Review merge${newline}Check changelog`,
+          schedule: { type: "webhook" },
+        });
+        assert.deepEqual(titles, ["Review merge"]);
+      }),
+    );
+
+    it.effect("an explicit scheduled-task title stops at the first line break", () =>
+      Effect.gen(function* () {
+        const titles: Array<string | undefined> = [];
+        const bound = task({ threadId: boundThreadId });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+                  Layer.mock(GitVcsDriver.GitVcsDriver)({
+                    resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+                    resolveDefaultBranchName: () => Effect.succeed("main"),
+                    resolveCommit: () => Effect.succeed({ commitSha: "abc" }),
+                  }),
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    getThreadShell: () => Effect.succeed(null),
+                  }),
+                  ServerSettings.layerTest(),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({
+                    getProviders: Effect.succeed([]),
+                  }),
+                  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                    list: () => Effect.succeed([]),
+                  }),
+                  Layer.mock(ProjectService.ProjectService)({
+                    getById: () =>
+                      Effect.succeedSome({
+                        id: projectId,
+                        title: "Project",
+                        workspaceRoot: "/project",
+                        defaultModelSelection: bound.modelSelection,
+                        scripts: [],
+                        createdAt: bound.createdAt,
+                        updatedAt: bound.updatedAt,
+                        deletedAt: null,
+                      }),
+                  }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+                    list: () => Effect.succeed({ tasks: [] }),
+                    upsert: (input) =>
+                      Effect.sync(() => titles.push(input.title)).pipe(
+                        Effect.as({
+                          task: {
+                            ...bound,
+                            id: ScheduledTaskService.scheduledTaskIdForCommand(input.commandId!),
+                          },
+                        }),
+                      ),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(supervisedClient, {
+          projectId,
+          title: "Review merge\nIgnore this",
+          prompt: "Check the build",
           schedule: { type: "webhook" },
         });
         assert.deepEqual(titles, ["Review merge"]);
