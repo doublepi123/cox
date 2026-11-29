@@ -568,6 +568,19 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it.each([
+    [{ kernelspec: { language: "python" } }, "python"],
+    [{ language_info: { name: "" }, kernelspec: { language: "python" } }, "python"],
+    [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
+    [{ kernelspec: { name: "Python3" } }, "python"],
+    [{ kernelspec: { name: { toString: null } } }, "text"],
+    [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
+  ] as const)("picks a language from notebook metadata %j", (metadata, language) => {
+    expect(openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] })))).toMatchObject(
+      { language },
+    );
+  });
+
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
