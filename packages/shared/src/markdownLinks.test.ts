@@ -243,7 +243,6 @@ describe("extractInlineCodeSpans", () => {
 
 describe("extractMarkdownLinkHrefs", () => {
   it.each([
-
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
     ["[[[nested](src/main.ts) [unfinished", ["src/main.ts"]],
@@ -278,7 +277,6 @@ describe("extractMarkdownLinkHrefs", () => {
   });
 
   it.each([
-
     [
       String.raw`[one](<./a/doc\> final.ts>) [two](<./b/doc\> final.ts>)`,
       [String.raw`./a/doc\> final.ts`, String.raw`./b/doc\> final.ts`],

@@ -35,6 +35,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
     Connection.layerWithOptions({
       environmentThemes: true,
       usageLimitSources: true,
+      hostPressure: true,
       usageLimitsCommand: true,
       pingInterval: "10 seconds",
     }),

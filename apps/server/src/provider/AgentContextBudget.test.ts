@@ -11,6 +11,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { DesktopComputerLink } from "../computer/DesktopComputerLink.ts";
 
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -74,6 +75,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SecretRequests)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
+  Layer.mock(HostResources)({}),
   Layer.mock(ServerSecretStore)({}),
   Layer.mock(ServerSettingsService)({}),
   Layer.mock(SourceControlRepositoryService)({}),

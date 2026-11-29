@@ -99,11 +99,13 @@ describe("reading qualifiers out of a typed query", () => {
     const split = `${prefix}😀`;
     expect(parsePullRequestQuery(split).text).toBe(prefix);
     expect(parsePullRequestQuery(`${"x".repeat(198)}😀x`).text).toBe(`${"x".repeat(198)}😀`);
-    expect(parsePullRequestQuery(`label:${split} -label:${split} author:${split}`).filters).toEqual({
-      labels: [[prefix]],
-      excludedLabels: [prefix],
-      author: prefix,
-    });
+    expect(parsePullRequestQuery(`label:${split} -label:${split} author:${split}`).filters).toEqual(
+      {
+        labels: [[prefix]],
+        excludedLabels: [prefix],
+        author: prefix,
+      },
+    );
   });
 });
 

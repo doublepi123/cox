@@ -1,3 +1,4 @@
+import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
@@ -253,6 +254,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter mobileNavigation>
       <SidebarProviderUpdatePill />
+      <SidebarHostPressureWarning />
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

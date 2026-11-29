@@ -1,4 +1,30 @@
 export const zh = {
+  "Almost out of disk space": "磁盘空间即将用尽",
+  "Machine overloaded": "机器负载过高",
+  "{name} is almost out of disk space": "{name} 的磁盘空间即将用尽",
+  "{agent} (shared)": "{agent}（共享）",
+  "Memory is slowing agents on {name}": "内存正在拖慢 {name} 上的智能体",
+  "Memory is slowing agents down": "内存正在拖慢智能体",
+  "Work waits on disk reads and writes most of the time, so agents run slowly.":
+    "大部分时间工作都在等待磁盘读写，因此智能体运行缓慢。",
+  "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.":
+    "系统释放内存时智能体会反复等待，因此可能停止响应。停止占用最多的智能体可以帮助其余智能体。",
+  "Work waits for a free CPU most of the time, so agents and builds run slowly.":
+    "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
+  "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.":
+    "Cox 存放数据和工作树的位置还剩 {free}。空间用尽后智能体会失败。请删除不再需要的工作树。",
+  "Agents fail once the disk is full. Remove worktrees you no longer need.":
+    "磁盘满后智能体会失败。请删除不再需要的工作树。",
+  "{name} is overloaded": "{name} 负载过高",
+  "{count, plural, one {{count} core} other {{count} cores}}": "{count} 个核心",
+  "{count} machines need attention": "{count} 台机器需要处理",
+  "Memory is slowing agents on {count} machines": "内存正在拖慢 {count} 台机器上的智能体",
+  "{count} machines are almost out of disk space": "{count} 台机器的磁盘空间快用完了",
+  "{count} machines are overloaded": "{count} 台机器负载过高",
+  "Using {usage} while memory is slowing agents down. Stopping it helps the rest.":
+    "内存正在拖慢智能体，而它占用了 {usage}。停止它可以帮助其余智能体。",
+  "Using {usage} while this machine is overloaded. Stopping it helps the rest.":
+    "这台机器负载过高，而它占用了 {usage}。停止它可以帮助其余智能体。",
   "{count} start": "启动 {count} 个",
   "{count} starts": "启动 {count} 个",
   "{count} exit": "退出 {count} 个",

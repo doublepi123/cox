@@ -1,4 +1,31 @@
 export const en = {
+  "Almost out of disk space": "Almost out of disk space",
+  "Machine overloaded": "Machine overloaded",
+  "{name} is almost out of disk space": "{name} is almost out of disk space",
+  "{agent} (shared)": "{agent} (shared)",
+  "Memory is slowing agents on {name}": "Memory is slowing agents on {name}",
+  "Memory is slowing agents down": "Memory is slowing agents down",
+  "Work waits on disk reads and writes most of the time, so agents run slowly.":
+    "Work waits on disk reads and writes most of the time, so agents run slowly.",
+  "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.":
+    "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
+  "Work waits for a free CPU most of the time, so agents and builds run slowly.":
+    "Work waits for a free CPU most of the time, so agents and builds run slowly.",
+  "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.":
+    "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
+  "Agents fail once the disk is full. Remove worktrees you no longer need.":
+    "Agents fail once the disk is full. Remove worktrees you no longer need.",
+  "{name} is overloaded": "{name} is overloaded",
+  "{count, plural, one {{count} core} other {{count} cores}}":
+    "{count, plural, one {{count} core} other {{count} cores}}",
+  "{count} machines need attention": "{count} machines need attention",
+  "Memory is slowing agents on {count} machines": "Memory is slowing agents on {count} machines",
+  "{count} machines are almost out of disk space": "{count} machines are almost out of disk space",
+  "{count} machines are overloaded": "{count} machines are overloaded",
+  "Using {usage} while memory is slowing agents down. Stopping it helps the rest.":
+    "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
+  "Using {usage} while this machine is overloaded. Stopping it helps the rest.":
+    "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
   "{count} start": "{count} start",
   "{count} starts": "{count} starts",
   "{count} exit": "{count} exit",

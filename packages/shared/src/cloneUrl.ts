@@ -6,9 +6,7 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 
-function parseCloneUrl(
-  url: string,
-): {
+function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
   host: string;
   path: string;
@@ -18,7 +16,8 @@ function parseCloneUrl(
   const trimmed = url.trim();
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-  if (ssh) return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
+  if (ssh)
+    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
@@ -29,8 +28,7 @@ function parseCloneUrl(
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
-  if (scp)
-    return { protocol: "ssh", host: scp[1]!, path: scp[2]!, customPort: false, scp: true };
+  if (scp) return { protocol: "ssh", host: scp[1]!, path: scp[2]!, customPort: false, scp: true };
   return null;
 }
 

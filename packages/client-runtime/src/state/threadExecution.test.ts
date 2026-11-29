@@ -47,7 +47,6 @@ const translateJapanese = (
   return translated.replace(/\{(\w+)\}/g, (_, key: string) => String(values?.[key] ?? `{${key}}`));
 };
 
-
 function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
   return {
     id: RunId.make(id),

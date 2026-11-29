@@ -1,4 +1,5 @@
 import {
+  CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ServerConfig,
@@ -607,16 +608,20 @@ describe("RpcSessionFactory", () => {
     ),
   );
 
-  it.effect("replays theme updates and deletion as authoritative events", () =>
+  it.effect("replays theme updates, deletion and host pressure as authoritative events", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { factory, sockets } = yield* makeFactory({ environmentThemes: true });
+        const { factory, sockets } = yield* makeFactory({
+          environmentThemes: true,
+          hostPressure: true,
+        });
         const session = yield* factory.connect(PREPARED);
         const readyFiber = yield* Effect.forkChild(session.ready);
         const socket = yield* awaitSocket(sockets);
         socket.open();
         yield* completeInitialConfig(socket, ENCODED_THEME_SERVER_CONFIG, {
           environmentThemes: true,
+          hostPressure: true,
         });
         yield* Fiber.join(readyFiber);
 
@@ -639,14 +644,16 @@ describe("RpcSessionFactory", () => {
           },
         ];
         const subscriberStarted = yield* Deferred.make<void>();
-        const subscriber = yield* session.subscribeServerConfig({ environmentThemes: true }).pipe(
-          Stream.mapEffect((event) =>
-            Deferred.succeed(subscriberStarted, undefined).pipe(Effect.as(event)),
-          ),
-          Stream.take(4),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
+        const subscriber = yield* session
+          .subscribeServerConfig({ environmentThemes: true, hostPressure: true })
+          .pipe(
+            Stream.mapEffect((event) =>
+              Deferred.succeed(subscriberStarted, undefined).pipe(Effect.as(event)),
+            ),
+            Stream.take(5),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
         yield* Deferred.await(subscriberStarted);
         yield* publishConfigEvents(socket, [
           {
@@ -664,6 +671,11 @@ describe("RpcSessionFactory", () => {
             type: "environmentThemesUpdated",
             payload: { themes: [] },
           },
+          {
+            version: 1,
+            type: "hostPressureUpdated",
+            payload: { ...CALM_HOST_PRESSURE, memory: "severe" },
+          },
         ]);
 
         const liveEvents = Array.from(yield* Fiber.join(subscriber));
@@ -672,15 +684,20 @@ describe("RpcSessionFactory", () => {
           "environmentThemesUpdated",
           "environmentThemesUpdated",
           "environmentThemesUpdated",
+          "hostPressureUpdated",
         ]);
         expect(liveEvents[2]).toMatchObject({ payload: { themes: replacementThemes } });
 
         const replay = Array.from(
           yield* session
-            .subscribeServerConfig({ environmentThemes: true })
-            .pipe(Stream.take(2), Stream.runCollect),
+            .subscribeServerConfig({ environmentThemes: true, hostPressure: true })
+            .pipe(Stream.take(3), Stream.runCollect),
         );
-        expect(replay.map((event) => event.type)).toEqual(["snapshot", "environmentThemesUpdated"]);
+        expect(replay.map((event) => event.type)).toEqual([
+          "snapshot",
+          "environmentThemesUpdated",
+          "hostPressureUpdated",
+        ]);
         expect(replay[1]).toMatchObject({ payload: { themes: [] } });
 
         let projection = applyServerConfigProjection(Option.none(), {
