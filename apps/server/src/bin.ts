@@ -20,8 +20,9 @@ if (
   const { ignoreMacosTypeOfServiceEinval } = await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   if (command === "__process-launcher") {
-    const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
-    runProcessLauncher();
+    // Single executables host the launcher here; other builds run it with `node -e`.
+    const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
+    run();
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {

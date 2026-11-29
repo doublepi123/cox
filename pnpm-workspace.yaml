@@ -20,12 +20,12 @@ allowBuilds:
   utf-8-validate: false
 catalog:
   "@legendapp/list": 3.3.5
-  "@effect/atom-react": 4.1.5
-  "@effect/graphql-generator": 4.1.5
-  "@effect/openapi-generator": 4.1.5
-  "@effect/platform-node": 4.1.5
-  "@effect/platform-node-shared": 4.1.5
-  "@effect/vitest": 4.1.5
+  "@effect/atom-react": 4.1.6
+  "@effect/graphql-generator": 4.1.6
+  "@effect/openapi-generator": 4.1.6
+  "@effect/platform-node": 4.1.6
+  "@effect/platform-node-shared": 4.1.6
+  "@effect/vitest": 4.1.6
   "@noble/curves": 1.9.1
   "@noble/hashes": 1.8.0
   "@pierre/diffs": 1.6.1
@@ -37,7 +37,7 @@ catalog:
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  effect: 4.1.5
+  effect: 4.1.6
   jose: 6.2.2
   lightningcss: 1.33.0
   react: 19.3.0
@@ -70,13 +70,13 @@ minimumReleaseAgeExclude:
   - "@cursor/sdk-linux-arm64@1.5.0"
   - "@cursor/sdk-linux-x64@1.5.0"
   - "@cursor/sdk-win32-x64@1.5.0"
-  - "@effect/atom-react@4.1.5"
-  - "@effect/graphql-generator@4.1.5"
-  - "@effect/openapi-generator@4.1.5"
-  - "@effect/platform-node-shared@4.1.5"
-  - "@effect/platform-node@4.1.5"
-  - "@effect/vitest@4.1.5"
-  - effect@4.1.5
+  - "@effect/atom-react@4.1.6"
+  - "@effect/graphql-generator@4.1.6"
+  - "@effect/openapi-generator@4.1.6"
+  - "@effect/platform-node-shared@4.1.6"
+  - "@effect/platform-node@4.1.6"
+  - "@effect/vitest@4.1.6"
+  - effect@4.1.6
   - "@anthropic-ai/claude-agent-sdk@0.3.276"
   - "@shadcn/lint@0.1.5"
   - cn@0.3.2
@@ -149,7 +149,7 @@ packageExtensions:
     dependencies:
       vite-plus: "catalog:"
 patchedDependencies:
-  effect@4.1.5: patches/effect@4.1.5.patch
+  effect@4.1.6: patches/effect@4.1.6.patch
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
   "@legendapp/list@3.3.5": patches/@legendapp__list@3.3.5.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
@@ -157,8 +157,8 @@ patchedDependencies:
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
   micromark@4.0.2: patches/micromark@4.0.2.patch
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
-  "@effect/vitest@4.1.5": patches/@effect__vitest@4.1.5.patch
-  "@effect/platform-node-shared@4.1.5": patches/@effect__platform-node-shared@4.1.5.patch
+  "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
+  "@effect/platform-node-shared@4.1.6": patches/@effect__platform-node-shared@4.1.6.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
