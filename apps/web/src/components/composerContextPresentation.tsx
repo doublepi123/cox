@@ -36,7 +36,7 @@ import {
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
-import type { ReviewCommentContext } from "~/reviewCommentContext";
+import { localizeReviewCommentRange, type ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
@@ -352,12 +352,13 @@ function previewAnnotationTooltip(annotation: PreviewAnnotationPayload): string 
 }
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
         <div className="truncate text-xs font-medium text-foreground">{comment.filePath}</div>
         <div className="text-secondary-label text-2xs">
-          {comment.sectionTitle} · {comment.rangeLabel}
+          {comment.sectionTitle} · {localizeReviewCommentRange(comment.rangeLabel, t)}
         </div>
       </div>
       {comment.text.trim() ? <ChatMarkdown text={comment.text.trim()} cwd={undefined} /> : null}
@@ -421,6 +422,7 @@ function UnresolvedContextChip(props: { label: string }) {
 }
 
 interface ComposerContextRenderContext {
+  translate: ReturnType<typeof useTranslation>["t"];
   label: string;
 }
 
@@ -492,7 +494,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
         return (
           <ContextChip
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
-            label={reviewCommentContextLabel(entry.record)}
+            label={reviewCommentContextLabel(entry.record, context.translate)}
             kindLabel={isPullRequest ? pullRequestContextKindLabel(entry.record) : "Review comment"}
             details={<ComposerReviewCommentDetails comment={entry.record} />}
             detailsMode={definition.capabilities.details}
@@ -552,8 +554,10 @@ export function ComposerContextReferenceChip(props: {
   contextId: string;
   label: string;
 }): ReactElement {
+  const { t: translate } = useTranslation();
   const records = use(ComposerContextRecordsContext);
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
+    translate,
     label: props.label,
   });
 }

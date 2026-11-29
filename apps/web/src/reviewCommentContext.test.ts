@@ -1,12 +1,14 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { describe, expect, it } from "vite-plus/test";
+import { translate } from "./i18n";
 
 import {
   buildDiffReviewComment,
   buildFileReviewComment,
   buildReviewCommentRenderablePatch,
   formatReviewCommentFence,
+  localizeReviewCommentRange,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -291,4 +293,14 @@ describe("review comment context parsing", () => {
       resolveDiffReviewAnchor(fileDiff, { start: 2, side: "additions", end: 22 }, true),
     ).toEqual({ position: { kind: "added", newLine: 22 } });
   });
+});
+
+it.each([
+  ["L4 to L9", "L4 至 L9"],
+  ["+3 to +5", "+3 至 +5"],
+  ["-1", "-1"],
+])("localizes review range %s", (range, expected) => {
+  expect(localizeReviewCommentRange(range, (key, values) => translate("zh", key, values))).toBe(
+    expected,
+  );
 });

@@ -49,6 +49,14 @@ interface DiffReviewLine {
   readonly content: string;
 }
 
+export function localizeReviewCommentRange(
+  label: string,
+  t: (key: string, values: { start: string; end: string }) => string,
+): string {
+  const match = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(label);
+  return match?.[1] && match[2] ? t("{start} to {end}", { start: match[1], end: match[2] }) : label;
+}
+
 export function formatReviewCommentFence(language: string, contents: string): string {
   const longestBacktickRun = Math.max(
     0,
