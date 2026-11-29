@@ -65,10 +65,7 @@ const makeTestLayer = (
 ) =>
   Layer.mergeAll(
     layerDatabase,
-    ProjectionStore.layer.pipe(
-      Layer.provide(NodeCrypto.layerDigest),
-      Layer.provide(layerDatabase),
-    ),
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
@@ -1448,7 +1445,6 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
     });
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
-
 
 it.effect.each(["after deletion", "concurrently"] as const)(
   "preserves distinct provider-thread records when importing the same native session %s",
