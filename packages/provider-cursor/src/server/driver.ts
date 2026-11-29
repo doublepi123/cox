@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -163,6 +164,9 @@ export const CursorDriver: ProviderDriver<
       });
 
     let catalogModels: ReadonlyArray<ServerProviderModel> = [];
+    // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
+    // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
+    let catalogRejected = false;
     const orchestrationAdapter = yield* makeCursorAdapterV2({
       instanceId,
       environment: processEnv,
@@ -252,7 +256,31 @@ export const CursorDriver: ProviderDriver<
           }
         }),
       ),
-      Effect.provide(CursorSdkCatalog.layer),
+      Effect.provide(
+        Layer.effect(
+          CursorSdkCatalog.CursorSdkCatalog,
+          CursorSdkCatalog.makeCursorSdkCatalog().pipe(
+            Effect.map((catalog) =>
+              CursorSdkCatalog.CursorSdkCatalog.of({
+                read: Effect.fn("CursorSdkCatalog.driverRead")((apiKey: string) =>
+                  catalog.read(apiKey).pipe(
+                    Effect.tapError((error) =>
+                      Effect.sync(() => {
+                        catalogRejected = error.rejectedByServer;
+                      }),
+                    ),
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        catalogRejected = false;
+                      }),
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        ),
+      ),
     );
 
     const checkUsageLimits = auth.readApiKey.pipe(
@@ -276,6 +304,11 @@ export const CursorDriver: ProviderDriver<
         buildInitialCursorProviderSnapshot(settings.provider).pipe(Effect.map(stampSnapshot)),
       checkProvider,
       checkUsageLimits,
+      retryFailedCheck: (provider) =>
+        provider.enabled &&
+        provider.status === "error" &&
+        provider.auth.status !== "unauthenticated" &&
+        !catalogRejected,
     }).pipe(
       Effect.mapError(
         (cause) =>

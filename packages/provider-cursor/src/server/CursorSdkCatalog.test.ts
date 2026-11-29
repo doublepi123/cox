@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
+import { tagCursorSdkError } from "./sdk.ts";
 
 const user = {
   apiKeyName: "test-key",
@@ -24,6 +25,21 @@ const catalogError = () =>
   });
 
 describe("CursorSdkCatalog", () => {
+  it("treats only a 4xx answer as a rejection worth the full interval", () => {
+    const sdkFailure = (status?: number) => {
+      const error = tagCursorSdkError(new Error("cursor sdk"), "CursorSdkError");
+      if (status !== undefined) Reflect.set(error, "status", status);
+      return new CursorSdkCatalog.CursorSdkCatalogError({
+        authenticationFailure: false,
+        cause: error,
+      });
+    };
+    expect(sdkFailure(429).rejectedByServer).toBe(true);
+    expect(sdkFailure(503).rejectedByServer).toBe(false);
+    expect(sdkFailure(undefined).rejectedByServer).toBe(false);
+    expect(catalogError().rejectedByServer).toBe(false);
+  });
+
   it.effect("does not cache failed or empty model discovery", () =>
     Effect.gen(function* () {
       let modelCalls = 0;

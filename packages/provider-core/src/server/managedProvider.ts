@@ -29,6 +29,7 @@ const FAILED_CHECK_RETRY_DELAYS: ReadonlyArray<Duration.Input> = [
   "30 seconds",
   "60 seconds",
 ];
+const RETRY_CHECK_SOON_DELAY = "30 seconds";
 
 function withUsageLimits(
   snapshot: ServerProvider,
@@ -95,6 +96,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly retryFailedCheck?: (snapshot: ServerProvider) => boolean;
+  /** A published check this accepts is retried after 30 seconds instead of the full interval. */
+  readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
 }): Effect.fn.Return<
   ManagedServerProvider,
@@ -118,6 +121,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const settingsRef = yield* Ref.make(initialSettings);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const failedCheckRetry = yield* Ref.make({ attempts: 0, generation: 0 });
+  const recheckPendingRef = yield* Ref.make(false);
+  const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const scope = yield* Effect.scope;
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
@@ -257,6 +262,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       },
     );
     yield* Ref.set(settingsRef, nextSettings);
+    if (input.retryCheckSoon !== undefined) {
+      const retry = input.retryCheckSoon(nextSnapshot);
+      // Wake the interval loop so its next sleep matches this check, wherever the check ran.
+      if ((yield* Ref.getAndSet(recheckPendingRef, retry)) !== retry) {
+        yield* Queue.offer(refreshIntervalChanges, undefined);
+      }
+    }
     yield* PubSub.publish(changesPubSub, nextSnapshot);
     yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, nextGeneration);
     yield* scheduleFailedCheckRetry(nextSnapshot);
@@ -458,7 +470,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
         );
 
-  const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   if (input.refreshInterval === undefined) {
     const serverSettingsChanges = yield* host.settings.subscribe;
     yield* serverSettingsChanges.pipe(
@@ -480,10 +491,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ).pipe(Effect.forkScoped);
 
   yield* Effect.forever(
-    getRefreshInterval.pipe(
-      Effect.flatMap((refreshInterval) =>
+    Effect.all([getRefreshInterval, Ref.get(recheckPendingRef)]).pipe(
+      Effect.flatMap(([configuredInterval, recheckPending]) => {
+        const refreshInterval =
+          recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
+            ? RETRY_CHECK_SOON_DELAY
+            : configuredInterval;
         // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
-        Effect.raceFirst(
+        return Effect.raceFirst(
           Effect.sleep(
             Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
               ? "60 seconds"
@@ -495,13 +510,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
-                    shouldRefresh ? refreshOnInterval : Effect.void,
+                    shouldRefresh
+                      ? Ref.set(recheckPendingRef, false).pipe(Effect.andThen(refreshOnInterval))
+                      : Effect.void,
                   ),
                 )
               : Effect.void,
           ),
-        ),
-      ),
+        );
+      }),
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);

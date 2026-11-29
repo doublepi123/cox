@@ -38,6 +38,15 @@ export class CursorSdkCatalogError extends Schema.TaggedError<CursorSdkCatalogEr
       !this.planRequired
     );
   }
+
+  /** Cursor answered the request with a 4xx; a timeout, outage or 5xx is not a rejection. */
+  get rejectedByServer(): boolean {
+    return (
+      isCursorSdkError(this.cause, "CursorSdkError") &&
+      this.cause.status !== undefined &&
+      this.cause.status < 500
+    );
+  }
 }
 
 export class CursorSdkCatalog extends Context.Service<
