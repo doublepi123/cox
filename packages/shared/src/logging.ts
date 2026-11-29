@@ -112,25 +112,31 @@ export class RotatingFileSink {
     }
   }
 
+  private publishStaged(staged: string): void {
+    const oldest = this.withSuffix(this.maxFiles);
+    if (NodeFS.existsSync(oldest)) {
+      NodeFS.rmSync(oldest, { force: true });
+    }
+
+    for (let index = this.maxFiles - 1; index >= 1; index -= 1) {
+      const source = this.withSuffix(index);
+      const target = this.withSuffix(index + 1);
+      if (NodeFS.existsSync(source)) {
+        NodeFS.renameSync(source, target);
+      }
+    }
+
+    NodeFS.renameSync(staged, this.withSuffix(1));
+  }
+
   private rotate(): void {
+    const staged = this.filePath + ".rotating";
     try {
-      const oldest = this.withSuffix(this.maxFiles);
-      if (NodeFS.existsSync(oldest)) {
-        NodeFS.rmSync(oldest, { force: true });
-      }
-
-      for (let index = this.maxFiles - 1; index >= 1; index -= 1) {
-        const source = this.withSuffix(index);
-        const target = this.withSuffix(index + 1);
-        if (NodeFS.existsSync(source)) {
-          NodeFS.renameSync(source, target);
-        }
-      }
-
+      if (NodeFS.existsSync(staged)) this.publishStaged(staged);
       if (NodeFS.existsSync(this.filePath)) {
-        NodeFS.renameSync(this.filePath, this.withSuffix(1));
+        NodeFS.renameSync(this.filePath, staged);
+        this.publishStaged(staged);
       }
-
       this.currentSize = 0;
     } catch (cause) {
       if (this.throwOnError) {
@@ -229,14 +235,21 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
   );
   let currentSize = yield* readSize;
   const semaphore = yield* Semaphore.make(1);
-  const rotate = Effect.gen(function* () {
+  const staged = options.filePath + ".rotating";
+  const publishStaged = Effect.gen(function* () {
     yield* fs.remove(`${options.filePath}.${options.maxFiles}`, { force: true });
     for (let index = options.maxFiles - 1; index >= 1; index--) {
       const source = `${options.filePath}.${index}`;
       if (yield* fs.exists(source)) yield* fs.rename(source, `${options.filePath}.${index + 1}`);
     }
-    if (yield* fs.exists(options.filePath))
-      yield* fs.rename(options.filePath, `${options.filePath}.1`);
+    yield* fs.rename(staged, `${options.filePath}.1`);
+  });
+  const rotate = Effect.gen(function* () {
+    if (yield* fs.exists(staged)) yield* publishStaged;
+    if (yield* fs.exists(options.filePath)) {
+      yield* fs.rename(options.filePath, staged);
+      yield* publishStaged;
+    }
     currentSize = 0;
   }).pipe(Effect.mapError(failure("rotate")));
   const write = (chunk: string | Buffer) =>

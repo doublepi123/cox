@@ -59,6 +59,50 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
       }),
   );
 
+  it.effect("preserves existing backups when renaming the active log fails", () =>
+    Effect.gen(function* () {
+      const filePath = NodePath.join(makeTempDirectory(), "debug.log");
+      const fs = yield* FileSystem.FileSystem;
+      const backups = ["previous", "oldest"];
+      NodeFS.writeFileSync(filePath, "active");
+      for (const [i, contents] of backups.entries()) {
+        NodeFS.writeFileSync(filePath + "." + (i + 1), contents);
+      }
+      const sink = yield* makeAsyncRotatingFileSink({ filePath, maxBytes: 8, maxFiles: 2 }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: (source, target) =>
+            fs.rename(source === filePath ? filePath + ".missing" : source, target),
+        }),
+      );
+      const failed = yield* sink.write("12345\n").pipe(Effect.result);
+      expect(failed._tag).toBe("Failure");
+      expect(backups.map((_, i) => NodeFS.readFileSync(filePath + "." + (i + 1), "utf8"))).toEqual(
+        backups,
+      );
+    }),
+  );
+
+  it.effect.each(["synchronous", "asynchronous"] as const)(
+    "%s publishes an interrupted staged log",
+    (mode) =>
+      Effect.gen(function* () {
+        const filePath = NodePath.join(makeTempDirectory(), "debug.log");
+        NodeFS.writeFileSync(filePath, "active");
+        NodeFS.writeFileSync(filePath + ".rotating", "staged");
+        NodeFS.writeFileSync(filePath + ".1", "previous");
+        const options = { filePath, maxBytes: 8, maxFiles: 3 };
+        if (mode === "synchronous") new RotatingFileSink(options).write("12345\n");
+        else yield* (yield* makeAsyncRotatingFileSink(options)).write("12345\n");
+        expect([1, 2, 3].map((i) => NodeFS.readFileSync(filePath + "." + i, "utf8"))).toEqual([
+          "active",
+          "staged",
+          "previous",
+        ]);
+        expect(NodeFS.existsSync(filePath + ".rotating")).toBe(false);
+      }),
+  );
+
   it.effect("serializes concurrent appends across rotation and resumes an existing file", () =>
     Effect.gen(function* () {
       const directory = makeTempDirectory();
@@ -131,6 +175,6 @@ describe("RotatingFileSink", () => {
     expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
     const thrown = captureError(() => sink.write("next"));
     expect(thrown).toMatchObject({ operation: "rotate", filePath });
-    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
+    expect(NodeFS.readFileSync(`${filePath}.rotating`, "utf8")).toBe("oversized");
   });
 });
