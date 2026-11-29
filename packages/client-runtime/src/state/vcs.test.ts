@@ -416,12 +416,16 @@ describe("cached VCS refs", () => {
       Effect.gen(function* () {
         const refreshStarted = yield* Deferred.make<void>();
         const releaseRefresh = yield* Deferred.make<void>();
+        const clears = yield* Ref.make(0);
+        let refreshes = 0;
         const client = {
           [WS_METHODS.vcsRefreshStatus]: () =>
-            Deferred.succeed(refreshStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseRefresh)),
-              Effect.as({}),
-            ),
+            ++refreshes > 1
+              ? Effect.succeed({ refsDigest: "refs-before" })
+              : Deferred.succeed(refreshStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRefresh)),
+                  Effect.as({ refsDigest: "refs-before" }),
+                ),
           [WS_METHODS.vcsSwitchRef]: () => Effect.succeed({ refName: "feature" }),
         } as unknown as WsRpcProtocolClient;
         const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -445,7 +449,12 @@ describe("cached VCS refs", () => {
                 run,
               } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
             ),
-            Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+            Layer.succeed(
+              Persistence.EnvironmentCacheStore,
+              cacheWithRefs(Option.none(), {
+                clearVcsRefs: () => Ref.update(clears, (n) => n + 1),
+              }),
+            ),
           ),
         );
         const atoms = createVcsEnvironmentAtoms(runtime);
@@ -469,6 +478,10 @@ describe("cached VCS refs", () => {
         expect(AsyncResult.isSuccess(checkout)).toBe(true);
         yield* Deferred.succeed(releaseRefresh, undefined);
         expect(AsyncResult.isSuccess(yield* Effect.promise(() => refresh))).toBe(true);
+        yield* Effect.promise(() => atoms.refreshStatus.run(registry, target));
+        expect(yield* Ref.get(clears)).toBe(3);
+        yield* Effect.promise(() => atoms.refreshStatus.run(registry, target));
+        expect(yield* Ref.get(clears)).toBe(3);
       }),
     ),
   );
