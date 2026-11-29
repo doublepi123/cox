@@ -561,27 +561,46 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
-  const rows = tableRows(table);
-  const lines: string[] = [];
-  for (const row of rows) {
-    const cells = [...row.children].filter(
-      (cell) => cell.tagName === "TH" || cell.tagName === "TD",
-    );
-    if (cells.length === 0) continue;
-    lines.push(cells.map((cell) => csvCell(csvCellText(cell))).join(","));
-  }
-  return lines.join("\n");
+  // Spanned slots stay as empty fields, so values after a span stay under their headers.
+  return tableGrid(table)
+    .map((row) => Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(","))
+    .join("\n");
 }
 
 // CJK, emoji, flags and keycaps count as two columns: close enough to East Asian Width for chat fonts.
-const WIDE_GRAPHEME =
-  /\p{Emoji_Presentation}|\ufe0f|\p{Regional_Indicator}|\u20e3|[\u1100-\u115f\u2e80-\u3029\u302e-\u3098\u309b-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe3}\u{16ff0}-\u{191d2}\u{1aff0}-\u{1b2fb}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]/u;
+const WIDE_GRAPHEME = /\p{Emoji_Presentation}|\ufe0f|\p{Regional_Indicator}|\u20e3/u;
+const WIDE_CODE_POINT_RANGES = [
+  [0x1100, 0x115f],
+  [0x2e80, 0x3029],
+  [0x302e, 0x3098],
+  [0x309b, 0xa4cf],
+  [0xac00, 0xd7a3],
+  [0xf900, 0xfaff],
+  [0xfe30, 0xfe4f],
+  [0xff00, 0xff60],
+  [0xffe0, 0xffe6],
+  [0x16fe0, 0x16fe3],
+  [0x16ff0, 0x191d2],
+  [0x1aff0, 0x1b2fb],
+  [0x20000, 0x2fffd],
+  [0x30000, 0x3fffd],
+] as const;
+
+function isWideGrapheme(segment: string): boolean {
+  if (WIDE_GRAPHEME.test(segment)) return true;
+  for (const character of segment) {
+    const codePoint = character.codePointAt(0)!;
+    if (WIDE_CODE_POINT_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end))
+      return true;
+  }
+  return false;
+}
 let graphemes: Intl.Segmenter | undefined;
 
 function monospaceWidth(text: string): number {
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let width = 0;
-  for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
+  for (const { segment } of graphemes.segment(text)) width += isWideGrapheme(segment) ? 2 : 1;
   return width;
 }
 
@@ -595,11 +614,8 @@ function padToWidth(text: string, width: number, align: string): string {
   return text + " ".repeat(gap);
 }
 
-/**
- * Space-aligned columns for chat apps. The plain text is a code fence, which WhatsApp and
- * Slack show monospaced; rich targets (Teams, Slack) paste the HTML flavor as a code block.
- */
-export function serializeTableElementForChat(table: Element): MarkdownClipboardPayload {
+/** Each rendered row's cells by column; a spanned slot repeats its cell with empty text. */
+function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>> {
   // Lay cells onto the grid the table renders, so values after a span stay under their headers.
   // As in the HTML table model, a row group bounds every rowspan and an empty row still takes a row.
   // Row groups in document order, with footers last as rendered; consecutive rows directly in
@@ -631,7 +647,7 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        const text = csvCellText(cell);
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -648,11 +664,19 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
       }
     });
   }
-  const rows = grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
+  return grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
+}
+
+/**
+ * Space-aligned columns for chat apps. The plain text is a code fence, which WhatsApp and
+ * Slack show monospaced; rich targets (Teams, Slack) paste the HTML flavor as a code block.
+ */
+export function serializeTableElementForChat(table: Element): MarkdownClipboardPayload {
+  const rows = tableGrid(table);
   if (rows.length === 0) return { text: "", html: "" };
   const columns = Math.max(...rows.map((gridRow) => gridRow.length));
   const texts = rows.map((gridRow) =>
-    Array.from({ length: columns }, (_, column) => gridRow[column]?.text ?? ""),
+    Array.from({ length: columns }, (_, column) => (gridRow[column]?.text ?? "").replace(/\s+/g, " ").trim()),
   );
   const widths = Array.from({ length: columns }, (_, column) =>
     Math.max(1, ...texts.map((cells) => monospaceWidth(cells[column] ?? ""))),
