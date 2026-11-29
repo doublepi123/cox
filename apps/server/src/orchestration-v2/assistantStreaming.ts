@@ -2,7 +2,8 @@ import type { ResponseStreamingMode } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
-const MARKDOWN_FENCE_PATTERN = /^( *)(`{3,}|~{3,})/;
+const MARKDOWN_FENCE_PATTERN = /^([ \t]*)(`{3,}|~{3,})/;
+const LIST_MARKER_PATTERN = /[-*+]|\d{1,9}[.)]/y;
 // CommonMark blank lines contain only spaces and tabs.
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // Require trailing space so partial list markers cannot match during streaming.
@@ -11,9 +12,40 @@ const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 
+// Skips spaces and tabs from `i`, counting columns with CommonMark's 4-column tab stops.
+function skipIndent(line: string, i: number, col: number): { i: number; col: number } {
+  for (; i < line.length; i++) {
+    const char = line.charCodeAt(i);
+    if (char === 32) col++;
+    else if (char === 9) col += 4 - (col % 4);
+    else break;
+  }
+  return { i, col };
+}
+
+const leadingIndent = (line: string) => skipIndent(line, 0, 0).col;
+
+// A fence opened after list markers ("- ```", "1. - ~~~"); `indent` is its content column.
+function matchListItemFence(line: string): { marker: string; indent: number } | null {
+  let { i, col } = skipIndent(line, 0, 0);
+  let matched = false;
+  for (;;) {
+    LIST_MARKER_PATTERN.lastIndex = i;
+    const listMarker = LIST_MARKER_PATTERN.exec(line);
+    if (!listMarker) break;
+    const afterMarker = col + listMarker[0].length;
+    ({ i, col } = skipIndent(line, i + listMarker[0].length, afterMarker));
+    if (col === afterMarker || col - afterMarker > 4) return null;
+    matched = true;
+  }
+  if (!matched) return null;
+  const fence = MARKDOWN_FENCE_PATTERN.exec(line.slice(i));
+  return fence ? { marker: fence[2]!, indent: col } : null;
+}
+
 /** Emit terminated lines only, except partial list-start lookahead for tight lists. Hold section titles until content follows. */
 export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
-  let openFence: { marker: string; indent: number } | null = null;
+  let openFence: { marker: string; indent: number; minIndent: number } | null = null;
   let boundary = -1;
   let lineStart = 0;
   let titleAwaitingContent = false;
@@ -22,6 +54,14 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
     const line = text
       .slice(lineStart, newline === -1 ? text.length : newline)
       .replace(/[ \t\r]+$/, "");
+    if (
+      openFence !== null &&
+      openFence.minIndent > 0 &&
+      line.length > 0 &&
+      leadingIndent(line) < openFence.minIndent
+    ) {
+      openFence = null;
+    }
     if (
       openFence === null &&
       lineStart > 0 &&
@@ -34,22 +74,32 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
       break;
     }
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
+    const listFenceMatch: { marker: string; indent: number } | null =
+      openFence === null && !fenceMatch ? matchListItemFence(line) : null;
     if (fenceMatch) {
-      const indent = fenceMatch[1]!.length;
+      const prefix = fenceMatch[1]!;
+      const indent = leadingIndent(prefix);
       const marker = fenceMatch[2]!;
       if (openFence === null) {
-        openFence = { marker, indent };
+        openFence = { marker, indent, minIndent: 0 };
         titleAwaitingContent = false;
       } else if (
         marker[0] === openFence.marker[0] &&
         marker.length >= openFence.marker.length &&
         indent <= openFence.indent + 3 &&
-        line.length === indent + marker.length
+        line.length === prefix.length + marker.length
       ) {
         // CommonMark: a closing fence carries no info string.
         openFence = null;
         boundary = newline + 1;
       }
+    } else if (listFenceMatch) {
+      openFence = {
+        marker: listFenceMatch.marker,
+        indent: listFenceMatch.indent,
+        minIndent: listFenceMatch.indent,
+      };
+      titleAwaitingContent = false;
     } else if (openFence === null && BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
       if (!titleAwaitingContent) {
         boundary = newline + 1;
