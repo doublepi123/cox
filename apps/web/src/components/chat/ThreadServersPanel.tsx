@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Tooltip, TooltipTrigger, TooltipPopup, TooltipProvider } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -42,7 +42,9 @@ interface ThreadServersPanelProps {
 /** Local servers the thread's terminals and agent started. Hidden while none run. */
 export function ThreadServersPanel(props: ThreadServersPanelProps) {
   return (
-    <ThreadServersList key={JSON.stringify([props.environmentId, props.threadId])} {...props} />
+    <TooltipProvider>
+      <ThreadServersList key={JSON.stringify([props.environmentId, props.threadId])} {...props} />
+    </TooltipProvider>
   );
 }
 
