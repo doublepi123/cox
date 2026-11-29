@@ -44,6 +44,19 @@ describe("worktree branch names", () => {
 });
 
 describe("normalizeGitRemoteUrl", () => {
+  it.each(["/team//repo.git", "team//repo.git", "team//repo%2Egit"])(
+    "matches SCP path %s to its SSH URL with a repeated separator",
+    (path) => {
+      expect(normalizeGitRemoteUrl(`git@forge.example:${path}`)).toBe(
+        normalizeGitRemoteUrl("ssh://git@forge.example/team//repo.git"),
+      );
+    },
+  );
+
+  it.each(["git@forge.example://", "[::1]:///"])("keeps the fallback for %s", (prefix) => {
+    expect(normalizeGitRemoteUrl(`${prefix}team/repo.git`)).toBe(`${prefix}team/repo`);
+  });
+
   it.each([
     ["/home/me/project/.git", "/home/me/project/.git"],
     ["/home/me/project/.git/", "/home/me/project/%2Egit"],

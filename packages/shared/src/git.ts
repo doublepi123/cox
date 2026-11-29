@@ -181,17 +181,21 @@ export function parseGitRemoteRepository(
   // A userless one-letter prefix is a Windows drive, not an SCP host.
   const scpStyleHostAndPath = /^[a-z]:/i.test(normalized)
     ? null
-    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/(?:[^/\s]| )+)+)$/i.exec(
+    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
         normalized,
       );
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = (options?.keepGitSuffix ? scpPath : stripGitSuffix(scpPath))
-    .replace(/\/+$/, "")
+  const normalizedPath = scpPath
+    .replace(/\/+/g, "/")
     .split(/([?#=])/u)
     .map((part) => (/^[?#=]$/u.test(part) ? part : canonicalRepositoryPath(part)))
     .join("");
+  const path = (options?.keepGitSuffix ? normalizedPath : stripGitSuffix(normalizedPath)).replace(
+    /\/+$/,
+    "",
+  );
   if (!scpHost.startsWith("[")) return { host: scpHost, path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
