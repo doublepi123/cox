@@ -879,8 +879,57 @@ export const make = Effect.gen(function* () {
         if (headPath === null) return;
         const path = yield* Path.Path;
         const directory = path.dirname(headPath);
+        const isDir = (dir: string) =>
+          fs.stat(dir).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
+          );
+        const reftableDirs: Array<string> = [];
+        const headReftable = path.resolve(directory, "reftable");
+        if (yield* isDir(headReftable)) {
+          reftableDirs.push(headReftable);
+          const common = yield* fs.readFileString(path.join(directory, "commondir")).pipe(
+            Effect.map((v) => (v.trim() ? path.resolve(directory, v.trim(), "reftable") : null)),
+            Effect.orElseSucceed(() => null),
+          );
+          if (common && common !== headReftable && (yield* isDir(common)))
+            reftableDirs.push(common);
+        }
+        const readyDirs = new Set<string>();
+        const markReady = (dir: string) => {
+          readyDirs.add(dir);
+          if (readyDirs.size >= 1 + reftableDirs.length) Deferred.doneUnsafe(ready, Exit.void);
+        };
+        const watchReftable = (dir: string) =>
+          fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
+            Stream.takeUntilEffect((event) =>
+              event._tag === "Remove"
+                ? fs.exists(dir).pipe(Effect.map((ok) => !ok))
+                : Effect.succeed(false),
+            ),
+            Stream.filter(
+              (event) => path.basename(event.path) === "tables.list" && event._tag !== "Remove",
+            ),
+            Stream.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Stream.empty,
+            ),
+            Stream.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Stream.failCause(cause)
+                : Stream.drain(
+                    Stream.fromEffect(
+                      Effect.logWarning("VCS reftable watch failed", {
+                        cwdLength: cwd.length,
+                        ...remoteRefreshFailureDiagnostics(cause),
+                      }),
+                    ),
+                  ),
+            ),
+            Stream.ensuring(Effect.sync(() => markReady(dir))),
+          );
         // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
-        yield* fs.watch(directory, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+        yield* fs.watch(directory, { onReady: () => markReady(directory) }).pipe(
           Stream.takeUntilEffect((event) =>
             event._tag === "Remove"
               ? fs.exists(directory).pipe(Effect.map((exists) => !exists))
@@ -896,6 +945,12 @@ export const make = Effect.gen(function* () {
               (name === "HEAD.lock" && event._tag === "Remove")
             );
           }),
+          // Reftable repos keep a static HEAD placeholder and replace tables.list (and commondir's in worktrees).
+          (headEvents) =>
+            reftableDirs.reduce(
+              (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
+              headEvents,
+            ),
           Stream.buffer({ capacity: 1, strategy: "sliding" }),
           Stream.runForEach(() => refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }))),
         );
