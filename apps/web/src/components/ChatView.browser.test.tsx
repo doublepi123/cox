@@ -244,6 +244,53 @@ it("keeps /compact in the slash menu while a turn runs", async () => {
   await userEvent.type(page.getByTestId("composer-editor"), "/compact");
   await expect.element(compact).toBeVisible();
 });
+it.each([false, true])(
+  "labels /clear during a running turn with preparing image=%s",
+  async (withImage) => {
+    using _drafts = isolateComposerDrafts();
+    returningUserSettings();
+    let finishCompression = () => {};
+    const compressed = new Promise<void>((resolve) => {
+      finishCompression = resolve;
+    });
+    using _compression = {
+      [Symbol.dispose]: () => {
+        compression.gate = null;
+        finishCompression();
+      },
+    };
+    if (withImage) compression.gate = compressed;
+    await using _app = await mountThread(compactHistory.id);
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+    await userEvent.click(editor);
+    const clipboardData = new DataTransfer();
+    if (withImage) {
+      await userEvent.keyboard("/clear ");
+      clipboardData.items.add(new File(["image"], "shot.png", { type: "image/png" }));
+    } else {
+      clipboardData.setData("text/plain", "[Reply](t3-context://v1/response/response_gone) ");
+    }
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    if (!withImage) {
+      await userEvent.keyboard("/clear ");
+      await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .element(page.getByText("Your next message starts a fresh session"))
+        .toBeVisible();
+    } else {
+      await expect
+        .element(page.getByRole("button", { name: /^(Steer|Queue) message$/ }))
+        .toBeVisible();
+    }
+  },
+);
+
 const composerSyncStatus = () => document.querySelector("[data-composer-sync-status]");
 
 const recoverThreadStream = async () => {

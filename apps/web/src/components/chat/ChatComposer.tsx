@@ -265,6 +265,7 @@ import type {
   PendingUserInput,
 } from "../../session-logic";
 import {
+  composerRunsDraftLocally,
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -1149,6 +1150,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     terminalContexts: composerTerminalContexts,
     elementContextCount: composerPreviewAnnotations.length + composerReviewComments.length,
   });
+  const draftRunsLocally =
+    !isEditingQueuedMessage &&
+    (((props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null) &&
+      parseSideChatCommand(prompt) !== null) ||
+      composerRunsDraftLocally({
+        text: prompt,
+        commandText: composerSendState.trimmedPrompt,
+        holdsOnlyText:
+          composerImages.length + composerFiles.length + preparingComposerImages.length === 0 &&
+          composerSendState.sendableTerminalContexts.length === 0 &&
+          composerPreviewAnnotations.length === 0 &&
+          composerReviewComments.length === 0 &&
+          composerThreadContexts.length === 0 &&
+          composerEnvironmentContexts.length === 0,
+        usageLimits:
+          props.onUsageLimitsCommand !== undefined &&
+          !composerDraftHasUserContent({ ...composerDraft, prompt: "" }),
+        codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
+        freshSession: props.onFreshSession !== undefined,
+      }));
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
@@ -3691,14 +3712,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     reserveContextWindowMeter={reserveContextWindowMeter}
                     activeThreadModelDisplayName={activeThreadModelDisplayName}
                     pendingAction={pendingPrimaryAction}
-                    isRunning={
-                      (phase === "running" || phase === "connecting") &&
-                      !(
-                        props.sideChatAvailable &&
-                        !isEditingQueuedMessage &&
-                        parseSideChatCommand(prompt)
-                      )
-                    }
+                    isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
