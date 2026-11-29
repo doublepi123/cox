@@ -55,7 +55,8 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import {
   ArrowLeftIcon,
   BugIcon,
@@ -245,6 +246,7 @@ import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const latestDraftProjectOpen = new Map<DraftId, symbol>();
 const NEW_THREAD_IN_GROUP = "projects";
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -385,6 +387,7 @@ function OpenCommandPaletteDialog(props: {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const router = useRouter();
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -501,24 +504,69 @@ function OpenCommandPaletteDialog(props: {
   const newProjectSubmittingRef = useRef(false);
   const addProjectDraftId =
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null;
-  const moveDraftToAddedProject = async (project: EnvironmentProject): Promise<boolean> => {
-    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) return false;
-    await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
+  const captureProjectOpen = () => {
+    const draftId = addProjectDraftId;
+    const request = Symbol();
+    if (draftId !== null) latestDraftProjectOpen.set(draftId, request);
+    let draftProjectChanged = false;
+    const assignment =
+      draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
+    // A draft can move away and back before this project is ready.
+    const unsubscribe =
+      draftId === null
+        ? undefined
+        : useComposerDraftStore.subscribe((state) => {
+            const draft = state.getDraftSession(draftId);
+            draftProjectChanged ||=
+              draft?.environmentId !== assignment?.environmentId ||
+              draft?.projectId !== assignment?.projectId;
+          });
+    return {
+      pathname: router.latestLocation.pathname,
+      isCurrent: () =>
+        !draftProjectChanged &&
+        (draftId === null || latestDraftProjectOpen.get(draftId) === request),
+      [Symbol.dispose]: () => {
+        unsubscribe?.();
+        if (draftId !== null && latestDraftProjectOpen.get(draftId) === request) {
+          latestDraftProjectOpen.delete(draftId);
+        }
+      },
+    };
+  };
+  const moveDraftToAddedProject = async (
+    project: EnvironmentProject,
+    pathnameAtSubmit: string,
+  ): Promise<boolean> => {
+    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) {
+      return false;
+    }
+    if (router.latestLocation.pathname === pathnameAtSubmit) {
+      await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
+    }
     return true;
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
-  ) => {
-    if (project && (await moveDraftToAddedProject(project))) return;
-    await handleNewThread(projectRef);
+    projectOpen: ReturnType<typeof captureProjectOpen>,
+  ): Promise<void> => {
+    if (!projectOpen.isCurrent()) return;
+    if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
+    if (router.latestLocation.pathname === projectOpen.pathname) {
+      await handleNewThread(projectRef);
+    }
   };
-  const openAddedProject = async (projectRef: ScopedProjectRef): Promise<void> => {
+  const openAddedProject = async (
+    projectRef: ScopedProjectRef,
+    projectOpen: ReturnType<typeof captureProjectOpen>,
+  ): Promise<void> => {
+    // A moved draft is keyed from the project record, so wait for it to reach this client.
     const project =
       addProjectDraftId === null ? null : await waitForProject(projectRef, 3_000).catch(() => null);
-    await openSyncedProject(projectRef, project);
+    await openSyncedProject(projectRef, project, projectOpen);
   };
-  const createNewProject = useNewProject(openAddedProject);
+  const createNewProject = useNewProject();
   const cloneLookupGeneration = useRef(0);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
@@ -1696,7 +1744,7 @@ function OpenCommandPaletteDialog(props: {
           input: { projectId: existing.id, archived: false },
         }).then((result) => reportProjectFailure("Failed to unarchive project", result));
       }
-      if (await moveDraftToAddedProject(existing)) {
+      if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
         return;
       }
@@ -1742,6 +1790,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
+    using projectOpen = captureProjectOpen();
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -1768,7 +1817,7 @@ function OpenCommandPaletteDialog(props: {
     }
 
     const navigationResult = await settlePromise(() =>
-      openAddedProject(scopeProjectRef(input.environmentId, projectId)),
+      openAddedProject(scopeProjectRef(input.environmentId, projectId), projectOpen),
     );
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
@@ -1815,14 +1864,18 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     const closeProjectView = captureProjectViewClose();
+    using projectOpen = captureProjectOpen();
     newProjectSubmittingRef.current = true;
     setIsCreatingNewProject(true);
     const created = await settlePromise(() =>
-      createNewProject({
-        environmentId: newProjectFlow.environmentId,
-        name: newProjectName,
-        publishTo: newProjectPublishes ? newProjectPublishTarget : null,
-      }),
+      createNewProject(
+        {
+          environmentId: newProjectFlow.environmentId,
+          name: newProjectName,
+          publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+        },
+        (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
+      ),
     );
     newProjectSubmittingRef.current = false;
     setIsCreatingNewProject(false);
@@ -1979,6 +2032,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    using projectOpen = captureProjectOpen();
     setIsRemoteProjectCloning(true);
     const requestedId = newProjectId();
     const { session } = useCommandPaletteStore.getState();
@@ -2030,7 +2084,7 @@ function OpenCommandPaletteDialog(props: {
       silenceProjectCloneToasts(projectRef);
       stopWatching();
       setOpen(false);
-      return settlePromise(() => openSyncedProject(projectRef, project));
+      return settlePromise(() => openSyncedProject(projectRef, project, projectOpen));
     };
     const navigationResult = await navigateAfterClone().finally(() => {
       stopWatching();

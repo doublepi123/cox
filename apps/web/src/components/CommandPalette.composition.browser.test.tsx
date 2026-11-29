@@ -6,6 +6,7 @@ import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { AsyncResult } from "effect/reactivity";
 
@@ -15,6 +16,7 @@ const discovery = vi.hoisted(() => ({
   isBrowsePending: false,
   openDraft: vi.fn<() => Promise<void>>(),
   createNewProject: vi.fn<() => Promise<boolean>>(),
+  addProject: vi.fn(async () => ({ _tag: "Success", value: { projectId: "existing-project" } })),
 }));
 const githubAvailable = {
   versionControlSystems: [],
@@ -67,7 +69,10 @@ vi.mock("../hooks/useHandleNewThread", () => ({
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => async () => ({ _tag: "Success", value: { projectId: "existing-project" } }),
+  useAtomCommand: (action: unknown) =>
+    action === projectEnvironment.create
+      ? discovery.addProject
+      : async () => ({ _tag: "Success", value: { projectId: "existing-project" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -283,4 +288,33 @@ it("keeps the source list visible after a dismissed repository lookup succeeds",
     await lookup;
   });
   expect(sources.element()).toBeVisible();
+});
+
+it("keeps the active thread when a folder add finishes after changing threads", async () => {
+  let complete = () => {};
+  const delayed = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  discovery.addProject.mockImplementationOnce(async () => {
+    await delayed;
+    return { _tag: "Success", value: { projectId: "project-added" } };
+  });
+  await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/next");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(discovery.addProject).toHaveBeenCalled());
+  await act(() =>
+    screen.router!.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: "local", threadId: "another-thread" },
+    }),
+  );
+  await act(async () => {
+    complete();
+    await delayed;
+  });
+  expect(screen.router!.state.location.pathname).toBe("/local/another-thread");
+  expect(discovery.openDraft).not.toHaveBeenCalled();
 });
