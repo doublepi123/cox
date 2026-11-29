@@ -1,6 +1,7 @@
 export const en = {
   "Agent tasks": "Agent tasks",
-  "Agents keep waiting while the system frees up memory.": "Agents keep waiting while the system frees up memory.",
+  "Agents keep waiting while the system frees up memory.":
+    "Agents keep waiting while the system frees up memory.",
   "All done": "All done",
   "Collapse tasks, {done} of {total} completed": "Collapse tasks, {done} of {total} completed",
   "Copy for chat apps": "Copy for chat apps",
