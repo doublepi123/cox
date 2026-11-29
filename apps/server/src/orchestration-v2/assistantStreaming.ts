@@ -50,10 +50,15 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
   let lineStart = 0;
   let titleAwaitingContent = false;
   for (;;) {
-    const newline = text.indexOf("\n", lineStart);
+    // A carriage return ends a line too; CRLF is one terminator, and a trailing CR may still get its LF.
+    const nextLf = text.indexOf("\n", lineStart);
+    const nextCr = text.indexOf("\r", lineStart);
+    let newline = nextLf === -1 ? nextCr : nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
     const line = text
       .slice(lineStart, newline === -1 ? text.length : newline)
       .replace(/[ \t\r]+$/, "");
+    if (newline !== -1 && text.charCodeAt(newline) === 13 && text.charCodeAt(newline + 1) === 10)
+      newline++;
     if (
       openFence !== null &&
       openFence.minIndent > 0 &&
