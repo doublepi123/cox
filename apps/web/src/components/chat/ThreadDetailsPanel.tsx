@@ -332,8 +332,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.agentTasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
-          machineLoad:
-            visible.machineLoad ? <ThreadDetailsMachineLoad environmentId={props.environmentId} /> : null,
+          machineLoad: visible.machineLoad ? (
+            <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+          ) : null,
           usage: visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null,
           context:
             visible.context && props.usage.contextWindow ? (

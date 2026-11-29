@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, type HostPressureLevel, worstHostPressureLevel } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type HostPressureLevel,
+  worstHostPressureLevel,
+} from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
 import { useState } from "react";
 
@@ -38,9 +42,10 @@ export function ThreadDetailsMachineLoad({
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const diskFree = snapshot.diskFreeBytes ?? null;
   const diskTotal = snapshot.diskTotalBytes ?? null;
-  const cpuTone = pressure === undefined
-    ? null
-    : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const cpuTone =
+    pressure === undefined
+      ? null
+      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -61,7 +66,9 @@ export function ThreadDetailsMachineLoad({
           tooltip={
             <span className="text-foreground">
               {cpuTone === null
-                ? t(snapshot.cpuCount === 1 ? "{count} CPU" : "{count} CPUs", { count: snapshot.cpuCount })
+                ? t(snapshot.cpuCount === 1 ? "{count} CPU" : "{count} CPUs", {
+                    count: snapshot.cpuCount,
+                  })
                 : t("Work waits for a free CPU or for the disk, so agents run slowly.")}
             </span>
           }
@@ -77,7 +84,9 @@ export function ThreadDetailsMachineLoad({
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
-                ? t("{available} available", { available: formatBytes(snapshot.availableMemoryBytes) })
+                ? t("{available} available", {
+                    available: formatBytes(snapshot.availableMemoryBytes),
+                  })
                 : t("Agents keep waiting while the system frees up memory.")}
             </span>
           }

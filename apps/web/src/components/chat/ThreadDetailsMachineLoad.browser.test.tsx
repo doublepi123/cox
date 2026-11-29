@@ -1,4 +1,9 @@
-import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, type HostResourcesSnapshot } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  type HostPressure,
+  type HostResourcesSnapshot,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -69,7 +74,13 @@ describe("ThreadDetailsMachineLoad", () => {
   it("colors gauges using the thread machine's reported pressure", async () => {
     state.phase = "connected";
     state.sample = { ...sample(0.42), diskFreeBytes: GiB, diskTotalBytes: 10 * GiB };
-    state.pressure = { ...CALM_HOST_PRESSURE, cpu: "elevated", io: "severe", memory: "elevated", disk: "severe" };
+    state.pressure = {
+      ...CALM_HOST_PRESSURE,
+      cpu: "elevated",
+      io: "severe",
+      memory: "elevated",
+      disk: "severe",
+    };
     await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.querySelector('[aria-label^="CPU:"] .bg-error')).not.toBeNull();
     expect(screen.container.querySelector('[aria-label^="Memory:"] .bg-warning')).not.toBeNull();

@@ -2551,7 +2551,9 @@ describe("document output sanitization", () => {
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
-    expect(doc.querySelector("ol")?.outerHTML).toBe('<ol start="5" type="I"><li value="4">Step</li></ol>');
+    expect(doc.querySelector("ol")?.outerHTML).toBe(
+      '<ol start="5" type="I"><li value="4">Step</li></ol>',
+    );
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),

@@ -676,7 +676,9 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
   if (rows.length === 0) return { text: "", html: "" };
   const columns = Math.max(...rows.map((gridRow) => gridRow.length));
   const texts = rows.map((gridRow) =>
-    Array.from({ length: columns }, (_, column) => (gridRow[column]?.text ?? "").replace(/\s+/g, " ").trim()),
+    Array.from({ length: columns }, (_, column) =>
+      (gridRow[column]?.text ?? "").replace(/\s+/g, " ").trim(),
+    ),
   );
   const widths = Array.from({ length: columns }, (_, column) =>
     Math.max(1, ...texts.map((cells) => monospaceWidth(cells[column] ?? ""))),

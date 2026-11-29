@@ -693,12 +693,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         const raw = notebookText(
-            output.text ??
-              data["text/plain"] ??
-              data["text/markdown"] ??
-              tracebackLines(output.traceback),
+          output.text ??
+            data["text/plain"] ??
+            data["text/markdown"] ??
+            tracebackLines(output.traceback),
         );
-        const text = output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
+        const text =
+          output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
