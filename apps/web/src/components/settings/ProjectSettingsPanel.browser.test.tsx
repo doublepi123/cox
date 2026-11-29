@@ -124,7 +124,7 @@ vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
 }));
 vi.mock(import("./ProjectActionsSettings"), async (original) => ({
   ...(await original()),
-  ProjectActionsSettings: (() => null) as never,
+  ProjectActionsSettings: (() => <div data-testid="project-actions" />) as never,
 }));
 
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
@@ -136,6 +136,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
+import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { ProjectsSettings } from "./ProjectsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
@@ -298,6 +300,18 @@ async function expectProjectAccessDeniedToast(title: string) {
   );
   expect(state.toast).toHaveBeenCalledOnce();
 }
+
+it("shows machine-wide Actions while no project is selected", async () => {
+  setup();
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SettingsScopeProvider search={{}} onChange={vi.fn()}>
+        <ProjectsSettings />
+      </SettingsScopeProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
+});
 
 describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {
