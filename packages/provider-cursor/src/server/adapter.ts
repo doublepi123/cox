@@ -204,6 +204,8 @@ export function cursorRuntimeAgentPolicy(
   };
 }
 
+const COX_MCP_SERVER = "cox";
+
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
 ): Record<string, McpServerConfig> | undefined {
@@ -229,7 +231,7 @@ export function cursorMcpServers(
             },
       ]),
     ),
-    cox: {
+    [COX_MCP_SERVER]: {
       type: "http",
       url: session.endpoint,
       headers: {
@@ -333,11 +335,9 @@ export function makeCursorAgentOptions(input: {
   readonly models?: ReadonlyArray<ServerProviderModel>;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly threadId: ThreadId;
-  readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly platform: NodeJS.Platform;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
-  const mcpServers = cursorMcpServers(input.mcpSession);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, cursorRememberedSdkModels()),
     name: `Cox ${input.threadId}`,
@@ -357,8 +357,23 @@ export function makeCursorAgentOptions(input: {
       },
       enableAgentRetries: true,
     },
-    ...(mcpServers === undefined ? {} : { mcpServers }),
   };
+}
+
+function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
+  const others = servers.filter((server) => server !== COX_MCP_SERVER);
+  return [
+    ...(servers.includes(COX_MCP_SERVER)
+      ? [
+          "Your Cursor team's MCP policy blocks Cox's MCP server, so Cursor runs in this thread without Cox tools such as delegation, thread tools, and device control. A Cursor team admin can allow the cox server.",
+        ]
+      : []),
+    ...(others.length === 0
+      ? []
+      : [
+          `Your Cursor team's MCP policy blocks ${others.join(", ")}, so Cursor runs without ${others.length === 1 ? "that server" : "those servers"}.`,
+        ]),
+  ].join("\n\n");
 }
 
 class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavailableError>()(
@@ -1105,6 +1120,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
+        // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
+        const blockedMcpServers = yield* Ref.make<ReadonlySet<string>>(new Set());
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
           readonly runId: string;
@@ -1283,6 +1300,41 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             context.itemOrdinals.set(nativeItemId, ordinal);
             return ordinal;
           });
+
+        const emitNotice = Effect.fnUntraced(function* (context: ActiveCursorTurn, text: string) {
+          const nativeItemId = `notice:${context.run.runId}:${context.itemOrdinals.size}`;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: {
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeId: nativeItemId,
+                strength: "weak",
+              },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              level: "warning",
+              message: text,
+            },
+          });
+        });
 
         const resolvePlanId = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
@@ -2763,7 +2815,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             runtimePolicy: openInput.runtimePolicy,
             platform,
             threadId: openInput.threadId,
-            mcpSession: yield* mcpSessions.read(openInput.threadId),
           });
           if (
             platform === "win32" &&
@@ -2923,7 +2974,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const mcpServers = cursorMcpServers(mcpSession);
             const known = yield* Ref.get(told);
             // A conversation this process has not sent to was told on its first run.
             const delivered =
@@ -2936,51 +2986,84 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   };
             const hasBackgroundWait = mcpSession?.capabilities?.has("background-wait") === true;
             const interrupted = yield* Ref.get(interruptedPrompt);
-            const { message, prompt, runtimeInstructions } = yield* resolveUserMessage(
-              turnInput,
-              mcpServers,
-              hasBackgroundWait,
-              delivered,
-              interrupted?.agent === agent.nativeThreadId ? interrupted.text : undefined,
-            );
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
-            const sdkRun = yield* agent.session
-              .send({
-                message,
-                summarize:
-                  turnInput.message.text.trim() === "/compress" &&
-                  turnInput.message.attachments.length === 0,
-                options: {
-                  model: cursorSdkModelSelection(
-                    turnInput.modelSelection,
-                    adapterOptions.getModels?.() ?? [],
-                    cursorRememberedSdkModels(),
-                  ),
-                  mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
-                  ...(mcpServers === undefined ? {} : { mcpServers }),
-                },
-                onDelta: (update) => {
-                  if (context === null) {
-                    return Effect.sync(() => {
-                      pendingUpdates.push(update);
-                    });
-                  }
-                  return handleInteractionUpdate(context, update);
-                },
-                onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
-                onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
-              })
-              .pipe(
-                Effect.ensuring(
-                  Effect.suspend(() => {
-                    starting = false;
-                    return emitStartupPhase(undefined);
-                  }),
-                ),
-                Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)),
+            // The message depends on which servers run, so a retry without blocked servers rebuilds it.
+            const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
+              const configured = cursorMcpServers(mcpSession);
+              const allowed = Object.entries(configured ?? {}).filter(([name]) => !blocked.has(name));
+              const mcpServers = allowed.length > 0 ? Object.fromEntries(allowed) : undefined;
+              const { message, prompt, runtimeInstructions } = yield* resolveUserMessage(
+                turnInput,
+                mcpServers,
+                hasBackgroundWait,
+                delivered,
+                interrupted?.agent === agent.nativeThreadId ? interrupted.text : undefined,
               );
+              const sdkRun = yield* agent.session
+                .send({
+                  message,
+                  summarize:
+                    turnInput.message.text.trim() === "/compress" &&
+                    turnInput.message.attachments.length === 0,
+                  options: {
+                    model: cursorSdkModelSelection(
+                      turnInput.modelSelection,
+                      adapterOptions.getModels?.() ?? [],
+                      cursorRememberedSdkModels(),
+                    ),
+                    mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
+                    ...(mcpServers === undefined ? {} : { mcpServers }),
+                  },
+                  onDelta: (update) => {
+                    if (context === null) {
+                      return Effect.sync(() => {
+                        pendingUpdates.push(update);
+                      });
+                    }
+                    return handleInteractionUpdate(context, update);
+                  },
+                  onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
+                  onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
+                })
+                .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
+              return { sdkRun, mcpServers, prompt, runtimeInstructions };
+            });
+            // The SDK names every blocked server at once, so one retry without them is enough.
+            let noticeServers: ReadonlyArray<string> = [];
+            const skipped = yield* Ref.get(blockedMcpServers);
+            const { sdkRun, mcpServers, prompt, runtimeInstructions } = yield* sendWithout(
+              skipped,
+            ).pipe(
+              Effect.catch((error) => {
+                const servers = CursorAgentSdk.blockedInlineMcpServers(error);
+                if (servers.length === 0) return Effect.fail(error);
+                const blocked = new Set([...skipped, ...servers]);
+                return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
+                  providerSessionId: input.providerSessionId,
+                  servers,
+                }).pipe(
+                  Effect.andThen(sendWithout(blocked)),
+                  // Kept only once a turn starts without them, so a failed retry still warns next time.
+                  Effect.tap(() =>
+                    Ref.set(blockedMcpServers, blocked).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          noticeServers = servers;
+                        }),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  starting = false;
+                  return emitStartupPhase(undefined);
+                }),
+              ),
+            );
             const compacted = prompt === undefined;
             yield* Ref.set(told, {
               agent: agent.nativeThreadId,
@@ -3041,6 +3124,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               status: "active",
               updatedAt: startedAt,
             });
+            if (noticeServers.length > 0) {
+              yield* emitNotice(context, cursorBlockedMcpServersNotice(noticeServers));
+            }
             for (const update of pendingUpdates) {
               yield* handleInteractionUpdate(context, update);
             }

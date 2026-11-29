@@ -1120,6 +1120,180 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
+  it.effect("runs turns without Cox's MCP server once a team MCP policy blocks it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-policy-" });
+      const sentMessages: Array<string> = [];
+      const sentServers: Array<Record<string, unknown> | undefined> = [];
+      let teamBlocksCox = false;
+      let outage = false;
+      const instanceId = ProviderInstanceId.make("cursor");
+      const threadId = ThreadId.make("cursor-policy-thread");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("cursor-policy-environment"),
+        threadId,
+        providerSessionId: "cursor-policy-session",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43124/mcp",
+        authorizationHeader: "Bearer synthetic-cursor-token",
+        browserToolsAvailable: true,
+        capabilities: new Set(),
+      });
+      const modelSelection = { instanceId, model: "composer-2.5" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const adapter = yield* makeCursorAdapterV2({
+        instanceId,
+        environment: { HOME: workspace },
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: (openInput) =>
+            Effect.succeed({
+              agentId: "native-cursor-policy",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              // Cursor checks an agent's own servers against team policy on every run.
+              send: (input) =>
+                Effect.suspend(() => {
+                  sentMessages.push(
+                    typeof input.message === "string" ? input.message : input.message.text,
+                  );
+                  sentServers.push(input.options?.mcpServers);
+                  const servers = [openInput.options.mcpServers, input.options?.mcpServers];
+                  if (teamBlocksCox && servers.some((set) => set?.cox !== undefined)) {
+                    const blocked = Object.assign(new Error("Blocked by team policy"), {
+                      name: "InlineMcpServersBlockedError",
+                      servers: [{ name: "cox", reason: "teamPolicy" }],
+                    });
+                    return Effect.fail(
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                        method: "run.start",
+                        cause: Object.assign(new Error(blocked.message, { cause: blocked }), {
+                          name: "UnknownAgentError",
+                        }),
+                      }),
+                    );
+                  }
+                  if (outage) {
+                    outage = false;
+                    return Effect.fail(
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                        method: "run.start",
+                        cause: new Error("network unreachable"),
+                      }),
+                    );
+                  }
+                  const runId = `native-cursor-run-${sentMessages.length}`;
+                  return Effect.succeed({
+                    agentId: "native-cursor-policy",
+                    runId,
+                    wait: Effect.succeed({
+                      id: runId,
+                      requestId: `native-request-${sentMessages.length}`,
+                      status: "finished",
+                      model: { id: input.options?.model?.id ?? "composer-2.5" },
+                      durationMs: 1,
+                    }),
+                    cancel: Effect.void,
+                  });
+                }),
+            }),
+        }),
+        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+      );
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-policy-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      let runOrdinal = 0;
+      const send = Effect.fnUntraced(function* () {
+        runOrdinal += 1;
+        yield* runtime.startTurn({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make(`cursor-policy-run-${runOrdinal}`),
+          runOrdinal,
+          providerTurnOrdinal: runOrdinal,
+          attemptId: RunAttemptId.make(`cursor-policy-attempt-${runOrdinal}`),
+          rootNodeId: NodeId.make(`cursor-policy-root-${runOrdinal}`),
+          appThread: {
+            id: threadId,
+            projectId: ProjectId.make("cursor-policy-project"),
+            createdBy: "user",
+            creationSource: "web",
+            title: "Cursor policy project",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          message: {
+            messageId: MessageId.make(`cursor-policy-message-${runOrdinal}`),
+            createdBy: "user",
+            creationSource: "web",
+            text: "Open the project.",
+            attachments: [],
+          },
+        });
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        return events.filter(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+        ).length;
+      });
+      yield* send();
+      assert.property(sentServers.at(-1), "cox");
+      assert.include(sentMessages.at(-1)!, "## Cox orchestration");
+
+      // A team MCP policy blocks Cox's server. A retry that fails for another reason leaves the
+      // block to be found, and told, on the next turn.
+      teamBlocksCox = true;
+      outage = true;
+      yield* Effect.flip(send());
+      const notices = yield* send();
+      assert.isUndefined(sentServers.at(-1));
+      assert.equal(notices, 1);
+      assert.notInclude(sentMessages.at(-1)!, "## Cox orchestration");
+      assert.equal(yield* send(), 0, "later turns skip the blocked server without another notice");
+      assert.isUndefined(sentServers.at(-1));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+      ),
+    ),
+  );
+
   it.effect("carries an interrupted prompt into the steer that restarts the turn", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2843,10 +3017,8 @@ describe("CursorAdapterV2", () => {
         cwd: "/workspace",
       },
       threadId,
-      mcpSession,
       platform: "linux",
     });
-    assert.deepEqual(options.mcpServers, cursorMcpServers(mcpSession));
     assert.isTrue(options.local?.settingSources?.includes("project"));
     const limited = makeCursorAgentOptions({
       modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" },
@@ -2856,14 +3028,20 @@ describe("CursorAdapterV2", () => {
         cwd: "/workspace",
       },
       threadId,
-      mcpSession,
       platform: "linux",
     });
     assert.isFalse(limited.local?.settingSources?.includes("project"));
 
-    const logged = JSON.stringify(CursorAgentSdk.loggedCursorAgentOptions(options));
-    assert.notInclude(logged, "secret-cursor-api-key");
-    assert.notInclude(logged, "secret-cursor-mcp-token");
+    assert.notInclude(
+      JSON.stringify(CursorAgentSdk.loggedCursorAgentOptions(options)),
+      "secret-cursor-api-key",
+    );
+    assert.notInclude(
+      JSON.stringify(
+        CursorAgentSdk.loggedCursorSendOptions({ mcpServers: cursorMcpServers(mcpSession)! }),
+      ),
+      "secret-cursor-mcp-token",
+    );
   });
 
   const grokCatalog = buildCursorDiscoveredModelsFromSdk([
@@ -2950,7 +3128,6 @@ describe("CursorAdapterV2", () => {
         cwd: "/workspace",
       },
       threadId: ThreadId.make("thread-cursor-catalog-defaults"),
-      mcpSession: undefined,
       platform: "linux",
     });
     assert.deepEqual(options.model, {
