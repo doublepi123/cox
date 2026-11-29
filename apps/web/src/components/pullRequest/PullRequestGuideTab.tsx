@@ -1,3 +1,4 @@
+import type { SelectedLineRange } from "@pierre/diffs";
 import { useTranslation } from "../../i18n";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuideStop } from "@t3tools/contracts";
 import { SparklesIcon, TriangleAlertIcon } from "lucide-react";
@@ -48,7 +49,7 @@ export function PullRequestGuideTab({
     | ((stop: PullRequestReviewGuideStop, index: number, question: string) => void)
     | null;
   onFinishReview: (() => void) | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, range?: SelectedLineRange) => void;
   onTourShown?: (() => void) | undefined;
 }) {
   const { query, data, running, canWrite, write } = useReviewGuideWriter({

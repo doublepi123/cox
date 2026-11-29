@@ -1,3 +1,4 @@
+import type { SelectedLineRange } from "@pierre/diffs";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -41,7 +42,7 @@ export function GuideTour({
   commenting: ExcerptCommenting | null;
   onAsk: ((stop: number, question: string) => void) | null;
   onFinish: (() => void) | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, range?: SelectedLineRange) => void;
 }) {
   const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
   const tour = useGuideProgress(key);

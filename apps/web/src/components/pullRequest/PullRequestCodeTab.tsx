@@ -396,7 +396,11 @@ function PullRequestCodeTab({
   onRefresh: () => void;
   refreshToken?: number;
   backgroundRefreshToken?: number;
-  revealRequest?: { readonly path: string; readonly nonce: number } | null;
+  revealRequest?: {
+    readonly path: string;
+    readonly nonce: number;
+    readonly range?: SelectedLineRange;
+  } | null;
 }) {
   const { t } = useTranslation();
   const resolvedTheme = useRenderedAppearance();
@@ -855,7 +859,7 @@ function PullRequestCodeTab({
     setFileViewed,
   };
 
-  const revealFile = (path: string) => {
+  const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
     if (item === undefined) return;
     // Unfold only: a second reveal before the unfold renders must not fold the file again.
@@ -869,7 +873,7 @@ function PullRequestCodeTab({
         ),
       );
     }
-    codeViewReveal.request(item.id);
+    codeViewReveal.request(item.id, range);
   };
 
   const toggleAllFiles = () => {
@@ -1536,7 +1540,7 @@ function PullRequestCodeTab({
       return;
     }
     answeredRevealNonce.current = revealRequest.nonce;
-    revealFile(revealRequest.path);
+    revealFile(revealRequest.path, revealRequest.range);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the code view to a requested file once loaded, or pages forward until it arrives
   useEffect(() => {

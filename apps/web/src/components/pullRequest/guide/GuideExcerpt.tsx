@@ -113,7 +113,7 @@ export function GuideExcerpt({
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
   loadDiffFiles: FileDiffContentsLoader;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, range?: SelectedLineRange) => void;
 }) {
   const { t } = useTranslation();
   // Keep selections outside ExcerptDiff to survive head reloads.
@@ -150,7 +150,17 @@ export function GuideExcerpt({
             <span className="font-mono text-foreground">{excerpt.path}</span> lines {excerpt.start}-
             {excerpt.end} are not in the loaded diff.
           </span>
-          <Button size="xs" variant="outline" onClick={() => onOpenFile(excerpt.path)}>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              onOpenFile(excerpt.path, {
+                start: excerpt.start,
+                end: excerpt.end,
+                side: excerpt.side === "old" ? "deletions" : "additions",
+              })
+            }
+          >
             Open in Code
           </Button>
         </div>
@@ -178,7 +188,7 @@ function ExcerptDiff({
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, range?: SelectedLineRange) => void;
 }) {
   const resolvedTheme = useRenderedAppearance();
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
@@ -342,7 +352,13 @@ function ExcerptDiff({
               size="icon-xs"
               variant="ghost-muted"
               aria-label={`Open ${excerpt.path} in Code`}
-              onClick={() => onOpenFile(excerpt.path)}
+              onClick={() =>
+                onOpenFile(excerpt.path, {
+                  start: excerpt.start,
+                  end: excerpt.end,
+                  side: excerpt.side === "old" ? "deletions" : "additions",
+                })
+              }
             >
               <ArrowUpRightIcon aria-hidden />
             </Button>

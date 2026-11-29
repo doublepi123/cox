@@ -1,3 +1,4 @@
+import type { SelectedLineRange } from "@pierre/diffs";
 import { useMemo } from "react";
 import { useTranslation } from "../../i18n";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
@@ -413,10 +414,15 @@ export function PullRequestDetailPanel({
   const [codeRevealRequest, setCodeRevealRequest] = useState<{
     readonly path: string;
     readonly nonce: number;
+    readonly range?: SelectedLineRange;
   } | null>(null);
-  const openFileInCode = (path: string) => {
+  const openFileInCode = (path: string, range?: SelectedLineRange) => {
     selectCodeCommit(null);
-    setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
+    setCodeRevealRequest((previous) => ({
+      path,
+      ...(range ? { range } : {}),
+      nonce: (previous?.nonce ?? 0) + 1,
+    }));
     void loadCodeTab();
     selectTab("code");
   };

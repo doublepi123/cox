@@ -1,3 +1,4 @@
+import type { SelectedLineRange } from "@pierre/diffs";
 import { useTranslation } from "../../../i18n";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import type {
@@ -70,7 +71,7 @@ export function GuideStop({
   onStep: (delta: 1 | -1) => void;
   onAsk: ((question: string) => void) | null;
   onFinish: (() => void) | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, range?: SelectedLineRange) => void;
 }) {
   const { t } = useTranslation();
   const { lettered, byExcerpt } = letterStopNotes(stop);
