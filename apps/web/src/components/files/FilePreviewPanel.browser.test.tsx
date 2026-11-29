@@ -6,6 +6,8 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import JSZip from "jszip";
+import BinaryViewer from "./BinaryViewer";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -1873,4 +1875,29 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.click(screen.getByText("Quarterly analysis notes."));
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
+});
+
+it("selects only the table, headers included, in a CSV preview", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  state.file = {
+    relativePath: "cities.csv",
+    contents: "name,city\nAda,London\nBob,Paris\n",
+    byteLength: 31,
+    truncated: false,
+  };
+  await using screen = await render(
+    <>
+      <p>Transcript text from the chat thread.</p>
+      {sized(filePreview("cities.csv"))}
+    </>,
+  );
+  await userEvent.click(screen.getByText("London"));
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+  );
+  const selection = window.getSelection()?.toString() ?? "";
+  expect(selection).toContain("city");
+  expect(selection).toContain("London");
+  expect(selection).not.toContain("Transcript text from the chat thread.");
 });
