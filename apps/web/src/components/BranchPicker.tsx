@@ -136,6 +136,7 @@ export function BranchPicker({
       items={items}
       filteredItems={filteredItems}
       autoHighlight
+      inputValue={query}
       virtualized
       onItemHighlighted={(value, eventDetails) => {
         highlightedValueRef.current = typeof value === "string" ? value : null;
@@ -184,6 +185,7 @@ export function BranchPicker({
                 keyExtractor={(item) => item}
                 {...(getItemType ? { getItemType } : {})}
                 renderItem={({ item, index }) => renderItem(item, index)}
+                extraData={renderItem}
                 estimatedItemSize={28}
                 drawDistance={336}
                 onLayout={() => {
