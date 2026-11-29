@@ -83,6 +83,7 @@ function fixture(variant: "card" | "slim" | "folder" | "folder-multiline") {
     onUnsettle: vi.fn(),
     onSnooze: vi.fn(),
     onUnsnooze: vi.fn(),
+    onPin: vi.fn(),
     onUnpin: vi.fn(),
     onAcknowledgeWoke: vi.fn(),
     sortableId: "pinned-row",
@@ -134,6 +135,21 @@ it("renders the pull request number in the compact tabular badge", async () => {
   await expect.element(badge).toHaveTextContent("124");
   expect(badge.element().querySelector("span")).toHaveClass("contents", "text-xs", "tabular-nums");
   expect(badge.element().querySelector("span span")).toHaveClass("max-w-16", "truncate");
+});
+
+it("can pin an unpinned card from the keyboard", async () => {
+  const f = fixture("card");
+  await using screen = await render(f.element({ isPinned: false }));
+  const pin = screen.getByRole("button", { name: "Pin thread", exact: true });
+  const button = pin.element();
+  if (!(button instanceof HTMLButtonElement)) throw new Error("Expected the pin button");
+  button.focus();
+  await expect.element(pin).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(f.props.onPin).toHaveBeenCalledExactlyOnceWith(
+    scopeThreadRef(f.props.thread.environmentId, f.props.thread.id),
+  );
+  expect(f.props.onThreadClick).not.toHaveBeenCalled();
 });
 
 describe("pinned sidebar thread actions", () => {
