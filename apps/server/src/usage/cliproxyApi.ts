@@ -52,6 +52,7 @@ const CodexUsage = Schema.Struct({
     }),
   ),
 });
+const OPTIONAL_HUB_CALL_TIMEOUT = "2 seconds";
 // The usage endpoint can report a window without a utilization, as the CLI's own schema allows.
 const ClaudeWindow = Schema.Struct({
   utilization: Schema.NullOr(Schema.Number),
@@ -332,7 +333,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
           }).limits,
         };
       }
-      const body = yield* apiCall(config, account, `${CODEX_BASE}/usage`);
+      const [body, available] = yield* Effect.all(
+        [
+          apiCall(config, account, `${CODEX_BASE}/usage`),
+          credits(config, account).pipe(
+            Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        ],
+        { concurrency: 2 },
+      );
       const usage = yield* decodeCodexUsage(body);
       const toWindow = (window: typeof CodexWindow.Type | null | undefined) =>
         window
@@ -344,7 +355,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
                 : { windowDurationMins: window.limit_window_seconds / 60 }),
             }
           : null;
-      const available = yield* credits(config, account).pipe(Effect.orElseSucceed(() => undefined));
       const next = available?.[0];
       const planType =
         usage.plan_type ?? account.id_token?.plan_type ?? account.id_token?.chatgpt_plan_type;
@@ -426,7 +436,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const [readings, models] = yield* Effect.all(
       [
         Effect.forEach(readable, (account) => readAccount(config, account), {
-          concurrency: 4,
+          concurrency: 16,
         }),
         Effect.forEach(
           readable,
