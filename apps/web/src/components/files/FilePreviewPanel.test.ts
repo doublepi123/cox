@@ -302,6 +302,11 @@ describe("document preview contents", () => {
       String.raw`{\rtf1 First line\u8232?Second line{\deleted\u8232?}}`,
       "First line<br>Second line",
     ],
+    [
+      "nested table cells",
+      String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
+      "Inner A\tInner B\t\t<br>",
+    ],
   ])("renders %s in rich text", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
