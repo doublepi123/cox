@@ -26,7 +26,9 @@ function logPathHydrationWarning(message: string, error?: unknown): void {
 // mise's record of the PATH entries it added. It must travel with the
 // shell's PATH, or `mise x` can rebuild PATH behind a same-named wrapper
 // (`exec mise x claude -- claude`) that then re-runs itself forever.
+const CLI_CONFIG_DIRS = ["AZURE_CONFIG_DIR", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"] as const;
 const LOGIN_SHELL_ENVIRONMENT_NAMES = [
+  ...CLI_CONFIG_DIRS,
   "PATH",
   "__MISE_DIFF",
   "JAVA_HOME",
@@ -104,6 +106,9 @@ function applyLoginShellEnvironment(
   if (multishell) env.FNM_MULTISHELL_PATH = multishell;
   // Android SDK tools are Java programs. A keg-only JDK (Homebrew's openjdk)
   // is only reachable through the JAVA_HOME the shell profile sets.
+  for (const key of CLI_CONFIG_DIRS) {
+    if (env[key] === undefined && shellEnvironment[key]) env[key] = shellEnvironment[key];
+  }
   if (!env.JAVA_HOME && shellEnvironment.JAVA_HOME) {
     env.JAVA_HOME = shellEnvironment.JAVA_HOME;
   }

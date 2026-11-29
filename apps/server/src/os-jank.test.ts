@@ -150,7 +150,7 @@ effectIt.effect("keeps mise's PATH record with the login shell PATH", () =>
 );
 
 effectIt.effect(
-  "hydrates missing JAVA_HOME and feature flags from the login shell and keeps explicit ones",
+  "hydrates missing tool configuration from the login shell and keeps explicit values",
   () =>
     Effect.acquireUseRelease(
       Effect.sync(() =>
@@ -167,6 +167,11 @@ effectIt.effect(
               "__T3CODE_ENV_COX_FEATURE_FLAGS_START__",
               "tanstack_source",
               "__T3CODE_ENV_COX_FEATURE_FLAGS_END__",
+              ...["AZURE_CONFIG_DIR", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"].flatMap((key) => [
+                `__T3CODE_ENV_${key}_START__`,
+                `/shell/${key}`,
+                `__T3CODE_ENV_${key}_END__`,
+              ]),
             ].join("\n"),
           ),
       ),
@@ -178,6 +183,7 @@ effectIt.effect(
             PATH: "/usr/bin",
             JAVA_HOME: "/custom/jdk",
             COX_FEATURE_FLAGS: "",
+            GH_CONFIG_DIR: "/explicit/gh",
           };
 
           for (const env of [missing, explicit]) {
@@ -192,6 +198,10 @@ effectIt.effect(
           assert.equal(explicit.JAVA_HOME, "/custom/jdk");
           assert.equal(missing.COX_FEATURE_FLAGS, "tanstack_source");
           assert.equal(explicit.COX_FEATURE_FLAGS, "");
+          assert.equal(missing.AZURE_CONFIG_DIR, "/shell/AZURE_CONFIG_DIR");
+          assert.equal(missing.GH_CONFIG_DIR, "/shell/GH_CONFIG_DIR");
+          assert.equal(missing.GLAB_CONFIG_DIR, "/shell/GLAB_CONFIG_DIR");
+          assert.equal(explicit.GH_CONFIG_DIR, "/explicit/gh");
         }),
       (probe) => Effect.sync(() => probe.mockRestore()),
     ),
