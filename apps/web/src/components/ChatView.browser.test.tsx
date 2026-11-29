@@ -606,3 +606,30 @@ it("a new thread on a branch with changes opens them from thread details", async
   // The panel reads the draft's checkout; without one it asks for a thread instead.
   await expect.element(page.getByText("Loading changes...")).toBeVisible();
 });
+
+it("does not offer /clear while editing a queued message", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const name = "clear-queued-edit";
+  const history = threadWithHistory(name, 2);
+  using _environment = installFakeEnvironment([
+    {
+      ...history,
+      runs: [
+        { ...history.runs[0]!, status: "running", completedAt: null },
+        { ...history.runs[1]!, status: "queued", startedAt: null, completedAt: null },
+      ],
+      items: history.items.filter((item) => item.id !== name + "-assistant-1"),
+    },
+  ]);
+  await using _app = await mountThread(history.id);
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}/");
+  await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /^\/clear/ })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText("Your next message starts a fresh session"))
+    .not.toBeInTheDocument();
+});
