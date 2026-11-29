@@ -4,6 +4,13 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 
 describe("commandProgramName", () => {
   it.each([
+    ["2>|/dev/null git --version", "git"],
+    ["cd /tmp && >|/tmp/log deno test", "deno"],
+  ])("handles clobber redirection in %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
