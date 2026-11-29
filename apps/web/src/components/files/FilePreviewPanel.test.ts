@@ -1643,6 +1643,16 @@ it("maps ODT heading outline levels to HTML heading tags", async () => {
     "<h1>1</h1><h2>2</h2><h3>3</h3><h6>6</h6><h6>10</h6><h2>0</h2><h2>1.5</h2><h2>abc</h2><h2>none</h2>",
   );
 });
+it("keeps ODT footnotes outside the surrounding paragraph", async () => {
+  const content =
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>Lead<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>Footnote</text:p></text:note-body></text:note> trail</text:p></office:text></office:body></office:document-content>';
+  const result = await openDocument(new JSZip().file("content.xml", content), "odt");
+  if (result.type !== "document") throw new Error("Expected document");
+  expect(result.pages[0]?.html).toBe(
+    "<p>Lead<sup>1</sup> trail</p><hr><p><sup>1</sup>Footnote</p>",
+  );
+});
+
 it.each(["a", "I"])("preserves ODT list marker format %s", async (format) => {
   const content =
     '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +

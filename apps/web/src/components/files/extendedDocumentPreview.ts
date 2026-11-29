@@ -227,6 +227,7 @@ async function odfHtml(
   node: XmlNode,
   archive: JSZip,
   listStyles: ReadonlyMap<string, XmlNode>,
+  odfNotes: string[],
   imageAlt = "",
   inRepeatedRow = false,
   list: readonly [string, number] = ["", 0],
@@ -266,6 +267,18 @@ async function odfHtml(
       );
     const fields = ownFields(node);
     if (fields.length && fields.every((field) => odfFieldHidden(field))) return "";
+  }
+  if (node.name === "text:note") {
+    if (hidden) return "";
+    const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
+    const [body] = find(node, "text:note-body");
+    const html = body ? (await odfHtml(body, archive, listStyles, odfNotes)).trimStart() : "";
+    odfNotes.push(
+      html.startsWith("<p>")
+        ? `<p>${boundedMarkup(mark)}${html.slice(3)}`
+        : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
+    );
+    return boundedMarkup(mark);
   }
   if (node.name === "draw:image") {
     const src = await imageData(
@@ -339,6 +352,7 @@ async function odfHtml(
       child,
       archive,
       listStyles,
+      odfNotes,
       childImageAlt,
       repeatedRow,
       nextList,
@@ -589,9 +603,11 @@ export async function openDocument(
   }
   const rendered = [];
   for (const [index, page] of pages.entries()) {
+    const notes: string[] = [];
+    const html = await odfHtml(page, archive, listStyles, notes);
     rendered.push({
       title: page.attrs["draw:name"] || `Page ${index + 1}`,
-      html: await odfHtml(page, archive, listStyles),
+      html: notes.length ? `${html}${boundedMarkup("<hr>")}${notes.join("")}` : html,
     });
   }
   return { type: "document", navigation: kind === "odp" ? "slide" : "page", pages: rendered };
