@@ -99,6 +99,11 @@ vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
       ? null
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
+vi.mock(import("../browser/browserTargetResolver"), async (original) => ({
+  ...(await original()),
+  resolveReachableExternalServerUrl: (_environmentId, rawUrl) =>
+    rawUrl.replace("http://localhost:", "http://192.168.1.25:"),
+}));
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
 vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
   ...(await original()),
@@ -312,4 +317,17 @@ it.each([
   });
   expect(event.defaultPrevented).toBe(true);
   expect(state.choose).toHaveBeenCalledOnce();
+});
+
+it("opens a remote environment's localhost link on the environment address", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
+  screen
+    .anchor()
+    .dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }),
+    );
+  await vi.waitFor(() =>
+    expect(state.openExternal).toHaveBeenCalledWith("http://192.168.1.25:3000/docs?x=1#top"),
+  );
 });

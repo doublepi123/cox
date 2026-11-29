@@ -103,6 +103,7 @@ import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
+import { openInSystemBrowser } from "../browser/openInSystemBrowser";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { threadShortcutContext } from "./Sidebar.logic";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
@@ -1205,7 +1206,7 @@ function TerminalSessionViewport({
             return;
           }
           const fallbackToBrowser = () => {
-            void localApi.shell.openExternal(text).catch((error: unknown) => {
+            void openInSystemBrowser(environmentId, text).catch((error: unknown) => {
               writeSystemMessage(
                 latestTerminal,
                 error instanceof Error ? error.message : "Unable to open link",

@@ -55,6 +55,37 @@ const resolveEnvironmentPortTarget = (
     environmentId,
   };
 };
+export function isLoopbackWebUrl(rawUrl: string): boolean {
+  const parsed = URL.parse(rawUrl);
+  return (
+    parsed !== null &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    isLoopbackHost(parsed.hostname)
+  );
+}
+
+export function resolveReachableExternalServerUrl(
+  environmentId: EnvironmentId,
+  rawUrl: string,
+): string {
+  if (!isLoopbackWebUrl(rawUrl)) return rawUrl;
+  const parsed = new URL(normalizePreviewUrl(rawUrl));
+  const environmentUrl = readEnvironmentUrl(environmentId);
+  if (isLocalLoopbackHost(environmentUrl.hostname)) return parsed.toString();
+  return resolveEnvironmentPortTarget(
+    environmentId,
+    {
+      kind: "environment-port",
+      port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
+      protocol: parsed.protocol === "https:" ? "https" : "http",
+      path: parsed.pathname,
+    },
+    environmentUrl,
+    rawUrl,
+    parsed,
+  ).resolvedUrl;
+}
+
 export function resolveDiscoveredServerUrl(environmentId: EnvironmentId, rawUrl: string): string {
   try {
     const normalizedUrl = normalizePreviewUrl(rawUrl);

@@ -178,6 +178,8 @@ import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
+import { isLoopbackWebUrl } from "../browser/browserTargetResolver";
+import { openInSystemBrowser } from "../browser/openInSystemBrowser";
 import { useOpenLink } from "../browser/useOpenLink";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
@@ -1109,6 +1111,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
       fileLinkChip,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
+    const openSystemLink = (url: string) => {
+      void openInSystemBrowser(environmentId, url).catch((cause: unknown) => {
+        reportMarkdownActionFailure({ operation: "open-link-external", target: url }, cause);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Unable to open link in browser",
+            description: cause instanceof Error ? cause.message : "An error occurred.",
+          }),
+        );
+      });
+    };
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     if (citation) return <AssistantCitationChip citation={citation} />;
@@ -1220,6 +1234,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 canOpenInApp: canOpenInPreview,
               }) !== "app"
             ) {
+              if (isLoopbackWebUrl(href)) {
+                event.preventDefault();
+                event.stopPropagation();
+                openSystemLink(href);
+              }
               return;
             }
             event.preventDefault();
@@ -1231,8 +1250,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 result.cause,
               );
               if (squashAtomCommandFailure(result) instanceof BrowserSettingsReadError) return;
-              void readLocalApi()?.shell.openExternal(href);
+              openSystemLink(href);
             });
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !href || !isLoopbackWebUrl(href)) return;
+            event.preventDefault();
+            openSystemLink(href);
           }}
           onKeyDown={(event) => {
             if (href && faviconHost) openContextMenuFromKeyboard(event);
@@ -1265,7 +1289,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   );
                 }
               },
-              openExternal: (target) => api.shell.openExternal(target),
+              openExternal: (target) => openInSystemBrowser(environmentId, target),
               copyLink: (target) => writeTextToClipboard(target, "link"),
               updateThreadLink: updateThreadPullRequestLink,
               reportFailure: (operation, cause) => {
