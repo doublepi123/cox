@@ -4912,6 +4912,53 @@ describe("subagent continued by a later turn", () => {
       "closing-2",
     ]);
   });
+
+  it("keeps a reply marked final_answer visible when the agent continues past it", () => {
+    const continued: OrchestrationV2TurnItem[] = [
+      user("prompt-1", run1, 1_000_001, 0),
+      {
+        ...assistant("pre-hook", run1, 1_000_002, 1),
+        phase: "final_answer",
+      },
+      reasoning("hook-thought", run1, 1_000_003, 2),
+      assistant("closing-1", run1, 1_000_004, 3),
+    ];
+    const derive = (items: OrchestrationV2TurnItem[]) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item) => ({
+            position: item.ordinal,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          optimisticMessages: [],
+        }),
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(3)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    expect(derive(continued).map((row) => row.id)).toEqual([
+      "prompt-1",
+      `turn-fold:${run1}`,
+      "pre-hook",
+      "closing-1",
+    ]);
+    expect(
+      derive(
+        continued.map((item) =>
+          item.id === "pre-hook" ? assistant("pre-hook", run1, 1_000_002, 1) : item,
+        ),
+      ).map((row) => row.id),
+    ).toEqual(["prompt-1", `turn-fold:${run1}`, "closing-1"]);
+  });
 });
 
 describe("shouldCollapseUserMessage", () => {
