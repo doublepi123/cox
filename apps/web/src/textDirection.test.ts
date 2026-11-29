@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { textDirection } from "./textDirection";
+import { markdownProseDirection, textDirection } from "./textDirection";
+
+describe("markdownProseDirection", () => {
+  it.each(["HTTP://example.org שלום", "<https://example.org>שלום"])(
+    "ignores URLs when reading %s",
+    (markdown) => expect(markdownProseDirection(markdown)).toBe("rtl"),
+  );
+});
 
 describe("textDirection", () => {
   it.each([
