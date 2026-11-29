@@ -1077,6 +1077,51 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("folds a linked worktree whose metadata path holds a line separator", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const repo = yield* makeTempDir("t3code-workspace-repo-");
+        // Git names the admin directory after the worktree's own folder.
+        const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature\u2028tools");
+        const checkout = path.join(repo, ".claude", "worktrees", "feature\u2028tools");
+        yield* fileSystem.makeDirectory(path.join(repo, ".git"));
+        yield* fileSystem.writeFileString(
+          path.join(repo, ".git", "config"),
+          '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:pingdotgg/t3code.git\n',
+        );
+        yield* fileSystem.makeDirectory(worktreeGitDir, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
+        yield* fileSystem.writeFileString(
+          path.join(worktreeGitDir, "HEAD"),
+          "ref: refs/heads/feature\n",
+        );
+        yield* fileSystem.makeDirectory(checkout, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(checkout, ".git"),
+          `gitdir: ${worktreeGitDir}\n`,
+        );
+        for (const [index, cwd] of [repo, checkout].entries()) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
+            contents: claudeSessionLine(cwd),
+            mtimeMs: Date.parse(`2026-01-0${index + 1}T00:00:00.000Z`),
+          });
+        }
+
+        const result = yield* runScan({ claudeHomePath, codexHomePath });
+
+        expect(
+          result.candidates.map((candidate) => ({
+            path: candidate.path,
+            threadCount: candidate.threadCount,
+          })),
+        ).toEqual([{ path: repo, threadCount: 2 }]);
+      }),
+    );
+
     it.effect(
       "offers bare-repository worktrees separately and imports only their own sessions",
       () =>

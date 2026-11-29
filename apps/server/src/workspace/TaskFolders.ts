@@ -47,6 +47,7 @@ import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { parseGitfileTarget } from "../vcs/gitfile.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -440,11 +441,8 @@ const make = Effect.gen(function* () {
     const pointer = yield* fileSystem
       .readFileString(path.join(folder, ".git"))
       .pipe(Effect.orElseSucceed(() => ""));
-    const prefix = "gitdir: ";
-    const gitDir = pointer.startsWith(prefix)
-      ? pointer.slice(prefix.length).replace(/[\r\n]+$/u, "")
-      : "";
-    return gitDir === "" ? null : path.resolve(folder, gitDir);
+    const gitDir = parseGitfileTarget(pointer);
+    return gitDir === undefined ? null : path.resolve(folder, gitDir);
   });
   // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
   const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
