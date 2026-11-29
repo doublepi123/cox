@@ -27,15 +27,13 @@ const host = vi.hoisted(() => ({
   hangStatfs: false,
   statfsCalls: 0,
 }));
-vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  statfs: (path: string) => {
-    host.statfsCalls++;
-    if (host.hangStatfs) return new Promise(() => {});
-    const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
-    return Promise.resolve({ ...disk });
-  },
-}));
+const statfs = (path: string) => {
+  host.statfsCalls++;
+  if (host.hangStatfs) return new Promise<never>(() => {});
+  const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
+  return Promise.resolve({ ...disk });
+};
+const layerHost = Layer.effect(HostResources.HostResources, HostResources.make(statfs));
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeOS>();
   return {
@@ -90,7 +88,7 @@ const unlimitedCgroup = {
 // Each path serves its values in order and repeats the last one.
 const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
   const reads = new Map<string, number>();
-  return HostResources.layer.pipe(
+  return layerHost.pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
@@ -572,7 +570,7 @@ describe("HostResources memory pressure on macOS", () => {
       ]);
     }).pipe(
       Effect.provide(
-        HostResources.layer.pipe(
+        layerHost.pipe(
           Layer.provide(
             Layer.mergeAll(
               NativeTelemetryClient.layerTest({

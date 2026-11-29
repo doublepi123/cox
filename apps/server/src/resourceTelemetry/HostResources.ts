@@ -1,6 +1,5 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
-import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+import { getBuiltinModule } from "node:process";
 import type {
   HostPressure,
   HostPressureAgent,
@@ -230,7 +229,10 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
   return value === undefined ? null : Number(value);
 }
 
-const make = Effect.fn("makeHostResources")(function* () {
+export const make = Effect.fn("makeHostResources")(function* (
+  statfs: (path: string) => Promise<{ bavail: number; blocks: number; bsize: number }> = (path) =>
+    getBuiltinModule("node:fs/promises").statfs(path, { bigint: false }),
+) {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -254,7 +256,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       if (pendingStatfs.has(directory)) return Promise.resolve(null);
       pendingStatfs.add(directory);
       // An unreadable volume is reported as unknown, not as an error.
-      return NodeFSP.statfs(directory)
+      return statfs(directory)
         .catch(() => null)
         .finally(() => pendingStatfs.delete(directory));
     }).pipe(
