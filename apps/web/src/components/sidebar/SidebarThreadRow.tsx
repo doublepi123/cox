@@ -1442,7 +1442,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           return prBadge;
         case "agents":
           return (
-            <SidebarProviderStack
+            <SidebarProviderIcon
               thread={thread}
               providerEntryByInstanceId={props.providerEntryByInstanceId}
             />

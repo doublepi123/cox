@@ -1,5 +1,4 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
-import { setLanguagePreference } from "~/i18n";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
