@@ -10,7 +10,7 @@ import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
 const STATUS_LABEL = {
-  pending: "Pending",
+  pending: "Not started",
   running: "Running",
   completed: "Completed",
 } satisfies Record<OrchestrationV2PlanStep["status"], string>;
