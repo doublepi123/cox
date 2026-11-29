@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { setLanguagePreference } from "~/i18n";
 import "~/index.css";
 import PreviewImageContent from "./PreviewImageContent";
 
@@ -53,4 +54,15 @@ it("keeps a cached image out of view until it is fitted", async () => {
 
   expect(insertedWidth).toBeLessThanOrEqual(500);
   await vi.waitFor(() => expect(image()?.getBoundingClientRect().width).toBeGreaterThan(400));
+});
+
+it("formats image dimensions with the selected app language", async () => {
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  using numberFormat = vi.spyOn(Intl, "NumberFormat");
+  await using screen = await render(
+    <PreviewImageContent src={png(1600, 900)} name="wide.png" mimeType="image/png" />,
+  );
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("1,600 × 900"));
+  expect(numberFormat).toHaveBeenCalledWith("zh");
 });

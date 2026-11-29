@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -13,6 +13,7 @@ export default function PreviewImageContent(props: {
   readonly onError?: () => void;
 }) {
   const { t } = useTranslation();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0 });
@@ -50,7 +51,7 @@ export default function PreviewImageContent(props: {
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
         <span className="tabular-nums">
           {natural.width
-            ? `${natural.width.toLocaleString()} × ${natural.height.toLocaleString()}`
+            ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
             : "Loading image…"}
         </span>
         <div className="flex items-center gap-1">
