@@ -3177,153 +3177,6 @@ describe("CursorAdapterV2", () => {
       },
     );
   });
-});
-
-type CursorTaskUpdate = Extract<
-  InteractionUpdate,
-  { readonly type: "tool-call-delta" }
->["taskUpdate"];
-
-const runCursorTaskTurn = Effect.fnUntraced(function* (
-  taskUpdates: ReadonlyArray<CursorTaskUpdate>,
-  conversationSteps: ReadonlyArray<unknown>,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-task-" });
-  const instanceId = ProviderInstanceId.make("cursor");
-  const threadId = ThreadId.make("cursor-task-thread");
-  const modelSelection = { instanceId, model: "composer-2.5" };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    cwd: workspace,
-  });
-  const args = {
-    description: "Explore",
-    prompt: "Read package.json.",
-    subagentType: { kind: "unspecified" as const },
-    agentId: "cursor-task-agent",
-    mode: "unspecified" as const,
-  };
-  const adapter = yield* makeCursorAdapterV2({
-    instanceId,
-    environment: { HOME: workspace },
-  }).pipe(
-    Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-      assertComplete: Effect.void,
-      open: () =>
-        Effect.succeed({
-          agentId: "native-cursor-task",
-          listMessages: Effect.succeed([]),
-          close: Effect.void,
-          send: (input) =>
-            Effect.gen(function* () {
-              yield* input.onDelta!({
-                type: "tool-call-started",
-                modelCallId: "model-call",
-                callId: "task-call",
-                toolCall: { type: "task", args },
-              });
-              for (const taskUpdate of taskUpdates) {
-                yield* input.onDelta!({
-                  type: "tool-call-delta",
-                  modelCallId: "model-call",
-                  callId: "task-call",
-                  taskUpdate,
-                });
-              }
-              yield* input.onDelta!({
-                type: "tool-call-completed",
-                modelCallId: "model-call",
-                callId: "task-call",
-                toolCall: {
-                  type: "task",
-                  args,
-                  result: {
-                    status: "success",
-                    value: {
-                      conversationSteps: [...conversationSteps],
-                      isBackground: false,
-                      backgroundReason: "unspecified",
-                    },
-                  },
-                },
-              });
-              return {
-                agentId: "native-cursor-task",
-                runId: "native-cursor-run",
-                wait: Effect.succeed({
-                  id: "native-cursor-run",
-                  requestId: "native-request",
-                  status: "finished" as const,
-                  model: { id: "composer-2.5" },
-                  durationMs: 1,
-                }),
-                cancel: Effect.void,
-              };
-            }).pipe(Effect.orDie),
-        }),
-    }),
-    Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-  );
-  const runtime = yield* adapter.openSession({
-    threadId,
-    providerSessionId: ProviderSessionId.make("cursor-task-session"),
-    modelSelection,
-    runtimePolicy,
-  });
-  const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-  const now = yield* DateTime.now;
-  yield* runtime.startTurn({
-    threadId,
-    providerThread,
-    modelSelection,
-    runtimePolicy,
-    runId: RunId.make("cursor-task-run"),
-    runOrdinal: 1,
-    providerTurnOrdinal: 1,
-    attemptId: RunAttemptId.make("cursor-task-attempt"),
-    rootNodeId: NodeId.make("cursor-task-root"),
-    appThread: {
-      id: threadId,
-      projectId: ProjectId.make("cursor-task-project"),
-      createdBy: "user",
-      creationSource: "web",
-      title: "Cursor subagent",
-      providerInstanceId: instanceId,
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: providerThread.id,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
-    message: {
-      messageId: MessageId.make("cursor-task-message"),
-      createdBy: "user",
-      creationSource: "web",
-      text: "Spawn a subagent.",
-      attachments: [],
-    },
-  });
-  const events = yield* runtime.events.pipe(
-    Stream.takeUntil((event) => event.type === "turn.terminal"),
-    Stream.runCollect,
-  );
-  assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
-  const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
-    .childThreadId;
-  assert.isDefined(childThreadId);
-  return { events, childThreadId };
 
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
@@ -3478,4 +3331,151 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
       ),
     ),
   );
+});
+
+type CursorTaskUpdate = Extract<
+  InteractionUpdate,
+  { readonly type: "tool-call-delta" }
+>["taskUpdate"];
+
+const runCursorTaskTurn = Effect.fnUntraced(function* (
+  taskUpdates: ReadonlyArray<CursorTaskUpdate>,
+  conversationSteps: ReadonlyArray<unknown>,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-task-" });
+  const instanceId = ProviderInstanceId.make("cursor");
+  const threadId = ThreadId.make("cursor-task-thread");
+  const modelSelection = { instanceId, model: "composer-2.5" };
+  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    cwd: workspace,
+  });
+  const args = {
+    description: "Explore",
+    prompt: "Read package.json.",
+    subagentType: { kind: "unspecified" as const },
+    agentId: "cursor-task-agent",
+    mode: "unspecified" as const,
+  };
+  const adapter = yield* makeCursorAdapterV2({
+    instanceId,
+    environment: { HOME: workspace },
+  }).pipe(
+    Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+      assertComplete: Effect.void,
+      open: () =>
+        Effect.succeed({
+          agentId: "native-cursor-task",
+          listMessages: Effect.succeed([]),
+          close: Effect.void,
+          send: (input) =>
+            Effect.gen(function* () {
+              yield* input.onDelta!({
+                type: "tool-call-started",
+                modelCallId: "model-call",
+                callId: "task-call",
+                toolCall: { type: "task", args },
+              });
+              for (const taskUpdate of taskUpdates) {
+                yield* input.onDelta!({
+                  type: "tool-call-delta",
+                  modelCallId: "model-call",
+                  callId: "task-call",
+                  taskUpdate,
+                });
+              }
+              yield* input.onDelta!({
+                type: "tool-call-completed",
+                modelCallId: "model-call",
+                callId: "task-call",
+                toolCall: {
+                  type: "task",
+                  args,
+                  result: {
+                    status: "success",
+                    value: {
+                      conversationSteps: [...conversationSteps],
+                      isBackground: false,
+                      backgroundReason: "unspecified",
+                    },
+                  },
+                },
+              });
+              return {
+                agentId: "native-cursor-task",
+                runId: "native-cursor-run",
+                wait: Effect.succeed({
+                  id: "native-cursor-run",
+                  requestId: "native-request",
+                  status: "finished" as const,
+                  model: { id: "composer-2.5" },
+                  durationMs: 1,
+                }),
+                cancel: Effect.void,
+              };
+            }).pipe(Effect.orDie),
+        }),
+    }),
+    Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+  );
+  const runtime = yield* adapter.openSession({
+    threadId,
+    providerSessionId: ProviderSessionId.make("cursor-task-session"),
+    modelSelection,
+    runtimePolicy,
+  });
+  const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+  const now = yield* DateTime.now;
+  yield* runtime.startTurn({
+    threadId,
+    providerThread,
+    modelSelection,
+    runtimePolicy,
+    runId: RunId.make("cursor-task-run"),
+    runOrdinal: 1,
+    providerTurnOrdinal: 1,
+    attemptId: RunAttemptId.make("cursor-task-attempt"),
+    rootNodeId: NodeId.make("cursor-task-root"),
+    appThread: {
+      id: threadId,
+      projectId: ProjectId.make("cursor-task-project"),
+      createdBy: "user",
+      creationSource: "web",
+      title: "Cursor subagent",
+      providerInstanceId: instanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThread.id,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+    message: {
+      messageId: MessageId.make("cursor-task-message"),
+      createdBy: "user",
+      creationSource: "web",
+      text: "Spawn a subagent.",
+      attachments: [],
+    },
+  });
+  const events = yield* runtime.events.pipe(
+    Stream.takeUntil((event) => event.type === "turn.terminal"),
+    Stream.runCollect,
+  );
+  assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
+  const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
+    .childThreadId;
+  assert.isDefined(childThreadId);
+  return { events, childThreadId };
 });
