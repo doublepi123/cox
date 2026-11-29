@@ -224,6 +224,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/worktrees",
     scope: "project-defaults",
     searchTerms: [
+      "Automatic worktree cleanup",
+      "Delete worktrees with deleted threads",
+      "Delete merged worktrees",
       "disk storage delete deleted archived threads old inactive merged unchanged worktrees retention days project inherit off custom",
     ],
   },

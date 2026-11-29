@@ -320,6 +320,14 @@ describe("source control host search items", () => {
     expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
   });
 
+  it.each([
+    "Automatic worktree cleanup",
+    "Delete worktrees with deleted threads",
+    "Delete merged worktrees",
+  ])("finds worktree cleanup by the displayed title %s", (title) => {
+    expect(searchSettings(title).map((item) => item.id)).toContain("storage-worktrees");
+  });
+
   it("finds the built-in hosts by their own words", () => {
     expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
     expect(searchSettings("ghes").map((item) => item.id)).toContain(
