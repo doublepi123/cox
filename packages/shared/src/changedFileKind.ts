@@ -75,7 +75,7 @@ export function isTestChangedFile(path: string): boolean {
 }
 
 export function classifyChangedFile(path: string): ChangedFileKind {
-  const segments = path.replaceAll("\\", "/").split("/");
+  const segments = path.split("/");
   const name = segments.pop() ?? "";
   const dirs = segments.map((segment) => segment.toLowerCase());
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));

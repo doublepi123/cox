@@ -19,6 +19,8 @@ describe("classifyChangedFile", () => {
     ["evals/title-generation.ts", "tests"],
     ["src/transport_tests.rs", "tests"],
     ["src/latest_tests_helper.rs", "code"],
+    ["test\\widget.ts", "code"],
+    ["test/widget.ts", "tests"],
     ["README.md", "docs"],
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
