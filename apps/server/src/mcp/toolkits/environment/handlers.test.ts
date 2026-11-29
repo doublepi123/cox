@@ -302,6 +302,29 @@ it.effect("cox_mcp_server_update with projectId switches the environment's serve
   );
 });
 
-awk: cmd. line:1: error: Unmatched ( or \(: /^it.effect("cox_environment_read/
-
-Command exited with code 1
+it.effect("cox_environment_read tells agents how loaded the machine is", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("cox_environment_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({
+      machine: {
+        pressure: { memory: "severe", cpu: "elevated", io: "none", disk: "none" },
+        cpuCount: 16,
+        cpuUsedPercent: 93,
+        memoryAvailableGb: 3.3,
+        memoryTotalGb: 64,
+        diskFreeGb: 812,
+      },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({ getThreadShell: () => Effect.succeed(liveThreadShell(threadId)) }),
+        ),
+      ),
+    ),
+  ),
+);
