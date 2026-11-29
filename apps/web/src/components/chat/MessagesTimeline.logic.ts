@@ -105,7 +105,7 @@ function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
   );
 }
 
-function singleToolCallLabel(entry: WorkLogEntry): string {
+function singleToolCallLabel(entry: WorkLogEntry): string | undefined {
   if (entry.itemType === "reasoning") return entry.detail?.trim().replace(/\s+/g, " ") || "Thought";
   const toolPresentation = resolveWorkEntryToolPresentation(entry, "completed");
   if (toolPresentation) return toolPresentation.displayName;
@@ -114,7 +114,7 @@ function singleToolCallLabel(entry: WorkLogEntry): string {
     item?.type === "dynamic_tool" ? dynamicToolTitle(item.toolName, item.input, item.title) : null;
   if (title) return title;
   if (entry.itemType === "web_search") return entry.toolTitle ?? "Web search";
-  return workEntryDisplayLabel(entry, undefined);
+  return undefined;
 }
 
 function workEntryToolDataRecord(entry: WorkLogEntry): Record<string, unknown> | undefined {
@@ -2103,16 +2103,16 @@ export function deriveMessagesTimelineRows(input: {
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
+          const displayLabel = toolGroupAction(singleEntry) === "edit"
+            ? summarizeToolGroup(visibleGroupedEntries).summary
+            : singleToolCallLabel(singleEntry);
           nextRows.push({
             kind: "work",
             id: timelineEntry.id,
             createdAt: timelineEntry.createdAt,
             groupedEntries: visibleGroupedEntries,
             isExpandedToolGroup: false,
-            displayLabel:
-              toolGroupAction(singleEntry) === "edit"
-                ? summarizeToolGroup(visibleGroupedEntries).summary
-                : singleToolCallLabel(singleEntry),
+            ...(displayLabel === undefined ? {} : { displayLabel }),
           });
         } else {
           const groupId = workGroupId(timelineEntry.id);
