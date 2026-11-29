@@ -332,6 +332,17 @@ describe("source control host search items", () => {
     expect(searchSettings("ChatGPT account")[0]?.id).toBe("providers");
   });
 
+  it.each([
+    ["Live Processes", "diagnostics"],
+    ["Latest Failures", "diagnostics"],
+    ["Most Common Failures", "diagnostics"],
+    ["Slowest Spans", "diagnostics"],
+    ["Top Span Names", "diagnostics"],
+    ["Third-party notices", "open-source-licenses"],
+  ])("finds %s by its displayed title", (title, id) => {
+    expect(searchSettings(title)[0]?.id).toBe(id);
+  });
+
   it("finds the built-in hosts by their own words", () => {
     expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
     expect(searchSettings("ghes").map((item) => item.id)).toContain(

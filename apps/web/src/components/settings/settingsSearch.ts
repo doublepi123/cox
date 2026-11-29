@@ -740,12 +740,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "diagnostics",
     title: "Diagnostics",
     to: "/settings/maintenance",
-    searchTerms: ["logs traces processes resource history failures spans cpu memory"],
+    searchTerms: [
+      "logs traces processes resource history failures spans cpu memory",
+      "Live Processes",
+      "Latest Failures",
+      "Most Common Failures",
+      "Slowest Spans",
+      "Top Span Names",
+    ],
   },
   {
     id: "open-source-licenses",
     title: "Open source licenses",
     to: "/settings/about",
+    searchTerms: ["Third-party notices"],
   },
   {
     id: "legacy-plan-mode",
