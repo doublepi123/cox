@@ -18,6 +18,9 @@ const state = vi.hoisted(() => ({
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
+  assetUrlForRevision: null as
+    | ((revision: string | null | undefined) => import("~/assets/assetUrls").AssetUrlState)
+    | null,
   diffWorkersReady: true,
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
 }));
@@ -25,9 +28,9 @@ const state = vi.hoisted(() => ({
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: () => refreshAssetUrl,
-  useAssetUrlState: (_environmentId, resource) => {
+  useAssetUrlState: (_environmentId, resource, revision) => {
     if (resource) state.assetResources.push(resource);
-    return state.assetUrl;
+    return state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl;
   },
 }));
 
@@ -70,8 +73,13 @@ vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: () => (
+  default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
     <div role="tree">
+      {onRefreshSelectedFile ? (
+        <button type="button" onClick={onRefreshSelectedFile}>
+          Refresh workspace files
+        </button>
+      ) : null}
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
@@ -129,6 +137,7 @@ function setup() {
   state.optimistic = null;
   state.diffWorkersReady = true;
   state.assetUrl = { _tag: "Loading" };
+  state.assetUrlForRevision = null;
   state.assetResources = [];
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
@@ -160,6 +169,7 @@ function filePreview(
   relativePath: string,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  workspaceMutationId: string | null = null,
 ) {
   return (
     <FilePreviewPanel
@@ -179,7 +189,7 @@ function filePreview(
       folderTrail={undefined}
       onPendingChange={vi.fn()}
       selectedFilePending={false}
-      workspaceMutationId={null}
+      workspaceMutationId={workspaceMutationId}
     />
   );
 }
@@ -645,6 +655,51 @@ describe("source file scroll", () => {
       expect(box.top).toBeGreaterThanOrEqual(viewport.top);
       expect(box.bottom).toBeLessThanOrEqual(viewport.bottom);
     }, wait);
+  });
+});
+
+describe("workspace HTML preview refresh", () => {
+  it.each([
+    {
+      label: "reloads a rendered HTML preview on refresh when fileRevision advances",
+      workspaceMutationId: null as string | null,
+      withFileRevision: true,
+    },
+    {
+      label: "reloads a rendered HTML preview on refresh without a server fileRevision",
+      workspaceMutationId: "mutation-1" as string | null,
+      withFileRevision: false,
+    },
+  ])("$label", async ({ workspaceMutationId, withFileRevision }) => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.file = {
+      relativePath: "page.html",
+      contents: "<h1>v1</h1>",
+      byteLength: 11,
+      truncated: false,
+    };
+    const seenRevisions: Array<string | null | undefined> = [];
+    state.assetUrlForRevision = (revision) => {
+      seenRevisions.push(revision);
+      const refreshed = revision !== workspaceMutationId;
+      return {
+        _tag: "Success",
+        url: refreshed ? "data:text/html,v2" : "data:text/html,v1",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        ...(withFileRevision ? { fileRevision: refreshed ? "rev-2" : "rev-1" } : {}),
+      };
+    };
+
+    await using screen = await render(filePreview("page.html", null, threadRef, workspaceMutationId));
+    const shownIframeSrc = () =>
+      screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
+    await vi.waitFor(() => expect(shownIframeSrc()).toMatch(/^data:text\/html,v1/));
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+
+    await vi.waitFor(() => expect(shownIframeSrc()).toMatch(/^data:text\/html,v2/));
+    expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
   });
 });
 
