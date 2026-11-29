@@ -54,6 +54,7 @@ const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
+const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
@@ -132,6 +133,10 @@ function collectMatches(
               return row ? `:${row[1]}` : word;
             })
         : trimmed;
+    const frame =
+      kind === "path" && quotedPath === undefined
+        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(trimmed)?.[0]
+        : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
       text: trimmed,
@@ -142,7 +147,14 @@ function collectMatches(
         ? { fallback: { text: fallback, end: start + fallback.length } }
         : located !== trimmed
           ? { fallback: { text: located, end: start + trimmed.length } }
-          : {}),
+          : frame !== undefined
+            ? {
+                fallback: {
+                  text: frame.replace(PARENTHESIZED_POSITION_PATTERN, toPosition),
+                  end: start + frame.length,
+                },
+              }
+            : {}),
     };
 
     const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));

@@ -172,6 +172,7 @@ describe("extractTerminalLinks", () => {
       "/var/lib/bluetooth/AA:BB:CC:11:22",
     ],
     ["./notes.txt:3:App.java:[27,49]", "./notes.txt:3:App.java:[27,49]", "./notes.txt:3"],
+    ["./notes.txt:3:/app/ok.py(3)f()", "./notes.txt:3:/app/ok.py(3)f()", "./notes.txt:3"],
   ])("keeps %s whole and offers its location as the fallback", (line, text, fallback) => {
     expect(extractTerminalLinks(line)).toEqual([
       {
@@ -229,8 +230,29 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["> /home/dev/app/ok.py(3)f()", "/home/dev/app/ok.py(3)f()", "/home/dev/app/ok.py:3"],
+    ["> /home/dev/app/ok.py(3)f()->42", "/home/dev/app/ok.py(3)f()-", "/home/dev/app/ok.py:3"],
+    [String.raw`> c:\app\ok.py(3)f()`, String.raw`c:\app\ok.py(3)f()`, String.raw`c:\app\ok.py:3`],
+  ])(
+    "offers the location before the function name in %s as the fallback",
+    (line, text, fallback) => {
+      const start = line.indexOf(text);
+      expect(extractTerminalLinks(line)).toEqual([
+        {
+          kind: "path",
+          text,
+          start,
+          end: start + text.length,
+          fallback: { text: fallback, end: start + text.indexOf(")") + 1 },
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],
+    ["see /home/dev/app/ok.py(3)f(x) for details", "/home/dev/app/ok.py(3)f(x)"],
   ])("offers no line number as the fallback in %s", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
