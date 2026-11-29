@@ -1,9 +1,12 @@
 import { SourceControlProviderKind, VcsProcessSpawnError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { providerAuth } from "@t3tools/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
@@ -137,6 +140,27 @@ it.effect("reports every hosting integration in registry order with its sign-in"
     Effect.provideService(SpawnExecutableResolution, onPath),
   ),
 );
+
+it.effect("answers once the slowest probe does instead of after every probe in turn", () => {
+  const delays: Record<string, Duration.Input> = {
+    "git --version": "1 second",
+    "alpha-cli --version": "3 seconds",
+    "alpha-cli auth": "1 second",
+  };
+  const timedRun: typeof run = (input) =>
+    run(input).pipe(Effect.delay(delays[`${input.command} ${input.args[0]}`] ?? Duration.zero));
+  return Effect.gen(function* () {
+    const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+    const fiber = yield* Effect.forkChild(discovery.discover);
+    yield* TestClock.adjust("3 seconds");
+    assert.isDefined(fiber.pollUnsafe(), "discovery waited on probes in series");
+    const item = (yield* Fiber.join(fiber)).sourceControlProviders[0];
+    assert.deepStrictEqual([item?.status, item?.auth.status], ["available", "authenticated"]);
+  }).pipe(
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery(timedRun)))),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+  );
+});
 
 it.effect.each(["darwin", "linux"] as const)(
   "names incompatible executables only on macOS (%s)",
