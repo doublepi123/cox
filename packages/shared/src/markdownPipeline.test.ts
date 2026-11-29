@@ -406,4 +406,16 @@ it("ends bare URLs at CJK punctuation and restores surrounding emphasis", () => 
   expect(parser.runSync(parser.parse(explicit), explicit)).toMatchObject({
     children: [{ children: [{ type: "link", url: "https://example.com/a。b" }] }],
   });
+  const arabic = "انظر **https://example.com**، ثم تابع";
+  expect(parser.runSync(parser.parse(arabic), arabic)).toMatchObject({
+    children: [
+      {
+        children: [
+          { type: "text", value: "انظر " },
+          { type: "strong", children: [{ type: "link", url: "https://example.com" }] },
+          { type: "text", value: "، ثم تابع" },
+        ],
+      },
+    ],
+  });
 });

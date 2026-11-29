@@ -2,6 +2,7 @@ import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
+  absoluteFilePathMatches,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
@@ -12,6 +13,17 @@ import {
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
+
+describe("absoluteFilePathMatches", () => {
+  it("ends prose paths at CJK and Arabic punctuation", () => {
+    expect(
+      absoluteFilePathMatches("已保存到 /tmp/report.md。 ثم /Users/me/app.ts:42، ثم refresh"),
+    ).toEqual([
+      { index: 5, path: "/tmp/report.md" },
+      { index: 24, path: "/Users/me/app.ts:42" },
+    ]);
+  });
+});
 
 describe("isMarkdownFileLinkLabel", () => {
   // regression: #15509 descriptive labels are not mistaken for the linked file name

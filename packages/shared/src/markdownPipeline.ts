@@ -37,6 +37,8 @@ import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
   parseMarkdownSandboxFileLink,
+  SCRIPT_PUNCTUATION,
+  scriptPunctuationAfterAscii,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
 
@@ -489,14 +491,11 @@ function remarkPreserveCodeMeta() {
   };
 }
 
-const CJK_PUNCTUATION = /(?=[　-〿＀-￯])[\p{P}\p{S}]/u;
-
 function cjkPunctuationIndex(link: Link): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
   if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
   if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  const index = label.value.search(/[^!-~]/u);
-  return index > 0 && CJK_PUNCTUATION.test(label.value.charAt(index)) ? index : -1;
+  return scriptPunctuationAfterAscii(label.value);
 }
 
 function isBareLink(link: Link, source: string): boolean {
@@ -649,7 +648,7 @@ function splitAtCjkPunctuation(node: RootContent, source: string) {
 function remarkEndAutolinksAtCjkPunctuation(this: Processor): Transformer<Root> {
   return (tree, file) => {
     const source = String(file);
-    if (!CJK_PUNCTUATION.test(source)) return;
+    if (!SCRIPT_PUNCTUATION.test(source)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = cjkPunctuationOffsets(node, source);
