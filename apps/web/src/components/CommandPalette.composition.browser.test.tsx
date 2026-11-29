@@ -13,6 +13,8 @@ const discovery = vi.hoisted(() => ({
   value: undefined as unknown,
   lookupRepository: vi.fn(),
   isBrowsePending: false,
+  openDraft: vi.fn<() => Promise<void>>(),
+  createNewProject: vi.fn<() => Promise<boolean>>(),
 }));
 const githubAvailable = {
   versionControlSystems: [],
@@ -52,13 +54,13 @@ vi.mock("../hooks/useSettings", async (original) => ({
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchEnvironmentId: () => null }),
 }));
-vi.mock("../hooks/useNewProject", () => ({ useNewProject: () => async () => undefined }));
+vi.mock("../hooks/useNewProject", () => ({ useNewProject: () => discovery.createNewProject }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
     activeDraftThread: null,
     activeThread: null,
     defaultProjectRef: null,
-    handleNewThread: async () => undefined,
+    handleNewThread: discovery.openDraft,
   }),
   useNewThreadHandler: () => async () => undefined,
 }));
@@ -155,6 +157,36 @@ it.each([
     await expect.element(input).toHaveValue("/workspace/zzz");
   },
 );
+
+it.each([
+  { source: "New project", input: "new-project" },
+  { source: "Local folder", input: "/workspace/existing" },
+])("keeps a reopened palette open when $source finishes late", async ({ source, input }) => {
+  let resolveFinished!: (value: boolean) => void;
+  const promise = new Promise<boolean>((resolve) => {
+    resolveFinished = resolve;
+  });
+  const finished = { promise, resolve: resolveFinished };
+  discovery.createNewProject.mockReturnValueOnce(finished.promise);
+  discovery.openDraft.mockImplementationOnce(async () => {
+    await finished.promise;
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText(source, { exact: true }).click();
+  const search = page.getByRole("combobox");
+  await search.fill(input);
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await act(() => openCommandPalette());
+  await search.fill("another search");
+  await act(async () => {
+    finished.resolve(true);
+    await finished.promise;
+  });
+  await expect.element(search).toHaveValue("another search");
+});
 
 // The real palette and Base UI input must agree that confirming composition is typing.
 describe.each(["repository", "folder", "destination"] as const)("add-project %s", (step) => {
