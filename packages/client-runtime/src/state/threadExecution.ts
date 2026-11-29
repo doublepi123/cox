@@ -55,6 +55,35 @@ const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "wait
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
+const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
+
+/** The startup a send to this instance waits on, or null when its session is live and idle. */
+export function pendingProviderStartup(
+  projection: ThreadStructure | null,
+  instanceId: ProviderInstanceId,
+): { readonly phase: string | undefined } | null {
+  const session = projection?.providerSessions.findLast(
+    (candidate) => candidate.providerInstanceId === instanceId,
+  );
+  const phase = projection === null ? undefined : startupPhaseFor(projection, session);
+  return phase !== undefined || sessionNeedsLaunch(session) ? { phase } : null;
+}
+
+function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {
+  return session === undefined || !LIVE_PROVIDER_SESSION_STATUSES.has(session.status);
+}
+
+function startupPhaseFor(
+  projection: ThreadStructure,
+  session:
+    | Pick<OrchestrationV2ProviderSession, "startupPhase" | "startupPhaseThreadId">
+    | undefined,
+): string | undefined {
+  return session?.startupPhaseThreadId === undefined ||
+    session.startupPhaseThreadId === projection.thread.id
+    ? session?.startupPhase
+    : undefined;
+}
 
 const EMPTY_EXTENSION_STATUSES: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]> =
   [];
@@ -178,11 +207,7 @@ function summarizeThreadRun(
   const session = projection.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
-  const phase =
-    session?.startupPhaseThreadId === undefined ||
-    session.startupPhaseThreadId === projection.thread.id
-      ? session?.startupPhase
-      : undefined;
+  const phase = startupPhaseFor(projection, session);
   return {
     runId: run.id,
     status: run.status,
@@ -193,11 +218,12 @@ function summarizeThreadRun(
       projection.messages.findLast(
         (message) => message.runId === run.id && message.role === "assistant",
       )?.id ?? null,
-    // A run counts as running before its provider opens; until a turn appears,
-    // the provider can still be launching for minutes. Some providers keep
-    // preparing after their turn opens and report that step until the first output.
+    // A run counts as running before its provider opens, which can take minutes. A live
+    // session reaches its turn at once unless it reports a slow step, and some providers
+    // keep reporting that step after their turn opens, until the first output.
     ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status)
+      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
+        (phase !== undefined || sessionNeedsLaunch(session))
         ? providerStarting(run, session, phase, providers)
         : {}
       : turnStatus === "pending" || turnStatus === "running"
