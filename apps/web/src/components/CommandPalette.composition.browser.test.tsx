@@ -318,3 +318,44 @@ it("keeps the active thread when a folder add finishes after changing threads", 
   expect(screen.router!.state.location.pathname).toBe("/local/another-thread");
   expect(discovery.openDraft).not.toHaveBeenCalled();
 });
+
+it("looks up a corrected repository name after the pending reply for the old one", async () => {
+  discovery.value = githubAvailable;
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      discovery.value = undefined;
+    },
+  };
+  const repository = AsyncResult.success({
+    provider: "github",
+    nameWithOwner: "example/slow",
+    url: "https://github.com/example/slow",
+    sshUrl: "git@github.com:example/slow.git",
+  });
+  let finishLookup: (value: typeof repository) => void = () => {};
+  const lookup = new Promise<typeof repository>((resolve) => {
+    finishLookup = resolve;
+  });
+  discovery.lookupRepository
+    .mockReset()
+    .mockReturnValueOnce(lookup)
+    .mockReturnValueOnce(new Promise<typeof repository>(() => {}));
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByRole("option", { name: /^GitHub repository/ }).click();
+  const input = page.getByRole("combobox");
+  await input.fill("example/slow");
+  await userEvent.keyboard("{Enter}");
+  expect(discovery.lookupRepository).toHaveBeenCalledOnce();
+  await input.fill("example/corrected");
+
+  await act(async () => {
+    finishLookup(repository);
+    await lookup;
+  });
+  expect(input.element()).toHaveValue("example/corrected");
+  await userEvent.keyboard("{Enter}");
+  expect(discovery.lookupRepository).toHaveBeenLastCalledWith(
+    expect.objectContaining({ input: { provider: "github", repository: "example/corrected" } }),
+  );
+});

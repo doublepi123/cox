@@ -926,6 +926,10 @@ function OpenCommandPaletteDialog(props: {
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     clearTypedHighlight();
+    if (isRemoteProjectRepositoryStep && nextQuery !== query) {
+      cloneLookupGeneration.current += 1;
+      setIsRemoteProjectLookingUp(false);
+    }
     if (
       source instanceof HTMLInputElement &&
       (canBrowsePaths && isFilesystemBrowseQuery(nextQuery, browseEnvironmentPlatform)) !==
