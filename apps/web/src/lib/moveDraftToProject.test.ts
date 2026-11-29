@@ -1,6 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -84,6 +84,20 @@ describe("moveDraftToProject", () => {
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
     expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
+  });
+
+  it("preserves the model when reselecting the current draft project", () => {
+    const store = useComposerDraftStore.getState();
+    const model = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-haiku" };
+    store.setPrompt(draftId, "Keep this draft");
+    store.setModelSelection(draftId, model);
+    expect(
+      moveDraftToProject(draftId, {
+        ...current,
+        defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      }),
+    ).toBe(true);
+    expect(store.getComposerDraft(draftId)?.activeProvider).toBe(model.instanceId);
   });
 
   it("leaves an empty draft in its project", () => {

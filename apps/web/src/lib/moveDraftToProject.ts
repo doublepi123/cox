@@ -52,7 +52,8 @@ export function moveDraftToProject(
     retargetDraftWorkspace(session, projectRef, project),
   );
   loadRetargetedDraftWorkspace(draftId, projectRef, project);
-  if (!hasExplicitComposerModelSelection(currentDraft)) {
+  const moved = session.environmentId !== project.environmentId || session.projectId !== project.id;
+  if (moved && !hasExplicitComposerModelSelection(currentDraft)) {
     store.applyStickyState(draftId);
     const environmentConfig = readEnvironment(project.environmentId)?.serverConfig;
     const providers =
