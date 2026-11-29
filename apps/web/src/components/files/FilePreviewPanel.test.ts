@@ -410,7 +410,7 @@ describe("document preview contents", () => {
     expect(read).toHaveBeenCalledTimes(5);
   });
 
-  it("removes saved terminal cursor and erase sequences from notebook output", () => {
+  it("applies saved line erases only to notebook stream output", () => {
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -424,14 +424,15 @@ describe("document preview contents", () => {
                   output_type: "stream",
                   name: "stderr",
                   text: [
-                    "\u001b[?25lepoch 1\u001b[K\n",
+                    "\u001b[?25lepoch 10\repoch 1\u001b[K\n",
                     "\u001b[Aepoch 2\u001b[",
                     "2K\u001b[?25h\n",
+                    "abcde\rX\u001b[1K\n",
                   ],
                 },
                 {
                   output_type: "execute_result",
-                  data: { "text/plain": "\u001b[1Gready\u001b[0K" },
+                  data: { "text/plain": "\u001b[1Gready\u001b[2K" },
                 },
               ],
             },
@@ -441,7 +442,7 @@ describe("document preview contents", () => {
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "text", text: "epoch 1\nepoch 2\n" },
+      { kind: "text", text: "epoch 1\n\n  cde\n" },
       { kind: "text", text: "ready" },
     ]);
   });

@@ -506,6 +506,7 @@ describe("question answer paths", () => {
               { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
               { output_type: "stream", name: "stdout", text: "Status: 10%" },
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
+              { output_type: "stream", name: "stdout", text: "Waiting…\r\u001b[2KFinished\n" },
               {
                 output_type: "stream",
                 name: "stderr",
@@ -582,6 +583,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("Output:\n301\n");
       expect(extracted).toContain("301\nStatus: Done\n");
       expect(extracted).not.toContain("Status: 10%");
+      expect(extracted).toContain("Status: Done\nFinished\n");
       expect(extracted).toContain("100%|##########|\ndone\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("42\nNext line");
