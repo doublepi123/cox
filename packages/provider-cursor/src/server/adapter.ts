@@ -3020,7 +3020,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const configured = cursorMcpServers(mcpSession);
-              const allowed = Object.entries(configured ?? {}).filter(([name]) => !blocked.has(name));
+              const allowed = Object.entries(configured ?? {}).filter(
+                ([name]) => !blocked.has(name),
+              );
               const mcpServers = allowed.length > 0 ? Object.fromEntries(allowed) : undefined;
               const { message, prompt, runtimeInstructions } = yield* resolveUserMessage(
                 turnInput,
