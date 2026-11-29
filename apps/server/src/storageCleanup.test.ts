@@ -2577,10 +2577,13 @@ describe("storage cleanup reports and local file policies", () => {
     runCleanupTest(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const tracked = `${yield* fs.realPath(config.worktreesDir)}/feature/tracked.txt`;
         const { service, worktree } = yield* cleanupFixture().pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            readDirectory: (directory) => fs.readDirectory(`${directory}/missing-directory`),
+            stat: (target) =>
+              target === tracked ? fs.stat(`${target}/missing-directory`) : fs.stat(target),
           }),
         );
         const report = yield* service.runNow;
