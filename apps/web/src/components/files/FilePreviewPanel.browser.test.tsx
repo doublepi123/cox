@@ -8,6 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+import Presentation from "./office/Presentation";
 import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { StrictMode, type ReactNode } from "react";
@@ -2016,4 +2017,154 @@ describe("Word document preview select all", () => {
     expect(selection).not.toContain("Transcript text from the chat thread.");
     expect(selection).not.toContain("Fit to width");
   });
+});
+
+describe("PowerPoint preview select all", () => {
+  it("selects only the slides and speaker notes, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const RealWorker = globalThis.Worker;
+    class StubSlideWorker extends EventTarget {
+      postMessage(message: { id?: number; method?: string }) {
+        if (typeof message.id !== "number") return;
+        const value =
+          message.method === "open"
+            ? [{ width: 960, height: 540, hidden: false, notes: "Mention the hiring plan." }]
+            : { kind: "cancelled" };
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: { id: message.id, ok: true, value, transferred: [] },
+            }),
+          ),
+        );
+      }
+      terminate() {}
+    }
+    using _worker = stubGlobal(
+      "Worker",
+      function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+        if (String(scriptURL).includes("presentation.worker")) return new StubSlideWorker();
+        return new RealWorker(scriptURL, options);
+      },
+    );
+    const noop = () => {};
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<Presentation bytes={new ArrayBuffer(8)} onDetails={noop} onError={noop} />)}
+      </>,
+    );
+    await expect.element(screen.getByText("Mention the hiring plan.")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Mention the hiring plan."));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    window.getSelection()?.removeAllRanges();
+    expect(selection).toContain("Mention the hiring plan.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Slide 1 of 1");
+  });
+});
+
+it("selects only the table, headers included, in a CSV preview", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  state.file = {
+    relativePath: "cities.csv",
+    contents: "name,city\nAda,London\nBob,Paris\n",
+    byteLength: 31,
+    truncated: false,
+  };
+  await using screen = await render(
+    <>
+      <p>Transcript text from the chat thread.</p>
+      {sized(filePreview("cities.csv"))}
+    </>,
+  );
+  await userEvent.click(screen.getByText("London"));
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+  );
+  const selection = window.getSelection()?.toString() ?? "";
+  expect(selection).toContain("city");
+  expect(selection).toContain("London");
+  expect(selection).not.toContain("Transcript text from the chat thread.");
+});
+
+it("selects only the table, headers included, in archive and SQLite previews", async () => {
+  using _style = withAppCss();
+  const selectAll = isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}";
+  const archiveSrc = URL.createObjectURL(
+    new Blob([
+      await new JSZip().file("readme.txt", "hello").generateAsync({ type: "arraybuffer" }),
+    ]),
+  );
+  const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+    import("sql.js"),
+    import("sql.js/dist/sql-wasm.wasm?url"),
+  ]);
+  const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+  const database = new SQL.Database();
+  database.run(
+    "CREATE TABLE products (name TEXT, price INTEGER); INSERT INTO products VALUES ('Widget Alpha', 29)",
+  );
+  const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+  database.close();
+  try {
+    {
+      await using screen = await render(
+        <>
+          <p>Transcript text from the chat thread.</p>
+          {sized(<BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />)}
+        </>,
+      );
+      await expect.element(screen.getByText("readme.txt")).toBeVisible();
+      await userEvent.click(screen.getByText("1 KB"));
+      await userEvent.keyboard(selectAll);
+      const selection = window.getSelection()?.toString() ?? "";
+      expect(selection).toContain("Name");
+      expect(selection).toContain("readme.txt");
+      expect(selection).not.toContain("Archive contents");
+      expect(selection).not.toContain("Transcript text from the chat thread.");
+    }
+
+    {
+      await using screen = await render(
+        <>
+          <p>Transcript text from the chat thread.</p>
+          {sized(<BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />)}
+        </>,
+      );
+      await expect.element(screen.getByText("Widget Alpha")).toBeVisible();
+      await userEvent.click(screen.getByText("Widget Alpha"));
+      await userEvent.keyboard(selectAll);
+      const selection = window.getSelection()?.toString() ?? "";
+      expect(selection).toContain("price");
+      expect(selection).toContain("Widget Alpha");
+      expect(selection).not.toContain("Read-only.");
+      expect(selection).not.toContain("Transcript text from the chat thread.");
+
+      window.getSelection()?.removeAllRanges();
+      const scroller = screen
+        .getByRole("table", { name: "catalog.sqlite: products" })
+        .element().parentElement;
+      await act(() =>
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+      );
+      await userEvent.tab();
+      expect(document.activeElement).toBe(scroller);
+      await userEvent.keyboard(selectAll);
+      const tabSelection = window.getSelection()?.toString() ?? "";
+      expect(tabSelection).toContain("price");
+      expect(tabSelection).toContain("Widget Alpha");
+      expect(tabSelection).not.toContain("Read-only.");
+      expect(tabSelection).not.toContain("Transcript text from the chat thread.");
+    }
+  } finally {
+    URL.revokeObjectURL(archiveSrc);
+    URL.revokeObjectURL(sqliteSrc);
+  }
 });
