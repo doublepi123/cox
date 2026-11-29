@@ -1290,10 +1290,50 @@ describe("large text scroll position", () => {
         (row) => row.getBoundingClientRect().bottom > scroller().getBoundingClientRect().top + 1,
       )?.dataset.previewRow,
     );
-  const opened = (name: string, content: ReactNode) => (
-    <div data-csv-test="" style={{ display: "flex", height: 400, width: 600 }}>
+  const opened = (name: string, content: ReactNode, height = 400) => (
+    <div data-csv-test="" style={{ display: "flex", height, width: 600 }}>
       <PreviewPositionKey value={name}>{content}</PreviewPositionKey>
     </div>
+  );
+
+  const log = (count: number, indexing = false, revealLine?: number) => (
+    <VirtualTablePreview
+      name="app.log"
+      indexing={indexing}
+      revealLine={revealLine ?? null}
+      revealRequestId={1}
+      count={count}
+      columns={1}
+      source
+      getRows={(page) =>
+        Array.from({ length: PREVIEW_PAGE_ROWS }, (_, row) => [
+          String(page * PREVIEW_PAGE_ROWS + row),
+        ])
+      }
+    />
+  );
+  it.each([{ indexing: true }, { indexing: false }])(
+    "keeps the reading row past a cited line on return (indexing: $indexing)",
+    async ({ indexing }) => {
+      using _style = withWrappedPreviewCss();
+      const key = `cited-log-${indexing}`;
+      {
+        await using _screen = await render(opened(key, log(66000, false, 1000), 608));
+        await vi.waitFor(() => expect(firstVisibleRow()).toBe(999));
+        scroller().scrollTop = 1499 * 29;
+        scroller().dispatchEvent(new Event("scroll"));
+        await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
+      }
+      // While indexing, the viewer has no line request yet.
+      await using screen = await render(
+        opened(key, indexing ? log(2000, true) : log(66000, false, 1000), 608),
+      );
+      if (indexing) {
+        await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
+        await screen.rerender(opened(key, log(66000, false, 1000), 608));
+      }
+      await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
+    },
   );
 
   const wrappedLog = (
