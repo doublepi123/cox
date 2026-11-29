@@ -2846,7 +2846,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* Ref.set(runtimeRestartRequired, true);
-              if (!followsAgentWorkState) return;
+              if (!followsAgentWorkState) {
+                // An open prompt fails with its transport. A turn held open after the prompt
+                // settled (running tool or pending request) has no prompt to fail it.
+                const held = yield* Ref.get(activeTurn);
+                if (
+                  held === null ||
+                  !held.promptSettled ||
+                  held.finalized ||
+                  !hasDeferredBackgroundWork(held)
+                )
+                  return;
+                // Releasing the request hold below would let a sleeping deferred finalize
+                // complete this turn before it is failed, so stale that timer first.
+                held.backgroundFinalizeGeneration += 1;
+                agentRequests.clear();
+                yield* Ref.set(wakeBuffer, []);
+                yield* Ref.set(continuationRequested, false);
+                yield* cancelPendingRuntimeRequests();
+                for (const tool of held.tools.values()) {
+                  const status = toolStatus(tool.status);
+                  if (status === "pending" || status === "running" || status === "waiting") {
+                    yield* emitTool(held, tool, "failed");
+                  }
+                }
+                yield* finalizeTurn(
+                  held,
+                  "failed",
+                  makeProviderFailure({ class: "transport_error" }),
+                );
+                return;
+              }
               agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
               for (const child of nativeChildren.values()) {
                 if (child.status !== "running") continue;
