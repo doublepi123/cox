@@ -694,7 +694,9 @@ const make = Effect.gen(function* () {
     // Chromium's error page loads after `requestfailed` and must not clear LoadFailed.
     if (url === "about:blank" || url.startsWith("chrome-error://")) return;
     const generation = tab.navigationGeneration;
-    const title = (await tab.page.title().catch(() => "")).slice(0, 512).replace(/\p{Surrogate}$/u, "");
+    const title = (await tab.page.title().catch(() => ""))
+      .slice(0, 512)
+      .replace(/\p{Surrogate}$/u, "");
     if (tab.navigationGeneration !== generation || tab.loading || tab.page.url() !== url) return;
     report(tab, { _tag: "Success", url: url.slice(0, 2048), title });
   };
