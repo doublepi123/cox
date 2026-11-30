@@ -189,7 +189,9 @@ it("renders assistant citation chips and preserves the citation when editing", a
   const onEditQueuedRun = vi.fn();
   await using _screen = await renderQueue({ onEditQueuedRun });
 
-  const chips = page.getByRole("button", { name: `Quoted assistant text: ${quotedText}` });
+  const chips = page.getByRole("button", {
+    name: /^Quoted assistant text: Cache the parsed config per worktree\./,
+  });
   await expect.element(chips.nth(0)).toBeVisible();
   await expect.element(chips.nth(1)).toBeVisible();
   await expect.element(page.getByText(/Why per worktree\?/)).toBeVisible();
