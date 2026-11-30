@@ -12,8 +12,9 @@
   action during retries, and keep terminal and thread state in sync across reconnects.
 - Keep large-file line jumps and pending search results stable, improve queued-message steering and
   citations, and fix Git, scheduler, preview, and localization edge cases.
-- Preserve the deleted-thread trash and restore flow merged on Cox main, including archive-first
-  deletion.
+- Preserve the recently merged deleted-thread trash and restore flow from Cox main.
+- Recognize the official bundled Senpi layout in current OMO Native installations while retaining
+  support for earlier pinned engines.
 
 ## 0.2.52 — 2026-11-29
 
