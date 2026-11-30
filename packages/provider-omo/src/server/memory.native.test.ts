@@ -99,9 +99,10 @@ for (const endedBy of ["provider-stop", "provider-error"]) {
   recoveredMemory.dispose();
 }
 }
-const { ModelRegistry, AuthStorage } = bundled
+const bundledSdk = bundled
   ? await import(pathToFileURL(join(engineRoot, "dist", "bundle", "index.js")).href)
-  : {
+  : undefined;
+const { ModelRegistry, AuthStorage } = bundledSdk ?? {
       ...await import(pathToFileURL(join(engine, "model-registry.js")).href),
       ...await import(pathToFileURL(join(engine, "auth-storage.js")).href),
     };
@@ -245,10 +246,12 @@ assert.equal(firstBinding.repoPathHash, secondBinding.repoPathHash);
 assert.ok(projected.some(value => value?.systemPrompt?.includes("Prefer reproducible fixture testing.")));
 await second.dispatch("session_shutdown", { reason: "quit" });
 const privateDir = join(memory, "runtime", "cox");
-const { createAgentSession } = await import(pathToFileURL(join(engine, "sdk.js")).href);
-const { SessionManager } = await import(pathToFileURL(join(engine, "session-manager.js")).href);
-const { SettingsManager } = await import(pathToFileURL(join(engine, "settings-manager.js")).href);
-const { DefaultResourceLoader } = await import(pathToFileURL(join(engine, "resource-loader.js")).href);
+const { createAgentSession, SessionManager, SettingsManager, DefaultResourceLoader } = bundledSdk ?? {
+  ...await import(pathToFileURL(join(engine, "sdk.js")).href),
+  ...await import(pathToFileURL(join(engine, "session-manager.js")).href),
+  ...await import(pathToFileURL(join(engine, "settings-manager.js")).href),
+  ...await import(pathToFileURL(join(engine, "resource-loader.js")).href),
+};
 const settingsManager = SettingsManager.create(project, privateDir);
 const resourceLoader = new DefaultResourceLoader({ cwd: project, agentDir: privateDir, settingsManager,
   noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true });
