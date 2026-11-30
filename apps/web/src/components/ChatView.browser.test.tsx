@@ -22,6 +22,7 @@ import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
+  dispatchedCommands,
   installFakeEnvironment,
   runningRun,
   threadWithHistory,
@@ -29,6 +30,19 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { draftSendState } from "./chat/chatViewSend";
+
+vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (original) => {
+  const workflows = await original();
+  return {
+    ...workflows,
+    deriveThreadQueueWorkflowState: (projection) => {
+      const state = workflows.deriveThreadQueueWorkflowState(projection);
+      return projection.thread.id === "steer-first-queued"
+        ? { ...state, canPromoteToSteer: true }
+        : state;
+    },
+  };
+});
 
 const threadStreamFailure = vi.hoisted(() => ({
   threadId: null as string | null,
@@ -605,6 +619,53 @@ it("a new thread on a branch with changes opens them from thread details", async
   await changesRow.click();
   // The panel reads the draft's checkout; without one it asks for a thread instead.
   await expect.element(page.getByText("Loading changes...")).toBeVisible();
+});
+
+it("steers the first queued message from an empty composer using the alternate shortcut", async () => {
+  using _drafts = isolateComposerDrafts();
+  const history = threadWithHistory("steer-first-queued", 3);
+  const [active, first, second] = history.runs;
+  using _environment = installFakeEnvironment([
+    {
+      ...history,
+      runs: [
+        { ...active!, status: "running", completedAt: null },
+        ...[first!, second!].map((run) => ({
+          ...run,
+          status: "queued" as const,
+          startedAt: null,
+          completedAt: null,
+        })),
+      ],
+      items: history.items.filter((item) => item.type === "user_message"),
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "queue",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using _app = await mountThread(history.id);
+  await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().filter(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "queued-message.promote-to-steer",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: history.id,
+        queuedRunId: first!.id,
+        targetRunId: active!.id,
+      }),
+    ]);
+  });
 });
 
 it("does not offer /clear while editing a queued message", async () => {
