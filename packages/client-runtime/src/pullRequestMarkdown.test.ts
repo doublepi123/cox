@@ -243,10 +243,7 @@ describe("pull request body segmentation", () => {
     ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
     ["BOM before example", "\uFEFF\t~~~", ""],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
-    const segments = splitPullRequestBody(
-      `${code}\n\n${indent}https://example.com/demo.mp4`,
-      () => [],
-    );
+    const segments = splitPullRequestBody(`${code}\n\n${indent}https://example.com/demo.mp4`);
     expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
     expect(segments[0]).toMatchObject({ text: code });
     expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
@@ -257,7 +254,7 @@ describe("pull request body segmentation", () => {
     ["bullet parent", "- List\n\t- ~~~\n\t  code\n\t  ~~~"],
     ["blank after parent", "- List\n\n\t- ~~~\n\t  code\n\t  ~~~"],
   ])("lifts a video after a real tab-indented nested list fence (%s)", (_, code) => {
-    const segments = splitPullRequestBody(`${code}\n\nhttps://example.com/demo.mp4`, () => []);
+    const segments = splitPullRequestBody(`${code}\n\nhttps://example.com/demo.mp4`);
     expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
     expect(segments[0]).toMatchObject({ text: code });
     expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
