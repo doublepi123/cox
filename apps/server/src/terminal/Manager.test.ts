@@ -2703,6 +2703,39 @@ it.layer(
     }),
   );
 
+  it.effect("removes evicted terminals from an existing metadata subscription", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        maxRetainedInactiveSessions: 1,
+      });
+      const first = openInput({ threadId: "first" });
+      const second = openInput({ threadId: "second" });
+      const exited = yield* Deferred.make<void>();
+      const removed = yield* Deferred.make<void>();
+      const stop = yield* manager.subscribeMetadata((event) =>
+        Effect.gen(function* () {
+          if (
+            event.type === "upsert" &&
+            event.terminal.threadId === first.threadId &&
+            event.terminal.status === "exited"
+          ) {
+            yield* Deferred.succeed(exited, undefined);
+          }
+          if (event.type === "remove" && event.threadId === first.threadId) {
+            yield* Deferred.succeed(removed, undefined);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      yield* manager.open(first);
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+      yield* Deferred.await(exited);
+      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+      expect((yield* manager.open(second)).status).toBe("error");
+      yield* Deferred.await(removed);
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
