@@ -16,7 +16,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import type { ComposerHandleRef } from "~/composerHandleContext";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { gitEnvironment } from "~/state/git";
 import { environmentProjects } from "~/state/projects";
@@ -25,7 +24,6 @@ import { vcsActionManager, vcsEnvironment } from "~/state/vcs";
 import { act, fakeTimers, render } from "../../test/render";
 import { BranchToolbarBranchSelector } from "./BranchToolbarBranchSelector";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
-import { useComposerFocus } from "./chat/useComposerFocus";
 
 it("keeps another caller's checkout failure out of the dialog", async () => {
   const target = { environmentId: EnvironmentId.make("checkout-error-test"), cwd: "/repo" };
@@ -206,10 +204,9 @@ it("keeps focus in the dialog when the branch selector opens it", async () => {
   function Harness() {
     const [prDialogRef, setPrDialogRef] = useState<string | null>(null);
     const composerInputRef = useRef<HTMLTextAreaElement>(null);
-    const composerHandleRef = useRef({
-      focusAtEnd: () => composerInputRef.current?.focus(),
-    }) as ComposerHandleRef;
-    const { scheduleComposerFocus } = useComposerFocus(composerHandleRef);
+    const scheduleComposerFocus = () => {
+      requestAnimationFrame(() => composerInputRef.current?.focus());
+    };
 
     return (
       <AppAtomRegistryProvider>

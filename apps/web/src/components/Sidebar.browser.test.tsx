@@ -261,7 +261,6 @@ describe("sidebar project labels for older records", () => {
         activeDraftThread: null,
         activeThread: null,
         defaultProjectRef: scopeProjectRef(newer.environmentId, newer.id),
-        defaultProjectFallbackReady: true,
         handleNewThread: vi.fn(),
         routeDraftId: null,
         routeThreadRef: threadRef,
