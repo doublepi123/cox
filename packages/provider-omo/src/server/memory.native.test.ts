@@ -99,9 +99,12 @@ for (const endedBy of ["provider-stop", "provider-error"]) {
   recoveredMemory.dispose();
 }
 }
-const { ModelRegistry, AuthStorage } = await import(pathToFileURL(
-  bundled ? join(engineRoot, "dist", "bundle", "index.js") : join(engineRoot, "dist", "index.js"),
-).href);
+const { ModelRegistry, AuthStorage } = bundled
+  ? await import(pathToFileURL(join(engineRoot, "dist", "bundle", "index.js")).href)
+  : {
+      ...await import(pathToFileURL(join(engine, "model-registry.js")).href),
+      ...await import(pathToFileURL(join(engine, "auth-storage.js")).href),
+    };
 const registry = ModelRegistry.create(AuthStorage.inMemory(), join(agent, "models.json"));
 const main = registry.find("cox", "main");
 assert.ok(main);
