@@ -136,18 +136,34 @@ it.effect(
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
       const directory = path.dirname(config.dbPath);
+      const timestampPath = path.join(directory, "compacted-at-v2");
       yield* fs.writeFileString(path.join(directory, "compacted-at"), String(startupTime - minute));
       const compacted = yield* Deferred.make<void>();
+      const timestampWritten = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         yield* TestClock.adjust(minute);
+        yield* Deferred.await(timestampWritten);
         assert.isTrue(yield* Deferred.isDone(compacted));
-        assert.isTrue(yield* fs.exists(path.join(directory, "compacted-at-v2")));
+        assert.equal(Number(yield* fs.readFileString(timestampPath)), startupTime + minute);
       }).pipe(
         Effect.provide(
           compactionLayer(() =>
             Deferred.succeed(compacted, undefined).pipe(Effect.as(emptyCompaction)),
           ),
         ),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFileString: (file, content, options) =>
+            fs
+              .writeFileString(file, content, options)
+              .pipe(
+                Effect.tap(() =>
+                  file === timestampPath
+                    ? Deferred.succeed(timestampWritten, undefined)
+                    : Effect.void,
+                ),
+              ),
+        }),
       );
     }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
