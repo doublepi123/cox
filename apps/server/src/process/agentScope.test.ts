@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, agentScopeCommand, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
@@ -26,6 +26,12 @@ const running: ScopeState = {
   oomKills: 0,
   populated: true,
 };
+
+it("uses the resolved shell in the preview browser launcher shebang", () => {
+  const launch = agentScopeCommand({ command: "/bin/browser", args: [], shell: "/other/bin/sh" });
+  expect(agentScopeLauncherScript(launch)).toMatch(/^#!\/other\/bin\/sh\n/);
+  expect(agentScopeLauncherScript({ ...launch, shell: "/other unsafe/sh" })).toMatch(/^#!\/bin\/sh\n/);
+});
 
 describe("classifyScope", () => {
   it("reports an OOM kill only once systemd records it", () => {
