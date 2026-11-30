@@ -7896,7 +7896,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           stream({
             type: "content_block_start",
             index: 0,
-            content_block: { type: "thinking", thinking: "Partial thought" },
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          stream({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Partial thought" },
           }),
           stream({ type: "message_start", message: { id: "unfinished-placeholder" } }),
           stream({
@@ -7935,6 +7940,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ],
         );
         assert.equal(new Set([...latest.values()].map((item) => item.ordinal)).size, 6);
+        assert.equal([...latest.values()].find((item) => item.text === "Partial thought")?.status, status);
         assert.isFalse(
           harness.events.some(
             (event) =>
