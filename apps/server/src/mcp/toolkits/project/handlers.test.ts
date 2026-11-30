@@ -678,7 +678,7 @@ it.effect("a retried launch keeps the launched thread's modelSelection", () =>
     );
     const launchWith = (selection: typeof modelSelection) =>
       toolkit
-        .handle("t3_thread_launch", {
+        .handle("cox_thread_launch", {
           title: "Fix",
           projectId,
           clientRequestId: "fix-replay-model",
