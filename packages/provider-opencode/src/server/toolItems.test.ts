@@ -128,4 +128,56 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
   });
+
+  it.each([
+    {
+      name: "keeps colon-delimited glob file names verbatim",
+      toolName: "glob",
+      output: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+      results: [
+        {
+          fileName: "/workspace/src",
+          preview: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+        },
+      ],
+    },
+    {
+      name: "clips a grep preview without a partial emoji",
+      toolName: "grep",
+      output: "a".repeat(7_999) + "😀a",
+      results: [{ preview: "a".repeat(7_999) }],
+    },
+    {
+      name: "clips a web search result without a partial emoji",
+      toolName: "websearch",
+      output: "a".repeat(7_999) + "😀a",
+      results: [{ snippet: "a".repeat(7_999) }],
+    },
+  ])("$name", ({ toolName, output, results }) => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("search-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: toolName,
+        input: { query: "example", path: "/workspace/src" },
+        output,
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({ results });
+  });
 });
