@@ -566,6 +566,25 @@ export function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
+function latestWaitableRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run | undefined {
+  const byOrdinal = runs.toSorted((left, right) => right.ordinal - left.ordinal);
+  return byOrdinal.find((run) => {
+    if (run.status === "queued" && run.queueHeld === true) return false;
+    if (run.status !== "cancelled" || run.startedAt !== null || run.completedAt === null)
+      return true;
+    const cancelledAt = DateTime.toEpochMillis(run.completedAt);
+    return !runs.some(
+      (earlier) =>
+        earlier.ordinal < run.ordinal &&
+        earlier.status !== "queued" &&
+        (earlier.completedAt === null ||
+          DateTime.toEpochMillis(earlier.completedAt) >= cancelledAt),
+    );
+  });
+}
+
 function latestRestartContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
@@ -1085,7 +1104,7 @@ const make = Effect.gen(function* () {
     const target = yield* getProjectThreadRecords(input, ["runs"]);
     const selectedRun =
       input.runId === undefined
-        ? latestRun(target)
+        ? latestWaitableRun(target.runs)
         : target.runs.find((candidate) => candidate.id === input.runId);
     if (input.runId !== undefined && selectedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
@@ -1099,14 +1118,21 @@ const make = Effect.gen(function* () {
     // A restart cuts a run and continues it as a new run. Follow that chain,
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
+    let targetRunId = selectedRun.id;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
-      const current = runs.find((candidate) => candidate.id === selectedRun.id);
-      if (current === undefined) {
+      const found = runs.find((candidate) => candidate.id === targetRunId);
+      if (found === undefined) {
         return yield* new ThreadManagementRunNotFoundError({
           threadId: input.threadId,
-          runId: selectedRun.id,
+          runId: targetRunId,
         });
       }
+      const current =
+        input.runId === undefined && found.status === "cancelled"
+          ? (latestWaitableRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal)) ??
+            found)
+          : found;
+      targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
       const pending =
         isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
@@ -1186,7 +1212,8 @@ const make = Effect.gen(function* () {
           (stored) =>
             untilDelegatedWorkSettled ||
             stored.event.type !== "run.updated" ||
-            stored.event.payload.id === selectedRun.id ||
+            stored.event.payload.id === targetRunId ||
+            (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
             stored.event.payload.restartContinuationOfRunId !== undefined,
         ),
       ),
