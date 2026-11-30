@@ -280,6 +280,13 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("trims mixed unmatched closing delimiters from terminal URLs", () => {
+    const text = "https://example.test/wiki/Topic_(detail)";
+    expect(extractTerminalLinks(`[(${text})]`)).toEqual([
+      { kind: "url", text, start: 2, end: 2 + text.length },
+    ]);
+  });
+
   it.each([
     ["./main.go:10:5: undefined: x", "./main.go:10:5"],
     ["/home/dev/app/src/main.c:10:5: error: expected ';'", "/home/dev/app/src/main.c:10:5"],
