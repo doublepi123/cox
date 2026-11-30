@@ -1,7 +1,16 @@
 import type { ModelTotals } from "@t3tools/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cacheHitRate, costPerMillionTokens } from "./usageBreakdown";
+import { breakdownHourLabel, cacheHitRate, costPerMillionTokens } from "./usageBreakdown";
+
+it("distinguishes matching endpoint hours over spring forward", () => {
+  const first = "2026-03-08T06:00:00.000Z";
+  const last = "2026-03-09T05:00:00.000Z";
+  const hours = [first, last];
+  const label = (hour: string) =>
+    breakdownHourLabel(hour, hours, "America/New_York", true, "en-US");
+  expect(label(first)).not.toBe(label(last));
+});
 
 const model = (
   name: string,

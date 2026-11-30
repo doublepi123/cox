@@ -7,6 +7,29 @@ import {
 } from "@t3tools/shared/usageMerge";
 
 import type { ShareSegment } from "./UsageShareBar";
+import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
+
+export function breakdownHourLabel(
+  hourStart: string,
+  hours: readonly string[],
+  timeZone: string,
+  hour12: boolean,
+  locale?: string,
+) {
+  const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
+  const first = hours[0];
+  const last = hours.at(-1);
+  if (
+    first &&
+    last &&
+    first !== last &&
+    (hourStart === first || hourStart === last) &&
+    label(first) === label(last)
+  ) {
+    return formatDateTimeShort(hourStart, timeZone, hour12, locale);
+  }
+  return label(hourStart);
+}
 
 export function sortModelsByTokens(models: readonly ModelTotals[]) {
   return models.toSorted(
