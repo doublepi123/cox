@@ -488,6 +488,7 @@ export function useQueuedRunEdit(input: {
       !queued ||
       !activeRun ||
       !canPromoteToSteer ||
+      queued.stopBlocksPromotion ||
       (queued.run.freshContext && !promoteSkipsCompaction)
     )
       return;

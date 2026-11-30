@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 
 import type { ThreadStructure } from "./models.ts";
 
@@ -26,6 +27,7 @@ export interface QueuedThreadRun {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
+  readonly stopBlocksPromotion: boolean;
   readonly context?: Message["context"];
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
@@ -103,19 +105,25 @@ export function threadCanSteer(projection: Projection | null, isCompacting: bool
   if (isCompacting) return false;
   if (projection !== null) {
     const active = resolveActiveThreadRun(projection);
-    if (
-      active &&
-      projection.turnItems.some(
-        (item) =>
-          item.runId === active.id &&
-          item.type === "run_interrupt_request" &&
-          item.status !== "cancelled",
-      )
-    )
-      return false;
+    if (runStopRequested(projection, active?.id)) return false;
   }
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   return !turns || supportsSteering(turns);
+}
+
+export function runStopRequested(
+  projection: Pick<Projection, "turnItems">,
+  runId: Run["id"] | undefined,
+): boolean {
+  return (
+    runId !== undefined &&
+    projection.turnItems?.some(
+      (item) =>
+        item.runId === runId &&
+        item.type === "run_interrupt_request" &&
+        item.status !== "cancelled",
+    ) === true
+  );
 }
 
 export function threadSupportsProviderHandoff(projection: Projection | null | undefined): boolean {
@@ -165,6 +173,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
   );
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
@@ -184,6 +193,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       text: message?.context?.guest?.text ?? message?.text ?? "Queued message",
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
+      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

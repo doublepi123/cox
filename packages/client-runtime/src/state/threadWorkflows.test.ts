@@ -187,6 +187,33 @@ describe("thread workflows", () => {
     expect(state.canSendNow).toBe(false);
   });
 
+  it.each([
+    ["Follow up", false, false],
+    ["Follow up", true, true],
+    ["/review", true, false],
+  ] as const)("gates queued %s with stop = %s", (text, stopped, blocked) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        { id: "active", ordinal: 1, status: "running", activeAttemptId: "attempt-active" },
+        { id: "queued", ordinal: 2, status: "queued", userMessageId: "queued-message" },
+      ],
+      messages: [{ id: "queued-message", text, attachments: [] }],
+      providerThreads: [{ id: "provider-thread", providerSessionId: "provider-session" }],
+      providerSessions: [
+        {
+          id: "provider-session",
+          status: "running",
+          capabilities: capabilities({ queued: true, interrupt: true, restartSteer: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt-active", status: "running" }],
+      turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+    } as never);
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(state.queuedRuns[0]?.stopBlocksPromotion).toBe(blocked);
+  });
+
   it.each(["completed", "interrupted", "cancelled", "failed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {
