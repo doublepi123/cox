@@ -135,7 +135,7 @@ async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsContro
   return renderUi(<QueuedRunsControl {...baseProps} {...props} />);
 }
 
-it("previews assistant quotes as readable text and preserves the citation when editing", async () => {
+it("renders assistant citation chips and preserves the citation when editing", async () => {
   setup();
   const quotedText = "Cache the parsed config per worktree.";
   const quote = serializeAssistantCitation({
@@ -180,10 +180,10 @@ it("previews assistant quotes as readable text and preserves the citation when e
   const onEditQueuedRun = vi.fn();
   await using _screen = await renderQueue({ onEditQueuedRun });
 
-  await expect.element(page.getByText(quotedText, { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByText(`${quotedText} Why per worktree?`, { exact: true }))
-    .toBeVisible();
+  const chips = page.getByRole("button", { name: `Quoted assistant text: ${quotedText}` });
+  await expect.element(chips.nth(0)).toBeVisible();
+  await expect.element(chips.nth(1)).toBeVisible();
+  await expect.element(page.getByText("Why per worktree?", { exact: true })).toBeVisible();
   await expect
     .element(
       page.getByText("Make the header look like header.png and keep the logo.", { exact: true }),
