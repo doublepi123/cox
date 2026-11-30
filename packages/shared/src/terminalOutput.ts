@@ -676,7 +676,9 @@ class Terminal {
       if (code === 0x1b || c1 !== undefined) {
         // A C1 introducer stands in for ESC plus its 7-bit introducer, so parse it as that pair.
         let start = c1 === undefined ? index + 1 : index;
-        while (c1 === undefined && this.control(input.charCodeAt(start))) start += 1;
+        if (c1 === undefined) {
+          while (this.control(input.charCodeAt(start))) start += 1;
+        }
         const length = escapeLength(input, start - 1, c1);
         const end = length === -1 ? -1 : start - 1 + length;
         const rest = input.slice(

@@ -1,4 +1,4 @@
-import { translateCurrent, useTranslation } from "../i18n";
+import { useTranslation } from "../i18n";
 import { WorktreeNameControl } from "./WorktreeNameControl";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
