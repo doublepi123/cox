@@ -177,6 +177,26 @@ const layerTest = (input: {
   );
 };
 
+it.effect("reports a browser that cannot spawn because PATH ends in a file as a launch error", () =>
+  Effect.gen(function* () {
+    const error = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+      launcher.launchBrowser("http://localhost:3773"),
+    ).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          onSpawn: () => {
+            throw Object.assign(new Error("spawn ENOTDIR"), { code: "ENOTDIR", syscall: "spawn" });
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.flip,
+    );
+    assert.equal(error._tag, "ExternalLauncherBrowserSpawnError");
+  }),
+);
+
 it.effect.skipIf(windowsHost)("opens a home-relative directory with a colon in its name", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
