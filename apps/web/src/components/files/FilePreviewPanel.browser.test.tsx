@@ -477,6 +477,61 @@ describe("source file scroll", () => {
     await vi.waitFor(lineIsCentered);
   });
 
+  it("reveals the requested line once it arrives beyond the large-file preview", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, i) => `large ${i + 1}`).join("\n");
+    let finishDownload: (response: Response) => void = () => undefined;
+    let noteRequest: () => void = () => undefined;
+    const download = new Promise<Response>((resolve) => {
+      finishDownload = resolve;
+    });
+    const requested = new Promise<void>((resolve) => {
+      noteRequest = resolve;
+    });
+    state.file = {
+      relativePath: "large.log",
+      contents: lines(100),
+      byteLength: 2_000_000,
+      truncated: true,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/assets/large.log",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    const realFetch = globalThis.fetch;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (new URL(String(input), location.href).pathname !== "/assets/large.log") {
+        return realFetch(input, init);
+      }
+      noteRequest();
+      return download;
+    });
+    const root = () => document.querySelector("diffs-container")?.shadowRoot;
+    const expectRevealed = (line: number) => {
+      const target = root()?.querySelector(`[data-line="${line}"]`);
+      expect(target?.hasAttribute("data-file-link-reveal")).toBe(true);
+      const box = target!.getBoundingClientRect();
+      const viewport = document
+        .querySelector<HTMLElement>(".file-preview-virtualizer")!
+        .getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(box.bottom).toBeLessThanOrEqual(viewport.bottom);
+    };
+
+    await using screen = await render(sized(filePreview("large.log", { line: 100, requestId: 1 })));
+    await requested;
+    await vi.waitFor(() => expectRevealed(100));
+
+    await screen.rerender(sized(filePreview("large.log", { line: 450, requestId: 2 })));
+    await vi.waitFor(() => expect(root()?.querySelector("[data-file-link-reveal]")).toBeNull());
+    finishDownload(new Response(`${lines(500)}\n`));
+    await vi.waitFor(() => expectRevealed(450));
+  });
+
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
     const style = document.createElement("style");

@@ -27,7 +27,7 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
-  readonly onPostRender?: ReadOnlySourcePostRender;
+  readonly onPostRender?: (complete: boolean) => ReadOnlySourcePostRender;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
@@ -61,7 +61,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
         <SourceFilePreview
           name={props.name}
           text={file.text}
-          {...(props.onPostRender ? { onPostRender: props.onPostRender } : {})}
+          {...(props.onPostRender ? { onPostRender: props.onPostRender(file.done) } : {})}
           wordWrap={props.wordWrap}
           tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
         />
