@@ -54,6 +54,15 @@ describe("Azure DevOps change request URLs", () => {
     }
   });
 
+  it("recognizes a pasted pull request URL with spaces in both names", () => {
+    expect(
+      definition.isChangeRequestReference(
+        "https://dev.azure.com/Example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7",
+      ),
+    ).toBe(true);
+    expect(definition.isChangeRequestReference("not an Azure DevOps URL")).toBe(false);
+  });
+
   it("takes a pull request URL that leaves the project out as a checkout reference", () => {
     for (const url of [
       "https://dev.azure.com/acme/_git/web/pullrequest/17",

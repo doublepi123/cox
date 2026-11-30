@@ -136,7 +136,13 @@ export const definition = defineSourceControl({
     const args = CHECKOUT_COMMAND.exec(input)?.[1];
     return args ? checkoutCommandId(args) : null;
   },
-  isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
+  isChangeRequestReference: (url) => {
+    try {
+      return CHANGE_REQUEST_REFERENCE.test(new URL(url).href);
+    } catch {
+      return false;
+    }
+  },
   checkoutChangeRequestHost: () => null,
   // `ssh.dev.azure.com` is the default SSH clone host (git@ssh.dev.azure.com:v3/org/project/repo),
   // so any `*.dev.azure.com` subdomain is Azure. Legacy hosts stay under `.visualstudio.com`,
