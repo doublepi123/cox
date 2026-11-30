@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.2.53 — 2026-11-30
+
+- Selectively port the November 30 T3 batch: 144 of 339 upstream commits adapted. See the
+  [per-commit review](docs/upstream-audit-2026-11-30/README.md).
+- Isolate Codex model caches by provider home, settle interrupted Codex plans and incomplete
+  responses correctly, and select musl assets for managed ACP installations on Alpine.
+- Retry an interrupted worktree setup without stranding queued messages, preserve the explicit Stop
+  action during retries, and keep terminal and thread state in sync across reconnects.
+- Keep large-file line jumps and pending search results stable, improve queued-message steering and
+  citations, and fix Git, scheduler, preview, and localization edge cases.
+- Preserve the deleted-thread trash and restore flow merged on Cox main, including archive-first
+  deletion.
+
 ## 0.2.52 — 2026-11-29
 
 - Oh My Pi installs as the verified standalone musl binary on Alpine and other musl Linux hosts,
