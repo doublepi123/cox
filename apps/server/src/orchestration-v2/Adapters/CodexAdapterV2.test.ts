@@ -682,6 +682,7 @@ function codexReplayPreamble(input: {
   readonly prompt: string;
   readonly sentPrompt?: string;
   readonly effort?: string;
+  readonly interactionMode?: "default" | "plan";
 }): Array<CodexReplay.CodexAppServerReplayEntry> {
   return [
     {
@@ -782,7 +783,7 @@ function codexReplayPreamble(input: {
           summary: "detailed",
           ...(input.effort === undefined ? {} : { effort: input.effort }),
           collaborationMode: {
-            mode: "default",
+            mode: input.interactionMode ?? "default",
             settings: {
               model: "gpt-5.4",
               ...(input.effort === undefined ? {} : { reasoning_effort: input.effort }),
