@@ -6,7 +6,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { type ComponentProps, useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
@@ -147,4 +147,36 @@ it("clears the model filter on Escape without closing Settings", async () => {
 
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
+});
+
+it("saves the custom model editor on Enter in text inputs without affecting IME or buttons", async () => {
+  const onChange = vi.fn(async () => true);
+  const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+  await using screen = await render(
+    section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
+  );
+  const edit = screen.getByRole("button", { name: "Edit kept-model", exact: true });
+  const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
+  await userEvent.click(edit);
+  await userEvent.fill(displayName, "Renamed");
+  for (const init of [{ isComposing: true, keyCode: 13 }, { keyCode: 229 }]) {
+    await act(() => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init });
+      displayName.element().dispatchEvent(event);
+    });
+  }
+  expect(onChange).not.toHaveBeenCalled();
+  await expect.element(displayName).toBeInTheDocument();
+  (screen.getByRole("button", { name: "Cancel", exact: true }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(displayName).not.toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+
+  await userEvent.click(edit);
+  await userEvent.fill(displayName, "Renamed");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(displayName).not.toBeInTheDocument();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({ slug: "kept-model", name: "Renamed" }),
+  ]);
 });

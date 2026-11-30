@@ -125,6 +125,14 @@ function makeEnvironmentDraftRow(
 const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
   environment.map(makeEnvironmentDraftRow);
 
+function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+  const name = row.name.trim();
+  return (
+    !ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name) &&
+    (name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true)
+  );
+}
+
 function environmentValuesEqual(
   left: ProviderInstanceEnvironmentVariable["value"],
   right: ProviderInstanceEnvironmentVariable["value"],
@@ -385,18 +393,9 @@ export function ProviderEnvironmentSection(props: {
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
     for (const row of nextRows) {
+      if (environmentRowBlocksPublish(row)) return;
       const name = row.name.trim();
-      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) {
-        if (
-          name.length > 0 ||
-          row.value !== "" ||
-          row.sensitive !== true ||
-          row.valueRedacted !== undefined
-        ) {
-          return;
-        }
-        continue;
-      }
+      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
       const { id: _id, ...rest } = row;
       published.push({ ...rest, name });
     }
@@ -468,6 +467,10 @@ export function ProviderEnvironmentSection(props: {
                   onCommit={(name) => updateVariable(variable.id, { name: name.trim() })}
                   placeholder="VARIABLE_NAME"
                   spellCheck={false}
+                  aria-invalid={
+                    (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                    undefined
+                  }
                   aria-label={translateUi("Environment variable name {index}", {
                     index: index + 1,
                   })}

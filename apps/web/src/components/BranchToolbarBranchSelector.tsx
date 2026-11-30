@@ -1,4 +1,4 @@
-import { translateCurrent, useTranslation } from "../i18n";
+import { useTranslation } from "../i18n";
 import { WorktreeNameControl } from "./WorktreeNameControl";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -626,7 +626,6 @@ export function BranchToolbarBranchSelector({
     if (itemValue === checkoutPullRequestItemValue && prReference && onCheckoutPullRequestRequest) {
       stopDraftPick();
       handleOpenChange(false);
-      onComposerFocusRequest?.();
       onCheckoutPullRequestRequest(prReference);
     } else if (itemValue === createBranchItemValue) {
       createRef(trimmedBranchQuery);
