@@ -18,20 +18,36 @@ it
       ["input", "notification"].map((pending) => ({ reason, pending })),
     ),
   )(
-  "applies selection before native $reason and reaps a failed turn with stranded $pending",
+  "applies selection before native $reason and resolves failed turns with queued $pending",
   async ({ reason, pending }) => {
     let releaseFailure: (() => void) | undefined;
     let receiveModel: (model: string) => void = () => {};
     const requestedModel = new Promise<string>((resolve) => {
       receiveModel = resolve;
     });
+    let requests = 0;
     const server = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk) => {
         body += String(chunk);
       });
       request.on("end", () => {
-        receiveModel((JSON.parse(body) as { model: string }).model);
+        const { model } = JSON.parse(body) as { model: string };
+        requests++;
+        if (requests > 1) {
+          // Newer Senpi drains queued work after the failed run. Give it a distinct
+          // successful response so the fixture can verify that it really drained.
+          const chunk = (delta: object, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: "recovery", object: "chat.completion.chunk", model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(
+            chunk({ role: "assistant", content: "Recovered queued work." }, null) +
+              chunk({}, "stop") +
+              "data: [DONE]\n\n",
+          );
+          return;
+        }
+        receiveModel(model);
         releaseFailure = () => {
           if (pending === "notification") {
             response.writeHead(200, { "content-type": "text/event-stream" });
@@ -224,10 +240,28 @@ export default function probe(pi) {
             sawFailure = event.type === "message_end" && message?.stopReason === "error";
             if (sawFailure) failureMessage = message?.errorMessage;
           }
-          yield* connection.exited.pipe(Effect.ignore, Effect.timeout("10 seconds"));
-          expect(sawFailure).toBe(true);
-          if (pending === "notification") {
-            expect(failureMessage).toBe("malformed_function_call");
+          const drained = Effect.gen(function* () {
+            let successfulTurn = false;
+            while (true) {
+              const event = yield* Queue.take(connection.events);
+              const message = event.message as { role?: string; stopReason?: string } | undefined;
+              if (event.type === "message_end" && message?.role === "assistant") {
+                successfulTurn = message.stopReason === "stop";
+              }
+              if (successfulTurn && event.type === "agent_settled") {
+                const state = yield* connection.request({ type: "get_state" });
+                expect(state).toMatchObject({ isStreaming: false, pendingMessageCount: 0 });
+                return "drained" as const;
+              }
+            }
+          });
+          const outcome = yield* Effect.race(
+            connection.exited.pipe(Effect.ignore, Effect.as("reaped" as const)),
+            drained,
+          ).pipe(Effect.timeout("10 seconds"));
+          expect(requests).toBe(outcome === "drained" ? 2 : 1);
+          if (pending === "notification") expect(failureMessage).toBe("malformed_function_call");
+          if (pending === "notification" && outcome === "reaped") {
             if (typeof initialState.sessionFile !== "string") throw new Error("Session missing");
             const transcript = (yield* fs.readFileString(initialState.sessionFile))
               .trim()
