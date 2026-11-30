@@ -997,6 +997,11 @@ it.effect("closing a side chat deletes it only while unused; a deleted parent ta
     assert.isNull((yield* orchestrator.getThreadProjection(used)).thread.deletedAt);
 
     yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("side-chat-close-archive-parent"),
+      threadId: parentId,
+    });
+    yield* orchestrator.dispatch({
       type: "thread.delete",
       commandId: CommandId.make("side-chat-close-delete-parent"),
       threadId: parentId,
@@ -1152,6 +1157,11 @@ it.effect("a side chat opened during the parent's first turn starts from a diges
       "What is the main thread doing?",
     );
 
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("side-chat-busy-archive-parent"),
+      threadId: parentId,
+    });
     yield* orchestrator.dispatch({
       type: "thread.delete",
       commandId: CommandId.make("side-chat-busy-delete-parent"),

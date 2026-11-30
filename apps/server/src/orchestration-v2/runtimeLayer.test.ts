@@ -492,6 +492,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
 
         if (deletion === "thread") {
           yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(`automation-archive:${deletion}`),
+            threadId,
+          });
+          yield* orchestrator.dispatch({
             type: "thread.delete",
             commandId: CommandId.make(`automation-delete:${deletion}`),
             threadId,
@@ -678,6 +683,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           creationSource: "web",
         });
 
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("runtime-side-chat-archive-parent"),
+          threadId: parentId,
+        });
         const updateReady = yield* Deferred.make<void>();
         const releaseUpdate = yield* Deferred.make<void>();
         const deletionQueued = yield* Deferred.make<void>();
@@ -792,6 +802,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         creationSource: "web",
       });
 
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-side-chat-lock-order-archive"),
+        threadId: parentId,
+      });
       const deleteHoldsParent = yield* Deferred.make<void>();
       const releaseDelete = yield* Deferred.make<void>();
       const forkWaitsForParent = yield* Deferred.make<void>();
@@ -1144,6 +1159,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             conversationOnly.storedEvents.map((stored) => stored.event.type),
             ["thread.metadata-updated", "checkpoint.rollback-requested"],
           );
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("runtime-rollback-archive"),
+            threadId,
+          });
           yield* orchestrator.dispatch({
             type: "thread.delete",
             commandId: CommandId.make("runtime-rollback-delete"),
@@ -2702,6 +2722,39 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ordinal: 2,
       });
       const deleteCommandId = CommandId.make("html-fork-delete-source");
+      const rejected = yield* orchestrator
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("html-fork-delete-active-source"),
+          threadId: sourceThreadId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(rejected.cause), "Archive the thread before deleting it.");
+      assert.isNull((yield* orchestrator.getThreadProjection(sourceThreadId)).thread.deletedAt);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("html-fork-settle-source"),
+        threadId: sourceThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make("html-fork-unsettle-source"),
+        threadId: sourceThreadId,
+        reason: "user",
+      });
+      const staleDelete = yield* orchestrator
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("html-fork-delete-unsettled-source"),
+          threadId: sourceThreadId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(staleDelete.cause), "Archive the thread before deleting it.");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("html-fork-resettle-source"),
+        threadId: sourceThreadId,
+      });
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: deleteCommandId,

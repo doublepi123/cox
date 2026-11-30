@@ -485,6 +485,11 @@ it.effect(
         creationSource: "web",
       });
       yield* threads.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:missing:archive"),
+        threadId,
+      });
+      yield* threads.dispatch({
         type: "thread.delete",
         commandId: CommandId.make("command:missing:delete"),
         threadId,

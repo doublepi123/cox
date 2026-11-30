@@ -43,6 +43,7 @@ import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  isThreadArchived,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
@@ -923,7 +924,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onSettle(threadRef);
   };
   const deleteButton =
-    props.onDelete && canOperateThread ? (
+    props.onDelete && canOperateThread && isThreadArchived(thread) ? (
       <SharedTooltipTrigger
         render={
           <button
