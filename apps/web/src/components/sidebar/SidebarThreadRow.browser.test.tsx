@@ -154,7 +154,7 @@ it("can pin an unpinned card from the keyboard", async () => {
 
 describe("pinned sidebar thread actions", () => {
   it.each(["card", "slim", "folder", "folder-multiline"] as const)(
-    "places unpin after delete with a gap, without turning the pin indicator into an action (%s)",
+    "keeps unpin without a delete action or interactive pin indicator (%s)",
     async (variant) => {
       const f = fixture(variant);
       await using screen = await render(f.element());
@@ -162,11 +162,8 @@ describe("pinned sidebar thread actions", () => {
       await userEvent.hover(row);
       const remove = screen.getByRole("button", { name: "Delete thread", exact: true });
       const unpin = screen.getByRole("button", { name: "Unpin thread", exact: true });
-      await expect.element(remove).toBeVisible();
+      await expect.element(remove).not.toBeInTheDocument();
       await expect.element(unpin).toBeVisible();
-      const deletion = remove.element().getBoundingClientRect();
-      const unpinning = unpin.element().getBoundingClientRect();
-      expect(unpinning.left - deletion.right).toBeGreaterThanOrEqual(8);
       const indicator = row.element().querySelector('[role="img"][aria-label="Pinned"]');
       expect(indicator).not.toBeNull();
       expect(indicator?.closest("button")).toBeNull();
@@ -177,9 +174,6 @@ describe("pinned sidebar thread actions", () => {
       expect(f.props.onDelete).not.toHaveBeenCalled();
       expect(f.props.onThreadClick).not.toHaveBeenCalled();
       expect(f.props.onActionSweepStart).not.toHaveBeenCalled();
-      await remove.click();
-      expect(f.props.onDelete).toHaveBeenCalledOnce();
-      expect(f.props.onUnpin).toHaveBeenCalledOnce();
     },
   );
 
@@ -208,19 +202,30 @@ describe("pinned sidebar thread actions", () => {
       const f = fixture("card");
       await using screen = await render(f.element());
       await userEvent.hover(screen.getByRole("button", { name: /Pinned thread/ }));
-      const remove = screen
-        .getByRole("button", { name: "Delete thread", exact: true })
-        .element()
-        .getBoundingClientRect();
       const unpin = screen
         .getByRole("button", { name: "Unpin thread", exact: true })
         .element()
         .getBoundingClientRect();
-      expect(unpin.left - remove.right).toBeGreaterThanOrEqual(8);
       expect(unpin.right).toBeLessThanOrEqual(320);
       expect(screen.container.scrollWidth).toBeLessThanOrEqual(320);
     } finally {
       await page.viewport(width, height);
     }
   });
+});
+
+it("keeps the delete button on the archived shelf", async () => {
+  const f = fixture("slim");
+  await using screen = await render(
+    f.element({
+      thread: { ...f.props.thread, settledOverride: "settled" },
+      variantAction: "unsettle",
+      isPinned: false,
+    }),
+  );
+  await userEvent.hover(screen.getByRole("button", { name: /Pinned thread/ }));
+  await screen.getByRole("button", { name: "Delete thread", exact: true }).click();
+  expect(f.props.onDelete).toHaveBeenCalledExactlyOnceWith(
+    scopeThreadRef(f.props.thread.environmentId, f.props.thread.id),
+  );
 });

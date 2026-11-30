@@ -369,6 +369,7 @@ export function useImplementPlanInNewThread(input: ImplementPlanInNewThreadInput
         environmentId,
         input: {
           threadId: nextThreadId,
+          onlyIfUnused: true,
         },
       });
       if (cleanupResult._tag === "Failure" && !isAtomCommandInterrupted(cleanupResult)) {
