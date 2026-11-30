@@ -97,10 +97,12 @@ const WINDOWS_DEVICE_NAME =
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = isScpLikeCloneUrl(url.trim())
+  let repositoryPath = parsed.scp
     ? withoutScpQuery(parsed.path)
-    : parsed.path.split(/[?#]/, 1)[0]!;
-  if (SSH_URL.test(url.trim()) || HTTPS_URL.test(url.trim())) {
+    : parsed.protocol === "ssh"
+      ? parsed.path.split("?", 1)[0]!.replace(/%(?![\da-f]{2})/gi, "%25")
+      : parsed.path.split(/[?#]/, 1)[0]!;
+  if (!parsed.scp) {
     try {
       repositoryPath = decodeURIComponent(repositoryPath);
     } catch {
