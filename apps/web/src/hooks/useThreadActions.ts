@@ -285,9 +285,6 @@ export function useThreadActions() {
   const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
   });
-  const restoreThreadMutation = useOrchestrationCommand(threadEnvironment.restore, {
-    reportFailure: false,
-  });
   const settleThreadMutation = useOrchestrationCommand(
     threadEnvironment.settle,
     { reportFailure: false },
@@ -458,9 +455,6 @@ export function useThreadActions() {
   ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
-    const recoverable =
-      appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)?.threadRestore ===
-      true;
     const resolved = resolveThreadTarget(target);
     if (!resolved) {
       let threads = readEnvironmentThreadRefs(target.environmentId).flatMap((ref) => {
@@ -476,7 +470,7 @@ export function useThreadActions() {
       }
       const result = await deleteThreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, ...(recoverable ? { recoverable: true } : {}) },
+        input: { threadId: target.threadId },
       });
       if (result._tag === "Success") {
         for (const ref of [
@@ -530,9 +524,10 @@ export function useThreadActions() {
       deletedIds && deletedIds.size > 0
         ? threads.filter((entry) => entry.id === threadRef.threadId || !deletedIds.has(entry.id))
         : threads;
-    let orphanedWorktreePath = recoverable
-      ? null
-      : getOrphanedWorktreePathForThread(survivingThreads, threadRef.threadId);
+    let orphanedWorktreePath = getOrphanedWorktreePathForThread(
+      survivingThreads,
+      threadRef.threadId,
+    );
     // A shell that leaves idle subagent children out cannot prove nobody else uses the worktree,
     // so the server's list decides. A failed read keeps the worktree.
     if (orphanedWorktreePath !== null && environmentConfig?.shellThreadFamilies === true) {
@@ -616,7 +611,7 @@ export function useThreadActions() {
     });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, ...(recoverable ? { recoverable: true } : {}) },
+      input: { threadId: threadRef.threadId },
     }).finally(stopWatchingHistory);
     if (deleteResult._tag === "Failure") {
       return deleteResult;
@@ -1009,10 +1004,7 @@ export function useThreadActions() {
         localApi.dialogs.confirm(
           [
             t('Delete thread "{title}"?', { title }),
-            appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
-              ?.threadRestore === true
-              ? t("You can restore this thread from Settings → Archive & Trash.")
-              : t("This permanently clears conversation history for this thread."),
+            t("This permanently clears conversation history for this thread."),
           ].join("\n"),
           { variant: "destructive" },
         ),
@@ -1029,16 +1021,6 @@ export function useThreadActions() {
   };
 
   return {
-    restoreThread: (target: ScopedThreadRef) =>
-      restoreThreadMutation({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId },
-      }),
-    permanentlyDeleteThread: (target: ScopedThreadRef) =>
-      deleteThreadMutation({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, onlyIfTrashed: true },
-      }),
     archiveThread,
     unarchiveThread,
     deleteThread,

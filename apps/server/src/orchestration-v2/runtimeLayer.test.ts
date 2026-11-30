@@ -51,7 +51,6 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import migrateRecoverableLegacyDeletions from "../persistence/Migrations/102_RecoverableLegacyDeletions.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -313,7 +312,7 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -492,6 +491,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         );
 
         if (deletion === "thread") {
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(`automation-archive:${deletion}`),
+            threadId,
+          });
           yield* orchestrator.dispatch({
             type: "thread.delete",
             commandId: CommandId.make(`automation-delete:${deletion}`),
@@ -679,6 +683,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           creationSource: "web",
         });
 
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("runtime-side-chat-archive-parent"),
+          threadId: parentId,
+        });
         const updateReady = yield* Deferred.make<void>();
         const releaseUpdate = yield* Deferred.make<void>();
         const deletionQueued = yield* Deferred.make<void>();
@@ -793,6 +802,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         creationSource: "web",
       });
 
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-side-chat-lock-order-archive"),
+        threadId: parentId,
+      });
       const deleteHoldsParent = yield* Deferred.make<void>();
       const releaseDelete = yield* Deferred.make<void>();
       const forkWaitsForParent = yield* Deferred.make<void>();
@@ -1145,6 +1159,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             conversationOnly.storedEvents.map((stored) => stored.event.type),
             ["thread.metadata-updated", "checkpoint.rollback-requested"],
           );
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("runtime-rollback-archive"),
+            threadId,
+          });
           yield* orchestrator.dispatch({
             type: "thread.delete",
             commandId: CommandId.make("runtime-rollback-delete"),
@@ -2663,196 +2682,6 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
-  it.effect("migrates intact legacy deletions without reviving newer deletions or tombstones", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const sql = yield* SqlClient.SqlClient;
-      const projectId = ProjectId.make("project:legacy-trash");
-      const migrationDate = "2026-09-08T00:00:00.000Z";
-      const oldDeletion = DateTime.makeUnsafe("2026-09-07T00:00:00.000Z");
-      yield* sql`UPDATE effect_sql_migrations SET created_at = ${migrationDate} WHERE migration_id = 97`;
-      yield* seedProject({
-        projectId,
-        title: "Legacy trash test",
-        workspaceRoot: "/workspace/legacy-trash",
-        defaultModelSelection: null,
-        createdAt: DateTime.formatIso(oldDeletion),
-      });
-      const legacyId = ThreadId.make("legacy-trash:kept");
-      const ids = [
-        legacyId,
-        ...["newer", "queued-purge", "purged", "permanent"].map((key) =>
-          ThreadId.make(`legacy-trash:${key}`),
-        ),
-      ];
-      for (const threadId of ids) {
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`create:${threadId}`),
-          threadId,
-          projectId,
-          title: `Title ${threadId}`,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* writeHtmlRenderRun({ threadId, key: threadId, ordinal: 1 });
-        const { thread } = yield* orchestrator.getThreadProjection(threadId);
-        const at = threadId.endsWith(":newer") ? DateTime.makeUnsafe(migrationDate) : oldDeletion;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`delete:${threadId}`),
-              type: "thread.deleted",
-              threadId,
-              occurredAt: at,
-              payload: {
-                ...thread,
-                deletedAt: at,
-                updatedAt: at,
-                ...(threadId.endsWith(":permanent") ? { recoverableDeletion: false } : {}),
-              },
-            },
-          ],
-        });
-        if (threadId.endsWith(":purged")) {
-          assert.isAbove(yield* maintenance.purgeDeletedThread(threadId), 0);
-        }
-        if (threadId.endsWith(":queued-purge")) {
-          yield* outbox.enqueue([
-            {
-              id: `effect:purge:${threadId}`,
-              commandId: CommandId.make(`delete:${threadId}`),
-              threadId,
-              request: { type: "thread-content.purge" },
-            },
-          ]);
-        }
-      }
-      const trashedIds = Effect.map(
-        orchestrator.getShellSnapshot({ location: "deleted" }),
-        ({ threads }) =>
-          threads.filter((thread) => thread.projectId === projectId).map((thread) => thread.id),
-      );
-      assert.deepEqual(yield* trashedIds, []);
-      yield* sql.withTransaction(migrateRecoverableLegacyDeletions);
-      assert.deepEqual(yield* trashedIds, [legacyId]);
-      yield* maintenance.compactEventStore();
-      assert.isTrue((yield* maintenance.rebuild).valid);
-      assert.deepEqual(yield* trashedIds, [legacyId]);
-      yield* orchestrator.dispatch({
-        type: "thread.restore",
-        commandId: CommandId.make("restore-migrated-legacy-thread"),
-        threadId: legacyId,
-      });
-      const restored = yield* orchestrator.getThreadProjection(legacyId);
-      assert.equal(restored.thread.title, `Title ${legacyId}`);
-      assert.isNull(restored.thread.deletedAt);
-      assert.equal(restored.messages[0]?.text, "Publish a page");
-      assert.lengthOf(restored.turnItems, 1);
-    }),
-  );
-
-  it.effect(
-    "restores trashed history with the same identity and rejects a stale permanent delete",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("thread:trash-restore");
-        const projectId = ProjectId.make("project:trash-restore");
-        yield* seedProject({
-          projectId,
-          title: "Trash test project",
-          workspaceRoot: "/workspace/project",
-          defaultModelSelection: null,
-          createdAt: "2026-09-07T00:00:00.000Z",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("trash-test-create"),
-          threadId,
-          projectId,
-          title: "Keep history",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* writeHtmlRenderRun({ threadId, key: "trash-restore", ordinal: 1 });
-        const before = yield* orchestrator.getThreadProjection(threadId);
-        const deleteCommandId = CommandId.make("trash-test-delete");
-        const trash = {
-          type: "thread.delete" as const,
-          threadId,
-          commandId: deleteCommandId,
-          recoverable: true,
-        };
-        yield* orchestrator.dispatch(trash);
-        assert.isNull(yield* orchestrator.getThreadShell(threadId));
-        assert.equal(
-          (yield* orchestrator.getShellSnapshot({ location: "deleted" })).threads[0]?.id,
-          threadId,
-        );
-        assert.equal(yield* maintenance.purgeDeletedThread(threadId), 0);
-        const effects = yield* outbox.listByCommandId(deleteCommandId);
-        assert.isFalse(
-          effects.some(
-            ({ request }) =>
-              request.type === "attachment.cleanup" || request.type === "thread-content.purge",
-          ),
-        );
-
-        const restore = {
-          type: "thread.restore" as const,
-          threadId,
-          commandId: CommandId.make("trash-test-restore"),
-        };
-        const result = yield* orchestrator.dispatch(restore);
-        assert.equal(result.storedEvents[0]?.event.type, "thread.restored");
-        assert.equal((yield* orchestrator.dispatch(restore)).sequence, result.sequence);
-        const remove = { type: "thread.delete" as const, threadId, onlyIfTrashed: true };
-        yield* orchestrator
-          .dispatch({ ...remove, commandId: CommandId.make("trash-test-stale-purge") })
-          .pipe(Effect.flip);
-        assert.equal((yield* orchestrator.getThreadShell(threadId))?.id, threadId);
-        assert.isTrue((yield* maintenance.rebuild).valid);
-        const restored = yield* orchestrator.getThreadProjection(threadId);
-        assert.equal(restored.thread.id, threadId);
-        assert.equal(restored.thread.title, before.thread.title);
-        assert.deepEqual(restored.messages, before.messages);
-        assert.deepEqual(restored.turnItems, before.turnItems);
-        assert.deepEqual(restored.runs, before.runs);
-
-        yield* orchestrator.dispatch({
-          ...trash,
-          commandId: CommandId.make("trash-test-delete-again"),
-        });
-        const permanentId = CommandId.make("trash-test-purge");
-        yield* orchestrator.dispatch({ ...remove, commandId: permanentId });
-        assert.isEmpty((yield* orchestrator.getShellSnapshot({ location: "deleted" })).threads);
-        assert.isTrue(
-          (yield* outbox.listByCommandId(permanentId)).some(
-            ({ request }) => request.type === "attachment.cleanup",
-          ),
-        );
-        yield* orchestrator
-          .dispatch({ ...restore, commandId: CommandId.make("trash-test-restore-purged") })
-          .pipe(Effect.flip);
-      }),
-  );
-
   it.effect("deleting a source keeps the html_render page its live fork shows", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2893,6 +2722,39 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ordinal: 2,
       });
       const deleteCommandId = CommandId.make("html-fork-delete-source");
+      const rejected = yield* orchestrator
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("html-fork-delete-active-source"),
+          threadId: sourceThreadId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(rejected.cause), "Archive the thread before deleting it.");
+      assert.isNull((yield* orchestrator.getThreadProjection(sourceThreadId)).thread.deletedAt);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("html-fork-settle-source"),
+        threadId: sourceThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make("html-fork-unsettle-source"),
+        threadId: sourceThreadId,
+        reason: "user",
+      });
+      const staleDelete = yield* orchestrator
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("html-fork-delete-unsettled-source"),
+          threadId: sourceThreadId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(staleDelete.cause), "Archive the thread before deleting it.");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("html-fork-resettle-source"),
+        threadId: sourceThreadId,
+      });
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: deleteCommandId,

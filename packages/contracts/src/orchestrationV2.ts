@@ -544,9 +544,15 @@ export const OrchestrationV2AppThread = Schema.Struct({
     ),
   ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
-  recoverableDeletion: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
+
+export function isThreadArchived(thread: {
+  readonly archivedAt: DateTime.Utc | string | null;
+  readonly settledOverride: OrchestrationV2AppThread["settledOverride"];
+}): boolean {
+  return thread.archivedAt !== null || thread.settledOverride === "settled";
+}
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
 export function isProviderNativeSubagentThread(
@@ -2266,7 +2272,6 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.archived",
       "thread.unarchived",
       "thread.deleted",
-      "thread.restored",
       "thread.settled",
       "thread.unsettled",
       "thread.snoozed",
@@ -3164,7 +3169,6 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.archived",
       "thread.unarchived",
       "thread.deleted",
-      "thread.restored",
       "thread.settled",
       "thread.unsettled",
       "thread.snoozed",
@@ -3359,13 +3363,6 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Delete only a thread with no runs and no messages; otherwise succeed without a change. */
     onlyIfUnused: Schema.optional(Schema.Boolean),
-    recoverable: Schema.optional(Schema.Boolean),
-    onlyIfTrashed: Schema.optional(Schema.Boolean),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.restore"),
-    commandId: CommandId,
-    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.settle"),
@@ -3944,7 +3941,6 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThread: "orchestration.searchThread",
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
-  getDeletedShellSnapshot: "orchestration.getDeletedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -4556,10 +4552,6 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationGetFullThreadDiffResult,
   },
   getArchivedShellSnapshot: {
-    input: Schema.Struct({}),
-    output: OrchestrationV2ArchivedShellSnapshot,
-  },
-  getDeletedShellSnapshot: {
     input: Schema.Struct({}),
     output: OrchestrationV2ArchivedShellSnapshot,
   },

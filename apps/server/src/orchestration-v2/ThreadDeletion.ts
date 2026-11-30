@@ -61,7 +61,6 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     payload: {
       ...projection.thread,
       deletedAt: projection.thread.deletedAt ?? now,
-      recoverableDeletion: command.recoverable === true,
       titleRegeneration: null,
       updatedAt: now,
     },
@@ -228,7 +227,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     request: { type: "preview.cleanup" },
   });
   const attachmentIds = Array.from(new Set(input.attachmentIds));
-  if (attachmentIds.length > 0 && command.recoverable !== true) {
+  if (attachmentIds.length > 0) {
     effects.push({
       id: `effect:${command.commandId}:attachment.cleanup`,
       commandId: command.commandId,
@@ -236,13 +235,11 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       request: { type: "attachment.cleanup", attachmentIds },
     });
   }
-  if (command.recoverable !== true) {
-    effects.push({
-      id: `effect:${command.commandId}:thread-content.purge`,
-      commandId: command.commandId,
-      threadId: command.threadId,
-      request: { type: "thread-content.purge" },
-    });
-  }
+  effects.push({
+    id: `effect:${command.commandId}:thread-content.purge`,
+    commandId: command.commandId,
+    threadId: command.threadId,
+    request: { type: "thread-content.purge" },
+  });
   return { events, effects };
 });

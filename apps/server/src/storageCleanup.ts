@@ -432,9 +432,7 @@ const make = Effect.gen(function* () {
 
   // Large snapshots take seconds; use the reader worker instead of blocking the event loop.
   const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
-    const snapshot = yield* projections
-      .getShellSnapshot({ includeTrash: true })
-      .pipe(NodeSqliteClient.readOnly);
+    const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
     const projects = yield* projectStore.listShells();
     return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
   });
@@ -982,7 +980,7 @@ const make = Effect.gen(function* () {
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
           JOIN projection_projects p ON p.project_id = t.project_id
-          WHERE t.deleted_at IS NOT NULL AND json_extract(t.payload_json, '$.recoverableDeletion') IS NOT 1
+          WHERE t.deleted_at IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
     const deletedThreads = (yield* Effect.forEach(deletedRows, (row) =>
       decodeCleanupThread(row.payload_json).pipe(
@@ -1056,8 +1054,6 @@ const make = Effect.gen(function* () {
         if (!(yield* fs.exists(worktreePath))) return;
         const taskFolder = yield* taskFolders.find(worktreePath);
         const guardedPath = taskFolder?.root ?? worktreePath;
-        if (group.some((member) => member.deletedAt !== null))
-          return keep("thread is in the trash");
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         if (members.length > 1 && worktreeOwner(members) === undefined)
           return keep(`shared by ${members.length} threads`);
@@ -1126,7 +1122,6 @@ const make = Effect.gen(function* () {
             return "contains a project checkout";
           const latest = (yield* projections.getThreadWorktreePaths({
             includeArchived: true,
-            includeTrash: true,
           })).filter((entry) => path.resolve(entry.worktreePath) === worktreePath);
           if (hasTerminal(guardedPath)) return waitForStop("open terminal");
           if (latest.some((binding) => pendingSettleScripts.has(binding.threadId)))
@@ -1150,8 +1145,6 @@ const make = Effect.gen(function* () {
           const latestShells = yield* Effect.forEach(latest, (entry) =>
             projections.getThreadShell(entry.threadId),
           );
-          if (latestShells.some((shell) => shell === null))
-            return "thread or cleanup settings changed since check";
           const latestGroup = latestShells.filter((shell) => shell !== null);
           const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
           if (
@@ -1541,7 +1534,7 @@ const make = Effect.gen(function* () {
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
       const rows = yield* sql<{ threadId: string; deleted: number }>`
-        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AND json_extract(payload_json, '$.recoverableDeletion') IS NOT 1 AS deleted
+        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted
         FROM orchestration_v2_projection_threads
       `.pipe(NodeSqliteClient.readOnly);
       const relative = (threadId: string) =>

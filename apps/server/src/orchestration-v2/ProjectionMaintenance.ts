@@ -263,8 +263,7 @@ export const layer: Layer.Layer<
         readonly thread_id: string;
       }>`
       WITH RECURSIVE shown(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads
-        WHERE deleted_at IS NULL OR json_extract(payload_json, '$.recoverableDeletion') = 1
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
         UNION
         SELECT transfer.source_thread_id
         FROM orchestration_v2_projection_context_transfers AS transfer
@@ -296,7 +295,6 @@ export const layer: Layer.Layer<
       FROM candidate
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
-        AND json_extract(thread.payload_json, '$.recoverableDeletion') IS NOT 1
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
@@ -387,7 +385,6 @@ export const layer: Layer.Layer<
         const stillDeleted = sql`EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
-            AND json_extract(payload_json, '$.recoverableDeletion') IS NOT 1
         )`;
         const tombstone = sql`(
           SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
@@ -489,7 +486,7 @@ export const layer: Layer.Layer<
         yield* sql`
           UPDATE orchestration_v2_projection_threads
           SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
-          WHERE thread_id = ${threadId} AND ${stillDeleted}
+          WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         `;
       }
       return purged;

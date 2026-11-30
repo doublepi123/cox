@@ -1218,14 +1218,12 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
 // than the deleted rows still replays each message where the client would
 // first have seen it (reducers append on first sight) and reaches the same
 // final state. No snapshot fallback is needed.
-it.effect.each(["deleted", "restored before replay", "restored during live stream"] as const)(
-  "thread subscription handles %s history",
-  (scenario) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const now = "2026-10-13T00:00:00.000Z";
-      const threadId = ThreadId.make("thread:deleted-resume");
-      const insert = (version: number, type: string, payload: object) => sql`
+it.effect("thread resume replays a deleted thread's deletion and nothing recorded before it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-10-13T00:00:00.000Z";
+    const threadId = ThreadId.make("thread:deleted-resume");
+    const insert = (version: number, type: string, payload: object) => sql`
       INSERT INTO orchestration_events (
         event_id, aggregate_kind, stream_id, stream_version, event_type,
         occurred_at, actor_kind, payload_json, metadata_json, application_event_version
@@ -1234,70 +1232,45 @@ it.effect.each(["deleted", "restored before replay", "restored during live strea
         ${now}, 'server', ${JSON.stringify(payload)}, '{}', 2
       )
     `;
-      const detached = { providerSessionId: "session:deleted-resume", detachedAt: now };
-      yield* insert(0, "provider-session.detached", detached);
-      yield* insert(1, "provider-session.detached", detached);
-      const thread = {
-        createdBy: "user",
-        creationSource: "web",
-        id: threadId,
-        projectId: "project:deleted-resume",
-        title: "Deleted",
-        providerInstanceId: "codex",
-        modelSelection: { instanceId: "codex", model: "default" },
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        deletedAt: now,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-      };
-      yield* insert(2, "thread.deleted", thread);
-      const restored = { ...thread, deletedAt: null, title: "Restored" };
-      if (scenario !== "deleted") yield* insert(3, "thread.restored", restored);
-      const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
-      const restoreSequence = yield* eventStore.latestAgentSequence(threadId);
-      const events = yield* eventStore
-        .readAgentEvents({ threadId, afterSequence: restoreSequence - 1 })
-        .pipe(Stream.runCollect);
-      const projection = {
-        thread: restored,
-        checkpoints: [],
-        contextHandoffs: [],
-        turnItems: [],
-        visibleTurnItems: [],
-      };
+    const detached = { providerSessionId: "session:deleted-resume", detachedAt: now };
+    yield* insert(0, "provider-session.detached", detached);
+    yield* insert(1, "provider-session.detached", detached);
+    yield* insert(2, "thread.deleted", {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: "project:deleted-resume",
+      title: "Deleted",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "default" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: now,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+    });
 
-      const items = yield* subscribeOrchestrationV2Thread({
-        threadId,
-        afterSequence: scenario === "restored during live stream" ? restoreSequence : 0,
-      }).pipe(
-        Effect.flatMap(Stream.runCollect),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          getThreadShell: () => Effect.succeed(restored),
-          getThreadSnapshot: () =>
-            Effect.succeed({ snapshotSequence: restoreSequence, projection }),
-          streamStoredEventsFrom: () =>
-            scenario === "restored during live stream" ? Stream.fromIterable(events) : Stream.empty,
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-      );
-      assert.lengthOf(items, 1);
-      const item = items[0];
-      if (scenario === "deleted") {
-        assert.equal(item?.kind === "event" && item.event.type, "thread.deleted");
-      } else {
-        assert.equal(item?.kind === "snapshot" && item.projection.thread.title, "Restored");
-      }
-    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+    const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
+      Effect.flatMap(Stream.runCollect),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        ensureLegacyTranscript: () => Effect.void,
+        streamStoredEventsFrom: () => Stream.empty,
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+    );
+    assert.deepEqual(
+      Array.from(items).map((item) => item.kind === "event" && item.event.type),
+      ["thread.deleted"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("thread resume across compacted history keeps message order and final state", () =>

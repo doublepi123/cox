@@ -135,7 +135,6 @@ describe("runMigrations", () => {
         [99, "TurnItemTypeStatusIndex"],
         [100, "ActiveShellIndexIndexes"],
         [101, "SubagentSettledIndex"],
-        [102, "RecoverableLegacyDeletions"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

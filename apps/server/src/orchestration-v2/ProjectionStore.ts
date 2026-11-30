@@ -430,8 +430,7 @@ export interface ProjectionTimelinePage {
 }
 
 export interface ShellSnapshotOptions {
-  readonly location?: "active" | "archive" | "deleted";
-  readonly includeTrash?: boolean;
+  readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
   /**
@@ -582,7 +581,6 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
-    readonly includeTrash?: boolean;
   }) => Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
     ProjectionStoreV2Error
@@ -853,7 +851,6 @@ export function applyToProjection(
     case "thread.archived":
     case "thread.unarchived":
     case "thread.deleted":
-    case "thread.restored":
     case "thread.settled":
     case "thread.unsettled":
     case "thread.snoozed":
@@ -2108,7 +2105,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.archived":
             case "thread.unarchived":
             case "thread.deleted":
-            case "thread.restored":
             case "thread.settled":
             case "thread.unsettled":
             case "thread.snoozed":
@@ -2956,7 +2952,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.archived" &&
             event.type !== "thread.unarchived" &&
             event.type !== "thread.deleted" &&
-            event.type !== "thread.restored" &&
             event.type !== "thread.settled" &&
             event.type !== "thread.unsettled" &&
             event.type !== "thread.snoozed" &&
@@ -5917,7 +5912,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LEFT JOIN orchestration_v2_projection_runs AS item_run
           ON item_run.run_id = ${sql.literal(runIdColumn)}
         WHERE fork_run.thread_id = ${threadId}
-          AND (fork.deleted_at IS NULL OR json_extract(fork.payload_json, '$.recoverableDeletion') = 1)
+          AND fork.deleted_at IS NULL
           AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
           AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ${threadId}
           AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -6579,7 +6574,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         includeDeleted = false,
-        includeTrash = false,
       }: ShellSnapshotOptions & { readonly includeDeleted?: boolean } = {},
     ) =>
       sql<ShellThreadRow>`
@@ -6776,7 +6770,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ) AND blocked.status = 'failed'
-            WHERE ${location === "deleted" ? sql`t.deleted_at IS NOT NULL AND json_extract(t.payload_json, '$.recoverableDeletion') = 1` : includeDeleted ? sql`1 = 1` : includeTrash ? sql`(t.deleted_at IS NULL OR json_extract(t.payload_json, '$.recoverableDeletion') = 1)` : sql`t.deleted_at IS NULL`}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
+            WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
               projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
             }${
               location === "active"
@@ -7247,7 +7241,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id, json_extract(payload_json, '$.worktreePath') AS worktree_path
         FROM orchestration_v2_projection_threads
-        WHERE (deleted_at IS NULL ${options?.includeTrash === true ? sql`OR json_extract(payload_json, '$.recoverableDeletion') = 1` : sql``})
+        WHERE deleted_at IS NULL
           ${options?.includeArchived === true ? sql`` : sql`AND json_extract(payload_json, '$.archivedAt') IS NULL`}
           AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
       `.pipe(

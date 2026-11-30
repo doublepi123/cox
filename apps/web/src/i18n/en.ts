@@ -3749,21 +3749,6 @@ export const en = {
   Labs: "Labs",
   About: "About",
   Archive: "Archive",
-  "Archive & Trash": "Archive & Trash",
-  Trash: "Trash",
-  "Restore thread": "Restore thread",
-  "Delete permanently": "Delete permanently",
-  'Permanently delete "{title}"?': 'Permanently delete "{title}"?',
-  "Failed to restore thread": "Failed to restore thread",
-  "No deleted threads": "No deleted threads",
-  "Loading deleted threads": "Loading deleted threads",
-  "Could not load deleted threads": "Could not load deleted threads",
-  "You can restore this thread from Settings → Archive & Trash.":
-    "You can restore this thread from Settings → Archive & Trash.",
-  "You can restore these threads from Settings → Archive & Trash.":
-    "You can restore these threads from Settings → Archive & Trash.",
-  "Threads on servers without a trash feature are permanently deleted.":
-    "Threads on servers without a trash feature are permanently deleted.",
   Agents: "Agents",
   Connections: "Connections",
   "Could not open connections": "Could not open connections",

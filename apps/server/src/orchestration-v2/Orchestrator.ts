@@ -29,6 +29,7 @@ import {
   isOrchestrationV2WorkActive,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  isThreadArchived,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -526,7 +527,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.create":
     case "thread.archive":
     case "thread.unarchive":
-    case "thread.restore":
     case "thread.delete":
     case "thread.settle":
     case "thread.auto-settle":
@@ -1475,8 +1475,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   /** Side chats live inside their parent, so deleting the parent deletes them too. */
-  const deletableSideChatIds = Effect.fn("Orchestrator.deletableSideChatIds")(
-    function* (threadId: ThreadId, includeTrash: boolean) {
+  const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
+    function* (threadId: ThreadId) {
       const { contextTransfers } = yield* projectionStore
         .getThreadRecords(threadId, ["contextTransfers"])
         .pipe(
@@ -1492,10 +1492,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(
             Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
           );
-        if (
-          child?.lineage.sideChat === true &&
-          (child.deletedAt === null || (includeTrash && child.recoverableDeletion === true))
-        ) {
+        if (child?.lineage.sideChat === true && child.deletedAt === null) {
           sideChatIds.push(child.id);
         }
       }
@@ -3588,7 +3585,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly type:
           | "thread.archive"
           | "thread.unarchive"
-          | "thread.restore"
           | "thread.settle"
           | "thread.unsettle"
           | "thread.snooze"
@@ -3628,43 +3624,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
-    if (thread.deletedAt !== null && command.type !== "thread.restore") {
+    if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} is deleted.`,
       });
-    }
-    if (command.type === "thread.restore") {
-      yield* refuseAboveDispatchModeLimit(command, thread.id, thread);
-      if (thread.deletedAt === null || thread.recoverableDeletion !== true) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause:
-            "This thread is not in the recoverable trash. Permanently deleted history cannot be restored.",
-        });
-      }
-      const project = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
-      if (Option.isNone(project) || project.value.deletedAt !== null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Restore the thread's project before restoring this thread.",
-        });
-      }
-      if (thread.lineage.parentThreadId !== null) {
-        const parent = yield* projectionStore
-          .getThread(thread.lineage.parentThreadId)
-          .pipe(mapDispatchError(command));
-        if (parent.deletedAt !== null) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "Restore the parent thread before restoring this thread.",
-          });
-        }
-      }
     }
     if (command.type === "thread.project.move" || command.type === "thread.project.move-agent") {
       if (!isListedThreadLineage(thread.lineage)) {
@@ -4313,23 +4278,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         case "thread.unarchive":
           return { ...thread, archivedAt: null, updatedAt: now };
-        case "thread.restore":
-          return {
-            ...thread,
-            deletedAt: null,
-            recoverableDeletion: false,
-            archivedAt: null,
-            settledOverride: "active",
-            settledAt: null,
-            unsettledAt: now,
-            snoozedUntil: null,
-            snoozedAt: null,
-            guestShare: null,
-            limitRecovery: null,
-            titleRegeneration: null,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            updatedAt: now,
-          };
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -4813,8 +4761,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.archived" as const;
         case "thread.unarchive":
           return "thread.unarchived" as const;
-        case "thread.restore":
-          return "thread.restored" as const;
         case "thread.settle":
           return "thread.settled" as const;
         case "thread.unsettle":
@@ -14053,27 +13999,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           if (
-            (deletion.onlyIfTrashed === true &&
-              (projection.thread.deletedAt === null ||
-                projection.thread.recoverableDeletion !== true)) ||
-            (deletion.recoverable === true && projection.thread.deletedAt !== null)
+            deletion.threadId === command.threadId &&
+            deletion.onlyIfUnused !== true &&
+            !isThreadArchived(projection.thread)
           ) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
-              cause: "The thread's deletion status has changed.",
+              cause: "Archive the thread before deleting it.",
             });
           }
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
               projection,
-              attachmentIds:
-                deletion.recoverable === true
-                  ? []
-                  : yield* projectionStore
-                      .getThreadAttachmentIds(deletion.threadId)
-                      .pipe(mapDispatchError(command)),
+              attachmentIds: yield* projectionStore
+                .getThreadAttachmentIds(deletion.threadId)
+                .pipe(mapDispatchError(command)),
               now,
               idAllocator,
             }),
@@ -14088,7 +14030,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
+          if (usage.runs.length > 0 || usage.messages.length > 0 || sideChatIds.length > 0) {
             return { events: [], effects: [] };
           }
         }
@@ -14100,7 +14042,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...command,
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
               threadId,
-              onlyIfTrashed: false,
             }),
           )),
         ];
@@ -14116,7 +14057,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive":
-      case "thread.restore":
       case "thread.settle":
       case "thread.unsettle":
       case "thread.snooze":
@@ -14747,7 +14687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.delete")
       return yield* threadDispatch.withLock(
         command.threadId,
-        deletableSideChatIds(command.threadId, command.recoverable !== true).pipe(
+        liveSideChatIds(command.threadId).pipe(
           Effect.flatMap((sideChatIds) =>
             sideChatIds.reduce(
               (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
