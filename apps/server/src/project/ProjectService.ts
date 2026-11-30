@@ -703,7 +703,10 @@ export const make = Effect.gen(function* () {
       "subagents",
       "providerSessions",
     ]);
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
+    if (
+      (projection.thread.deletedAt !== null && projection.thread.recoverableDeletion !== true) ||
+      projection.thread.projectId !== input.projectId
+    ) {
       return;
     }
     const command = {
@@ -745,7 +748,7 @@ export const make = Effect.gen(function* () {
   ) {
     const { projectId } = input;
     const snapshot = yield* threadProjections
-      .getShellSnapshot({ projectId })
+      .getShellSnapshot({ projectId, includeTrash: true })
       .pipe(
         Effect.mapError(
           (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),

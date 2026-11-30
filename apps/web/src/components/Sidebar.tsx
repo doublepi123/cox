@@ -2582,7 +2582,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.dialogs.confirm(
             [
               t(count === 1 ? "Delete {count} thread?" : "Delete {count} threads?", { count }),
-              t("This permanently clears conversation history for these threads."),
+              actionTargets.every(
+                (thread) => serverConfigs.get(thread.environmentId)?.threadRestore === true,
+              )
+                ? t("You can restore these threads from Settings → Archive & Trash.")
+                : t("Threads on servers without a trash feature are permanently deleted."),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -2694,7 +2698,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         api.dialogs.confirm(
           [
             t('Delete thread "{title}"?', { title: thread.title }),
-            t("This permanently clears conversation history for this thread."),
+            serverConfigs.get(thread.environmentId)?.threadRestore === true
+              ? t("You can restore this thread from Settings → Archive & Trash.")
+              : t("This permanently clears conversation history for this thread."),
           ].join("\n"),
           { variant: "destructive" },
         ),

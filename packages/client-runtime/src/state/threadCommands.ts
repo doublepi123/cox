@@ -27,6 +27,7 @@ import {
   cancelQueuedRun,
   createThread,
   deleteThread,
+  restoreThread,
   editQueuedRun,
   interruptThreadTurn,
   forkSideChat,
@@ -208,6 +209,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
       execute: deleteThread,
+      scheduler,
+      concurrency,
+    }),
+    restore: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:restore",
+      execute: restoreThread,
       scheduler,
       concurrency,
     }),

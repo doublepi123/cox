@@ -24,6 +24,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { TrashedThreadsSection } from "./TrashedThreadsSection";
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
 const ESTIMATED_ARCHIVED_ROW_PX = 67;
@@ -238,6 +239,7 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      <TrashedThreadsSection />
       {archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}

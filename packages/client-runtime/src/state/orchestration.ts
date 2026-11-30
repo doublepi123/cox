@@ -171,6 +171,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 30_000,
       idleTtlMs: 60_000,
     }),
+    deletedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:deleted-shell-snapshot",
+      tag: ORCHESTRATION_V2_WS_METHODS.getDeletedShellSnapshot,
+      staleTimeMs: 0,
+    }),
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,

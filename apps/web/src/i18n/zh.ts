@@ -3535,6 +3535,21 @@ export const zh = {
   Labs: "实验室",
   About: "关于",
   Archive: "归档",
+  "Archive & Trash": "归档与回收站",
+  Trash: "回收站",
+  "Restore thread": "恢复会话",
+  "Delete permanently": "永久删除",
+  'Permanently delete "{title}"?': "永久删除“{title}”？",
+  "Failed to restore thread": "恢复会话失败",
+  "No deleted threads": "暂无已删除会话",
+  "Loading deleted threads": "正在加载已删除会话",
+  "Could not load deleted threads": "无法加载已删除会话",
+  "You can restore this thread from Settings → Archive & Trash.":
+    "可在「设置 → 归档与回收站」恢复此会话。",
+  "You can restore these threads from Settings → Archive & Trash.":
+    "可在「设置 → 归档与回收站」恢复这些会话。",
+  "Threads on servers without a trash feature are permanently deleted.":
+    "不支持回收站的服务器将永久删除会话。",
   Agents: "Agent",
   Connections: "连接",
   "Could not open connections": "无法打开连接",

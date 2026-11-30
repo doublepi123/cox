@@ -106,6 +106,8 @@ export interface ThreadCommandInput extends CommandMetadata {
 export interface DeleteThreadInput extends ThreadCommandInput {
   /** The server deletes only a thread with no runs and no messages. */
   readonly onlyIfUnused?: boolean;
+  readonly recoverable?: boolean;
+  readonly onlyIfTrashed?: boolean;
 }
 export type ArchiveThreadInput = ThreadCommandInput;
 export type UnarchiveThreadInput = ThreadCommandInput;
@@ -508,7 +510,13 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 });
 
 function simpleThreadCommand(
-  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
+  type:
+    | "thread.archive"
+    | "thread.unarchive"
+    | "thread.restore"
+    | "thread.settle"
+    | "thread.pin"
+    | "thread.unpin",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -524,6 +532,8 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+    ...(input.recoverable === undefined ? {} : { recoverable: input.recoverable }),
+    ...(input.onlyIfTrashed === undefined ? {} : { onlyIfTrashed: input.onlyIfTrashed }),
   });
 });
 
@@ -537,6 +547,12 @@ export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(
   input: UnarchiveThreadInput,
 ) {
   return yield* simpleThreadCommand("thread.unarchive", input);
+});
+
+export const restoreThread = Effect.fn("EnvironmentCommands.restoreThread")(function* (
+  input: ThreadCommandInput,
+) {
+  return yield* simpleThreadCommand("thread.restore", input);
 });
 
 export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (

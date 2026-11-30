@@ -229,6 +229,7 @@ const make = Effect.gen(function* () {
       const kept = yield* orchestrator.getThreadRecords(input.threadId, []);
       if (
         kept.thread.deletedAt === null ||
+        kept.thread.recoverableDeletion === true ||
         kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
       ) {
         return null;

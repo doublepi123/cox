@@ -81,6 +81,7 @@ describe("V2 preview upgrade", () => {
         [99, "TurnItemTypeStatusIndex"],
         [100, "ActiveShellIndexIndexes"],
         [101, "SubagentSettledIndex"],
+        [102, "RecoverableLegacyDeletions"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -205,6 +206,7 @@ describe("V2 preview upgrade", () => {
         [99, "TurnItemTypeStatusIndex"],
         [100, "ActiveShellIndexIndexes"],
         [101, "SubagentSettledIndex"],
+        [102, "RecoverableLegacyDeletions"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

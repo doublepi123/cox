@@ -825,25 +825,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ),
     );
 
-    const eventStreamFrom = (afterSequence: number) =>
-      threadManagement
-        .streamStoredEventsFrom({
-          threadId: input.threadId,
-          afterSequence,
-        })
-        .pipe(
-          Stream.map(threadStreamEventItem),
-          coalesceThreadLiveStream,
-          Stream.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
-          ),
-        );
-
     const loadReplayThrough = (afterSequence: number, throughSequence: number) =>
       applicationEvents
         .readAgentEvents({
@@ -877,7 +858,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ? Stream.make({ kind: "synchronized" as const })
         : Stream.empty;
 
-    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
+    const readSnapshot = Effect.fn("ws.orchestrationV2.threadSnapshot")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
       const snapshot = yield* (
         useBoundedSnapshot
@@ -913,9 +894,44 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
             };
           })();
-      return rpcInitialItems([snapshotItem]).pipe(
+      return snapshotItem;
+    });
+
+    const eventStreamFrom = (afterSequence: number) =>
+      threadManagement.streamStoredEventsFrom({ threadId: input.threadId, afterSequence }).pipe(
+        Stream.map(threadStreamEventItem),
+        coalesceThreadLiveStream,
+        Stream.mapEffect((item) =>
+          item.kind === "event" && item.event.type === "thread.restored"
+            ? threadManagement
+                .getThreadShell(input.threadId)
+                .pipe(
+                  Effect.flatMap(
+                    (
+                      shell,
+                    ): Effect.Effect<
+                      OrchestrationV2ThreadStreamItem,
+                      OrchestrationV2GetThreadProjectionError
+                    > => (shell === null ? Effect.succeed(item) : readSnapshot()),
+                  ),
+                )
+            : Effect.succeed(item),
+        ),
+        Stream.mapError(
+          (cause) =>
+            new OrchestrationV2GetThreadProjectionError({
+              threadId: input.threadId,
+              message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
+              cause,
+            }),
+        ),
+      );
+
+    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
+      const snapshot = yield* readSnapshot();
+      return rpcInitialItems([snapshot]).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(snapshotSequence)),
+        Stream.concat(eventStreamFrom(snapshot.snapshotSequence)),
         withLiveDedupe,
       );
     });
@@ -974,6 +990,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         if (shell !== null) return yield* snapshotThenLive();
       }
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
+      if (replayed.some((item) => item.event.type === "thread.restored")) {
+        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: `Failed to locate restored orchestration V2 thread ${input.threadId}`,
+                cause,
+              }),
+          ),
+        );
+        if (shell !== null) return yield* snapshotThenLive();
+      }
       const deletion = replayed.findLastIndex((item) => item.event.type === "thread.deleted");
       const replay = coalesceLiveUpdatedEvents(
         deletion === -1 ? replayed : replayed.slice(deletion),
@@ -1884,6 +1913,7 @@ export const layerWsRpc = (
           threadLinkMetadata: true,
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
+          threadRestore: true,
           threadSnapshotPagination: true,
           threadFind: true,
           threadFindProgressive: true,
@@ -1908,20 +1938,24 @@ export const layerWsRpc = (
           .refreshStatus(cwd)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
-      const getOrchestrationV2ArchivedShellSnapshot = Effect.gen(function* () {
-        const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
-          sql,
-          readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-          listProjects: projectStore.listShells(),
-          latestSequence: applicationEvents.latestApplicationSequence,
-        });
-        return {
-          schemaVersion: threads.schemaVersion,
-          snapshotSequence,
-          projects,
-          threads: threads.archivedThreads,
-        } as const;
-      }).pipe(
+      const getInactiveShellSnapshot = Effect.fn("ws.getInactiveShellSnapshot")(
+        function* (location: "archive" | "deleted") {
+          const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
+            sql,
+            readThreads: threadManagement.readShellSnapshot({ location }),
+            listProjects: projectStore.listShells(),
+            latestSequence: applicationEvents.latestApplicationSequence,
+          });
+          return {
+            schemaVersion: threads.schemaVersion,
+            snapshotSequence,
+            projects,
+            threads:
+              location === "archive"
+                ? threads.archivedThreads
+                : [...threads.threads, ...threads.archivedThreads],
+          } as const;
+        },
         Effect.flatMap((snapshot) =>
           enrichProjectShells(snapshot.projects).pipe(
             Effect.map(({ projects }) => ({ ...snapshot, projects })),
@@ -1930,7 +1964,7 @@ export const layerWsRpc = (
         Effect.mapError(
           (cause) =>
             new OrchestrationV2GetShellSnapshotError({
-              message: "Failed to load archived thread snapshot",
+              message: "Failed to load inactive thread snapshot",
               cause,
             }),
         ),
@@ -2074,7 +2108,9 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
-          getOrchestrationV2ArchivedShellSnapshot,
+          getInactiveShellSnapshot("archive"),
+        [ORCHESTRATION_V2_WS_METHODS.getDeletedShellSnapshot]: (_input) =>
+          getInactiveShellSnapshot("deleted"),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
             Effect.mapError(
