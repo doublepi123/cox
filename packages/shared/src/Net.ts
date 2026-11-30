@@ -170,7 +170,7 @@ export const make = () => {
     port: number,
     host: string | undefined,
   ): Effect.fn.Return<boolean> {
-    if (host === undefined || host === "" || isWildcardHost(host)) {
+    if (host === undefined) {
       return yield* isPortAvailableOnLoopback(port);
     }
     if (isLocalLoopbackHost(host) && !(yield* isPortAvailableOnLoopback(port))) {
