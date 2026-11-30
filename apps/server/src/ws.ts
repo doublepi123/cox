@@ -1234,7 +1234,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             // highWater, so a dropped row never hides later events.
             skipUnknownEventTypes: true,
           })
-          .pipe(Stream.filter(filterSubagentTranscript)),
+          .pipe(Stream.filter(filterSubagentTranscript), Stream.map(toShellApplicationEvent)),
       );
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems(loaded),

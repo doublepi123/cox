@@ -657,7 +657,9 @@ describe("skipUnchangedThreadShells", () => {
   });
   type Step =
     | { readonly advanceMs: number }
-    | Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" | "synchronized" }>;
+    | (Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" | "synchronized" }> & {
+        readonly acknowledgesCommand?: true;
+      });
   const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
     kind: "thread.updated",
     sequence,
@@ -685,6 +687,17 @@ describe("skipUnchangedThreadShells", () => {
         updated(3, shell("a")),
       ]);
       expect(sent).toEqual([1, 2, 3]);
+    }),
+  );
+
+  it.effect("retains acknowledgements while suppressing an unchanged shell", () =>
+    Effect.gen(function* () {
+      const sent = yield* run([
+        updated(1, shell("a")),
+        updated(2, shell("a")),
+        { ...updated(3, shell("a")), acknowledgesCommand: true },
+      ]);
+      expect(sent).toEqual([1, 3]);
     }),
   );
 });
