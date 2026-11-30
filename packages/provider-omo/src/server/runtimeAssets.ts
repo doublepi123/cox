@@ -16,8 +16,7 @@ export interface OmoRuntimeAssetPackage {
   readonly engine?: {
     readonly root: string;
     readonly manifest: unknown;
-    readonly entryExists: boolean;
-    readonly bundled?: boolean;
+    readonly layout: "legacy" | "bundled" | undefined;
   };
   readonly provisionedManifestSha?: string;
 }
@@ -44,6 +43,7 @@ export interface OmoRuntimeAssets {
   readonly engineVersion: string;
   readonly enginePackageRoot: string;
   readonly engineRoot: string | null;
+  readonly engineLayout: "legacy" | "bundled" | null;
   readonly permissions: {
     readonly kind: "native-rpc";
     readonly capability: "set_permission_preset_v1";
@@ -199,7 +199,7 @@ function createOmoRuntimeAssetResolver(
           dependency.length === 0 ||
           engine.name !== "@code-yeongyu/senpi" ||
           engine.version !== dependency ||
-          !selected.engine?.entryExists
+          selected.engine?.layout === undefined
         )
           throw new Error("The OMO npm installation is missing its matching pinned Senpi engine.");
         if (snapshot.compiled)
@@ -207,8 +207,7 @@ function createOmoRuntimeAssetResolver(
       }
       const engineVersion = standalone ? String(embedded.enginePin) : String(engine.version);
       const enginePackageRoot = standalone ? selected.root : selected.engine!.root;
-      const bundled = !standalone && selected.engine?.bundled === true;
-      const hasNativePermissionBinding = standalone || bundled;
+      const engineLayout = standalone ? null : selected.engine!.layout!;
       if (snapshot.sdkRoot !== undefined && !same(snapshot.sdkRoot, enginePackageRoot)) {
         const marker = record(snapshot.sdkSnapshot);
         if (
@@ -240,17 +239,19 @@ function createOmoRuntimeAssetResolver(
         enginePackageRoot,
         engineRoot: standalone
           ? null
-          : bundled
-            ? path.join(enginePackageRoot, "dist", "bundle")
+          : engineLayout === "bundled"
+            ? path.join(snapshot.sdkRoot ?? enginePackageRoot, "dist", "bundle")
             : path.join(enginePackageRoot, "dist"),
+        engineLayout,
         permissions: {
           kind: "native-rpc",
           capability: compatibility.permissionCapability,
           fallbackPreset: "ask",
-          parentBinding: hasNativePermissionBinding ? "native-rpc" : "installed-engine",
-          decisionModulePath: hasNativePermissionBinding
-            ? null
-            : path.join(enginePackageRoot, "dist", "core", "permission-decision.js"),
+          parentBinding: engineLayout === "legacy" ? "installed-engine" : "native-rpc",
+          decisionModulePath:
+            engineLayout === "legacy"
+              ? path.join(enginePackageRoot, "dist", "core", "permission-decision.js")
+              : null,
         },
       };
     },
@@ -351,16 +352,11 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
         const engineManifest = readJson(path.join(candidate, "package.json"));
         if (engineManifest === undefined || engineManifest === null) continue;
         const engineRoot = canonical(candidate);
-        const bundled = engineManifest.exports?.["."]?.import === "./dist/bundle/index.js" &&
-          engineManifest.exports?.["./session-worker-data"]?.import === "./dist/bundle/session-worker-data.js";
-        const ownsFile = (...segments) => {
-          const file = path.join(engineRoot, ...segments);
-          return exists(file) && canonical(file) === file;
-        };
-        engine = { root: engineRoot, manifest: engineManifest, bundled,
-          entryExists: bundled
-            ? ownsFile("dist", "bundle", "index.js") && ownsFile("dist", "bundle", "session-worker-data.js")
-            : ownsFile("dist", "index.js") };
+        const bundled = engineManifest.exports?.["."]?.import === "./dist/bundle/index.js";
+        const entry = bundled ? path.join(engineRoot, "dist", "bundle", "index.js")
+          : path.join(engineRoot, "dist", "index.js");
+        engine = { root: engineRoot, manifest: engineManifest,
+          layout: exists(entry) ? (bundled ? "bundled" : "legacy") : undefined };
         break;
       }
     }
@@ -402,10 +398,12 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
     if (name.startsWith("node:")) return name;
     if (name === "@code-yeongyu/senpi" || name === "@earendil-works/pi-coding-agent" || name === "@mariozechner/pi-coding-agent")
       return pathToFileURL(path.join(assets.engineRoot, "index.js")).href;
-    if (name === "@code-yeongyu/senpi/session-worker-data")
-      return pathToFileURL(assets.permissions.parentBinding === "native-rpc"
+    if (name === "@code-yeongyu/senpi/session-worker-data") {
+      const location = assets.engineLayout === "bundled"
         ? path.join(assets.engineRoot, "session-worker-data.js")
-        : path.join(assets.engineRoot, "modes", "rpc", "session-worker-data.js")).href;
+        : path.join(assets.engineRoot, "modes", "rpc", "session-worker-data.js");
+      return pathToFileURL(location).href;
+    }
     return undefined;
   };
   const assertNativeSession = context => {

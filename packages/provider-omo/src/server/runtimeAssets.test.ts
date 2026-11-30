@@ -31,7 +31,7 @@ const npmPackage = (root = npmRoot, engine = engineRoot): OmoRuntimeAssetPackage
   engine: {
     root: engine,
     manifest: { name: "@code-yeongyu/senpi", version: engineVersion },
-    entryExists: true,
+    layout: "legacy",
   },
 });
 
@@ -76,6 +76,7 @@ describe("official OMO runtime asset selection", () => {
       engineVersion,
       enginePackageRoot: standaloneRoot,
       engineRoot: null,
+      engineLayout: null,
       permissions: {
         kind: "native-rpc",
         capability: "set_permission_preset_v1",
@@ -119,7 +120,7 @@ describe("official OMO runtime asset selection", () => {
             engine: {
               root: engineRoot,
               manifest: { name: "@code-yeongyu/senpi", version: newerEngine },
-              entryExists: true,
+              layout: "legacy",
             },
           },
         ],
@@ -264,13 +265,17 @@ describe("official OMO runtime asset selection", () => {
     {
       root: engineRoot,
       manifest: { name: "@code-yeongyu/senpi", version: "old" },
-      entryExists: true,
+      layout: "legacy" as const,
     },
-    { root: engineRoot, manifest: { name: "senpi", version: engineVersion }, entryExists: true },
+    {
+      root: engineRoot,
+      manifest: { name: "senpi", version: engineVersion },
+      layout: "legacy" as const,
+    },
     {
       root: engineRoot,
       manifest: { name: "@code-yeongyu/senpi", version: engineVersion },
-      entryExists: false,
+      layout: undefined,
     },
   ])("rejects npm engines that are absent, mismatched or incomplete: %j", (engine) => {
     const candidate = npmPackage();
@@ -365,7 +370,7 @@ async function fixture(
     readonly invalidExports?: boolean;
     readonly brokenNearestEngine?: boolean;
     readonly bundled?: boolean;
-    readonly escapedBundle?: boolean;
+    readonly missingBundledEntry?: boolean;
   } = {},
 ) {
   const directory = await NodeFS.realpath(
@@ -374,10 +379,10 @@ async function fixture(
   temporaryDirectories.push(directory);
   const root = NodePath.join(directory, "node_modules", "omo-ai");
   const engine = NodePath.join(directory, "node_modules", "@code-yeongyu", "senpi");
+  const sdkRoot = options.bundled ? NodePath.join(directory, "snapshot") : engine;
   await NodeFS.mkdir(NodePath.join(root, "plugin", "extensions"), { recursive: true });
   await NodeFS.mkdir(NodePath.join(root, "bin"), { recursive: true });
-  const engineDist = NodePath.join(engine, "dist", ...(options.bundled ? ["bundle"] : []));
-  await NodeFS.mkdir(engineDist, { recursive: true });
+  await NodeFS.mkdir(NodePath.join(engine, "dist"), { recursive: true });
   await Promise.all([
     NodeFS.writeFile(NodePath.join(root, "package.json"), JSON.stringify(npmPackage().manifest)),
     NodeFS.writeFile(
@@ -404,26 +409,22 @@ async function fixture(
       JSON.stringify({
         name: "@code-yeongyu/senpi",
         version: engineVersion,
-        ...(options.bundled
-          ? {
-              exports: {
-                ".": { import: "./dist/bundle/index.js" },
-                "./session-worker-data": { import: "./dist/bundle/session-worker-data.js" },
-              },
-            }
-          : {}),
+        ...(options.bundled && { exports: { ".": { import: "./dist/bundle/index.js" } } }),
       }),
     ),
-    NodeFS.writeFile(NodePath.join(engineDist, "index.js"), ""),
+    NodeFS.writeFile(NodePath.join(engine, "dist", "index.js"), ""),
   ]);
   if (options.bundled) {
-    const worker = NodePath.join(engineDist, "session-worker-data.js");
-    if (options.escapedBundle) {
-      const outside = NodePath.join(directory, "outside.js");
-      await NodeFS.writeFile(outside, "");
-      await NodeFS.symlink(outside, worker, "file");
-    } else {
-      await NodeFS.writeFile(worker, "");
+    await NodeFS.mkdir(sdkRoot, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(sdkRoot, "runtime-snapshot.json"),
+      JSON.stringify({ buildId: "fixture", installPackageDir: engine }),
+    );
+    if (!options.missingBundledEntry) {
+      await NodeFS.unlink(NodePath.join(engine, "dist", "index.js"));
+      const bundle = NodePath.join(engine, "dist", "bundle");
+      await NodeFS.mkdir(bundle);
+      await NodeFS.writeFile(NodePath.join(bundle, "index.js"), "");
     }
   }
   if (options.brokenNearestEngine) {
@@ -436,7 +437,7 @@ async function fixture(
   }
   const sdk = {
     VERSION: engineVersion,
-    getPackageDir: () => engine,
+    getPackageDir: () => sdkRoot,
     SessionManager,
     createAgentSession: () => {},
     AgentSessionRuntime: SessionManager,
@@ -447,6 +448,7 @@ async function fixture(
   return {
     root,
     engine,
+    sdkRoot,
     sdk,
     load: () =>
       module.loadCoxOmoRuntimeAssets({
@@ -457,31 +459,16 @@ async function fixture(
 }
 
 describe("generated native extension asset loader", () => {
-  it("supports the official bundled Senpi exports with native permission binding", async () => {
-    const installed = await fixture({ bundled: true });
-    const loaded = await installed.load();
-    expect(loaded.permissions.parentBinding).toBe("native-rpc");
-    expect(loaded.permissions.decisionModulePath).toBeNull();
-    expect(loaded.resolveImport("@code-yeongyu/senpi")).toContain("/dist/bundle/index.js");
-    expect(loaded.resolveImport("@code-yeongyu/senpi/session-worker-data")).toContain(
-      "/dist/bundle/session-worker-data.js",
-    );
-  });
-
-  it.skipIf(process.platform === "win32")(
-    "rejects a bundled export outside the pinned engine",
-    async () => {
-      const installed = await fixture({ bundled: true, escapedBundle: true });
-      await expect(installed.load()).rejects.toThrow("matching pinned Senpi engine");
-    },
-  );
-
   it("executes the same resolver and imports official plugin exports from the chosen package", async () => {
     const installed = await fixture();
     const loaded = await installed.load();
     expect(loaded.kind).toBe("npm");
     expect(loaded.packageRoot).toBe(installed.root);
     expect(loaded.enginePackageRoot).toBe(installed.engine);
+    expect(loaded.permissions).toMatchObject({
+      parentBinding: "installed-engine",
+      decisionModulePath: NodePath.join(installed.engine, "dist", "core", "permission-decision.js"),
+    });
     expect(loaded.sdk).toBe(installed.sdk);
     expect(loaded.entry.omoSenpiComponents).toEqual([{ name: "task" }]);
     expect(loaded.tasks.createTaskComponent()).toEqual({ name: "task" });
@@ -504,6 +491,31 @@ describe("generated native extension asset loader", () => {
     );
     expect(OMO_RUNTIME_ASSETS_SOURCE).not.toContain("Bun.plugin(");
     expect(OMO_RUNTIME_ASSETS_SOURCE).not.toContain("registerHooks(");
+  });
+
+  it("uses the bundled SDK in the running snapshot and its native permission binding", async () => {
+    const installed = await fixture({ bundled: true });
+    const loaded = await installed.load();
+    expect(loaded).toMatchObject({
+      kind: "npm",
+      enginePackageRoot: installed.engine,
+      engineLayout: "bundled",
+      permissions: { parentBinding: "native-rpc", decisionModulePath: null },
+    });
+    for (const [name, file] of [
+      ["@code-yeongyu/senpi", "index.js"],
+      ["@mariozechner/pi-coding-agent", "index.js"],
+      ["@code-yeongyu/senpi/session-worker-data", "session-worker-data.js"],
+    ] as const) {
+      expect(loaded.resolveImport(name)).toBe(
+        pathToFileURL(NodePath.join(installed.sdkRoot, "dist", "bundle", file)).href,
+      );
+    }
+  });
+
+  it("rejects a missing advertised bundle even if a stale legacy entry exists", async () => {
+    const installed = await fixture({ bundled: true, missingBundledEntry: true });
+    await expect(installed.load()).rejects.toThrow("matching pinned Senpi engine");
   });
 
   it("rejects missing exported integration functions rather than accepting a default-only plugin", async () => {
