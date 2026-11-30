@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
-import { isCommandAvailable } from "./shell.ts";
+import { CommandResolutionCache, isCommandAvailable, resolveCommandPath } from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
 
@@ -49,6 +49,17 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
+const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
+  const install = path.dirname(path.dirname(real));
+  if (/[\\/]resources[\\/]app$/i.test(install)) return true;
+  return yield* fs
+    .exists(path.join(install, "resources", "app"))
+    .pipe(Effect.orElseSucceed(() => false));
+});
+
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
   env: NodeJS.ProcessEnv,
@@ -62,6 +73,17 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const probeCursor = editor.id === "cursor" && platform !== "win32";
   if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
+      if (editor.id === "kiro") {
+        const found = yield* resolveCommandPath(command, { env }).pipe(
+          Effect.provideService(CommandResolutionCache, new Map()),
+        );
+        if (found !== null) {
+          const resolved = (yield* Path.Path).resolve(found);
+          const ide = yield* isKiroIdeLauncher(resolved);
+          return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
+        }
+        continue;
+      }
       if (yield* isCommandAvailable(command, { env })) return Option.some({ command, baseArgs });
     }
   }
@@ -188,7 +210,9 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       return Option.some({
         command,
         baseArgs:
-          editor.id === "kiro" && (platform === "darwin" || platform === "win32") ? [] : baseArgs,
+          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(command)))
+            ? []
+            : baseArgs,
       });
     }
   }
