@@ -150,7 +150,7 @@ function completionSentinelPattern(token: string): RegExp {
 function stripTerminalControl(text: string): string {
   return text
     .replace(
-      /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]/g,
+      /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[ -/]*)$|\x1b[ -/]*[0-~]/g,
       "",
     )
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
@@ -285,6 +285,9 @@ export const make = Effect.gen(function* () {
       const promptReturned = yield* Deferred.make<void>();
       let lineBuffer = "";
       let settled = false;
+      let lineEditor = false;
+      let reading = false;
+      let carry = "";
 
       const settle = (exitCode: number | null) =>
         Effect.suspend(() => {
@@ -329,6 +332,9 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         if (event.type === "output") {
+          const text = carry + event.data;
+          carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
+          reading = lineEditorReading(text, reading);
           lineBuffer += event.data;
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
@@ -343,7 +349,7 @@ export const make = Effect.gen(function* () {
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
               Effect.suspend(() =>
-                settled && lineBuffer.length > 0
+                settled && (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
                   ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
                   : Effect.void,
               ),
@@ -370,7 +376,10 @@ export const make = Effect.gen(function* () {
       const abandon = settle(null).pipe(
         Effect.andThen(Deferred.succeed(promptReturned, undefined)),
       );
-      return { completion, unsubscribe, flushPartialLine, abandon };
+      const expectLineEditor = Effect.sync(() => {
+        lineEditor = true;
+      });
+      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
 
@@ -609,7 +618,11 @@ export const make = Effect.gen(function* () {
     const commandWriter = yield* (
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
-        : readiness.wait
+        : readiness.wait.pipe(
+            Effect.tap((shell) =>
+              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+            ),
+          )
     ).pipe(
       Effect.flatMap((shell) =>
         shell === "exited" || commandLine === null
