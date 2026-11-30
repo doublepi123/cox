@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isPaginatedBranchesNextPagePending,
+  mergeBranchRefPages,
   shouldLoadNextBranchPageAfterScroll,
 } from "./paginatedBranches";
 
@@ -21,6 +22,15 @@ const LAST_PAGE: VcsListRefsResult = {
 };
 
 describe("paginated branch loading state", () => {
+  it("prefers a local branch over a colliding remote branch regardless of page order", () => {
+    const local = { name: "origin/main", current: true, isRemote: false, isDefault: false };
+    const remote = { ...local, current: false, isRemote: true };
+    const first = { ...FIRST_PAGE, refs: [local] };
+    const last = { ...LAST_PAGE, refs: [remote] };
+    expect(mergeBranchRefPages([first, last])).toEqual([local]);
+    expect(mergeBranchRefPages([last, first])).toEqual([local]);
+  });
+
   it("does not label a first-page background refresh as loading more refs", () => {
     expect(
       isPaginatedBranchesNextPagePending([

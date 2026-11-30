@@ -27,7 +27,6 @@ import type {
   ThreadId,
   TurnItemId,
   VcsListRefsResult,
-  VcsRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -37,7 +36,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
-import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
+import { isPaginatedBranchesNextPagePending, mergeBranchRefPages } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
@@ -213,19 +212,13 @@ export function usePaginatedBranches(target: VcsRefTarget) {
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const value of values) {
-    for (const ref of value.refs) {
-      refs.set(ref.name, ref);
-    }
-  }
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
       : {
-          refs: [...refs.values()],
+          refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
           nextCursor: last.nextCursor,
@@ -434,11 +427,47 @@ export function useProjectContentSearch(target: ProjectContentSearchTarget) {
         })
       : null,
   );
+  const sourceKey = JSON.stringify([
+    target.environmentId,
+    target.cwd,
+    target.caseSensitive,
+    target.wholeWord,
+    target.useRegex,
+  ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly query: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (!canReadFiles && settled !== null) {
+    setSettled(null);
+  } else if (
+    canReadFiles &&
+    result.data !== null &&
+    !result.isPending &&
+    !result.error &&
+    (settled?.sourceKey !== sourceKey ||
+      settled.query !== debouncedQuery ||
+      settled.data !== result.data)
+  ) {
+    setSettled({ sourceKey, query: debouncedQuery, data: result.data });
+  }
+  const waitingForQuery = query !== debouncedQuery || result.isPending;
+  const shownData =
+    canReadFiles && hasQuery && !queryTooLong
+      ? (result.data ??
+        (waitingForQuery &&
+        !result.error &&
+        settled?.sourceKey === sourceKey &&
+        query.startsWith(settled.query)
+          ? settled.data
+          : null))
+      : null;
 
   return {
     canReadFiles,
     isCheckingAccess,
-    matches: result.data?.matches ?? EMPTY_CONTENT_MATCHES,
+    matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
     error:
       !hasTarget || isCheckingAccess
         ? null
@@ -447,11 +476,9 @@ export function useProjectContentSearch(target: ProjectContentSearchTarget) {
           : queryTooLong
             ? `Search is limited to ${PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH} characters.`
             : result.error,
-    isPending:
-      isCheckingAccess ||
-      (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
+    isPending: isCheckingAccess || (canReadFiles && hasQuery && !queryTooLong && waitingForQuery),
     hasQuery,
-    truncated: result.data?.truncated ?? false,
+    truncated: shownData?.truncated ?? false,
     invalidRegex: target.useRegex && result.data?.regexFallbackError !== undefined,
   };
 }
