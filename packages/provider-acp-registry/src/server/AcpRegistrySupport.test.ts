@@ -242,7 +242,9 @@ describe("AcpRegistrySupport", () => {
         }),
       ).toMatchObject({ kind: "binary", binaryTarget: musl });
       const agent = makeAgent({ binary: { [`linux-${arch}`]: gnu } });
-      expect(AcpRegistrySupport.resolveAcpRegistryDistribution({ ...options, agent })).toBeUndefined();
+      expect(
+        AcpRegistrySupport.resolveAcpRegistryDistribution({ ...options, agent }),
+      ).toBeUndefined();
       expect(
         AcpRegistrySupport.resolveAcpRegistryDistribution({
           ...options,

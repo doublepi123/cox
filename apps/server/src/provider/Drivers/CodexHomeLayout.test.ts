@@ -206,7 +206,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.exists(path.join(shadowHome, work))).toBe(false);
           expect(yield* fileSystem.exists(path.join(shadowHome, sharedOnly))).toBe(false);
           expect(
-            (yield* fileSystem.readLink(path.join(shadowHome, shadowOnly)).pipe(Effect.result))._tag,
+            (yield* fileSystem.readLink(path.join(shadowHome, shadowOnly)).pipe(Effect.result))
+              ._tag,
           ).toBe("Failure");
           expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
             path.join(sharedHome, "config.toml"),

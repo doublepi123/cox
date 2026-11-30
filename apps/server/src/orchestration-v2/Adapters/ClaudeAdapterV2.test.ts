@@ -7940,7 +7940,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ],
         );
         assert.equal(new Set([...latest.values()].map((item) => item.ordinal)).size, 6);
-        assert.equal([...latest.values()].find((item) => item.text === "Partial thought")?.status, status);
+        assert.equal(
+          [...latest.values()].find((item) => item.text === "Partial thought")?.status,
+          status,
+        );
         assert.isFalse(
           harness.events.some(
             (event) =>
