@@ -214,6 +214,34 @@ describe("sidebar numbered jumps", () => {
         `/${threadRef.environmentId}/${threadRef.threadId}`,
       ),
     );
+    const confirmation = document.createElement("div");
+    confirmation.setAttribute("role", "alertdialog");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    confirmation.append(cancel);
+    document.body.append(confirmation);
+    stack.defer(() => confirmation.remove());
+    cancel.focus();
+    for (const { code, key, shiftKey } of [
+      { code: "Digit1", key: "1", shiftKey: false },
+      { code: "BracketLeft", key: "{", shiftKey: true },
+    ]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        code,
+        ctrlKey: true,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      cancel.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(screen.router!.state.location.pathname).toBe(
+      `/${threadRef.environmentId}/${threadRef.threadId}`,
+    );
+    confirmation.remove();
     await userEvent.keyboard("{Control>}1{/Control}");
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
