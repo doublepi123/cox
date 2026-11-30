@@ -53,7 +53,11 @@ await writeFile(join(project, ".omo", "omo.json"), hostileConfig);
 
 let networkCalls = 0;
 globalThis.fetch = async () => { networkCalls += 1; throw new Error("No model or cloud network is allowed in the native memory fixture."); };
-const engine = join(root, "..", "@code-yeongyu", "senpi", "dist", "core");
+const engineRoot = join(root, "..", "@code-yeongyu", "senpi");
+const engineManifest = JSON.parse(await readFile(join(engineRoot, "package.json"), "utf8"));
+const bundled = engineManifest.exports?.["."]?.import === "./dist/bundle/index.js";
+const engine = join(engineRoot, "dist", "core");
+if (!bundled) {
 const { SessionLifecycleController } = await import(pathToFileURL(join(engine, "session-lifecycle.js")).href);
 const { createLifecycleApi } = await import(pathToFileURL(join(engine, "extensions", "lifecycle-api.js")).href);
 for (const endedBy of ["provider-stop", "provider-error"]) {
@@ -94,8 +98,10 @@ for (const endedBy of ["provider-stop", "provider-error"]) {
   assert.equal(restored.ledger.snapshot.persisted, true);
   recoveredMemory.dispose();
 }
-const { ModelRegistry } = await import(pathToFileURL(join(engine, "model-registry.js")).href);
-const { AuthStorage } = await import(pathToFileURL(join(engine, "auth-storage.js")).href);
+}
+const { ModelRegistry, AuthStorage } = await import(pathToFileURL(
+  bundled ? join(engineRoot, "dist", "bundle", "index.js") : join(engineRoot, "dist", "index.js"),
+).href);
 const registry = ModelRegistry.create(AuthStorage.inMemory(), join(agent, "models.json"));
 const main = registry.find("cox", "main");
 assert.ok(main);

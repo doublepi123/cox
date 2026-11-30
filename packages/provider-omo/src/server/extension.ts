@@ -66,7 +66,7 @@ export default async function coxOmo(pi) {
       ctx.abort("system");
     }
   });
-  if (runtime.kind === "npm") {
+  if (runtime.permissions.parentBinding === "installed-engine") {
     if (!runtime.permissions.decisionModulePath) throw new Error("The selected OMO npm engine has no child permission module.");
     const childPermissions = await import(pathToFileURL(runtime.permissions.decisionModulePath).href);
     if (typeof childPermissions.bindDecisionPreset !== "function" || typeof childPermissions.releaseDecisionPreset !== "function")
