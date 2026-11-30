@@ -16,7 +16,7 @@ export interface OmoRuntimeAssetPackage {
   readonly engine?: {
     readonly root: string;
     readonly manifest: unknown;
-    readonly entryExists: boolean;
+    readonly layout: "legacy" | "bundled" | undefined;
   };
   readonly provisionedManifestSha?: string;
 }
@@ -43,6 +43,7 @@ export interface OmoRuntimeAssets {
   readonly engineVersion: string;
   readonly enginePackageRoot: string;
   readonly engineRoot: string | null;
+  readonly engineLayout: "legacy" | "bundled" | null;
   readonly permissions: {
     readonly kind: "native-rpc";
     readonly capability: "set_permission_preset_v1";
@@ -198,7 +199,7 @@ function createOmoRuntimeAssetResolver(
           dependency.length === 0 ||
           engine.name !== "@code-yeongyu/senpi" ||
           engine.version !== dependency ||
-          !selected.engine?.entryExists
+          selected.engine?.layout === undefined
         )
           throw new Error("The OMO npm installation is missing its matching pinned Senpi engine.");
         if (snapshot.compiled)
@@ -206,6 +207,7 @@ function createOmoRuntimeAssetResolver(
       }
       const engineVersion = standalone ? String(embedded.enginePin) : String(engine.version);
       const enginePackageRoot = standalone ? selected.root : selected.engine!.root;
+      const engineLayout = standalone ? null : selected.engine!.layout!;
       if (snapshot.sdkRoot !== undefined && !same(snapshot.sdkRoot, enginePackageRoot)) {
         const marker = record(snapshot.sdkSnapshot);
         if (
@@ -235,15 +237,21 @@ function createOmoRuntimeAssetResolver(
         version: packageVersion,
         engineVersion,
         enginePackageRoot,
-        engineRoot: standalone ? null : path.join(enginePackageRoot, "dist"),
+        engineRoot: standalone
+          ? null
+          : engineLayout === "bundled"
+            ? path.join(snapshot.sdkRoot ?? enginePackageRoot, "dist", "bundle")
+            : path.join(enginePackageRoot, "dist"),
+        engineLayout,
         permissions: {
           kind: "native-rpc",
           capability: compatibility.permissionCapability,
           fallbackPreset: "ask",
-          parentBinding: standalone ? "native-rpc" : "installed-engine",
-          decisionModulePath: standalone
-            ? null
-            : path.join(enginePackageRoot, "dist", "core", "permission-decision.js"),
+          parentBinding: engineLayout === "legacy" ? "installed-engine" : "native-rpc",
+          decisionModulePath:
+            engineLayout === "legacy"
+              ? path.join(enginePackageRoot, "dist", "core", "permission-decision.js")
+              : null,
         },
       };
     },
@@ -344,7 +352,11 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
         const engineManifest = readJson(path.join(candidate, "package.json"));
         if (engineManifest === undefined || engineManifest === null) continue;
         const engineRoot = canonical(candidate);
-        engine = { root: engineRoot, manifest: engineManifest, entryExists: exists(path.join(engineRoot, "dist", "index.js")) };
+        const bundled = engineManifest.exports?.["."]?.import === "./dist/bundle/index.js";
+        const entry = bundled ? path.join(engineRoot, "dist", "bundle", "index.js")
+          : path.join(engineRoot, "dist", "index.js");
+        engine = { root: engineRoot, manifest: engineManifest,
+          layout: exists(entry) ? (bundled ? "bundled" : "legacy") : undefined };
         break;
       }
     }
@@ -386,8 +398,12 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
     if (name.startsWith("node:")) return name;
     if (name === "@code-yeongyu/senpi" || name === "@earendil-works/pi-coding-agent" || name === "@mariozechner/pi-coding-agent")
       return pathToFileURL(path.join(assets.engineRoot, "index.js")).href;
-    if (name === "@code-yeongyu/senpi/session-worker-data")
-      return pathToFileURL(path.join(assets.engineRoot, "modes", "rpc", "session-worker-data.js")).href;
+    if (name === "@code-yeongyu/senpi/session-worker-data") {
+      const location = assets.engineLayout === "bundled"
+        ? path.join(assets.engineRoot, "session-worker-data.js")
+        : path.join(assets.engineRoot, "modes", "rpc", "session-worker-data.js");
+      return pathToFileURL(location).href;
+    }
     return undefined;
   };
   const assertNativeSession = context => {

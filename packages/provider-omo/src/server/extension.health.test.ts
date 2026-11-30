@@ -90,6 +90,7 @@ async function loadReady(
     crypto,
     loadCoxOmoRuntimeAssets: async () => ({
       packageRoot: "/fixture/omo",
+      permissions: { parentBinding: "native-rpc" },
       entry,
       tasks: { createTaskComponent: () => ({ name: "task" }) },
       assertNativeSession: (context: unknown) => options.assertNativeSession?.(context),
@@ -156,7 +157,9 @@ describe("OMO readiness separates native tasks from Cox orchestration", () => {
     expect(() => hooks.get("session_start")![0]!({}, { sessionManager: {} })).toThrow(
       "foreign registry",
     );
-    expect(OMO_EXTENSION_SOURCE).toContain('if (runtime.kind === "npm")');
+    expect(OMO_EXTENSION_SOURCE).toContain(
+      'if (runtime.permissions.parentBinding === "installed-engine")',
+    );
   });
   it("awaits the native transcript header before allowing the agent to start", async () => {
     const hooks = new Map<
