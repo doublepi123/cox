@@ -1289,6 +1289,29 @@ it.effect("an app link's aborted request leaves the page it was clicked on", () 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("preview titles do not end with a split emoji", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      const page = contexts[0]!.page;
+      const prefix = "a".repeat(511);
+      page.title.mockResolvedValue(prefix + "😀");
+      yield* Effect.promise(() => page.goto("https://example.com/long-title"));
+      while (true) {
+        const event = yield* PubSub.take(events);
+        if (event.type !== "navigated" || event.tabId !== tabId) continue;
+        const { navStatus } = event.snapshot;
+        if (navStatus._tag === "Success" && navStatus.url === "https://example.com/long-title") {
+          expect(navStatus.title).toBe(prefix);
+          break;
+        }
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a navigation that fails while a load reads its title keeps its failure", () =>
   Effect.scoped(
     Effect.gen(function* () {
