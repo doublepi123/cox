@@ -115,7 +115,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
                       ),
                     );
                 })
-              : Effect.succeed({ sequence: 1 });
+              : method(command);
         }
         if (property === contracts.ORCHESTRATION_V2_WS_METHODS.launchThread) {
           return (input: { readonly threadId: ThreadId }) => {
