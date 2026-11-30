@@ -166,6 +166,55 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
+      "keeps originator-partitioned model cache files private to each home",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const desktop = "models_cache.codex_work_desktop.json";
+          const work = "models_cache.codex_work_cca.json";
+          const sharedOnly = "models_cache.orbit_cca_desktop.json";
+          const shadowOnly = "models_cache.codex_cli.json";
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(path.join(sharedHome, desktop), "shared");
+          yield* writeTextFile(path.join(shadowHome, desktop), "shadow");
+          yield* writeTextFile(path.join(sharedHome, work), "shared work");
+          yield* writeTextFile(path.join(sharedHome, sharedOnly), "shared only");
+          yield* fileSystem.symlink(path.join(sharedHome, work), path.join(shadowHome, work));
+          yield* fileSystem.symlink(
+            path.join(sharedHome, shadowOnly),
+            path.join(shadowHome, shadowOnly),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, desktop))).toBe("shared");
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, desktop))).toBe("shadow");
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, work))).toBe("shared work");
+          expect(yield* fileSystem.exists(path.join(shadowHome, work))).toBe(false);
+          expect(yield* fileSystem.exists(path.join(shadowHome, sharedOnly))).toBe(false);
+          expect(
+            (yield* fileSystem.readLink(path.join(shadowHome, shadowOnly)).pipe(Effect.result))._tag,
+          ).toBe("Failure");
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
       "replaces a Codex-created local sqlite maintenance lock with the shared lock",
       () =>
         Effect.gen(function* () {
