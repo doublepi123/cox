@@ -227,8 +227,10 @@ export function searchableMessageSegments(
     return markdownThreadFindText(text, true, cwd, skills);
   }
   if (message.role !== "assistant") return null;
+  const text =
+    !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
   return markdownThreadFindText(
-    message.text || (message.streaming ? "" : "(empty response)"),
+    text,
     false,
     cwd,
     skills,

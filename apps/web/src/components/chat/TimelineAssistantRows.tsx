@@ -32,7 +32,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const messageText =
-    text || (row.message.streaming || row.suppressEmptyResponse ? "" : "(empty response)");
+    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+      ? "(empty response)"
+      : text;
 
   return (
     <>
