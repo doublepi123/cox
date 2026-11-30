@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  diffFileSection,
   parseDiffFilePaths,
   parseDiffFileRevisions,
   truncateLongDiffLines,

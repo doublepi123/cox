@@ -26,6 +26,7 @@ import type {
   ProjectEntryKind,
   ThreadId,
   TurnItemId,
+  VcsRef,
   VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
