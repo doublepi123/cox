@@ -245,8 +245,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               )
             : undefined;
         let modelSelection =
-          input.modelSelection ??
           launchedModel ??
+          input.modelSelection ??
           caller?.modelSelection ??
           (projectDefaults
             ? resolveNewThreadModelSelection({
