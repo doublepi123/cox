@@ -172,6 +172,33 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
   ),
 );
 
+it.live("finds non-ASCII whole words after the native match cap", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "cox-whole-word-" });
+      yield* fs.writeFileString(path.join(cwd, "words.txt"), "wörldé\n".repeat(150) + "wörld\n");
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "wörld",
+        limit: 10,
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: false,
+      });
+      expect(result.matches).toEqual([
+        {
+          path: "words.txt",
+          lineNumber: 151,
+          lineContent: "wörld",
+          matchRanges: [{ start: 0, end: 5 }],
+        },
+      ]);
+    }).pipe(Effect.provide(VcsProcessModule.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  ),
+);
+
 it.live("checks whole lines while returning only visible match ranges", () =>
   Effect.scoped(
     Effect.gen(function* () {
