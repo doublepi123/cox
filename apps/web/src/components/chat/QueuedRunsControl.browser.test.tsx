@@ -25,7 +25,16 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadProjection: (() => state.projection) as never,
   useQuietThreadShell: ((target: unknown) =>
-    target === null ? null : { title: "Release lead" }) as never,
+    target === null
+      ? null
+      : {
+          title: "Release lead",
+          lineage: {
+            rootThreadId: ThreadId.make("thread:test"),
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+        }) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -183,7 +192,12 @@ it("renders assistant citation chips and preserves the citation when editing", a
   const chips = page.getByRole("button", { name: `Quoted assistant text: ${quotedText}` });
   await expect.element(chips.nth(0)).toBeVisible();
   await expect.element(chips.nth(1)).toBeVisible();
-  await expect.element(page.getByText("Why per worktree?", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Why per worktree\?/)).toBeVisible();
+  await chips.nth(0).click();
+  const source = page.getByRole("link", { name: "Go to source" });
+  await expect.element(source).toBeVisible();
+  expect(source.element().getAttribute("href")).toContain("#assistant-citation=");
+  await userEvent.keyboard("{Escape}");
   await expect
     .element(
       page.getByText("Make the header look like header.png and keep the logo.", { exact: true }),

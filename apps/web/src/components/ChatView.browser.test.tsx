@@ -7,6 +7,7 @@ import {
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -26,23 +27,11 @@ import {
   installFakeEnvironment,
   runningRun,
   threadWithHistory,
+  withSteerableTurn,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { draftSendState } from "./chat/chatViewSend";
-
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (original) => {
-  const workflows = await original();
-  return {
-    ...workflows,
-    deriveThreadQueueWorkflowState: (projection) => {
-      const state = workflows.deriveThreadQueueWorkflowState(projection);
-      return projection.thread.id === "steer-first-queued"
-        ? { ...state, canPromoteToSteer: true }
-        : state;
-    },
-  };
-});
 
 const threadStreamFailure = vi.hoisted(() => ({
   threadId: null as string | null,
@@ -626,29 +615,34 @@ it("steers the first queued message from an empty composer using the alternate s
   const history = threadWithHistory("steer-first-queued", 3);
   const [active, first, second] = history.runs;
   using _environment = installFakeEnvironment([
-    {
-      ...history,
-      runs: [
-        { ...active!, status: "running", completedAt: null },
-        ...[first!, second!].map((run) => ({
-          ...run,
-          status: "queued" as const,
-          startedAt: null,
-          completedAt: null,
-        })),
-      ],
-      items: history.items.filter((item) => item.type === "user_message"),
-    },
+    withSteerableTurn(
+      {
+        ...history,
+        runs: [
+          active!,
+          ...[first!, second!].map((run) => ({
+            ...run,
+            status: "queued" as const,
+            startedAt: null,
+            completedAt: null,
+          })),
+        ],
+        items: history.items.filter((item) => item.type === "user_message"),
+      },
+      active!.id,
+    ),
   ]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     followUpBehavior: "queue",
+    sendShortcut: "enter",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await using _app = await mountThread(history.id);
   await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
   await page.getByTestId("composer-editor").click();
-  await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}{Enter}{/${modifier}}`);
   await vi.waitFor(() => {
     expect(
       dispatchedCommands().filter(

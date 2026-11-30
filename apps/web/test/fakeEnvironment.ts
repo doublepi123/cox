@@ -7,10 +7,16 @@ import {
   EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
+  NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ServerConfig,
   ThreadId,
@@ -187,6 +193,177 @@ export interface FakeThread {
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
+  readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
+  readonly providerTurns?: OrchestrationV2ThreadProjection["providerTurns"];
+}
+
+const STEERABLE_PROVIDER_CAPABILITIES = {
+  sessions: {
+    supportsMultipleProviderThreadsPerSession: true,
+    supportsModelSwitchInSession: true,
+    supportsProviderSwitchingViaHandoff: true,
+    supportsRuntimeModeSwitchInSession: true,
+    pendingRequestsSurviveRestart: false,
+  },
+  threads: {
+    canCreateEmptyThread: true,
+    canReadThreadSnapshot: true,
+    canRollbackThread: true,
+    canForkThread: true,
+    canForkFromTurn: true,
+    canForkFromSubagentThread: true,
+    exposesNativeThreadId: true,
+  },
+  turns: {
+    exposesNativeTurnId: true,
+    emitsTurnStarted: true,
+    emitsTurnCompleted: true,
+    supportsInterrupt: true,
+    supportsActiveSteering: true,
+    supportsSteeringByInterruptRestart: true,
+    supportsQueuedMessages: true,
+    terminalStatusQuality: "strong",
+  },
+  streaming: {
+    streamsAssistantText: true,
+    streamsReasoning: true,
+    streamsToolOutput: true,
+    streamsPlanText: true,
+    emitsMessageCompleted: true,
+  },
+  tools: {
+    exposesToolItemIds: true,
+    emitsToolStarted: true,
+    emitsToolCompleted: true,
+    emitsToolOutput: true,
+    supportsMcpTools: true,
+    supportsDynamicToolCallbacks: true,
+  },
+  approvals: {
+    supportsCommandApproval: true,
+    supportsFileReadApproval: true,
+    supportsFileChangeApproval: true,
+    supportsApplyPatchApproval: true,
+    approvalsHaveNativeRequestIds: true,
+    approvalCallbacksAreLiveOnly: true,
+    approvalsCanOriginateFromSubagents: true,
+  },
+  planning: {
+    emitsPlanUpdated: true,
+    emitsTodoList: true,
+    emitsProposedPlan: true,
+    supportsStructuredQuestions: true,
+    planDeltasHaveItemIds: true,
+  },
+  subagents: {
+    supportsSubagents: true,
+    exposesSubagentThreadIds: true,
+    emitsSubagentLifecycle: true,
+    canWaitForSubagents: true,
+    canCloseSubagents: true,
+    canForkSubagentThread: true,
+  },
+  context: {
+    acceptsSystemContext: true,
+    acceptsDeveloperContext: true,
+    acceptsSyntheticUserContext: true,
+    canGenerateSummaries: true,
+    canConsumeHandoffSummaries: true,
+    supportsDeltaHandoff: true,
+    supportsFullThreadHandoff: true,
+    maxRecommendedHandoffChars: null,
+  },
+  checkpointing: {
+    appCanCheckpointFilesystem: true,
+    supportsNestedCheckpointScopes: true,
+    providerCanRollbackConversation: true,
+    providerRollbackReturnsSnapshot: true,
+    providerCanReadConversationSnapshot: true,
+  },
+  identity: {
+    nativeThreadIds: "strong",
+    nativeTurnIds: "strong",
+    nativeItemIds: "strong",
+    nativeRequestIds: "strong",
+  },
+  runtimePolicy: {
+    enforcement: "native",
+  },
+} satisfies OrchestrationV2ThreadProjection["providerSessions"][number]["capabilities"];
+
+export function withSteerableTurn(thread: FakeThread, runId: RunId): FakeThread {
+  const sessionId = ProviderSessionId.make("steerable-session");
+  const threadId = ProviderThreadId.make("steerable-thread");
+  const attemptId = RunAttemptId.make("steerable-attempt");
+  const nodeId = NodeId.make("steerable-node");
+  const driver = ProviderDriverKind.make("codex");
+  return {
+    ...thread,
+    runs: thread.runs.map((run) =>
+      run.id !== runId
+        ? run
+        : {
+            ...run,
+            status: "running",
+            completedAt: null,
+            activeAttemptId: attemptId,
+            providerThreadId: threadId,
+            rootNodeId: nodeId,
+          },
+    ),
+    providerSessions: [
+      {
+        id: sessionId,
+        driver,
+        providerInstanceId: CODEX,
+        status: "running",
+        cwd: "/workspace/render",
+        model: MODEL.model,
+        capabilities: STEERABLE_PROVIDER_CAPABILITIES,
+        extensionStatuses: [],
+        createdAt: AT,
+        updatedAt: AT,
+        lastError: null,
+      },
+    ],
+    providerThreads: [
+      {
+        id: threadId,
+        driver,
+        providerInstanceId: CODEX,
+        providerSessionId: sessionId,
+        appThreadId: thread.id,
+        ownerNodeId: nodeId,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        contextUsage: null,
+        nativeMetadata: null,
+        goal: null,
+        createdAt: AT,
+        updatedAt: AT,
+      },
+    ],
+    providerTurns: [
+      {
+        id: ProviderTurnId.make("steerable-turn"),
+        providerThreadId: threadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: AT,
+        completedAt: null,
+      },
+    ],
+  };
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -288,9 +465,9 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     attempts: [],
     nodes: [],
     subagents: [],
-    providerSessions: [],
-    providerThreads: [],
-    providerTurns: [],
+    providerSessions: [...(thread.providerSessions ?? [])],
+    providerThreads: [...(thread.providerThreads ?? [])],
+    providerTurns: [...(thread.providerTurns ?? [])],
     runtimeRequests: [],
     messages: [],
     plans: [],
