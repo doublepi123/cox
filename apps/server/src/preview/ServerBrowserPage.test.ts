@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import {
   chromium,
   type Browser,
@@ -677,56 +678,60 @@ describe("server browser net errors", () => {
 
 describe("server browser recording encoder", () => {
   it("keeps the chunks under the attachment limit when a recording outgrows it", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await page.evaluate(() => {
-        type Handler = ((event: { data: { size: number } }) => void) | null;
-        class StubRecorder {
-          static isTypeSupported = () => true;
-          state = "inactive";
-          mimeType = "video/webm";
-          onstart: (() => void) | null = null;
-          onstop: (() => void) | null = null;
-          ondataavailable: Handler = null;
-          readonly stream: unknown;
-          constructor(stream: unknown) {
-            this.stream = stream;
-            (globalThis as unknown as { stub: StubRecorder }).stub = this;
-          }
-          start() {
-            this.state = "recording";
-            queueMicrotask(() => this.onstart?.());
-          }
-          stop() {
-            this.state = "inactive";
-            this.ondataavailable?.({ data: { size: 1 } });
-            queueMicrotask(() => this.onstop?.());
-          }
-        }
-        (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = StubRecorder;
-      });
-      await page.evaluate(ServerBrowserPage.recordingEncoderScript(30));
-      await page.evaluate(`(() => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 8;
-        canvas.height = 8;
-        return __t3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
-      })()`);
-
-      const result = await page.evaluate(async () => {
-        const MiB = 1024 * 1024;
-        const { stub, __t3Recorder } = globalThis as unknown as {
-          stub: { ondataavailable: (event: { data: { size: number } }) => void };
-          __t3Recorder: { stop: () => Promise<unknown> };
-        };
-        for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) stub.ondataavailable({ data: { size } });
-        return __t3Recorder.stop();
-      });
-
-      expect(result).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * 1024 * 1024 });
-    } finally {
-      await browser.close();
+    type Handler = ((event: { data: { size: number } }) => void) | null;
+    let recorder: StubRecorder | undefined;
+    class StubRecorder {
+      static isTypeSupported = () => true;
+      state = "inactive";
+      mimeType = "video/webm";
+      onstart: (() => void) | null = null;
+      onstop: (() => void) | null = null;
+      ondataavailable: Handler = null;
+      readonly stream: unknown;
+      constructor(stream: unknown) {
+        this.stream = stream;
+        recorder = this;
+      }
+      start() {
+        this.state = "recording";
+        queueMicrotask(() => this.onstart?.());
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: { size: 1 } });
+        queueMicrotask(() => this.onstop?.());
+      }
     }
+
+    const globals = {
+      window: {} as {
+        __t3Recorder?: {
+          frame: (base64: string, width: number) => Promise<boolean>;
+          stop: () => Promise<unknown>;
+        };
+      },
+      MediaRecorder: StubRecorder,
+      document: {
+        createElement: () => ({
+          width: 8,
+          height: 8,
+          getContext: () => ({ drawImage: () => undefined }),
+          captureStream: () => ({ getTracks: () => [] }),
+        }),
+      },
+      createImageBitmap: async () => ({ width: 8, height: 8, close: () => undefined }),
+      Path2D: class {},
+      Blob,
+      Uint8Array,
+      setInterval: () => 1,
+      clearInterval: () => undefined,
+    };
+    runInNewContext(ServerBrowserPage.recordingEncoderScript(30), globals);
+    const encoder = globals.window.__t3Recorder!;
+    await encoder.frame("", 8);
+
+    const MiB = 1024 * 1024;
+    for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) recorder?.ondataavailable?.({ data: { size } });
+    expect(await encoder.stop()).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * MiB });
   });
 });
