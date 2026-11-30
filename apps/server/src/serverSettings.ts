@@ -1007,6 +1007,8 @@ const make = Effect.gen(function* () {
           ...DEFAULT_SERVER_SETTINGS,
           continueThreadsAfterServerUpdate: false,
           defaultRuntimeMode: "approval-required",
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
         };
         if (failure._tag === "Failure") {
           parseFailure = Option.some(Cause.squash(failure.cause));
