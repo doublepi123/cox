@@ -269,7 +269,7 @@ export function buildEnvironmentCaptureCommand(
 
       return [
         `printf '%s\\n' '${envCaptureStart(name)}'`,
-        `printenv ${name} || /bin/sh -c 'command -p printenv "$1"' sh ${name} || true`,
+        `printenv ${name} || /usr/bin/printenv ${name} || /bin/sh -c 'command -p printenv "$1"' sh ${name} || true`,
         `printf '%s\\n' '${envCaptureEnd(name)}'`,
       ].join("; ");
     })
