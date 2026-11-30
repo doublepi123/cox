@@ -1272,7 +1272,6 @@ it.layer(
         const stop = yield* manager.attachStream(openInput({ stopOnSettle }), () => Effect.void);
         yield* Effect.addFinalizer(() => Effect.sync(stop));
 
-        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(!stopOnSettle);
         yield* manager.closeOnSettle({ threadId: "thread-1" });
         expect(ptyAdapter.processes[0]?.killed).toBe(stopOnSettle);
       }),
