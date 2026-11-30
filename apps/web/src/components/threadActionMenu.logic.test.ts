@@ -60,6 +60,7 @@ describe("buildThreadActionMenuItems", () => {
       "复制",
       "项目设置",
       "存档对话",
+      "删除",
     ]);
     expect(items.find((item) => item.id === "snooze")?.children?.map((item) => item.label)).toEqual(
       ["1 小时后 (3:00 PM)", "自定义…"],
@@ -109,8 +110,26 @@ describe("buildThreadActionMenuItems", () => {
         isSnoozed: reversed,
       });
       const expected = reversed
-        ? ["unpin", "unsettle", "unsnooze", "rename", "regenerate-title", "auto-settle", "archive"]
-        : ["pin", "settle", "snooze", "rename", "regenerate-title", "auto-settle", "archive"];
+        ? [
+            "unpin",
+            "unsettle",
+            "unsnooze",
+            "rename",
+            "regenerate-title",
+            "auto-settle",
+            "archive",
+            "delete",
+          ]
+        : [
+            "pin",
+            "settle",
+            "snooze",
+            "rename",
+            "regenerate-title",
+            "auto-settle",
+            "archive",
+            "delete",
+          ];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
@@ -118,14 +137,6 @@ describe("buildThreadActionMenuItems", () => {
       ).toBe(true);
     },
   );
-
-  it("only offers deletion for an archived thread", () => {
-    expect(buildThreadActionMenuItems(baseState).some((item) => item.id === "delete")).toBe(false);
-    expect(buildThreadActionMenuItems({ ...baseState, isArchived: true }).at(-1)).toMatchObject({
-      id: "delete",
-      destructive: true,
-    });
-  });
 
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({

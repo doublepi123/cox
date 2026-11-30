@@ -29,7 +29,6 @@ import {
   isOrchestrationV2WorkActive,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  isThreadArchived,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -13998,17 +13997,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
-          if (
-            deletion.threadId === command.threadId &&
-            deletion.onlyIfUnused !== true &&
-            !isThreadArchived(projection.thread)
-          ) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "Archive the thread before deleting it.",
-            });
-          }
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
@@ -14030,7 +14018,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          if (usage.runs.length > 0 || usage.messages.length > 0 || sideChatIds.length > 0) {
+          if (usage.runs.length > 0 || usage.messages.length > 0) {
             return { events: [], effects: [] };
           }
         }

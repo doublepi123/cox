@@ -1503,11 +1503,6 @@ it.effect.each(["after deletion", "concurrently"] as const)(
           const beforeDeletion = yield* projections.getThreadRecords(original, ["providerThreads"]);
           originalProviderThreadId = beforeDeletion.providerThreads[0]?.id;
           yield* orchestrator.dispatch({
-            type: "thread.archive",
-            commandId: CommandId.make("archive:native-import-original"),
-            threadId: original,
-          });
-          yield* orchestrator.dispatch({
             type: "thread.delete",
             commandId: CommandId.make("delete:native-import-original"),
             threadId: original,
@@ -1563,11 +1558,6 @@ it.effect.each([false, true])("rejects thread.create for an existing id (deleted
     } as const;
     yield* orchestrator.dispatch(create);
     if (deleted) {
-      yield* orchestrator.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make(`archive:${threadId}`),
-        threadId,
-      });
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: CommandId.make(`delete:${threadId}`),

@@ -105,7 +105,6 @@ export interface ThreadActionMenuState {
   } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
-  readonly isArchived?: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
@@ -301,9 +300,12 @@ export function buildThreadActionMenuItems(
       disabled: state.isRunning,
       separatorBefore: true,
     },
-    ...(state.isArchived === true
-      ? [{ id: "delete" as const, label: "Delete", destructive: true, icon: "trash" }]
-      : []),
+    {
+      id: "delete",
+      label: "Delete",
+      destructive: true,
+      icon: "trash",
+    },
   ];
   return localizeActionMenuItems(
     state.canOperate

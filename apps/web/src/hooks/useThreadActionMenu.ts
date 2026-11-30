@@ -9,7 +9,6 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
-  isThreadArchived,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -143,7 +142,6 @@ export function useThreadActionMenu(input: {
         projectFilter: null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
-        isArchived: isThreadArchived(thread),
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -339,8 +337,6 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "delete": {
-          const current = readThreadShell(threadRef);
-          if (current === null || !isThreadArchived(current)) return;
           if (confirmThreadDelete) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
