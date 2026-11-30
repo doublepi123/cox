@@ -293,6 +293,24 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback?.instanceId).toBe(configured);
   });
+
+  it("never evaluates a configured account under a different default driver", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providerInstances = { [instanceId]: { driver, config: {} } };
+    const evaluatedDrivers: string[] = [];
+    const fallback = fallbackTextGenerationModelSelection(
+      { ...DEFAULT_SERVER_SETTINGS, providerInstances },
+      (candidate, candidateDriver) => {
+        if (candidate !== instanceId) return false;
+        evaluatedDrivers.push(candidateDriver);
+        return candidateDriver !== driver;
+      },
+      { includeConfiguredInstances: true },
+    );
+    expect(fallback).toBeNull();
+    expect(evaluatedDrivers).toEqual([driver]);
+  });
 });
 
 describe("serverSettings helpers", () => {

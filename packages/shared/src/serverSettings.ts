@@ -161,6 +161,8 @@ export function fallbackTextGenerationModelSelection(
     ),
   ];
   for (const [instanceId, driver] of candidates) {
+    const configuredInstance = providerInstances[instanceId];
+    if (configuredInstance && configuredInstance.driver !== driver) continue;
     const models = options?.providers?.find(
       (provider) => provider.instanceId === instanceId,
     )?.models;
