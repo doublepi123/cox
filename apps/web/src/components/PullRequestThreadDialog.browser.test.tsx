@@ -6,6 +6,7 @@ import {
   GitManagerError,
   type GitResolvePullRequestResult,
   ProjectId,
+  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -167,6 +168,11 @@ it("keeps focus in the dialog when the branch selector opens it", async () => {
       hasPrimaryRemote: true,
       isDefaultRef: true,
       refName: "main",
+      sourceControlProvider: {
+        kind: SourceControlProviderKind.make("github"),
+        name: "GitHub",
+        baseUrl: "https://github.com",
+      },
       hasWorkingTreeChanges: false,
       workingTree: { files: [], insertions: 0, deletions: 0 },
       hasUpstream: true,
@@ -178,7 +184,7 @@ it("keeps focus in the dialog when the branch selector opens it", async () => {
   );
   const refsAtom = Atom.make(
     AsyncResult.success({
-      refs: [{ name: "main", current: true, isDefault: true }],
+      refs: [{ name: "main", current: true, isDefault: true, isRemote: false, worktreePath: null }],
       isRepo: true,
       hasPrimaryRemote: true,
       nextCursor: null,
@@ -245,7 +251,7 @@ it("keeps focus in the dialog when the branch selector opens it", async () => {
 
   const searchInput = page.getByPlaceholder("Search refs...");
   await userEvent.fill(searchInput, "#123");
-  await userEvent.click(page.getByRole("option", { name: /Checkout pull request/ }));
+  await userEvent.click(page.getByRole("option", { name: /Checkout\s*pull request/i }));
 
   const dialog = page.getByRole("dialog");
   await expect.element(dialog).toBeVisible();

@@ -300,9 +300,16 @@ describe("sidebar project labels for older records", () => {
         </SidebarProvider>,
       );
       for (const thread of [pinned, unpinned, current]) {
-        const row = screen.getByRole("button", { name: new RegExp(thread.title) });
-        await expect.element(row.getByText("Desktop", { exact: true })).toBeInTheDocument();
+        const row = screen.getByRole("button", { name: `${thread.title}, Desktop`, exact: true });
+        await expect.element(row).toBeInTheDocument();
       }
+      await expect
+        .element(
+          screen
+            .getByRole("button", { name: "Thread 0, Desktop", exact: true })
+            .getByText("Desktop", { exact: true }),
+        )
+        .toBeInTheDocument();
     },
   );
 });
