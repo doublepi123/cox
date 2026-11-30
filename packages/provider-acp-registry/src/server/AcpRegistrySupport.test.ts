@@ -66,6 +66,7 @@ function layerResolver(
     ),
     Layer.succeed(HostProcess.Platform, "linux"),
     Layer.succeed(HostProcess.Architecture, "x64"),
+    Layer.succeed(HostProcess.IsMusl, false),
     Layer.succeed(HostProcess.Environment, environment),
     Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute)),
   );
@@ -227,6 +228,30 @@ describe("AcpRegistrySupport", () => {
       binaryTarget: { cmd: "./bin/example-agent-arm64.exe" },
     });
   });
+
+  it.each(["aarch64", "x86_64"] as const)(
+    "prefers the %s musl distribution without fetching a glibc binary",
+    (arch) => {
+      const gnu = { archive: archiveUrl, cmd: "./gnu-agent" };
+      const musl = { archive: archiveUrl, cmd: "./musl-agent" };
+      const options = { preference: "binary", platformTarget: `linux-${arch}-musl` } as const;
+      expect(
+        AcpRegistrySupport.resolveAcpRegistryDistribution({
+          ...options,
+          agent: makeAgent({ binary: { [`linux-${arch}`]: gnu, [options.platformTarget]: musl } }),
+        }),
+      ).toMatchObject({ kind: "binary", binaryTarget: musl });
+      const agent = makeAgent({ binary: { [`linux-${arch}`]: gnu } });
+      expect(AcpRegistrySupport.resolveAcpRegistryDistribution({ ...options, agent })).toBeUndefined();
+      expect(
+        AcpRegistrySupport.resolveAcpRegistryDistribution({
+          ...options,
+          agent,
+          commandOverride: true,
+        }),
+      ).toMatchObject({ kind: "binary", binaryTarget: gnu });
+    },
+  );
 
   it.effect("resolves a local command on the selected environment without the registry", () => {
     const requests: Array<string> = [];
