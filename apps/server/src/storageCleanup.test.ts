@@ -8,7 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ExitCode } from "effect/process/ChildProcessSpawner";
@@ -360,6 +360,7 @@ const cleanupFixture = (
     let outboxStatus: string | null = null;
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
     let fullStatusCalls = 0;
+    const worktreeListCalls: string[] = [];
     let statusCommands = 0;
     let snapshotReads = 0;
     let terminalListener: ((event: TerminalMetadataStreamEvent) => Effect.Effect<void>) | undefined;
@@ -387,6 +388,10 @@ const cleanupFixture = (
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
           return git.statusDetailsLocal(...args);
+        },
+        listWorktreePaths: (cwd) => {
+          worktreeListCalls.push(cwd);
+          return git.listWorktreePaths(cwd);
         },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
@@ -629,6 +634,7 @@ const cleanupFixture = (
           },
         }) ?? Effect.void,
       fullStatusCalls: () => fullStatusCalls,
+      worktreeListCalls: () => [...worktreeListCalls],
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
       sessionLiveChecks: () => sessionLiveChecks,
@@ -1872,6 +1878,30 @@ describe("deleted thread worktrees", () => {
 });
 
 describe("orphan worktree reports", () => {
+  it.live("lists worktrees once per enclosing repository and skips non-Git project roots", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([]);
+        const nonGitRoot = yield* fixture.fs.realPath(
+          yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-non-git-" }),
+        );
+        const repoSubdir = path.join(fixture.repo, "packages", "app");
+        yield* fixture.fs.makeDirectory(repoSubdir, { recursive: true });
+        const orphan = path.join(fixture.config.worktreesDir, "repository", "replay", "repo-wt");
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", orphan]);
+        yield* fixture.fs.utimes(orphan, 1, 1);
+        fixture.setProjectRoots([nonGitRoot, repoSubdir, fixture.repo]);
+        const report = yield* fixture.service.runNow;
+        expect(fixture.worktreeListCalls().map((called) => path.resolve(called))).toEqual([
+          path.resolve(repoSubdir),
+        ]);
+        expect(report.entries).toContainEqual(expect.objectContaining({ path: orphan }));
+      }),
+    ),
+  );
+
   it.live("keeps orphan results visible when thread results fill the report", () =>
     runCleanupTest(
       Effect.gen(function* () {
