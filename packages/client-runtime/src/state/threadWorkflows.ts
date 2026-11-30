@@ -106,7 +106,10 @@ export function threadCanSteer(projection: Projection | null, isCompacting: bool
     if (
       active &&
       projection.turnItems.some(
-        (item) => item.runId === active.id && item.type === "run_interrupt_request",
+        (item) =>
+          item.runId === active.id &&
+          item.type === "run_interrupt_request" &&
+          item.status !== "cancelled",
       )
     )
       return false;

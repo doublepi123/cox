@@ -9,6 +9,7 @@ type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;
 type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId" | "status">;
 type TimelineTurnItem = Pick<OrchestrationV2TurnItem, "type" | "runId" | "nodeId"> & {
+  readonly status?: OrchestrationV2TurnItem["status"];
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
 
@@ -39,7 +40,10 @@ export function isOrchestrationV2SupersededInterrupt(input: {
 
   // Show paired stop-then-steer results; hide legacy plain-steer results without matching requests.
   const hasMatchingRequest = input.items.some(
-    (candidate) => candidate.type === "run_interrupt_request" && candidate.runId === item.runId,
+    (candidate) =>
+      candidate.type === "run_interrupt_request" &&
+      candidate.status !== "cancelled" &&
+      candidate.runId === item.runId,
   );
   return !hasMatchingRequest;
 }
@@ -97,7 +101,9 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     roots.add(attempt.rootNodeId);
   }
   const interruptRuns = new Set(
-    input.items.filter((item) => item.type === "run_interrupt_request").map((item) => item.runId),
+    input.items
+      .filter((item) => item.type === "run_interrupt_request" && item.status !== "cancelled")
+      .map((item) => item.runId),
   );
   return (item) => {
     const run = item.runId === null ? undefined : runs.get(item.runId);

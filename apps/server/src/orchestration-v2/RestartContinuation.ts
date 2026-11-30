@@ -258,6 +258,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         messageIds: [source.userMessageId],
         turnItemRunIds: [source.id],
         turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
       },
     );
     if (
@@ -287,6 +288,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         parentRunId !== null &&
         (yield* threads.getThreadRecords(lineage.parentThreadId, ["turnItems"], {
           turnItemTypes: ["run_interrupt_request"],
+          turnItemStatuses: ["completed"],
           turnItemRunIds: [parentRunId],
         })).turnItems.length > 0
       )
