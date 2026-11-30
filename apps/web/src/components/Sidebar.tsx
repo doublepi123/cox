@@ -57,7 +57,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
-  isThreadArchived,
   ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -2460,16 +2459,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
-            ...(selectedThreads.every(isThreadArchived)
-              ? [
-                  {
-                    id: "delete",
-                    label: t("Delete ({count})", { count }),
-                    destructive: true,
-                    disabled: !canOperateThreads(selectedThreads),
-                  },
-                ]
-              : []),
+            {
+              id: "delete",
+              label: t("Delete ({count})", { count }),
+              destructive: true,
+              disabled: !canOperateThreads(selectedThreads),
+            },
           ],
           position,
         ),
@@ -2582,7 +2577,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         clearSelection();
         return;
       }
-      if (clicked.value !== "delete" || !selectedThreads.every(isThreadArchived)) return;
+      if (clicked.value !== "delete") return;
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
@@ -2608,7 +2603,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         entries: threadKeys.map((threadKey) => ({ threadKey })),
         delete: async ({ threadKey }, deletedThreadKeys) => {
           const thread = threadByKeyRef.current.get(threadKey);
-          if (!thread || !isThreadArchived(thread)) return null;
+          if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
           });
@@ -2694,7 +2689,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const attemptDelete = useStableCallback(async (threadRef: ScopedThreadRef) => {
     const api = readLocalApi();
     const thread = threadByKeyRef.current.get(scopedThreadKey(threadRef));
-    if (!api || !thread || !isThreadArchived(thread) || !checkThreadOperations([thread])) return;
+    if (!api || !thread || !checkThreadOperations([thread])) return;
     if (confirmThreadDelete) {
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
@@ -2783,7 +2778,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     : null,
                 isPinned,
                 isSettled,
-                isArchived: isThreadArchived(thread),
                 autoSettleEnabled: thread.autoSettleDisabledAt == null,
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),

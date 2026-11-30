@@ -9,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  isThreadArchived,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -106,7 +105,7 @@ export default function SideChatPane(props: {
   };
 
   const deleteSideChat = async () => {
-    if (!canOperate || shell === null || !isThreadArchived(shell) || deleting) return;
+    if (!canOperate || shell === null || deleting) return;
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
@@ -166,17 +165,15 @@ export default function SideChatPane(props: {
                 </>
               }
             />
-            {shell !== null && isThreadArchived(shell) ? (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("Delete side chat")}
-                disabled={!canOperate || deleting}
-                onClick={() => void deleteSideChat()}
-              >
-                <Trash2Icon />
-              </Button>
-            ) : null}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("Delete side chat")}
+              disabled={!canOperate || shell === null || deleting}
+              onClick={() => void deleteSideChat()}
+            >
+              <Trash2Icon />
+            </Button>
           </>
         ) : null}
         <Button
