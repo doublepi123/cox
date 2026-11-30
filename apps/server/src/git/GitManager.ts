@@ -1725,7 +1725,8 @@ export const make = Effect.gen(function* () {
     if (
       remoteUrl !== null &&
       /^https?:\/\//iu.test(remoteUrl) &&
-      (repositoryNameWithOwner?.split("/").length ?? 0) > 2
+      ((repositoryNameWithOwner?.split("/").length ?? 0) > 2 ||
+        repositoryNameWithOwner?.includes("%"))
     ) {
       const kind = sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
       const provider =
