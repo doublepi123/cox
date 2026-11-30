@@ -894,6 +894,47 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a non-Git project uses its root unless a tracked repository was selected", () =>
+  Effect.gen(function* () {
+    const strategies = yield* Ref.make<Array<unknown>>([]);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(true),
+            launch: (input) =>
+              Ref.update(strategies, (all) => [...all, input.workspaceStrategy]).pipe(
+                Effect.as({ threadId: ThreadId.make("thread:legacy"), resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-11-16T00:00:00.000Z";
+    const legacy = { type: "worktree", baseRef: "main", startFromOrigin: true };
+    const tracked = { ...legacy, repositories: [{ path: "/work/api" }] };
+    yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
+    yield* insertRow(sql, { id: "task:tracked", next: null, enabled: 1, status: "never" }, now);
+    yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(legacy)} WHERE task_id = ${"task:legacy"}`;
+    yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(tracked)} WHERE task_id = ${"task:tracked"}`;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
+      yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
+      assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect.each(["recreated under the same id", "moved to another project"] as const)(
   "a first run never binds its thread to a task %s",
   (change) =>

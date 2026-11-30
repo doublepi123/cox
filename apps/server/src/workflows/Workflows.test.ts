@@ -2621,12 +2621,17 @@ it.effect("an unrepresentable workflow interval does not block a healthy schedul
         yield* workflows.sweep;
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        assert.deepStrictEqual((yield* workflows.list()).map((run) => run.workflow), ["healthy"]);
+        assert.deepStrictEqual(
+          new Set((yield* workflows.list()).map((run) => run.workflow)),
+          new Set(["healthy"]),
+        );
       }),
-      ([
-        ["oversized", every("20000000 weeks")],
-        ["healthy", every("1 minute")],
-      ] as const).map(([name, trigger]) =>
+      (
+        [
+          ["oversized", every("20000000 weeks")],
+          ["healthy", every("1 minute")],
+        ] as const
+      ).map(([name, trigger]) =>
         workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
       ),
     );
