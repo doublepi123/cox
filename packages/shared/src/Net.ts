@@ -170,8 +170,11 @@ export const make = () => {
     port: number,
     host: string | undefined,
   ): Effect.fn.Return<boolean> {
-    if (host === undefined || isLocalLoopbackHost(host)) {
+    if (host === undefined || host === "" || isWildcardHost(host)) {
       return yield* isPortAvailableOnLoopback(port);
+    }
+    if (isLocalLoopbackHost(host) && !(yield* isPortAvailableOnLoopback(port))) {
+      return false;
     }
     if (yield* hasListenerOnHost(port, host)) {
       return false;
@@ -217,11 +220,10 @@ export const make = () => {
     isPortAvailableOnLoopback,
     hasListenerOnHost,
     reserveLoopbackPort,
-    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, host) {
+    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
+      const host = rawHost === undefined ? undefined : normalizeHostname(rawHost);
       const wildcardHost =
-        host !== undefined && (host === "" || isWildcardHost(host))
-          ? normalizeHostname(host)
-          : undefined;
+        host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
       if (
         preferred > 0 &&
         (yield* isPortAvailableForHost(preferred, host)) &&
