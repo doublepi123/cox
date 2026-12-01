@@ -4,6 +4,7 @@ import type {
   DesktopComputerDelivery,
   DesktopComputerError,
   DesktopComputerPermission,
+  DesktopComputerRegion,
   DesktopComputerUseState,
   DesktopComputerWorkflowIdentity,
 } from "@t3tools/contracts";
@@ -72,6 +73,10 @@ export type ComputerExecutorOptions = {
   wait?(ms: number): Promise<void>;
   appIdentity?(pid: number): Promise<ComputerAppIdentity | null>;
   readProcessStarts?: ProcessStartReader;
+  cropWindowImage?(
+    image: NonNullable<ReturnType<typeof captureImage>>,
+    region: DesktopComputerRegion,
+  ): string | undefined;
   authorizeTarget?(
     input: ComputerCaller & DesktopComputerWorkflowIdentity & { windowId: string },
   ): Promise<boolean>;
@@ -123,10 +128,10 @@ function keyWindow(windows: unknown): ComputerKeyWindow {
 const ELEVATED_TARGET_RECOVERY =
   "Run that app without administrator rights, or start Cox as administrator.";
 
-const readOnly = new Set(["status", "windows", "screenshot", "uiTree"]);
+const readOnly = new Set(["status", "windows", "screenshot", "zoom", "uiTree"]);
 const PERMISSION_RECOVERY = "Open Cox Settings → Labs → Computer control";
 const FOREGROUND_RECOVERY =
-  'Retry the same call with delivery:"foreground" (Cox asks the user once per window and thread), or use computer_element.';
+  'Use a suitable background accessibility action, or stop. Only switch to delivery:"foreground" after the user agrees.';
 const AX_WINDOW_MISSING = /accessibility window for native window .* was not found/;
 
 type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing" | "recovery">;
@@ -316,15 +321,8 @@ export class ComputerExecutor {
       await this.client.request("control.revoke", {}).catch(() => undefined);
     }
   }
-  private delivery(
-    threadId: string,
-    windowId: string,
-    requested?: DesktopComputerDelivery,
-  ): DesktopComputerDelivery {
-    return (
-      requested ??
-      (this.foregroundWindows.get(threadId)?.has(windowId) ? "foreground" : "background")
-    );
+  private delivery(requested?: DesktopComputerDelivery): DesktopComputerDelivery {
+    return requested ?? "background";
   }
   private forgetWindowTargets(threadId: string) {
     for (const [id, target] of this.approvedWindows)
@@ -870,7 +868,7 @@ export class ComputerExecutor {
       action.kind === "type" ||
       action.kind === "press" ||
       action.kind === "scroll"
-        ? this.delivery(request.threadId, action.windowId, action.delivery)
+        ? this.delivery(action.delivery)
         : undefined;
     const finish = async (outcome: string) =>
       trace({
@@ -955,7 +953,18 @@ export class ComputerExecutor {
     action: Extract<DesktopComputerAction, { kind: "click" | "type" | "press" | "scroll" }>,
     verify: () => Promise<void>,
   ) {
-    const delivery = this.delivery(request.threadId, action.windowId, action.delivery);
+    const delivery = this.delivery(action.delivery);
+    if (
+      delivery === "background" &&
+      this.options.authorizeTarget &&
+      (this.options.platform ?? process.platform) === "darwin"
+    )
+      throw {
+        code: "background-unavailable",
+        message: "This macOS input path can borrow keyboard focus, so Cox did not send it.",
+        recovery:
+          "Use a background accessibility value write or a linked browser, or ask for foreground control.",
+      };
     if (
       delivery === "foreground" &&
       !this.foregroundWindows.get(request.threadId)?.has(action.windowId)
@@ -1030,6 +1039,37 @@ export class ComputerExecutor {
       if (image) this.frames.set(action.windowId, image);
       return result;
     }
+    if (action.kind === "zoom") {
+      if (!authorized || !this.options.cropWindowImage)
+        throw { code: "unavailable", message: "Window-scoped inspection is not available." };
+      const image = captureImage(
+        await this.rpc(request.threadId, "capture", { target: action.windowId }),
+      );
+      await verify();
+      if (!image || image.mimeType !== "image/png")
+        throw { code: "capture-failed", message: "Could not capture the selected window." };
+      const { x, y, width, height } = action.region;
+      if (
+        ![x, y, width, height].every(Number.isSafeInteger) ||
+        x < 0 ||
+        y < 0 ||
+        width < 1 ||
+        height < 1 ||
+        width > 2048 ||
+        height > 2048 ||
+        x + width > image.width ||
+        y + height > image.height
+      )
+        throw {
+          code: "invalid",
+          message: "The inspection region is outside the current window screenshot.",
+          recovery: "Take a fresh computer_screenshot and use coordinates inside that image.",
+        };
+      const data = this.options.cropWindowImage(image, action.region);
+      if (!data)
+        throw { code: "capture-failed", message: "Could not crop the current window screenshot." };
+      return { mimeType: "image/png", data, width, height, frameId: null };
+    }
     if (action.kind === "uiTree") {
       const query = {
         ...(action.role === undefined ? {} : { role: action.role }),
@@ -1094,6 +1134,49 @@ export class ComputerExecutor {
           opts: { deliveryMode: await deliver(action) },
         });
       case "element": {
+        const mac = (this.options.platform ?? process.platform) === "darwin";
+        if (authorized) {
+          const node =
+            action.action === "setValue"
+              ? asComputerRecord(await this.rpc(request.threadId, "ax.node", { ref: action.ref }))
+              : undefined;
+          const ordinaryText =
+            node &&
+            [node.role, node.nativeRole].some(
+              (role) =>
+                typeof role === "string" &&
+                /^(?:ax)?(?:text ?field|text ?area|text ?box|edit)$/i.test(role),
+            );
+          const requiresForeground =
+            action.action === "focus" ||
+            action.action === "press" ||
+            (action.action === "setValue" && !ordinaryText) ||
+            (mac && (action.action === "click" || action.action === "typeText"));
+          const prior =
+            authorized && this.foregroundWindows.get(request.threadId)?.has(authorized.windowId);
+          if (requiresForeground && (action.delivery !== "foreground" || !prior))
+            throw {
+              code: "background-unavailable",
+              message:
+                "This element input can move focus or activate the app, so Cox did not send it.",
+              recovery:
+                "Use an ordinary background text value write, or obtain foreground control and explicitly request it.",
+            };
+          if (action.delivery === "foreground" && !prior)
+            throw {
+              code: "control-required",
+              message: "A current user-approved foreground grant is required.",
+            };
+          await verify();
+        }
+        if (action.action === "focus") {
+          if (!authorized)
+            throw {
+              code: "control-required",
+              message: "Exact window approval is required to focus an element.",
+            };
+          return this.rpc(request.threadId, "ax.focus", { ref: action.ref });
+        }
         const method =
           action.action === "typeText"
             ? "ax.typeText"
@@ -1101,17 +1184,19 @@ export class ComputerExecutor {
               ? "ax.setValue"
               : action.action === "click"
                 ? "ax.click"
-                : action.action === "focus"
-                  ? "ax.focus"
-                  : "ax.perform";
+                : "ax.perform";
         const params =
           action.action === "typeText"
-            ? { ref: action.ref, text: action.value ?? "" }
+            ? {
+                ref: action.ref,
+                text: action.value ?? "",
+                opts: { deliveryMode: this.delivery(action.delivery) },
+              }
             : action.action === "setValue"
               ? { ref: action.ref, value: action.value ?? "" }
               : method === "ax.perform"
                 ? { ref: action.ref, action: "press" }
-                : { ref: action.ref };
+                : { ref: action.ref, opts: { deliveryMode: this.delivery(action.delivery) } };
         return this.rpc(request.threadId, method, params);
       }
     }

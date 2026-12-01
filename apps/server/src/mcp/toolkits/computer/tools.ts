@@ -1,5 +1,6 @@
 import {
   DesktopComputerFormFields,
+  DesktopComputerRegion,
   DesktopComputerWorkflowIdentity,
   DesktopComputerWorkflowSteps,
   DesktopComputerToolFailure,
@@ -20,7 +21,7 @@ export const computerToolsVisible = (): boolean =>
   DesktopComputerLink.computerAvailability().enabled &&
   McpInvocationContext.hiddenFromOutsideClients();
 
-const computerInternalFeatureVisible = (feature: "formFill" | "workflow"): boolean => {
+const computerInternalFeatureVisible = (feature: "formFill" | "workflow" | "zoom"): boolean => {
   const fiber = Fiber.getCurrent();
   const scope =
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
@@ -58,7 +59,7 @@ const Point = {
   ),
 };
 const BACKGROUND =
-  'Input uses background delivery by default and leaves the user\'s frontmost app, focus and keyboard alone. When a `background-unavailable` failure says background input cannot reach the window (for example an app with several windows), retry with delivery:"foreground": Cox asks the user once per window and thread, then raises the window and sends the input in the foreground. A `stopped` failure means the user stopped computer control: stop and tell the user; never retry around it.';
+  'Input defaults to background even after a previous foreground grant. If background cannot reach the target, stop or use a suitable background accessibility action. Switch only after the user agrees to foreground operation, and explicitly pass delivery:"foreground" for each such action. A `stopped` failure means the user stopped computer control: stop and tell the user; never retry around it.';
 const Delivery = Schema.optional(
   Schema.Literals(["background", "foreground"]).annotate({
     description:
@@ -176,6 +177,21 @@ export const FillFormTool = Tool.make("computer_fill_form", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, () => computerInternalFeatureVisible("formFill"));
 
+export const ZoomTool = Tool.make("computer_zoom", {
+  ...shared,
+  description:
+    "Read only: return an unscaled crop from a fresh screenshot of one authorized window. Use coordinates within a recent full-window screenshot. The crop is for inspection only; its pixels are not click coordinates. For any later pointer action use a fresh full-window screenshot and its frameId.",
+  parameters: Schema.Struct({ window_id: WindowId, region: DesktopComputerRegion }),
+  success: Schema.Struct({
+    width: Schema.Number,
+    height: Schema.Number,
+    screenshot: ScreenshotImage,
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, () => computerInternalFeatureVisible("zoom"));
+
 const WorkflowTool = Tool.make("computer_workflow", {
   ...shared,
   description:
@@ -254,11 +270,12 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on an accessibility element ref from computer_ui_tree: press, click, focus, setValue or typeText. Accessibility actions work in background even when the app has several windows. A \`stopped\` failure means the user stopped computer control: stop and tell the user; never retry around it.`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. An ordinary text setValue can work in background. Focus, press, other value writes, and Mac click or typeText can change focus: they require a current user-approved computer_foreground grant and explicit delivery:"foreground". A \`stopped\` failure means stop and tell the user; never retry around it.`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),
     value: Schema.optional(Schema.String),
+    delivery: Delivery,
   }),
   success: Result,
 })
@@ -288,4 +305,4 @@ export const ComputerToolkit = Toolkit.make(
   WorkflowTool,
 );
 
-export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool, FillFormTool);
+export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool, FillFormTool, ZoomTool);

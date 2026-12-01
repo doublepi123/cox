@@ -192,6 +192,7 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
       ref: input.ref,
       action: input.action,
       ...(input.value === undefined ? {} : { value: input.value }),
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
     }),
   ),
   computer_foreground: McpToolAccess.actsAsCaller((input) =>
@@ -205,6 +206,18 @@ const pngScreenshot = (image: DesktopComputerImage) =>
     : undefined;
 
 export const layerScreenshot = McpToolAccess.toLayer(ComputerScreenshotToolkit, {
+  computer_zoom: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const reply = yield* run({ kind: "zoom", windowId: input.window_id, region: input.region });
+      const screenshot = reply.image === undefined ? undefined : pngScreenshot(reply.image);
+      if (screenshot === undefined || reply.image?.frameId !== null)
+        return yield* new DesktopComputerToolFailure({
+          code: "capture-failed",
+          message: "No verified window crop was returned.",
+        });
+      return { width: screenshot.width, height: screenshot.height, screenshot };
+    }),
+  ),
   computer_screenshot: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const invocation = yield* McpInvocationContext.McpInvocationContext;

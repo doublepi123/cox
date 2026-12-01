@@ -103,6 +103,7 @@ import {
   ComputerToolkit,
   FillFormTool as ComputerFillFormTool,
   ScreenshotTool as ComputerScreenshotTool,
+  ZoomTool as ComputerZoomTool,
 } from "./toolkits/computer/tools.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -855,7 +856,10 @@ const registerComputerImages = Effect.fn("McpHttpServer.registerComputerImages")
     | Path.Path
   >();
   const built = yield* decodeAsAdvertised(ComputerScreenshotToolkit);
-  const handle = (name: "computer_screenshot" | "computer_fill_form", payload: object) =>
+  const handle = (
+    name: "computer_screenshot" | "computer_fill_form" | "computer_zoom",
+    payload: object,
+  ) =>
     built.handle(name, payload as Schema.Json).pipe(
       Stream.unwrap,
       Stream.run(Sink.last()),
@@ -899,6 +903,15 @@ const registerComputerImages = Effect.fn("McpHttpServer.registerComputerImages")
     errorMessage,
     detail,
     (payload) => payload.screenshot === true && payload.include_image !== false,
+  );
+  yield* registerImageTool(
+    ComputerZoomTool,
+    (payload) => handle("computer_zoom", payload),
+    (effect) => effect.pipe(Effect.provide(services)),
+    "computer",
+    errorMessage,
+    detail,
+    () => true,
   );
 });
 

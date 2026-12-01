@@ -31,7 +31,7 @@ export function prepareComputerActionReply(kind: string, result: unknown) {
       step,
     };
   }
-  const image = kind === "screenshot" ? captureImage(result) : undefined;
+  const image = kind === "screenshot" || kind === "zoom" ? captureImage(result) : undefined;
   return {
     result: image ? { frameId: image.frameId, width: image.width, height: image.height } : result,
     image,

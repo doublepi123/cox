@@ -1074,7 +1074,18 @@ async function start() {
   const computerAppApprovals = createComputerAppApprovals(async (target) => {
     if (!window || window.isDestroyed() || computerState.stopped || !computerUseEnabled)
       return false;
-    const answer = await dialog.showMessageBox(window, {
+    const approvalWindow = window;
+    const meta = computerThreadMeta.get(target.threadId);
+    if (!approvalWindow.isFocused() && meta)
+      publishComputerOverlay({
+        ...meta,
+        threadId: target.threadId,
+        state: "waiting-confirmation",
+        step: "open-cox-to-approve",
+      });
+    if (!(await waitForComputerApprovalFocus(approvalWindow))) return false;
+    if (approvalWindow !== window || computerState.stopped || !computerUseEnabled) return false;
+    const answer = await dialog.showMessageBox(approvalWindow, {
       type: "question",
       message: text("Allow computer control for this app?"),
       detail: [
@@ -1091,6 +1102,23 @@ async function start() {
     });
     return answer.response === 1;
   });
+  const waitForComputerApprovalFocus = (target: BrowserWindow) => {
+    if (target.isDestroyed()) return Promise.resolve(false);
+    if (target.isFocused()) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const finish = (ready: boolean) => {
+        clearTimeout(timer);
+        target.removeListener("focus", focused);
+        target.removeListener("closed", closed);
+        resolve(ready);
+      };
+      const focused = () => finish(true);
+      const closed = () => finish(false);
+      const timer = setTimeout(closed, 25_000);
+      target.once("focus", focused);
+      target.once("closed", closed);
+    });
+  };
   app.on("will-quit", () => {
     computerAppApprovals.revoke();
     browserLink.revoke();
@@ -1115,7 +1143,7 @@ async function start() {
         resizable: false,
         movable: true,
         alwaysOnTop: true,
-        show: true,
+        show: false,
         webPreferences: {
           preload: join(import.meta.dirname, "preload.cjs"),
           nodeIntegration: false,
@@ -1128,7 +1156,7 @@ async function start() {
         computerOverlayWindow = undefined;
       });
     }
-    if (computerOverlayWindow.isMinimized()) computerOverlayWindow.restore();
+    if (computerOverlayWindow.isMinimized()) return;
     computerOverlayWindow.setSize(350, state.image ? 314 : 164);
     computerOverlayWindow.showInactive();
     void computerOverlayWindow.loadURL(
@@ -1152,6 +1180,7 @@ async function start() {
       enabled: computerState.enabled,
       ready: computerState.ready,
       formFill: true,
+      zoom: true,
       workflow: true,
       browserLink: computerSupported,
       missing,
@@ -1345,17 +1374,25 @@ async function start() {
       computerExecutor = new ComputerExecutor(engine.client, engine.resumeToken, {
         state: () => computerState,
         authorizeTarget: computerAppApprovals.authorize,
-        confirmForeground: async ({ agent, threadTitle, windowId, reason }) =>
-          (
-            await dialog.showMessageBox(window!, {
-              type: "question",
-              message: text("Allow foreground computer control?"),
-              detail: `${agent} · ${threadTitle} · ${windowId}\n${reason}`,
-              buttons: [text("Cancel"), text("Allow")],
-              cancelId: 0,
-              defaultId: 0,
-            })
-          ).response === 1,
+        confirmForeground: async ({ agent, threadTitle, windowId, reason }) => {
+          const approvalWindow = window;
+          if (!approvalWindow || !(await waitForComputerApprovalFocus(approvalWindow)))
+            return false;
+          if (approvalWindow !== window || computerState.stopped || !computerUseEnabled)
+            return false;
+          return (
+            (
+              await dialog.showMessageBox(approvalWindow, {
+                type: "question",
+                message: text("Allow foreground computer control?"),
+                detail: `${agent} · ${threadTitle} · ${windowId}\n${reason}`,
+                buttons: [text("Cancel"), text("Allow")],
+                cancelId: 0,
+                defaultId: 0,
+              })
+            ).response === 1
+          );
+        },
         showOperation: (input) => {
           const meta = computerThreadMeta.get(input.threadId) ?? computerOverlayState;
           if (meta)
@@ -1368,6 +1405,21 @@ async function start() {
         },
         refreshState: refreshComputerState,
         userIdleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+        cropWindowImage: (source, region) => {
+          const image = electron.nativeImage.createFromBuffer(Buffer.from(source.data, "base64"), {
+            scaleFactor: 1,
+          });
+          const size = image.getSize();
+          if (image.isEmpty() || size.width !== source.width || size.height !== source.height)
+            return undefined;
+          const cropped = image.crop(region);
+          const croppedSize = cropped.getSize();
+          return cropped.isEmpty() ||
+            croppedSize.width !== region.width ||
+            croppedSize.height !== region.height
+            ? undefined
+            : cropped.toPNG().toString("base64");
+        },
         ...(computerAppIdentity ? { appIdentity: computerAppIdentity } : {}),
         trace: (entry) => {
           const tracePath = join(dirname(logPath), "computer-trace.jsonl");
@@ -2474,6 +2526,7 @@ async function start() {
         enabled: computerState.enabled,
         ready: computerState.ready,
         formFill: true,
+        zoom: true,
         workflow: true,
         browserLink: computerSupported,
         missing: Object.entries(computerState.permissions)

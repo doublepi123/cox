@@ -72,6 +72,7 @@ export function createComputerOverlayPage(locale: string, value: ComputerOverlay
         fillForm: "填写表单",
         "form-blocked": "表单填写中断",
         workflow: "运行电脑流程",
+        "open-cox-to-approve": "打开 Cox 以确认应用权限",
         "workflow-blocked": "电脑流程中断",
       }
     : {
@@ -88,6 +89,7 @@ export function createComputerOverlayPage(locale: string, value: ComputerOverlay
         fillForm: "Filling the form",
         "form-blocked": "Form filling interrupted",
         workflow: "Running computer workflow",
+        "open-cox-to-approve": "Open Cox to approve app access",
         "workflow-blocked": "Computer workflow interrupted",
       };
   const progress = /^(fillForm|workflow):(\d+)\/(\d+)$/.exec(value.step);

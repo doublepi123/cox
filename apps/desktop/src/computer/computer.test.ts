@@ -53,6 +53,71 @@ const state = (
 });
 
 describe("desktop computer host", () => {
+  it("inspects only an authorized window and never returns a clickable crop frame", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      let processStart = 123;
+      let switchAfterCapture = false;
+      const methods = [];
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [{ id: "1", app: "Fixture", title: "Preview", pid: 10, identity: { processStart } }];
+        if (m.method === "capture") {
+          result = { mimeType: "image/png", width: 200, height: 100, frameId: "only-full", data: "fixture" };
+          if (switchAfterCapture) processStart++;
+        }
+        if (m.method === "test.swap") switchAfterCapture = true;
+        if (m.method === "test.methods") result = methods;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    let allow = false;
+    const cropped: string[] = [];
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      confirmForeground: async () => {
+        throw new Error("Zoom must not request foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async () => allow,
+      cropWindowImage: (image, region) => {
+        expect(image.frameId).toEqual("only-full");
+        expect(region).toEqual({ x: 30, y: 20, width: 60, height: 40 });
+        cropped.push("crop");
+        return "fixture-crop";
+      },
+    });
+    const run = (x = 30) =>
+      executor.execute({
+        threadId: "t",
+        threadTitle: "Test",
+        agent: "Agent",
+        action: { kind: "zoom", windowId: "1", region: { x, y: 20, width: 60, height: 40 } },
+      });
+    try {
+      await expect(run()).rejects.toMatchObject({ code: "declined" });
+      expect(await client.request("test.methods")).not.toContain("capture");
+      allow = true;
+      await expect(run(150)).rejects.toMatchObject({ code: "invalid" });
+      const image = prepareComputerActionReply("zoom", await run());
+      expect(image).toMatchObject({ image: { frameId: null, width: 60, height: 40 } });
+      expect(image.result).not.toHaveProperty("data");
+      await client.request("test.swap");
+      await expect(run()).rejects.toMatchObject({ code: "stale-ref" });
+      expect(cropped).toHaveLength(1);
+      const methods = await client.request("test.methods");
+      expect(methods).not.toContain("captureRegion");
+      expect(methods).not.toContain("raiseWindow");
+      expect(methods).not.toContain("control.grant");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("routes bounded workflow through the engine only after window approval", async () => {
     const identity = { app: "Fixture", title: "Local form", pid: 10, processStart: 123 };
     const client = await fakeEngine(`
@@ -324,6 +389,11 @@ describe("desktop computer host", () => {
       run("a", { kind: "foreground", windowId: "w", reason: "Background input was refused" }),
     ).resolves.toEqual({ method: "raiseWindow", params: { windowId: "w" } });
     await expect(run("a", { kind: "type", windowId: "w", text: "x" })).resolves.toMatchObject({
+      params: { opts: { deliveryMode: "background" } },
+    });
+    await expect(
+      run("a", { kind: "type", windowId: "w", text: "x", delivery: "foreground" }),
+    ).resolves.toMatchObject({
       params: { opts: { deliveryMode: "foreground" } },
     });
     await expect(run("b", { kind: "type", windowId: "w", text: "x" })).resolves.toMatchObject({
@@ -334,6 +404,61 @@ describe("desktop computer host", () => {
       params: { opts: { deliveryMode: "background" } },
     });
     await client.close();
+  });
+  it("does not use the macOS focus-borrowing paths by default", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      const field = { ref: "e1", role: "AXTextField" };
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [{ id: "1", app: "Fixture", title: "Form", pid: 10, identity: { processStart: 5 } }];
+        if (m.method === "ax.query") result = [field];
+        if (m.method === "ax.node") result = field;
+        if (m.method === "test.methods") result = methods;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => {
+        throw new Error("Background input must not request foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "uiTree", windowId: "1" });
+      for (const action of [
+        { kind: "click", windowId: "1", x: 5, y: 5 },
+        { kind: "scroll", windowId: "1", x: 5, y: 5, dx: 0, dy: 10 },
+        { kind: "type", windowId: "1", text: "Demo" },
+        { kind: "press", windowId: "1", keys: ["tab"] },
+        { kind: "element", ref: "e1", action: "focus" },
+        { kind: "element", ref: "e1", action: "press" },
+        { kind: "element", ref: "e1", action: "click" },
+        { kind: "element", ref: "e1", action: "typeText", value: "Demo" },
+      ] as const)
+        await expect(run(action)).rejects.toMatchObject({ code: "background-unavailable" });
+      await expect(
+        run({ kind: "element", ref: "e1", action: "setValue", value: "Demo" }),
+      ).resolves.toBeNull();
+      const methods = await client.request<string[]>("test.methods");
+      expect(
+        methods.filter(
+          (method) => !["windows", "ax.query", "ax.node", "test.methods"].includes(method),
+        ),
+      ).toEqual(["ax.setValue"]);
+    } finally {
+      await client.close();
+    }
   });
   it("opens the engine session without the virtual cursor overlay", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cox-computer-engine-"));

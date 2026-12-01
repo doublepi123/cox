@@ -51,6 +51,14 @@ export type DesktopComputerOperationState = typeof DesktopComputerOperationState
 
 const WindowId = Schema.String;
 
+export const DesktopComputerRegion = Schema.Struct({
+  x: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32768)),
+  y: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32768)),
+  width: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(2048)),
+  height: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(2048)),
+});
+export type DesktopComputerRegion = typeof DesktopComputerRegion.Type;
+
 export const DesktopComputerDelivery = Schema.Literals(["background", "foreground"]);
 export type DesktopComputerDelivery = typeof DesktopComputerDelivery.Type;
 
@@ -120,6 +128,11 @@ export const DesktopComputerAction = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("screenshot"), windowId: WindowId }),
   Schema.Struct({
+    kind: Schema.Literal("zoom"),
+    windowId: WindowId,
+    region: DesktopComputerRegion,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("fillForm"),
     windowId: WindowId,
     fields: DesktopComputerFormFields,
@@ -176,6 +189,7 @@ export const DesktopComputerAction = Schema.Union([
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),
     value: Schema.optional(Schema.String),
+    delivery: Schema.optional(DesktopComputerDelivery),
   }),
   Schema.Struct({
     kind: Schema.Literal("foreground"),
@@ -291,6 +305,7 @@ export const DesktopComputerAvailability = Schema.Struct({
   ready: Schema.Boolean,
   missing: Schema.Array(DesktopComputerPermission),
   formFill: Schema.optional(Schema.Boolean),
+  zoom: Schema.optional(Schema.Boolean),
   workflow: Schema.optional(Schema.Boolean),
   browserLink: Schema.optional(Schema.Boolean),
 });

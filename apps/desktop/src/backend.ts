@@ -73,6 +73,7 @@ export interface BackendOptions {
     readonly ready: boolean;
     readonly missing: readonly string[];
     readonly formFill?: boolean;
+    readonly zoom?: boolean;
     readonly workflow?: boolean;
     readonly browserLink?: boolean;
   };
@@ -331,6 +332,7 @@ export class BackendProcess {
     readonly ready: boolean;
     readonly missing: readonly string[];
     readonly formFill?: boolean;
+    readonly zoom?: boolean;
     readonly workflow?: boolean;
     readonly browserLink?: boolean;
   }): void {
