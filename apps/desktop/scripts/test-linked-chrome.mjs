@@ -142,11 +142,10 @@ try {
   for (const [role, text] of [
     ["img", "gateway-figure"],
     ["listitem", `gateway-figure ${checksum}`],
-  ])
-    assert.match(
-      JSON.stringify(await call({ operation: "verify", role, text })),
-      /"verified":true,"matches":1/,
-    );
+  ]) {
+    const { verified, matches, origin } = await call({ operation: "verify", role, text });
+    assert.deepEqual({ verified, matches, origin }, { verified: true, matches: 1, origin: site });
+  }
 
   const pending = call({ operation: "click", ref: await ref("button", "Insert image") });
   const rejected = assert.rejects(pending, /unshared or navigated/);
