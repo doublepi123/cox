@@ -53,9 +53,8 @@ export function LinkedChromeButton({ threadId }: { threadId: string }) {
       await operation();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (

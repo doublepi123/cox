@@ -37,8 +37,14 @@ try {
         });
       } else {
         emitted = contents.replaceAll(
-          /(["'])@t3tools\/shared\/(remoteServerAdmission|databaseMigrationLog)\1/g,
-          '"./_shared/$2.js"',
+          /(["'])@t3tools\/shared\/(remoteServerAdmission|databaseMigrationLog|windowsSystem)\1/g,
+          (_match, _quote, moduleName: string) => {
+            const imported = relative(
+              dirname(output),
+              join(dist, "_shared", `${moduleName}.js`),
+            ).replaceAll("\\", "/");
+            return JSON.stringify(imported.startsWith(".") ? imported : `./${imported}`);
+          },
         );
       }
       await mkdir(dirname(output), { recursive: true });

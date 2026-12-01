@@ -102,15 +102,14 @@ export function ComposerWindowHandoff({
     setLoading(true);
     try {
       const next = await bridge.previewComputerHandoffWindow(source);
-      if (current.current !== token) return;
-      if (!next.dataUrl.startsWith("data:image/png;base64,"))
-        throw new Error("Invalid screenshot.");
-      setPreview(next);
+      if (current.current === token) {
+        if (next.dataUrl.startsWith("data:image/png;base64,")) setPreview(next);
+        else setError("Invalid screenshot.");
+      }
     } catch (failure) {
       if (current.current === token) setError(String(failure));
-    } finally {
-      if (current.current === token) setLoading(false);
     }
+    if (current.current === token) setLoading(false);
   };
   const attach = async () => {
     if (!image.current || !preview) return;
@@ -125,9 +124,8 @@ export function ComposerWindowHandoff({
       else setError(t("Could not attach this screenshot."));
     } catch (failure) {
       if (current.current === token) setError(String(failure));
-    } finally {
-      if (current.current === token) setLoading(false);
     }
+    if (current.current === token) setLoading(false);
   };
   const point = (event: React.PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();

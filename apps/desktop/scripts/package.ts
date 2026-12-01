@@ -236,7 +236,7 @@ execFileSync(
   [
     "--input-type=module",
     "-e",
-    "import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; import { resolve } from 'node:path'; const require = createRequire(process.cwd() + '/package.json'); require.resolve('electron-updater'); require.resolve('electron-updater/out/providers/Provider.js'); await import(pathToFileURL(resolve('dist/config.js')).href);",
+    "import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; import { resolve } from 'node:path'; const require = createRequire(process.cwd() + '/package.json'); require.resolve('electron-updater'); require.resolve('electron-updater/out/providers/Provider.js'); for (const file of ['dist/config.js', 'dist/computer/app-identity.js']) await import(pathToFileURL(resolve(file)).href);",
   ],
   {
     cwd: application,

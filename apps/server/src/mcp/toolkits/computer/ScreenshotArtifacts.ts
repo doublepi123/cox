@@ -118,7 +118,7 @@ export const ArtifactTool = Tool.make("computer_screenshot_artifact", {
     const fiber = Fiber.getCurrent();
     const scope =
       fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
-    return scope === undefined || (scope.thread !== undefined && scope.client === undefined);
+    return scope?.thread !== undefined && scope.client === undefined;
   });
 
 const MAX_BYTES = 20 * 1024 * 1024;
