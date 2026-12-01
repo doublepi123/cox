@@ -12,6 +12,7 @@ const fixture = `
 import { createServer } from 'node:http';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 const home = process.argv[process.argv.indexOf('--home-dir') + 1];
 const mode = process.env.FIXTURE_MODE;
 if (mode === 'computer-ipc') process.on('message', message => {
@@ -34,18 +35,26 @@ process.on('SIGINT', () => {
   writeFileSync(join(home, 'stopped'), 'graceful');
   server.close(() => process.exit(0));
 });
-server.listen(0, '127.0.0.1', () => {
+server.listen(0, '127.0.0.1', async () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   mkdirSync(join(home, 'userdata'), { recursive: true });
-  const publish = (pid = process.pid, reportedOrigin = origin) => {
+  const publish = async (pid = process.pid, reportedOrigin = origin) => {
     const target = join(home, 'userdata', 'server-runtime.json');
     const staged = target + '.tmp';
     writeFileSync(staged, mode === 'malformed-state' ? '{' : JSON.stringify({ pid, origin: reportedOrigin }));
-    renameSync(staged, target);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(staged, target);
+        return;
+      } catch (error) {
+        if (process.platform !== 'win32' || attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        await delay(17);
+      }
+    }
   };
-  if (['stale-state', 'wrong-owner'].includes(mode)) publish(1);
-  else if (mode === 'wrong-origin') publish(process.pid, origin.replace('127.0.0.1', '127.0.0.2'));
-  else if (!['late-state', 'late-wrong-owner', 'missing-state'].includes(mode)) publish();
+  if (['stale-state', 'wrong-owner'].includes(mode)) await publish(1);
+  else if (mode === 'wrong-origin') await publish(process.pid, origin.replace('127.0.0.1', '127.0.0.2'));
+  else if (!['late-state', 'late-wrong-owner', 'missing-state'].includes(mode)) await publish();
   if (mode === 'computer-ipc') setTimeout(() => process.send?.({ type: 'cox:computer-request', id: 'req', threadId: 'thread', threadTitle: 'Title', environmentId: 'env', agent: 'Agent', action: { kind: 'status' } }), 50);
   if (mode === 'timeout') { console.log('FIXTURE_WAITING'); return; }
   const announce = () => {
