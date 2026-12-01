@@ -21,6 +21,7 @@ export interface DesktopComputerAvailabilityState {
   readonly enabled: boolean;
   readonly ready: boolean;
   readonly missing: ReadonlyArray<DesktopComputerPermission>;
+  readonly formFill?: boolean;
 }
 
 const unavailableState: DesktopComputerAvailabilityState = {
@@ -83,6 +84,7 @@ export const makeLink = (
             enabled: availability.value.enabled,
             ready: availability.value.ready,
             missing: availability.value.missing,
+            formFill: availability.value.formFill ?? false,
           };
           return;
         }
@@ -104,7 +106,11 @@ export const makeLink = (
     }
     const request: DesktopComputerLinkShape["request"] = Effect.fn("DesktopComputerLink.request")(
       function* (call) {
-        if (channel === undefined || !currentAvailability.enabled)
+        if (
+          channel === undefined ||
+          !currentAvailability.enabled ||
+          (call.action.kind === "fillForm" && currentAvailability.formFill !== true)
+        )
           return yield* new DesktopComputerLinkError({ reason: "unavailable" });
         requestSequence += 1;
         const id = `${process.pid}:${requestSequence}`;

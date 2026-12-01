@@ -193,6 +193,7 @@ export interface FakeThread {
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly lineage?: OrchestrationV2ThreadShell["lineage"];
   readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
   readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
   readonly providerTurns?: OrchestrationV2ThreadProjection["providerTurns"];
@@ -402,7 +403,11 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: { rootThreadId: thread.id, parentThreadId: null, relationshipToParent: null },
+    lineage: thread.lineage ?? {
+      rootThreadId: thread.id,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
@@ -486,8 +491,10 @@ const json = (body: unknown, status = 200) =>
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
+let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | undefined;
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
+let activeServerConfig = serverConfig;
 let sequence = 1;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -518,19 +525,27 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>([
-      {
-        kind: "snapshot",
-        snapshot: {
-          schemaVersion: 1,
-          snapshotSequence: sequence,
-          projects: [project],
-          threads: threads.map(shellOf),
-          archivedThreads: [],
+    subscribe<OrchestrationV2ShellStreamItem>(
+      [
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: sequence,
+            projects: [project],
+            threads: threads.map(shellOf),
+            archivedThreads: [],
+          },
         },
+        { kind: "synchronized" },
+      ],
+      (queue) => {
+        shellSubscriber = queue;
+        return () => {
+          if (shellSubscriber === queue) shellSubscriber = undefined;
+        };
       },
-      { kind: "synchronized" },
-    ]),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -551,10 +566,44 @@ const handlers: Record<string, (input: never) => unknown> = {
   },
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: unknown) => {
     commands.push(command);
+    if (
+      shellSubscriber &&
+      activeServerConfig.environment.capabilities.isolatedSideChats &&
+      typeof command === "object" &&
+      command !== null &&
+      "type" in command &&
+      command.type === "thread.fork" &&
+      "sourceThreadId" in command &&
+      typeof command.sourceThreadId === "string" &&
+      "targetThreadId" in command &&
+      typeof command.targetThreadId === "string" &&
+      "isolatedSideChat" in command &&
+      command.isolatedSideChat === true
+    ) {
+      const target = {
+        ...threadWithHistory(command.targetThreadId, 0),
+        title: "Computer task",
+        lineage: {
+          rootThreadId: ThreadId.make(command.sourceThreadId),
+          parentThreadId: ThreadId.make(command.sourceThreadId),
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+          isolatedSideChat: true as const,
+        },
+      };
+      threads = [...threads, target];
+      ++sequence;
+      return Queue.offer(shellSubscriber, {
+        kind: "thread.updated",
+        sequence,
+        location: "active",
+        thread: shellOf(target),
+      }).pipe(Effect.as({ sequence }));
+    }
     return Effect.succeed({ sequence });
   },
   [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: activeServerConfig }]),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -569,9 +618,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.succeed(serverConfig),
+  initialConfig: Effect.sync(() => activeServerConfig),
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: activeServerConfig }]),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -605,7 +654,23 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 );
 
 /** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
+export function installFakeEnvironment(
+  fixtures: ReadonlyArray<FakeThread>,
+  options?: { readonly isolatedSideChats?: boolean },
+): Disposable {
+  activeServerConfig = options?.isolatedSideChats
+    ? {
+        ...serverConfig,
+        environment: {
+          ...serverConfig.environment,
+          capabilities: {
+            ...serverConfig.environment.capabilities,
+            sideChats: true,
+            isolatedSideChats: true,
+          },
+        },
+      }
+    : serverConfig;
   threads = fixtures;
   commands.length = 0;
   globalThis.fetch = async (input, init) => {
@@ -629,6 +694,7 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      activeServerConfig = serverConfig;
     },
   };
 }

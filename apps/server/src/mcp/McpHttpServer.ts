@@ -99,6 +99,7 @@ import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
 import {
   ComputerScreenshotToolkit,
   ComputerToolkit,
+  FillFormTool as ComputerFillFormTool,
   ScreenshotTool as ComputerScreenshotTool,
 } from "./toolkits/computer/tools.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -651,7 +652,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -738,6 +739,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   operation: string,
   failureText: string | ((error: E) => string),
   failureDetail?: (error: E) => Readonly<Record<string, unknown>> | undefined,
+  includeImageFor?: (payload: Tool.Parameters<T>) => boolean,
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
@@ -770,23 +772,28 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
               const includeImage =
-                (payload as { readonly includeImage?: boolean } | undefined)?.includeImage !==
-                false;
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
+                includeImageFor !== undefined
+                  ? includeImageFor(payload as Tool.Parameters<T>)
+                  : (payload as { readonly includeImage?: boolean } | undefined)?.includeImage !==
+                    false;
+              const metadata =
+                screenshot === undefined
+                  ? rest
+                  : {
+                      ...rest,
+                      screenshot: {
+                        mimeType: screenshot.mimeType,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                      },
+                    };
               return Effect.succeed(
                 new McpSchema.CallToolResult({
                   isError: false,
                   structuredContent: metadata,
                   content: [
                     { type: "text", text: JSON.stringify(metadata) },
-                    ...(includeImage
+                    ...(includeImage && screenshot !== undefined
                       ? [
                           {
                             type: "image" as const,
@@ -837,49 +844,61 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
-const registerComputerScreenshot = Effect.fn("McpHttpServer.registerComputerScreenshot")(
-  function* () {
-    const link = yield* DesktopComputerLink.DesktopComputerLink;
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const built = yield* decodeAsAdvertised(ComputerScreenshotToolkit);
-    yield* registerImageTool(
-      ComputerScreenshotTool,
-      (payload) =>
-        built.handle("computer_screenshot", payload).pipe(
-          Stream.unwrap,
-          Stream.run(Sink.last()),
-          Effect.flatMap(Effect.fromOption),
-          Effect.filterOrFail(
-            (output) => !output.isFailure,
-            (output) => output.result,
-          ),
-        ),
-      (effect) =>
-        effect.pipe(
-          Effect.provideService(DesktopComputerLink.DesktopComputerLink, link),
-          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-        ),
-      "computer",
-      (error) =>
-        typeof error === "object" && error !== null && "message" in error
-          ? String(error.message)
-          : "Computer screenshot failed.",
-      (error) =>
-        isDesktopComputerToolFailure(error)
-          ? Object.fromEntries(
-              Object.entries({
-                code: error.code,
-                message: error.message,
-                missing: error.missing,
-                recovery: error.recovery,
-                engine: error.engine,
-                engineMessage: error.engineMessage,
-              }).filter(([, value]) => value !== undefined),
-            )
-          : undefined,
+const registerComputerImages = Effect.fn("McpHttpServer.registerComputerImages")(function* () {
+  const services = yield* Effect.context<
+    | DesktopComputerLink.DesktopComputerLink
+    | ThreadManagementService.ThreadManagementService
+    | ServerConfig.ServerConfig
+    | FileSystem.FileSystem
+    | Path.Path
+  >();
+  const built = yield* decodeAsAdvertised(ComputerScreenshotToolkit);
+  const handle = (name: "computer_screenshot" | "computer_fill_form", payload: object) =>
+    built.handle(name, payload as Schema.Json).pipe(
+      Stream.unwrap,
+      Stream.run(Sink.last()),
+      Effect.flatMap(Effect.fromOption),
+      Effect.filterOrFail(
+        (output) => !output.isFailure,
+        (output) => output.result,
+      ),
     );
-  },
-);
+  const detail = (error: unknown) =>
+    isDesktopComputerToolFailure(error)
+      ? Object.fromEntries(
+          Object.entries({
+            code: error.code,
+            message: error.message,
+            missing: error.missing,
+            recovery: error.recovery,
+            engine: error.engine,
+            engineMessage: error.engineMessage,
+          }).filter(([, value]) => value !== undefined),
+        )
+      : undefined;
+  const errorMessage = (error: unknown) =>
+    typeof error === "object" && error !== null && "message" in error
+      ? String(error.message)
+      : "Computer control failed.";
+  yield* registerImageTool(
+    ComputerScreenshotTool,
+    (payload) => handle("computer_screenshot", payload),
+    (effect) => effect.pipe(Effect.provide(services)),
+    "computer",
+    errorMessage,
+    detail,
+    (payload) => payload.include_image !== false,
+  );
+  yield* registerImageTool(
+    ComputerFillFormTool,
+    (payload) => handle("computer_fill_form", payload),
+    (effect) => effect.pipe(Effect.provide(services)),
+    "computer",
+    errorMessage,
+    detail,
+    (payload) => payload.screenshot === true && payload.include_image !== false,
+  );
+});
 
 /**
  * Tools that hand work to another thread's agent: they create it, message it,
@@ -1133,7 +1152,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
       // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
-      if (toolName === HTML_RENDER_TOOL_NAME) {
+      if (toolName === HTML_RENDER_TOOL_NAME || toolName === "computer_fill_form") {
         return server.addTool(options);
       }
       return server.addTool({
@@ -1332,7 +1351,7 @@ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, Proj
 
 export const layerComputerToolkit = Layer.mergeAll(
   toolkitRegistration(ComputerToolkit, ComputerHandlers.layer),
-  imageToolRegistration(registerComputerScreenshot(), ComputerHandlers.layerScreenshot),
+  imageToolRegistration(registerComputerImages(), ComputerHandlers.layerScreenshot),
 );
 
 export const layerAttachmentToolkit = toolkitRegistration(

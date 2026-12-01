@@ -2850,7 +2850,10 @@ export default function ChatView(props: ChatViewProps) {
                 ? "Available once the thread's worktree is set up."
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
-  const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
+  const computerTaskAvailable = serverConfig?.environment.capabilities.isolatedSideChats === true;
+  const sendSideChatStable = useStableCallback((prompt: string, isolated?: boolean) =>
+    sideChat.open(prompt, isolated),
+  );
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
       environmentId,
@@ -3015,6 +3018,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
+    computerTaskAvailable,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
@@ -3661,6 +3665,7 @@ export default function ChatView(props: ChatViewProps) {
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                 sideChatAvailable={sideChat.available}
+                                computerTaskAvailable={computerTaskAvailable}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined

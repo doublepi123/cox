@@ -40,6 +40,7 @@ export type DesktopComputerUseState = typeof DesktopComputerUseState.Type;
 export const DesktopComputerOperationState = Schema.Literals([
   "operating",
   "waiting-model",
+  "waiting-user",
   "waiting-confirmation",
   "completed",
   "failed",
@@ -52,6 +53,14 @@ const WindowId = Schema.String;
 export const DesktopComputerDelivery = Schema.Literals(["background", "foreground"]);
 export type DesktopComputerDelivery = typeof DesktopComputerDelivery.Type;
 
+export const DesktopComputerFormFields = Schema.Array(
+  Schema.Struct({
+    title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160)),
+    role: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80))),
+    value: Schema.String.check(Schema.isMaxLength(2048)),
+  }),
+).check(Schema.isMinLength(1), Schema.isMaxLength(6));
+
 export const DesktopComputerAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("status") }),
   Schema.Struct({
@@ -60,6 +69,12 @@ export const DesktopComputerAction = Schema.Union([
     title: Schema.optional(Schema.String),
   }),
   Schema.Struct({ kind: Schema.Literal("screenshot"), windowId: WindowId }),
+  Schema.Struct({
+    kind: Schema.Literal("fillForm"),
+    windowId: WindowId,
+    fields: DesktopComputerFormFields,
+    screenshot: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({
     kind: Schema.Literal("uiTree"),
     windowId: WindowId,
@@ -203,7 +218,14 @@ export type DesktopComputerReply = typeof DesktopComputerReply.Type;
 export const DesktopComputerThreadEvent = Schema.Struct({
   type: Schema.Literal("cox:computer-thread"),
   threadId: Schema.String,
-  state: Schema.Literals(["waiting-model", "completed", "failed", "stopped", "cancelled"]),
+  state: Schema.Literals([
+    "waiting-model",
+    "waiting-user",
+    "completed",
+    "failed",
+    "stopped",
+    "cancelled",
+  ]),
 });
 export type DesktopComputerThreadEvent = typeof DesktopComputerThreadEvent.Type;
 
@@ -212,6 +234,7 @@ export const DesktopComputerAvailability = Schema.Struct({
   enabled: Schema.Boolean,
   ready: Schema.Boolean,
   missing: Schema.Array(DesktopComputerPermission),
+  formFill: Schema.optional(Schema.Boolean),
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
 

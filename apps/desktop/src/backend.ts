@@ -46,7 +46,9 @@ function validateComputerThreadEvent(value: object): DesktopComputerThreadEvent 
     typeof value.threadId !== "string" ||
     !("state" in value) ||
     typeof value.state !== "string" ||
-    !["waiting-model", "completed", "failed", "stopped", "cancelled"].includes(value.state)
+    !["waiting-model", "waiting-user", "completed", "failed", "stopped", "cancelled"].includes(
+      value.state,
+    )
   )
     throw new Error("Invalid computer thread event.");
   return value as DesktopComputerThreadEvent;
@@ -70,6 +72,7 @@ export interface BackendOptions {
     readonly enabled: boolean;
     readonly ready: boolean;
     readonly missing: readonly string[];
+    readonly formFill?: boolean;
   };
 }
 
@@ -325,6 +328,7 @@ export class BackendProcess {
     readonly enabled: boolean;
     readonly ready: boolean;
     readonly missing: readonly string[];
+    readonly formFill?: boolean;
   }): void {
     if (this.child?.connected && !this.stopping)
       this.child.send({ type: "cox:computer-availability", ...state }, () => {});

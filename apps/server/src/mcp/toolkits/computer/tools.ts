@@ -1,13 +1,33 @@
-import { DesktopComputerToolFailure, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  DesktopComputerFormFields,
+  DesktopComputerToolFailure,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const computerToolsVisible = (): boolean =>
   DesktopComputerLink.computerAvailability().enabled &&
   McpInvocationContext.hiddenFromOutsideClients();
+
+const computerFormVisible = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return (
+    computerToolsVisible() &&
+    DesktopComputerLink.computerAvailability().formFill === true &&
+    scope?.client === undefined
+  );
+};
 
 const shared = {
   failure: Schema.Union([DesktopComputerToolFailure, OrchestratorMcpFailure]),
@@ -69,26 +89,84 @@ const WindowsTool = Tool.make("computer_windows", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, computerToolsVisible);
 
+const ScreenshotImage = Schema.Struct({
+  mimeType: Schema.Literal("image/png"),
+  data: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+});
+const SavedScreenshot = {
+  screenshotPath: Schema.optional(
+    Schema.String.annotate({
+      description: "Private local path when save was explicitly requested.",
+    }),
+  ),
+  saveError: Schema.optional(Schema.String),
+  captureError: Schema.optional(Schema.String),
+};
+const imageToolDependencies = [
+  ...shared.dependencies,
+  ServerConfig.ServerConfig,
+  FileSystem.FileSystem,
+  Path.Path,
+];
+
 export const ScreenshotTool = Tool.make("computer_screenshot", {
   ...shared,
+  dependencies: imageToolDependencies,
   description:
-    "Capture one window by id and return the image with its frameId and pixel size. Later clicks use pixels of this image.",
-  parameters: Schema.Struct({ window_id: WindowId }),
+    "Capture one window by id and return the image with its frameId and pixel size. Later clicks use pixels of this image. If the user wants the screenshot in a document, request save, insert the image from screenshotPath immediately, and verify the document before continuing. The tool does not upload or write to the document.",
+  parameters: Schema.Struct({
+    window_id: WindowId,
+    save: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Save a private copy in Cox data and return its local path.",
+      }),
+    ),
+    include_image: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Set to false to return metadata without embedding the image. Defaults to true.",
+      }),
+    ),
+  }),
   success: Schema.Struct({
     frameId: Schema.NullOr(Schema.String),
     width: Schema.Number,
     height: Schema.Number,
-    screenshot: Schema.Struct({
-      mimeType: Schema.String,
-      data: Schema.String,
-      width: Schema.Number,
-      height: Schema.Number,
-    }),
+    screenshot: Schema.optional(ScreenshotImage),
+    ...SavedScreenshot,
   }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, computerToolsVisible);
+
+export const FillFormTool = Tool.make("computer_fill_form", {
+  ...shared,
+  dependencies: imageToolDependencies,
+  description:
+    "Fill one to six text fields in a single window by exact accessibility title (description if untitled) and optional role. Use computer_ui_tree to verify unique field titles. Stops at the first field it cannot verify. If mayHaveChanged is true, check the affected field before retrying. Does not click, press keys, or submit. Set screenshot to true for an inline preview or save to true for a private local path. If the user requested a screenshot in a document, insert the image from screenshotPath immediately and verify the document before continuing.",
+  parameters: Schema.Struct({
+    window_id: WindowId,
+    fields: DesktopComputerFormFields,
+    screenshot: Schema.optional(Schema.Boolean),
+    save: Schema.optional(Schema.Boolean),
+    include_image: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Set to false to omit the embedded preview even when screenshot is requested.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    result: Schema.Unknown,
+    frameId: Schema.optional(Schema.NullOr(Schema.String)),
+    screenshot: Schema.optional(ScreenshotImage),
+    ...SavedScreenshot,
+  }),
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, computerFormVisible);
 
 const UiTreeTool = Tool.make("computer_ui_tree", {
   ...shared,
@@ -187,4 +265,4 @@ export const ComputerToolkit = Toolkit.make(
   ForegroundTool,
 );
 
-export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool);
+export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool, FillFormTool);

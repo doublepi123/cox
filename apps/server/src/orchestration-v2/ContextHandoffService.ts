@@ -26,6 +26,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { ISOLATED_COMPUTER_TASK_HANDOFF } from "./computerTaskContext.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
@@ -98,6 +99,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly isolated?: true;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -621,10 +623,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         strategy: "manual_context",
         status: "ready",
         summaryMessageId: null,
-        summaryText: makeSideChatContext({
-          parentThreadId: input.parentThreadId,
-          digest: input.parentItems,
-        }),
+        summaryText: input.isolated
+          ? ISOLATED_COMPUTER_TASK_HANDOFF
+          : makeSideChatContext({
+              parentThreadId: input.parentThreadId,
+              digest: input.parentItems,
+            }),
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,

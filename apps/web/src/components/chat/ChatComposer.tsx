@@ -412,6 +412,7 @@ export interface ChatComposerProps {
   onToggleKeepFullHistory: () => void;
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
+  computerTaskAvailable?: boolean;
   sideChatDisabledReason?: string | null;
 
   onFreshSession?: (() => void) | undefined;
@@ -1199,6 +1200,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     threadPullRequests,
     planModeUiEnabled,
     sideChatAvailable: props.sideChatAvailable === true,
+    computerTaskAvailable: props.computerTaskAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
@@ -1952,7 +1954,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "side" || item.command === "btw") {
+      if (item.command === "side" || item.command === "btw" || item.command === "computer") {
         if (props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
           trigger.rangeStart,

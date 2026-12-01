@@ -5217,7 +5217,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    const sourceRun =
+      command.sideChat === true && command.isolatedSideChat === true
+        ? null
+        : runForSourcePoint(sourceProjection, command.sourcePoint);
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
@@ -5265,6 +5268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetThreadId: command.targetThreadId,
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
+        ...(command.sideChat && command.isolatedSideChat ? { isolatedSideChat: true } : {}),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
@@ -7773,6 +7777,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           undefined);
     const sideChatFork =
       pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+    const isolatedSideChatFork =
+      sideChatFork && projection.thread.lineage.isolatedSideChat === true;
     // Opened during the parent's first turn: the digest is the whole context.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
@@ -7850,7 +7856,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
           );
     const forkExecution =
-      pendingForkTransfer === undefined || sourceRun === null
+      pendingForkTransfer === undefined || sourceRun === null || isolatedSideChatFork
         ? null
         : yield* mapDispatchError(command)(
             commandPolicy.decideForkExecution({
@@ -7974,7 +7980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : []),
     ];
     const sideChatParentItems =
-      !sideChatFork || sourceProjection === null
+      !sideChatFork || isolatedSideChatFork || sourceProjection === null
         ? []
         : [
             ...(sideChatWithoutSource ? yield* readInheritedItems(sourceProjection.thread) : []),
@@ -8001,6 +8007,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderInstanceId: modelSelection.instanceId,
               coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, sideChatParentItems),
               parentItems: sideChatParentItems,
+              ...(isolatedSideChatFork ? { isolated: true } : {}),
               createdAt: now,
             })
             .pipe(mapDispatchError(command));
@@ -8459,7 +8466,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadRef: providerThread.nativeThreadRef,
           };
     const portableForkContext =
-      portableForkHandoff ?? (sideChatWithoutSource ? sideChatContextHandoff : null);
+      portableForkHandoff ??
+      (sideChatWithoutSource || isolatedSideChatFork ? sideChatContextHandoff : null);
     const portableForkResolution: OrchestrationV2ContextTransferResolution | null =
       pendingForkTransfer === undefined || portableForkContext === null
         ? null

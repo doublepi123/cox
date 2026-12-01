@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.2.54 — 2026-12-01
+
+- Fill and verify up to six accessible text fields in one Cox Desktop computer tool call, with
+  optional capture and explicit progress on interruption. No automatic submission or replay.
+- Save computer screenshots to a private local path for immediate handoff; inline previews are
+  optional. The desktop overlay distinguishes local actions, model waits, user input and approval.
+- Use `/computer` to start a scoped side chat without replaying the main thread to the provider.
+  See [computer tasks and latency measurement](docs/user/computer-task-context.md).
+- Batch filling and the revised overlay require Cox Desktop 0.2.46.
+
 ## 0.2.53 — 2026-11-30
 
 - Selectively port the November 30 T3 batch: 144 of 339 upstream commits adapted. See the

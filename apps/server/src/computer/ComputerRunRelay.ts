@@ -45,7 +45,20 @@ export const computerThreadEvent = (
         ? runStatusComputerState(event.payload.status)
         : undefined;
     case "turn-item.updated":
-      return event.payload.type === "run_interrupt_request" ? "stopped" : undefined;
+      if (event.payload.type === "run_interrupt_request") return "stopped";
+      if (
+        event.payload.parentItemId === null &&
+        (event.payload.type === "approval_request" || event.payload.type === "user_input_request")
+      ) {
+        if (event.payload.status === "waiting") return "waiting-user";
+        if (
+          event.payload.status === "completed" ||
+          event.payload.status === "failed" ||
+          event.payload.status === "cancelled"
+        )
+          return "waiting-model";
+      }
+      return undefined;
     case "thread.archived":
     case "thread.deleted":
       return "cancelled";
@@ -74,7 +87,8 @@ export const make = Effect.gen(function* () {
             const state = computerThreadEvent(stored.event);
             if (state === undefined) return;
             yield* link.notifyThread(threadId, state);
-            if (state !== "stopped") link.release(threadId);
+            if (state === "completed" || state === "failed" || state === "cancelled")
+              link.release(threadId);
           }),
         ),
         Effect.catch(() => Effect.logWarning("Computer control run relay stopped")),

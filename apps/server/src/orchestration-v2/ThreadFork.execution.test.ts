@@ -836,7 +836,12 @@ const createParent = (threadId: ThreadId) =>
     });
   });
 
-const forkSideChat = (commandId: string, sourceThreadId: ThreadId, targetThreadId: ThreadId) =>
+const forkSideChat = (
+  commandId: string,
+  sourceThreadId: ThreadId,
+  targetThreadId: ThreadId,
+  isolatedSideChat?: true,
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     return yield* orchestrator.dispatch({
@@ -846,6 +851,7 @@ const forkSideChat = (commandId: string, sourceThreadId: ThreadId, targetThreadI
       targetThreadId,
       sourcePoint: { type: "latest_stable" },
       sideChat: true,
+      ...(isolatedSideChat ? { isolatedSideChat } : {}),
       createdBy: "user",
       creationSource: "web",
     });
@@ -939,6 +945,48 @@ it.effect("a side chat of an idle parent still starts with the framing note", ()
       handoff!.summaryText.startsWith("You are in a side chat beside the main thread."),
     );
     assert.notInclude(handoff!.summaryText, "Main thread activity");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("an isolated computer side chat never replays stable or live parent history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("computer-task-parent");
+    const sideChatId = ThreadId.make("computer-task-child");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("computer-task-stable"),
+      ordinal: 1,
+      status: "completed",
+      text: "PRIVATE-STABLE-" + "unrelated background ".repeat(1_000),
+      stable: true,
+    });
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("computer-task-live"),
+      ordinal: 2,
+      status: "running",
+      text: "PRIVATE-CURRENT-PARENT-STEP",
+      stable: false,
+    });
+    const parentBefore = yield* orchestrator.getThreadProjection(parentId);
+    yield* forkSideChat("computer-task-fork", parentId, sideChatId, true);
+    yield* askSideChat(sideChatId, "computer-task-message");
+
+    const isolated = yield* orchestrator.getThreadProjection(sideChatId);
+    assert.equal(isolated.thread.lineage.isolatedSideChat, true);
+    assert.isNull(isolated.providerThreads[0]?.forkedFrom);
+    assert.lengthOf(isolated.contextHandoffs, 1);
+    assert.include(isolated.contextHandoffs[0]!.summaryText, "isolated computer task");
+    assert.notInclude(isolated.contextHandoffs[0]!.summaryText, parentId);
+    assert.notInclude(isolated.contextHandoffs[0]!.summaryText, "PRIVATE-");
+    assert.equal(isolated.contextHandoffs[0]!.strategy, "manual_context");
+    assert.equal(isolated.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    const parentAfter = yield* orchestrator.getThreadProjection(parentId);
+    assert.deepEqual(parentAfter.messages, parentBefore.messages);
+    assert.deepEqual(parentAfter.runs, parentBefore.runs);
+    assert.deepEqual(parentAfter.providerThreads, parentBefore.providerThreads);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
@@ -1379,7 +1427,7 @@ it.effect("prefers the provider-switch handoff item when a dispatch also consume
   ),
 );
 
-const runForkWithFailingNativeSource = (forkFailures: number) => {
+const runForkWithFailingNativeSource = (forkFailures: number, isolatedSideChat = false) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
@@ -1555,7 +1603,13 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       commandId: CommandId.make("fork-missing-fork"),
       sourceThreadId,
       targetThreadId,
-      sourcePoint: { type: "run", runId: sourceRunId },
+      ...(isolatedSideChat
+        ? {
+            sourcePoint: { type: "latest_stable" },
+            sideChat: true,
+            isolatedSideChat: true,
+          }
+        : { sourcePoint: { type: "run", runId: sourceRunId } }),
       createdBy: "user",
       creationSource: "web",
     });
@@ -1610,4 +1664,18 @@ it.effect("a native fork that fails before its last attempt still forks natively
     assert.equal(projection.contextTransfers[0]?.status, "consumed");
     assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
   }),
+);
+
+it.effect(
+  "the isolated side-chat provider receives its own prompt without native fork or replay",
+  () =>
+    Effect.gen(function* () {
+      const { projection, turn, forkCalls } = yield* runForkWithFailingNativeSource(0, true);
+      assert.equal(forkCalls, 0);
+      assert.isNull(projection.providerThreads[0]?.forkedFrom);
+      assert.include(turn.message.text, "Continue the fork");
+      assert.include(turn.message.text, "isolated computer task");
+      assert.notInclude(turn.message.text, "FORKED_SOURCE_MARKER");
+      assert.notInclude(turn.message.text, "fork-missing-source");
+    }),
 );

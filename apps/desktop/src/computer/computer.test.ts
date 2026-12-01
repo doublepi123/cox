@@ -21,6 +21,7 @@ import {
   resolveComputerEngine,
 } from "./engine.ts";
 import { createComputerOverlayPage } from "./overlay-page.ts";
+import { prepareComputerActionReply } from "./reply.ts";
 
 const directories: string[] = [];
 async function fakeEngine(script: string) {
@@ -585,10 +586,65 @@ describe("desktop computer host", () => {
         step: "Typing",
         state: value,
       });
-      expect(html).toContain(`data-state="${value}"`);
+      expect(html).toContain(`data-state="${value === "operating" ? "executing-tool" : value}"`);
       expect(html).toContain(
         value === "stopped" ? "Resume" : value === "failed" ? "Settings" : "Stop",
       );
     }
+  });
+  it("distinguishes waiting for the user from executing and waiting for the model", () => {
+    const overlay = {
+      threadId: "thread",
+      environmentId: "env",
+      threadTitle: "Title",
+      agent: "Agent",
+    };
+    expect(
+      createComputerOverlayPage("zh-CN", { ...overlay, state: "operating", step: "waiting-user" }),
+    ).toContain('data-state="waiting-user">等待你暂停操作');
+    expect(
+      createComputerOverlayPage("en", { ...overlay, state: "operating", step: "click" }),
+    ).toContain('data-state="executing-tool">Executing tool');
+    expect(
+      createComputerOverlayPage("en", {
+        ...overlay,
+        state: "waiting-model",
+        step: "screenshot",
+        image: "data:image/png;base64,preview",
+      }),
+    ).toContain('<img alt="Target window screenshot" src="data:image/png;base64,preview">');
+  });
+  it("keeps a form checkpoint's resume metadata separate from its screenshot", () => {
+    const capture = {
+      mimeType: "image/png",
+      data: "checkpoint-image",
+      width: 640,
+      height: 480,
+      frameId: "final",
+    };
+    const checkpoint = {
+      window: "window:form",
+      completed: [0],
+      remaining: [1, 2],
+      status: "blocked",
+      failure: { code: "user-intervened" },
+    };
+    expect(prepareComputerActionReply("fillForm", { ...checkpoint, capture })).toEqual({
+      result: checkpoint,
+      image: capture,
+      state: "operating",
+      step: "waiting-user",
+    });
+    expect(
+      prepareComputerActionReply("fillForm", { ...checkpoint, failure: { code: "cancelled" } }),
+    ).toMatchObject({ state: "stopped", image: undefined });
+    expect(
+      prepareComputerActionReply("fillForm", { ...checkpoint, failure: { code: "stale" } }),
+    ).toMatchObject({ state: "failed", step: "form-blocked" });
+    expect(prepareComputerActionReply("screenshot", capture)).toMatchObject({
+      result: { frameId: "final", width: 640, height: 480 },
+      image: capture,
+      state: "waiting-model",
+    });
   });
 });

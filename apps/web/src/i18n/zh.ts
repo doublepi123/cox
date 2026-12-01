@@ -4696,6 +4696,14 @@ export const zh = {
   "The agent won't see earlier messages in this thread.": "Agent 不会收到此对话中此前的消息。",
   "Keep the current session": "保留当前会话",
   "Start a fresh session; earlier messages stay visible": "开启全新会话；此前消息仍保留显示",
+  "Run one computer step in an isolated side chat": "在独立的侧边会话执行一步电脑操作",
+  "Computer task not started": "未启动电脑操作",
+  "Open an existing main chat to start an isolated computer task.":
+    "打开已有主会话后，再启动独立的电脑操作。",
+  "Update this environment's Cox server to use isolated computer tasks.":
+    "请更新此环境的 Cox 服务端，再使用独立的电脑操作。",
+  "After /computer, enter the goal, relevant fields, and completed steps.":
+    "请在 /computer 后填写目标、相关字段和已完成的步骤。",
   "New thread each run": "每次运行创建新对话",
   "One thread, continuing the conversation": "同一对话，延续上下文",
   "One thread, fresh session each run": "同一对话，每次使用全新会话",

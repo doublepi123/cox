@@ -605,7 +605,7 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/sidebar")).toBeNull();
     expect(parseSideChatCommand("/btwx")).toBeNull();
     expect(parseSideChatCommand("ask /side later")).toBeNull();
-    const items = (["side", "btw", "clear", "plan"] as const).map((command) => ({
+    const items = (["side", "btw", "computer", "clear", "plan"] as const).map((command) => ({
       id: `slash:${command}`,
       type: "slash-command" as const,
       command,
@@ -615,5 +615,16 @@ describe("parseSideChatCommand", () => {
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
       "slash:plan",
     ]);
+  });
+
+  it("recognizes an isolated computer step only at the start of the message", () => {
+    const step = "Goal: show preview\nRelevant field: color=green\nCompleted: selected account";
+    expect(parseSideChatCommand("/computer")).toEqual({ prompt: "", computer: true });
+    expect(parseSideChatCommand(` /COMPUTER ${step} `)).toEqual({
+      prompt: step,
+      computer: true,
+    });
+    expect(parseSideChatCommand("not /computer")).toBeNull();
+    expect(parseSideChatCommand("/computer_status")).toBeNull();
   });
 });

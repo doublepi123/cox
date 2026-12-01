@@ -4862,6 +4862,15 @@ export const en = {
   "Keep the current session": "Keep the current session",
   "Start a fresh session; earlier messages stay visible":
     "Start a fresh session; earlier messages stay visible",
+  "Run one computer step in an isolated side chat":
+    "Run one computer step in an isolated side chat",
+  "Computer task not started": "Computer task not started",
+  "Open an existing main chat to start an isolated computer task.":
+    "Open an existing main chat to start an isolated computer task.",
+  "Update this environment's Cox server to use isolated computer tasks.":
+    "Update this environment's Cox server to use isolated computer tasks.",
+  "After /computer, enter the goal, relevant fields, and completed steps.":
+    "After /computer, enter the goal, relevant fields, and completed steps.",
   "New thread each run": "New thread each run",
   "One thread, continuing the conversation": "One thread, continuing the conversation",
   "One thread, fresh session each run": "One thread, fresh session each run",

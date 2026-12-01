@@ -7,6 +7,7 @@ import type {
   DesktopComputerUseState,
 } from "@t3tools/contracts";
 import { EngineRpcError, type EngineClient } from "./engine.ts";
+import { fillComputerForm } from "./form.ts";
 
 export function permissionState(capabilities: Record<string, unknown>, globalLive: boolean) {
   const permission = (value: unknown): "granted" | "denied" | "unknown" =>
@@ -57,6 +58,8 @@ export const USER_PAUSE_MS = 1_000;
 export const USER_PAUSE_LIMIT_MS = 30_000;
 export const WINDOW_SETTLE_MS = 200;
 const USER_PAUSE_POLL_MS = 250;
+const FORM_DEADLINE_MS = 45_000;
+const FORM_RPC_LIMIT_MS = 8_000;
 const backgroundInput = new Set(["click", "type", "press", "scroll", "element"]);
 
 export type ComputerKeyWindow = { app: string; pid: number | null; windowId: string } | null;
@@ -278,7 +281,7 @@ export class ComputerExecutor {
   }
   async threadEvent(threadId: string, state: string) {
     if (state === "cancelled" || state === "stopped") this.cancelThread(threadId);
-    if (state === "waiting-model") return;
+    if (state === "waiting-model" || state === "waiting-user") return;
     if (this.foregroundWindows.delete(threadId) || state === "completed" || state === "failed") {
       this.foregroundWindows.clear();
       await this.client.request("control.revoke", {}).catch(() => undefined);
@@ -302,9 +305,11 @@ export class ComputerExecutor {
   }) {
     return new Promise<unknown>((resolve, reject) => {
       let cancelled = false;
+      let activeForm = false;
+      const deadline = performance.now() + FORM_DEADLINE_MS;
       const cancel = () => {
         cancelled = true;
-        reject({ code: "cancelled", message: "Thread action was cancelled." });
+        if (!activeForm) reject({ code: "cancelled", message: "Thread action was cancelled." });
       };
       const queue = this.queues.get(request.threadId) ?? new Set<() => void>();
       queue.add(cancel);
@@ -370,7 +375,48 @@ export class ComputerExecutor {
           step: request.action.kind,
         });
         try {
-          resolve(await this.traced(request));
+          if (request.action.kind === "fillForm") {
+            activeForm = true;
+            const action = request.action;
+            const result = await fillComputerForm(action, {
+              guard: () => {
+                if (this.stopped)
+                  throw { code: "stopped", message: "Computer control is stopped." };
+                if (cancelled)
+                  throw { code: "cancelled", message: "The form operation was cancelled." };
+                if (!this.options.state().ready)
+                  throw { code: "permission", message: "Computer control is no longer ready." };
+                if (performance.now() >= deadline)
+                  throw { code: "timeout", message: "The form operation reached its time limit." };
+                if ((this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS)
+                  throw {
+                    code: "user-intervened",
+                    message: "The user is active. No further fields were touched.",
+                    recovery: "Wait for the user, then re-read the window before resuming.",
+                  };
+              },
+              rpc: (method, params) =>
+                this.client.request(
+                  method,
+                  params,
+                  Math.max(1, Math.min(FORM_RPC_LIMIT_MS, deadline - performance.now())),
+                  request.threadId,
+                  true,
+                ),
+              failure: (error) => this.formFailure(error),
+              progress: (completed, total) =>
+                this.options.showOperation({
+                  threadId: request.threadId,
+                  threadTitle: request.threadTitle,
+                  agent: request.agent,
+                  state: "operating",
+                  step: `fillForm:${completed}/${total}`,
+                }),
+            });
+            const image = "capture" in result ? captureImage(result.capture) : undefined;
+            if (image) this.frames.set(action.windowId, image);
+            resolve(result);
+          } else resolve(await this.traced(request));
         } catch (error) {
           const known =
             typeof error === "object" &&
@@ -441,6 +487,37 @@ export class ComputerExecutor {
         () => {},
       );
     });
+  }
+  private formFailure(error: unknown): ComputerFailure {
+    if (error instanceof EngineRpcError) {
+      if (error.code === -32015) {
+        this.latchFromEngine();
+        return { code: "stopped", message: "The user stopped computer control." };
+      }
+      if (error.code === -32000 || error.code === -32029)
+        return {
+          code: "permission",
+          message: "Computer control or the target window is missing permission.",
+          recovery: PERMISSION_RECOVERY,
+        };
+      const mapped = engineFailure(error);
+      if (mapped)
+        return {
+          code: mapped.code,
+          message: "The computer engine stopped the form operation.",
+          ...(mapped.recovery ? { recovery: mapped.recovery } : {}),
+        };
+    }
+    if (typeof error === "object" && error !== null && "code" in error && "message" in error)
+      return error as ComputerFailure;
+    const timeout = error instanceof Error && error.message.includes("timed out");
+    return {
+      code: timeout ? "timeout" : "engine",
+      message: timeout
+        ? "The app did not answer within the form operation time limit."
+        : "The computer engine could not finish the form operation.",
+      recovery: "Inspect the current window before resuming.",
+    };
   }
   async preview(windowId: string) {
     const frame = this.frames.get(windowId);
@@ -578,6 +655,13 @@ export class ComputerExecutor {
         message: "Foreground control was declined.",
         recovery: "Do not continue in the foreground; use computer_element or ask the user.",
       };
+    this.options.showOperation({
+      threadId: request.threadId,
+      threadTitle: request.threadTitle,
+      agent: request.agent,
+      state: "operating",
+      step: "foreground",
+    });
     await this.rpc(request.threadId, "control.grant", {
       reason,
       confirmationId: randomUUID(),

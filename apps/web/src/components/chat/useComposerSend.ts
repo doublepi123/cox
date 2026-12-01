@@ -251,7 +251,8 @@ interface ComposerSendInput {
   readonly acknowledgeActiveThreadWoke: () => void;
   readonly handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
   /** Resolves true once the side chat started and got the prompt. */
-  readonly onSideChat?: ((prompt: string) => Promise<boolean>) | undefined;
+  readonly onSideChat?: ((prompt: string, isolated?: boolean) => Promise<boolean>) | undefined;
+  readonly computerTaskAvailable: boolean;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
@@ -340,6 +341,7 @@ export function useComposerSend(input: ComposerSendInput) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat,
+    computerTaskAvailable,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
@@ -515,12 +517,37 @@ export function useComposerSend(input: ComposerSendInput) {
       };
     }
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
+    const parsedSideChatCommand = parseSideChatCommand(promptAtSend);
+    if (parsedSideChatCommand?.computer && directAnnotation) {
+      notifyDirectAnnotationAttached();
+      return;
+    }
     const sideChatCommand =
-      sendCtx && !directAnnotation && !queuedRunEdit.isEditing
-        ? parseSideChatCommand(promptAtSend)
-        : null;
+      sendCtx && !directAnnotation && !queuedRunEdit.isEditing ? parsedSideChatCommand : null;
     const answeringQuestion =
       Boolean(activePendingProgress) && sendCtx?.answeringPendingUserInput !== false;
+    if (
+      sideChatCommand?.computer &&
+      (!sideChatCommand.prompt ||
+        !computerTaskAvailable ||
+        sideChatDisabledReason !== null ||
+        !onSideChat)
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: t("Computer task not started"),
+          description:
+            sideChatDisabledReason ??
+            (!onSideChat
+              ? t("Open an existing main chat to start an isolated computer task.")
+              : !computerTaskAvailable
+                ? t("Update this environment's Cox server to use isolated computer tasks.")
+                : t("After /computer, enter the goal, relevant fields, and completed steps.")),
+        }),
+      );
+      return;
+    }
     // Where side chats are unavailable, `/side` text can still be a literal answer.
     if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
       toastManager.add(
@@ -551,7 +578,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      const started = await onSideChat(sideChatCommand.prompt);
+      const started = await onSideChat(sideChatCommand.prompt, sideChatCommand.computer);
       // Clear only what was sent; the user may have edited the draft or left meanwhile.
       if (
         started &&
@@ -663,7 +690,7 @@ export function useComposerSend(input: ComposerSendInput) {
             type: "warning",
             title: "Queued message not updated",
             description:
-              "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+              "A queued message can't move to a side chat. Remove /side, /btw or /computer to save it.",
           }),
         );
         return;

@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+import { fillComputerForm } from "./form.ts";
+
+const fields = [
+  { title: "Gateway URL", value: "https://example.invalid/v1" },
+  { title: "Model ID", role: "AXTextField", value: "demo-model" },
+];
+const action = { kind: "fillForm", windowId: "42", fields, screenshot: true } as const;
+const window = { id: "42", pid: 10, app: "Settings", title: "Gateway", focused: false };
+const capture = { data: "cG5n", mimeType: "image/png", width: 120, height: 80 };
+
+function fixture() {
+  const nodes = [
+    { ref: "e1", title: null, description: "Gateway URL", value: null },
+    { ref: "e2", title: "Model ID", description: null, value: "old" },
+  ].map((node) => ({ ...node, enabled: true, role: "textfield", nativeRole: "AXTextField" }));
+  const state = { windows: [window], active: false };
+  const rpc = vi.fn(async (method: string, raw: unknown) => {
+    const params = raw as { query?: { title: string }; ref?: string; value?: string };
+    if (method === "windows") return state.windows;
+    if (method === "ax.query")
+      return nodes.filter((n) => (n.title ?? n.description)?.includes(params.query?.title ?? ""));
+    if (method === "ax.node") return nodes.find((n) => n.ref === params.ref);
+    if (method === "ax.setValue") {
+      const node = nodes.find((n) => n.ref === params.ref)!;
+      node.value = params.value ?? null;
+      return null;
+    }
+    if (method === "capture") return capture;
+    throw new Error("Unexpected call");
+  });
+  const options: Parameters<typeof fillComputerForm>[1] = {
+    guard: () => {
+      if (state.active) throw { code: "user-intervened", message: "User active" };
+    },
+    rpc,
+    failure: (error) => error as ReturnType<Parameters<typeof fillComputerForm>[1]["failure"]>,
+    progress: vi.fn(),
+  };
+  return { nodes, state, rpc, options };
+}
+
+describe("computer fill form", () => {
+  it("fills and reads back two fields, then captures without click, keystrokes or submit", async () => {
+    const { nodes, rpc, options } = fixture();
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "completed",
+      completed: 2,
+      remaining: 0,
+      capture,
+    });
+    expect(nodes.map((node) => node.value)).toEqual(fields.map((field) => field.value));
+    expect(
+      rpc.mock.calls
+        .map(([method]) => method)
+        .filter((method) => !["windows", "ax.query"].includes(method)),
+    ).toEqual(["ax.setValue", "ax.node", "ax.setValue", "ax.node", "capture"]);
+    expect(options.progress).toHaveBeenLastCalledWith(2, 2);
+  });
+
+  it("preflights the whole form and never writes when a later field is ambiguous", async () => {
+    const { nodes, rpc, options } = fixture();
+    nodes.push({ ...nodes[1]!, ref: "e3" });
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "blocked",
+      completed: 0,
+      remaining: 2,
+      failure: { code: "ax-not-found" },
+    });
+    expect(
+      rpc.mock.calls.some(([method]) => method === "ax.setValue" || method === "capture"),
+    ).toBe(false);
+  });
+
+  it("stops after one verified field when the user resumes activity", async () => {
+    const { state, rpc, options } = fixture();
+    options.progress = (done) => {
+      if (done === 1) state.active = true;
+    };
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "blocked",
+      completed: 1,
+      remaining: 1,
+      failure: { code: "user-intervened" },
+    });
+    expect(rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toHaveLength(1);
+    expect(rpc.mock.calls.some(([method]) => method === "capture")).toBe(false);
+  });
+
+  it("stops if the window was reused and reports the new target state", async () => {
+    const { state, rpc, options } = fixture();
+    options.progress = (done) => {
+      if (done === 1) state.windows = [{ ...window, pid: 20 }];
+    };
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "blocked",
+      completed: 1,
+      remaining: 1,
+      window: { pid: 20 },
+      failure: { code: "not-found" },
+    });
+    expect(rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toHaveLength(1);
+  });
+
+  it("excludes protected fields during preflight even when the normalized role is textfield", async () => {
+    const { nodes, rpc, options } = fixture();
+    nodes[0]!.nativeRole = "AXSecureTextField";
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "blocked",
+      completed: 0,
+      remaining: 2,
+      failure: { code: "protected" },
+    });
+    expect(rpc.mock.calls.some(([method]) => method === "ax.setValue")).toBe(false);
+  });
+
+  it("marks an unconfirmed write and does not apply the next one or capture", async () => {
+    const { rpc, options } = fixture();
+    const original = options.rpc;
+    options.rpc = (method, params) =>
+      method === "ax.setValue" ? Promise.resolve(null) : original(method, params);
+    expect(await fillComputerForm(action, options)).toMatchObject({
+      status: "blocked",
+      completed: 0,
+      remaining: 2,
+      mayHaveChanged: true,
+      failure: { code: "ax-action-failed" },
+    });
+    expect(rpc.mock.calls.some(([method]) => method === "capture")).toBe(false);
+  });
+});

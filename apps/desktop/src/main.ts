@@ -63,14 +63,10 @@ import {
   openEngine,
   resolveComputerEngine,
 } from "./computer/engine.ts";
-import {
-  captureImage,
-  ComputerExecutor,
-  initialComputerState,
-  permissionState,
-} from "./computer/executor.ts";
+import { ComputerExecutor, initialComputerState, permissionState } from "./computer/executor.ts";
 import { macAppIdentityResolver } from "./computer/app-identity.ts";
 import { createComputerOverlayPage, type ComputerOverlayState } from "./computer/overlay-page.ts";
+import { prepareComputerActionReply } from "./computer/reply.ts";
 import { createDesktopMenuTemplate } from "./native-menu.ts";
 import {
   InstanceOwnership,
@@ -1059,6 +1055,7 @@ async function start() {
     backend?.publishComputerAvailability({
       enabled: computerState.enabled,
       ready: computerState.ready,
+      formFill: true,
       missing,
     });
     if (window && !window.isDestroyed() && connectionMode === "local")
@@ -2336,6 +2333,7 @@ async function start() {
       computerAvailability: () => ({
         enabled: computerState.enabled,
         ready: computerState.ready,
+        formFill: true,
         missing: Object.entries(computerState.permissions)
           .filter(([, status]) => status !== "granted")
           .map(([permission]) => permission),
@@ -2369,55 +2367,38 @@ async function start() {
                 },
           };
         try {
-          const result = await computerExecutor.execute(request);
-          const capturedImage =
-            request.action.kind === "screenshot" ? captureImage(result) : undefined;
+          const reply = prepareComputerActionReply(
+            request.action.kind,
+            await computerExecutor.execute(request),
+          );
+          const isForm = request.action.kind === "fillForm";
           const targetId = "windowId" in request.action ? request.action.windowId : undefined;
-          if (targetId) {
-            try {
-              const image = capturedImage ?? (await computerExecutor.preview(targetId));
-              if (image)
-                publishComputerOverlay({
-                  threadId: request.threadId,
-                  environmentId: request.environmentId,
-                  threadTitle: request.threadTitle,
-                  agent: request.agent,
-                  step: request.action.kind,
-                  state: "waiting-model",
-                  image: `data:${image.mimeType};base64,${image.data}`,
-                });
-            } catch {
-              publishComputerOverlay({
-                threadId: request.threadId,
-                environmentId: request.environmentId,
-                threadTitle: request.threadTitle,
-                agent: request.agent,
-                step: request.action.kind,
-                state: "waiting-model",
-              });
-            }
-          } else
+          const prior = computerOverlayState;
+          const image =
+            reply.image ??
+            (!isForm && targetId
+              ? await computerExecutor.preview(targetId).catch(() => undefined)
+              : undefined);
+          if (
+            computerOverlayState === prior &&
+            (prior?.state !== "stopped" || reply.state === "stopped")
+          )
             publishComputerOverlay({
               threadId: request.threadId,
               environmentId: request.environmentId,
               threadTitle: request.threadTitle,
               agent: request.agent,
-              step: request.action.kind,
-              state: "waiting-model",
+              step: reply.step,
+              state: reply.state,
+              ...(image ? { image: `data:${image.mimeType};base64,${image.data}` } : {}),
             });
-          if (capturedImage)
-            return {
-              type: "cox:computer-reply",
-              id: request.id,
-              ok: true,
-              result: {
-                frameId: capturedImage.frameId,
-                width: capturedImage.width,
-                height: capturedImage.height,
-              },
-              image: capturedImage,
-            };
-          return { type: "cox:computer-reply", id: request.id, ok: true, result };
+          return {
+            type: "cox:computer-reply",
+            id: request.id,
+            ok: true,
+            result: reply.result,
+            ...(reply.image ? { image: reply.image } : {}),
+          };
         } catch (error) {
           const detail: Partial<DesktopComputerError> =
             typeof error === "object" && error !== null
@@ -2450,8 +2431,15 @@ async function start() {
         });
         const prior = computerOverlayState;
         if (!prior || prior.threadId !== event.threadId) return;
-        if (event.state === "waiting-model")
-          publishComputerOverlay({ ...prior, state: "waiting-model" });
+        if (
+          (event.state === "waiting-model" || event.state === "waiting-user") &&
+          (prior.state === "waiting-model" || prior.state === "waiting-user")
+        )
+          publishComputerOverlay({
+            ...prior,
+            state: event.state,
+            step: event.state === "waiting-user" ? "waiting-answer" : "",
+          });
         if (event.state === "completed" || event.state === "failed")
           publishComputerOverlay({ ...prior, state: event.state });
         if (event.state === "stopped" || event.state === "cancelled")

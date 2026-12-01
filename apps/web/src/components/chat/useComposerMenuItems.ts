@@ -66,6 +66,7 @@ export function useComposerMenuItems({
   threadPullRequests,
   planModeUiEnabled,
   sideChatAvailable,
+  computerTaskAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
   compactSlashCommandAvailable,
@@ -84,6 +85,7 @@ export function useComposerMenuItems({
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly planModeUiEnabled: boolean;
   readonly sideChatAvailable: boolean;
+  readonly computerTaskAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
@@ -246,6 +248,19 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(sideChatAvailable && computerTaskAvailable
+          ? ([
+              {
+                id: "slash:computer",
+                type: "slash-command",
+                command: "computer",
+                label: "/computer",
+                description:
+                  sideChatDisabledReason ??
+                  translateCurrent("Run one computer step in an isolated side chat"),
+              },
+            ] as const)
+          : []),
         ...(freshSessionAvailable
           ? ([
               {
@@ -290,7 +305,8 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionAvailable),
+          (item.command.name !== "clear" || !freshSessionAvailable) &&
+          (item.command.name !== "computer" || !sideChatAvailable || !computerTaskAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

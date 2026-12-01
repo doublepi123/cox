@@ -25,6 +25,7 @@ export function slashCommandItemsForPromptPosition(
       (item.type === "slash-command" &&
         item.command !== "side" &&
         item.command !== "btw" &&
+        item.command !== "computer" &&
         item.command !== "clear"),
   );
 }

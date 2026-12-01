@@ -688,3 +688,54 @@ it("does not offer /clear while editing a queued message", async () => {
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();
 });
+
+it("sends /computer only to a new isolated side chat", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const history = threadWithHistory("computer-scope", 2);
+  using _environment = installFakeEnvironment([history], { isolatedSideChats: true });
+  await using _app = await mountThread(history.id);
+
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("/computer");
+  await expect.element(page.getByRole("option", { name: /^\/computer/ })).toBeVisible();
+  await userEvent.keyboard(" Goal: preview with color Forest. Completed: form open.");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => {
+    const fork = dispatchedCommands().find(
+      (command) =>
+        typeof command === "object" &&
+        command !== null &&
+        "type" in command &&
+        command.type === "thread.fork" &&
+        "targetThreadId" in command,
+    );
+    expect(fork).toEqual(
+      expect.objectContaining({
+        sourceThreadId: history.id,
+        sideChat: true,
+        isolatedSideChat: true,
+      }),
+    );
+    if (!fork || typeof fork !== "object" || !("targetThreadId" in fork)) {
+      throw new Error("Expected an isolated target thread");
+    }
+    expect(
+      dispatchedCommands().filter(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "message.dispatch",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: fork.targetThreadId,
+        text: "Goal: preview with color Forest. Completed: form open.",
+        attachments: [],
+      }),
+    ]);
+  });
+});

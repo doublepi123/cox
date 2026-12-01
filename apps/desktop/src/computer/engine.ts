@@ -218,12 +218,20 @@ export class EngineClient {
     const id = this.activeTags.get(tag);
     if (id !== undefined) this.notify("$/cancel", { id });
   }
-  request<T>(method: string, params: unknown = {}, timeoutMs = 20_000, tag?: string): Promise<T> {
+  request<T>(
+    method: string,
+    params: unknown = {},
+    timeoutMs = 20_000,
+    tag?: string,
+    cancelOnTimeout = false,
+  ): Promise<T> {
     if (this.closed) return Promise.reject(new Error("Computer engine is closed."));
     const id = ++this.nextId;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        if (tag !== undefined && this.activeTags.get(tag) === id) this.activeTags.delete(tag);
+        if (cancelOnTimeout) this.notify("$/cancel", { id });
         reject(new Error(`Computer engine request timed out: ${method}`));
       }, timeoutMs);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
