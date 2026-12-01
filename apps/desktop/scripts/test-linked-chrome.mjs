@@ -130,8 +130,15 @@ try {
   await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
   await popup.getByRole("button", { name: "Share this tab" }).click();
   await popup.getByText("Shared: " + site, { exact: true }).waitFor();
-  await destination.getByText(/gateway-figure.*[0-9a-f]{64}/).waitFor();
   const checksum = createHash("sha256").update(png).digest("hex");
+  const marker = destination.locator('li[data-marker="gateway-figure"]');
+  let markerCount = await marker.count();
+  for (let attempt = 0; markerCount === 0 && attempt < 30; attempt += 1) {
+    await setTimeout(100);
+    markerCount = await marker.count();
+  }
+  assert.equal(markerCount, 1, "The uncertain operation must have inserted exactly one figure.");
+  assert.equal(await marker.innerText(), `gateway-figure ${checksum}`);
   for (const [role, text] of [
     ["img", "gateway-figure"],
     ["listitem", `gateway-figure ${checksum}`],

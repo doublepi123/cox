@@ -64,6 +64,7 @@ element('insert').onclick=async()=>{
   element('result').textContent='Inserting';
   try{
     const response=await fetch('/api/figures?marker='+element('marker').value+'&lose='+Number(element('lose').checked),{method:'POST',body:file});
+    if(response.ok) await response.json();
     element('result').textContent=response.ok?'Inserted and acknowledged':'Insert failed';
     await refresh();
   }catch{element('result').textContent='Outcome unknown. Recheck the guide before retrying.';}
@@ -168,7 +169,14 @@ export function createComputerWorkflowFixture() {
       const id = String(figures.length + 1);
       figures.push({ id, marker, sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
       if (url.searchParams.get("lose") === "1") {
-        response.destroy();
+        response.writeHead(201, {
+          "Content-Type": "application/json",
+          "Content-Length": "100",
+          "Cache-Control": "no-store",
+        });
+        response.write("{", () => {
+          setTimeout(() => response.destroy(), 50);
+        });
         return;
       }
       send(201, JSON.stringify({ id, marker }), "application/json");

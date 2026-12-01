@@ -32,7 +32,9 @@ test("the synthetic guide commits a figure before simulating a lost reply", asyn
       });
     const figures = async () =>
       (await (await request("/api/figures", { headers })).json()).map(({ marker }) => marker);
-    await assert.rejects(() => insert("gateway-figure", true));
+    const lost = await insert("gateway-figure", true);
+    assert.equal(lost.status, 201);
+    await assert.rejects(() => lost.json());
     assert.deepEqual(await figures(), ["gateway-figure"]);
     assert.equal((await insert("binding-figure", false)).status, 201);
     assert.deepEqual(await figures(), ["gateway-figure", "binding-figure"]);
