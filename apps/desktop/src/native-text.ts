@@ -21,6 +21,9 @@ const chinese = {
   "Computer Control…": "电脑操控…",
   "Allow foreground computer control?": "允许电脑控制切换到前台吗？",
   "Allow computer control for this app?": "允许电脑控制操作此应用吗？",
+  "Continue the interrupted computer workflow?": "继续中断的电脑流程吗？",
+  "Already verified steps will not be repeated. Uncertain steps are checked before continuing.":
+    "不会重复已验证的步骤。继续前会核对结果未确认的步骤。",
   "Only this conversation and app instance. Foreground control still needs separate confirmation.":
     "仅对此对话与当前应用进程有效。前台控制仍需单独确认。",
   "This app permission does not approve destructive actions or file uploads.":

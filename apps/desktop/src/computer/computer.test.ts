@@ -22,6 +22,7 @@ import {
 } from "./engine.ts";
 import { createComputerOverlayPage } from "./overlay-page.ts";
 import { prepareComputerActionReply } from "./reply.ts";
+import { createComputerAppApprovals } from "./app-approval.ts";
 
 const directories: string[] = [];
 async function fakeEngine(script: string) {
@@ -117,6 +118,119 @@ describe("desktop computer host", () => {
       await client.close();
     }
   });
+  it.each([true, false])(
+    "restores after a physical Stop only with fresh proof of the uncertain operation (applied=%s)",
+    async (applied) => {
+      const identity = { app: "Fixture", title: "Local form", pid: 10, processStart: 123 };
+      const client = await fakeEngine(`
+        const rl = require("node:readline").createInterface({ input: process.stdin });
+        const initial = ${JSON.stringify(identity)};
+        const nodes = [
+          { ref: "first", title: "First", role: "AXTextField", enabled: true, value: "before" },
+          { ref: "second", title: "Second", role: "AXTextField", enabled: true, value: "before" },
+          { ref: "third", title: "Third", role: "AXTextField", enabled: true, value: "before" },
+        ];
+        const sent = [];
+        let processStart = initial.processStart;
+        rl.on("line", line => {
+          const m = JSON.parse(line);
+          if (m.id === undefined) return;
+          let result = null;
+          if (m.method === "windows") result = [{ id: "1", ...initial, identity: { processStart } }];
+          if (m.method === "ax.query") result = nodes.filter(n => n.title === m.params.query.title);
+          if (m.method === "ax.node") result = nodes.find(n => n.ref === m.params.ref);
+          if (m.method === "ax.setValue") {
+            sent.push(m.params.ref);
+            if (m.params.ref !== "second" || ${applied}) nodes.find(n => n.ref === m.params.ref).value = m.params.value;
+            if (m.params.ref === "second")
+              process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "stopPath.changed", params: { suspended: true } }) + "\\n");
+          }
+          if (m.method === "test.sent") result = sent;
+          if (m.method === "test.processStart") processStart = m.params.value;
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+        });
+      `);
+      const approvalReasons: Array<true | undefined> = [];
+      const approvals = createComputerAppApprovals(async (target) => {
+        approvalReasons.push(target.resumeWorkflow);
+        return true;
+      });
+      const executor = new ComputerExecutor(client, "resume", {
+        state: () => state(),
+        confirmForeground: async () => {
+          throw new Error("Unexpected foreground");
+        },
+        showOperation: () => {},
+        refreshState: async () => state(),
+        authorizeTarget: approvals.authorize,
+      });
+      client.onNotification((method) => {
+        if (method === "stopPath.changed") {
+          executor.latchFromEngine();
+          approvals.revoke();
+        }
+      });
+      const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"], threadId = "t") =>
+        executor.execute({ threadId, threadTitle: "Test", agent: "Agent", action });
+      const action = {
+        kind: "workflow",
+        windowId: "1",
+        identity,
+        steps: [
+          { kind: "set_text", title: "First", from: "before", value: "private goal" },
+          { kind: "set_text", title: "Second", from: "before", value: "uncertain private goal" },
+          { kind: "set_text", title: "Third", from: "before", value: "later private goal" },
+        ],
+      } as const;
+      try {
+        expect(await run(action)).toMatchObject({ status: "blocked", completed: 1 });
+        const receipt = (await run({ kind: "workflowStatus" })) as { resume_token: string };
+        expect(receipt).toMatchObject({
+          completed: 1,
+          total: 3,
+          steps: [
+            { step: 1, kind: "set_text", state: "verified" },
+            { step: 2, kind: "set_text", state: "needs_verification" },
+            { step: 3, kind: "set_text", state: "pending" },
+          ],
+        });
+        expect(JSON.stringify(receipt)).not.toMatch(/private goal|First|Second|Local form/);
+        expect(await run({ kind: "workflowStatus" }, "other")).toBeNull();
+        const resume = { ...action, resumeToken: receipt.resume_token };
+        await expect(run(resume)).rejects.toMatchObject({ code: "stopped" });
+        await executor.resume();
+        await expect(run(action)).rejects.toMatchObject({ code: "stale-ref" });
+        await expect(run(resume, "other")).rejects.toMatchObject({ code: "stale-ref" });
+        await expect(run({ ...resume, delivery: "foreground" })).rejects.toMatchObject({
+          code: "stale-ref",
+        });
+        await expect(
+          run({ ...resume, identity: { ...identity, processStart: 456 } }),
+        ).rejects.toMatchObject({ code: "stale-ref" });
+        await client.request("test.processStart", { value: 456 });
+        expect(await run(resume)).toMatchObject({
+          status: "blocked",
+          failure: { code: "stale-ref" },
+        });
+        expect(approvalReasons).toEqual([undefined]);
+        await client.request("test.processStart", { value: identity.processStart });
+        expect(await run(resume)).toMatchObject({
+          status: applied ? "completed" : "blocked",
+          completed: applied ? 3 : 1,
+        });
+        expect(approvalReasons).toEqual([undefined, true]);
+        expect(await client.request("test.sent")).toEqual(
+          applied ? ["first", "second", "third"] : ["first", "second"],
+        );
+        if (applied)
+          expect(await run({ kind: "workflowStatus" })).toMatchObject({
+            steps: [{ state: "verified" }, { state: "recovered" }, { state: "verified" }],
+          });
+      } finally {
+        await client.close();
+      }
+    },
+  );
 
   it("routes bounded workflow through the engine only after window approval", async () => {
     const identity = { app: "Fixture", title: "Local form", pid: 10, processStart: 123 };

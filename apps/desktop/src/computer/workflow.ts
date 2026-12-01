@@ -4,6 +4,7 @@ import type {
   DesktopComputerWorkflowIdentity,
   DesktopComputerWorkflowSelector,
 } from "@t3tools/contracts";
+import type { WorkflowCheckpoint } from "./workflowCheckpoint.ts";
 
 type Action = Extract<DesktopComputerAction, { kind: "workflow" }>;
 type Step = Action["steps"][number];
@@ -184,12 +185,13 @@ export async function executeComputerWorkflow(
     failure(error: unknown): Failure;
     progress(completed: number, total: number): void;
     wait(ms: number): Promise<void>;
+    checkpoint?: WorkflowCheckpoint;
     now?(): number;
   },
 ) {
   const total = action.steps.length;
-  let completed = 0;
-  let mayHaveChanged = false;
+  let completed = options.checkpoint?.completed ?? 0;
+  let mayHaveChanged = options.checkpoint?.inFlight === true;
   const now = options.now ?? (() => performance.now());
   let waitDeadline: number | undefined;
   const step = (method: string, params: unknown) => {
@@ -385,6 +387,7 @@ export async function executeComputerWorkflow(
       stop("stale-ref", "The control changed after inspection. No action was attempted.");
     if (foreground) await options.requireForeground?.();
     options.guard();
+    options.checkpoint?.beforeDispatch(completed);
     mayHaveChanged = true;
     await step(method, { ...params, ref: node.ref });
   };
@@ -422,6 +425,24 @@ export async function executeComputerWorkflow(
     }, timeoutMs);
   };
 
+  const verifyInterruptedStep = async (entry: Step): Promise<boolean> => {
+    switch (entry.kind) {
+      case "set_text":
+      case "select_option": {
+        const node = await search(entry, entry.kind === "set_text" ? textRoles : popupRoles);
+        return node !== undefined && valueIs(node, entry.value);
+      }
+      case "set_checkbox": {
+        const node = await search(entry, checkboxRoles);
+        return node !== undefined && checked(node) === entry.checked;
+      }
+      case "open_menu":
+        return condition(entry.expected, menuRoles);
+      default:
+        return false;
+    }
+  };
+
   try {
     if (total < 1 || total > 8) stop("invalid", "A workflow must contain one to eight steps.");
     for (const entry of action.steps) {
@@ -439,7 +460,21 @@ export async function executeComputerWorkflow(
     await options.authorize(target);
     await verifyTarget();
     options.progress(completed, total);
-    for (const entry of action.steps) {
+    for (const entry of action.steps.slice(completed)) {
+      if (mayHaveChanged) {
+        if (!(await verifyInterruptedStep(entry)))
+          stop(
+            "stale-ref",
+            "The interrupted step could not be verified. Cox did not send it again.",
+            "Inspect the app manually before choosing what to do next.",
+          );
+        options.guard();
+        options.checkpoint?.complete(completed, "recovered");
+        mayHaveChanged = false;
+        completed += 1;
+        options.progress(completed, total);
+        continue;
+      }
       switch (entry.kind) {
         case "assert":
           if (!(await condition(entry.expected)))
@@ -500,6 +535,8 @@ export async function executeComputerWorkflow(
           break;
         }
       }
+      options.guard();
+      options.checkpoint?.complete(completed, "verified");
       mayHaveChanged = false;
       completed += 1;
       options.progress(completed, total);

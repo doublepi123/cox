@@ -24,6 +24,7 @@ export interface DesktopComputerAvailabilityState {
   readonly formFill?: boolean;
   readonly zoom?: boolean;
   readonly workflow?: boolean;
+  readonly workflowResume?: boolean;
   readonly browserLink?: boolean;
 }
 
@@ -90,6 +91,7 @@ export const makeLink = (
             formFill: availability.value.formFill ?? false,
             zoom: availability.value.zoom ?? false,
             workflow: availability.value.workflow ?? false,
+            workflowResume: availability.value.workflowResume ?? false,
             browserLink: availability.value.browserLink ?? false,
           };
           return;
@@ -119,7 +121,11 @@ export const makeLink = (
             : !currentAvailability.enabled) ||
           (call.action.kind === "fillForm" && currentAvailability.formFill !== true) ||
           (call.action.kind === "zoom" && currentAvailability.zoom !== true) ||
-          (call.action.kind === "workflow" && currentAvailability.workflow !== true)
+          ((call.action.kind === "workflow" || call.action.kind === "workflowStatus") &&
+            currentAvailability.workflow !== true) ||
+          ((call.action.kind === "workflowStatus" ||
+            (call.action.kind === "workflow" && call.action.resumeToken !== undefined)) &&
+            currentAvailability.workflowResume !== true)
         )
           return yield* new DesktopComputerLinkError({ reason: "unavailable" });
         requestSequence += 1;

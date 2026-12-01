@@ -23,6 +23,7 @@ import {
   sameComputerTarget,
 } from "./workflow.ts";
 import { makeWorkflowTiming } from "./workflowTiming.ts";
+import { makeWorkflowCheckpoints } from "./workflowCheckpoint.ts";
 
 export function permissionState(capabilities: Record<string, unknown>, globalLive: boolean) {
   const permission = (value: unknown): "granted" | "denied" | "unknown" =>
@@ -79,7 +80,8 @@ export type ComputerExecutorOptions = {
     region: DesktopComputerRegion,
   ): string | undefined;
   authorizeTarget?(
-    input: ComputerCaller & DesktopComputerWorkflowIdentity & { windowId: string },
+    input: ComputerCaller &
+      DesktopComputerWorkflowIdentity & { windowId: string; resumeWorkflow?: true },
   ): Promise<boolean>;
 };
 
@@ -262,6 +264,7 @@ const matches = (values: ReadonlyArray<unknown>, filter: string | undefined) =>
     (value) => typeof value === "string" && value.toLowerCase().includes(filter.toLowerCase()),
   );
 export class ComputerExecutor {
+  private readonly workflowCheckpoints = makeWorkflowCheckpoints();
   private stopped = false;
   private tail: Promise<void> = Promise.resolve();
   private queues = new Map<string, Set<() => void>>();
@@ -284,6 +287,7 @@ export class ComputerExecutor {
   }
   latchFromEngine() {
     this.stopped = true;
+    this.foregroundWindows.clear();
     this.approvedWindows.clear();
     this.elementWindows.clear();
     for (const threadId of new Set([...this.queues.keys(), ...this.activeCancels.keys()]))
@@ -291,7 +295,6 @@ export class ComputerExecutor {
   }
   async stop() {
     this.latchFromEngine();
-    this.foregroundWindows.clear();
     await this.client.request("stopPath.stop", { source: "host-relay" });
     this.options.showOperation({
       threadId: "",
@@ -383,9 +386,17 @@ export class ComputerExecutor {
     caller: ComputerCaller,
     windowId: string,
     identity: DesktopComputerWorkflowIdentity,
+    resumeWorkflow?: true,
   ) {
     if (!this.options.authorizeTarget) return;
-    if (!(await this.options.authorizeTarget({ ...caller, ...identity, windowId })))
+    if (
+      !(await this.options.authorizeTarget({
+        ...caller,
+        ...identity,
+        windowId,
+        ...(resumeWorkflow ? { resumeWorkflow } : {}),
+      }))
+    )
       throw {
         code: "declined",
         message: "The user did not authorize computer access to this target.",
@@ -397,7 +408,12 @@ export class ComputerExecutor {
     guard: () => void,
   ): Promise<AuthorizedWindow | undefined> {
     if (!this.options.authorizeTarget) return undefined;
-    if (action.kind === "status" || action.kind === "windows" || action.kind === "browserLink")
+    if (
+      action.kind === "status" ||
+      action.kind === "workflowStatus" ||
+      action.kind === "windows" ||
+      action.kind === "browserLink"
+    )
       return undefined;
     guard();
     const known = action.kind === "element" ? this.elementWindows.get(action.ref) : undefined;
@@ -424,6 +440,8 @@ export class ComputerExecutor {
     agent: string;
     action: DesktopComputerAction;
   }) {
+    if (request.action.kind === "workflowStatus")
+      return Promise.resolve(this.workflowCheckpoints.status(request.threadId));
     return new Promise<unknown>((resolve, reject) => {
       let cancelled = false;
       let activeForm = false;
@@ -511,6 +529,11 @@ export class ComputerExecutor {
             activeForm = true;
             const action = request.action;
             const timing = makeWorkflowTiming();
+            const session = this.workflowCheckpoints.begin(
+              request.threadId,
+              action,
+              action.resumeToken,
+            );
             let approved = false;
             const guard = () => {
               checkLive();
@@ -534,13 +557,21 @@ export class ComputerExecutor {
                 );
                 guard();
               },
+              checkpoint: session.checkpoint,
               authorize: async (identity) => {
                 if (!this.options.authorizeTarget)
                   throw {
                     code: "unavailable",
                     message: "The workflow requires window-scoped approval.",
                   };
-                await timing.user(() => this.approveTarget(request, action.windowId, identity));
+                await timing.user(() =>
+                  this.approveTarget(
+                    request,
+                    action.windowId,
+                    identity,
+                    action.resumeToken === undefined ? undefined : true,
+                  ),
+                );
                 const paused = await timing.user(() =>
                   this.waitForUserPause(request, () => cancelled),
                 );
@@ -585,7 +616,7 @@ export class ComputerExecutor {
                   step: `workflow:${completed}/${total}`,
                 }),
             });
-            resolve({ ...result, timing: timing.finish() });
+            resolve({ ...result, checkpoint: session.finish(result), timing: timing.finish() });
           } else if (request.action.kind === "fillForm") {
             const target = await this.authorizeAction(request, request.action, checkLive);
             if (target) {
@@ -1054,7 +1085,11 @@ export class ComputerExecutor {
         );
       });
     }
-    if (action.kind === "browserLink" || action.kind === "workflow")
+    if (
+      action.kind === "browserLink" ||
+      action.kind === "workflow" ||
+      action.kind === "workflowStatus"
+    )
       throw { code: "invalid", message: "This request does not use the direct action dispatcher." };
     await verify();
     if (action.kind === "screenshot") {

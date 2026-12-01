@@ -264,16 +264,29 @@ it.effect("exposes bounded workflows only when supported, and rejects out-of-sco
   Effect.gen(function* () {
     enableComputer();
     expect(yield* enabled("computer_workflow")).toBe(false);
+    expect(yield* enabled("computer_workflow_status")).toBe(false);
     for (const listener of listeners)
       listener({
         type: "cox:computer-availability",
         enabled: true,
         ready: true,
         missing: [],
-        formFill: true,
         workflow: true,
       });
     expect(yield* enabled("computer_workflow")).toBe(true);
+    expect(yield* enabled("computer_workflow_status")).toBe(false);
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: false,
+        missing: [],
+        formFill: true,
+        workflow: true,
+        workflowResume: true,
+      });
+    expect(yield* enabled("computer_workflow")).toBe(true);
+    expect(yield* enabled("computer_workflow_status")).toBe(true);
     const identity = { app: "Fixture", title: "Form", pid: 10, processStart: 123 };
     const steps = [{ kind: "assert", expected: { title: "Ready", role: "AXStaticText" } }];
     const input = { window_id: "42", identity, steps };
@@ -282,11 +295,35 @@ it.effect("exposes bounded workflows only when supported, and rejects out-of-sco
     expect(sent[before]).toMatchObject({
       action: { kind: "workflow", windowId: "42", identity, steps },
     });
+    const resumeToken = "a2079118-2827-4a08-9444-f77894220e22";
+    expect((yield* call("computer_workflow_status", {})).isError).not.toBe(true);
+    expect(sent[before + 1]).toMatchObject({
+      threadId,
+      action: { kind: "workflowStatus" },
+    });
+    expect(
+      (yield* call("computer_workflow", {
+        ...input,
+        resume_token: resumeToken,
+        delivery: "background",
+      })).isError,
+    ).not.toBe(true);
+    expect(sent[before + 2]).toMatchObject({
+      action: {
+        kind: "workflow",
+        windowId: "42",
+        identity,
+        steps,
+        resumeToken,
+        delivery: "background",
+      },
+    });
     const after = sent.length;
     for (const invalid of [
       { ...input, identity: { ...identity, processStart: 0 } },
       { ...input, steps: Array.from({ length: 9 }, () => steps[0]) },
       { ...input, steps: [{ kind: "press", keys: ["enter"] }] },
+      { ...input, resume_token: "not-a-receipt" },
       { ...input, steps: [{ kind: "wait", expected: steps[0]!.expected, timeout_ms: 5001 }] },
     ])
       expect(yield* call("computer_workflow", invalid).pipe(Effect.flip)).toMatchObject({
@@ -297,6 +334,16 @@ it.effect("exposes bounded workflows only when supported, and rejects out-of-sco
         ...invocation,
         client: { sessionId: "external", label: "MCP", access: "full-access" as const },
       }).pipe(Effect.flip),
+    ).toMatchObject({ _tag: "InvalidParams" });
+    expect(
+      yield* call(
+        "computer_workflow_status",
+        {},
+        {
+          ...invocation,
+          client: { sessionId: "external", label: "MCP", access: "full-access" as const },
+        },
+      ).pipe(Effect.flip),
     ).toMatchObject({ _tag: "InvalidParams" });
     expect(sent).toHaveLength(after);
   }).pipe(Effect.provide(layerTest)),

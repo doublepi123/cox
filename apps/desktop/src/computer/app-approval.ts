@@ -7,6 +7,7 @@ export type ComputerAppTarget = {
   title: string;
   processStart: number;
   pid: number;
+  resumeWorkflow?: true;
 };
 
 /** Grants are in memory, tied to a conversation and an exact app process lifetime. */
@@ -30,14 +31,14 @@ export function createComputerAppApprovals(
       grants.set(target.threadId, thread);
       const key = JSON.stringify([target.app, target.pid, target.processStart]);
       const existing = thread.get(key);
-      if (existing) return existing;
+      if (existing && !target.resumeWorkflow) return existing;
       const approval = Promise.resolve()
         .then(() => confirm(target))
         .then(
           (allowed) => allowed && grants.get(target.threadId) === thread,
           () => false,
         );
-      thread.set(key, approval);
+      if (!target.resumeWorkflow) thread.set(key, approval);
       return approval;
     },
     revoke(threadId?: string) {

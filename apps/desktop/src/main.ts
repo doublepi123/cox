@@ -1087,16 +1087,29 @@ async function start() {
     if (approvalWindow !== window || computerState.stopped || !computerUseEnabled) return false;
     const answer = await dialog.showMessageBox(approvalWindow, {
       type: "question",
-      message: text("Allow computer control for this app?"),
+      message: target.resumeWorkflow
+        ? text("Continue the interrupted computer workflow?")
+        : text("Allow computer control for this app?"),
       detail: [
         `${target.app.slice(0, 120)} · ${target.title.slice(0, 160)}`,
         `${target.threadTitle.slice(0, 160)} · ${target.agent.slice(0, 80)}`,
-        text(
-          "Only this conversation and app instance. Foreground control still needs separate confirmation.",
-        ),
-        text("This app permission does not approve destructive actions or file uploads."),
+        ...(target.resumeWorkflow
+          ? [
+              text(
+                "Already verified steps will not be repeated. Uncertain steps are checked before continuing.",
+              ),
+            ]
+          : [
+              text(
+                "Only this conversation and app instance. Foreground control still needs separate confirmation.",
+              ),
+              text("This app permission does not approve destructive actions or file uploads."),
+            ]),
       ].join("\n"),
-      buttons: [text("Don't Allow"), text("Allow for This Conversation")],
+      buttons: [
+        text("Don't Allow"),
+        text(target.resumeWorkflow ? "Resume" : "Allow for This Conversation"),
+      ],
       cancelId: 0,
       defaultId: 0,
     });
@@ -1182,6 +1195,7 @@ async function start() {
       formFill: true,
       zoom: true,
       workflow: true,
+      workflowResume: true,
       browserLink: computerSupported,
       missing,
     });
@@ -2528,6 +2542,7 @@ async function start() {
         formFill: true,
         zoom: true,
         workflow: true,
+        workflowResume: true,
         browserLink: computerSupported,
         missing: Object.entries(computerState.permissions)
           .filter(([, status]) => status !== "granted")
@@ -2552,6 +2567,8 @@ async function start() {
             };
           }
         }
+        if (request.action.kind === "workflowStatus" && !computerExecutor)
+          return { type: "cox:computer-reply", id: request.id, ok: true, result: null };
         computerThreadMeta.set(request.threadId, {
           environmentId: request.environmentId,
           threadTitle: request.threadTitle,

@@ -53,4 +53,15 @@ describe("native app approvals", () => {
     await expect(approvals.authorize(target)).resolves.toBe(false);
     expect(prompt).toHaveBeenCalledOnce();
   });
+
+  it("asks again for the exact resume even when an app grant was cached", async () => {
+    const prompt = vi.fn(async () => true);
+    prompt.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    await expect(approvals.authorize({ ...target, resumeWorkflow: true })).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(2);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
 });

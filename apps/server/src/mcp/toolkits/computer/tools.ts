@@ -2,6 +2,7 @@ import {
   DesktopComputerFormFields,
   DesktopComputerRegion,
   DesktopComputerWorkflowIdentity,
+  DesktopComputerWorkflowResumeToken,
   DesktopComputerWorkflowSteps,
   DesktopComputerToolFailure,
   OrchestratorMcpFailure,
@@ -21,7 +22,9 @@ export const computerToolsVisible = (): boolean =>
   DesktopComputerLink.computerAvailability().enabled &&
   McpInvocationContext.hiddenFromOutsideClients();
 
-const computerInternalFeatureVisible = (feature: "formFill" | "workflow" | "zoom"): boolean => {
+const computerInternalFeatureVisible = (
+  feature: "formFill" | "workflow" | "workflowResume" | "zoom",
+): boolean => {
   const fiber = Fiber.getCurrent();
   const scope =
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
@@ -195,17 +198,34 @@ export const ZoomTool = Tool.make("computer_zoom", {
 const WorkflowTool = Tool.make("computer_workflow", {
   ...shared,
   description:
-    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and identity.processStart from computer_windows. Prefer an exact selector with role plus an observed nativeId or title, optionally constrained by up to four ancestors nearest to farthest. Do not guess IDs or reuse transient refs as IDs. Assert, wait, or use wait_actionable up to five seconds for a unique enabled control with stable on-screen bounds. Background is the default and never asks for foreground automatically. Checkbox changes, native popup selection and ShowMenu require delivery foreground plus an existing explicit user-approved computer_foreground grant; otherwise stop. No coordinates, menu item activation, scripts, automatic submit, navigation, save or capture. Never repeat an uncertain write blindly.",
+    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and processStart from computer_windows. Use observed exact role, nativeId or title, optionally scoped by ancestors; do not guess IDs or reuse transient refs as IDs. Assert, wait or wait_actionable up to five seconds. Background never requests foreground. Focus-risk operations require explicit foreground delivery and an existing user-approved grant. No coordinates, scripts, submission, navigation, save or capture. After interruption, read computer_workflow_status if available. With the user's permission, pass the receipt's resume_token and the same window, identity, delivery and complete original steps. Cox asks for fresh permission, never repeats verified steps and never redispatches an uncertain operation.",
   parameters: Schema.Struct({
     window_id: WindowId,
     identity: DesktopComputerWorkflowIdentity,
     steps: DesktopComputerWorkflowSteps,
     delivery: Delivery,
+    resume_token: Schema.optional(DesktopComputerWorkflowResumeToken),
   }),
   success: Result,
 })
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, () => computerInternalFeatureVisible("workflow"));
+
+const WorkflowStatusTool = Tool.make("computer_workflow_status", {
+  ...shared,
+  description:
+    "Read this thread's latest desktop workflow checkpoint, without touching the selected app. Shows only step kinds, verified progress and whether readback is needed. No arguments.",
+  parameters: Tool.EmptyParams,
+  success: Result,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(
+    McpSchema.EnabledWhen,
+    () =>
+      computerInternalFeatureVisible("workflow") &&
+      computerInternalFeatureVisible("workflowResume"),
+  );
 
 const UiTreeTool = Tool.make("computer_ui_tree", {
   ...shared,
@@ -310,6 +330,7 @@ export const ComputerToolkit = Toolkit.make(
   ElementTool,
   ForegroundTool,
   WorkflowTool,
+  WorkflowStatusTool,
 );
 
 export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool, FillFormTool, ZoomTool);

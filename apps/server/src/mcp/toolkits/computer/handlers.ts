@@ -126,7 +126,19 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
         identity: input.identity,
         steps: input.steps,
         ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
+        ...(input.resume_token === undefined ? {} : { resumeToken: input.resume_token }),
       });
+    }),
+  ),
+  computer_workflow_status: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const invocation = yield* McpInvocationContext.McpInvocationContext;
+      if (invocation.client !== undefined)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Computer workflow checkpoints are only available to internal Cox threads.",
+        });
+      return yield* result({ kind: "workflowStatus" });
     }),
   ),
   computer_status: McpToolAccess.readsAsCaller(() => result({ kind: "status" })),

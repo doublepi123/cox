@@ -75,6 +75,7 @@ export interface BackendOptions {
     readonly formFill?: boolean;
     readonly zoom?: boolean;
     readonly workflow?: boolean;
+    readonly workflowResume?: boolean;
     readonly browserLink?: boolean;
   };
 }
@@ -334,6 +335,7 @@ export class BackendProcess {
     readonly formFill?: boolean;
     readonly zoom?: boolean;
     readonly workflow?: boolean;
+    readonly workflowResume?: boolean;
     readonly browserLink?: boolean;
   }): void {
     if (this.child?.connected && !this.stopping)

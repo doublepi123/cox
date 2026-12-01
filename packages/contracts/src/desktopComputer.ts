@@ -176,9 +176,14 @@ export const DesktopComputerWorkflowSteps = Schema.Array(
   ),
 );
 
+export const DesktopComputerWorkflowResumeToken = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+);
+
 export const DesktopComputerAction = Schema.Union([
   DesktopBrowserLinkAction,
   Schema.Struct({ kind: Schema.Literal("status") }),
+  Schema.Struct({ kind: Schema.Literal("workflowStatus") }),
   Schema.Struct({
     kind: Schema.Literal("windows"),
     app: Schema.optional(Schema.String),
@@ -202,6 +207,7 @@ export const DesktopComputerAction = Schema.Union([
     identity: DesktopComputerWorkflowIdentity,
     steps: DesktopComputerWorkflowSteps,
     delivery: Schema.optional(DesktopComputerDelivery),
+    resumeToken: Schema.optional(DesktopComputerWorkflowResumeToken),
   }),
   Schema.Struct({
     kind: Schema.Literal("uiTree"),
@@ -367,6 +373,7 @@ export const DesktopComputerAvailability = Schema.Struct({
   formFill: Schema.optional(Schema.Boolean),
   zoom: Schema.optional(Schema.Boolean),
   workflow: Schema.optional(Schema.Boolean),
+  workflowResume: Schema.optional(Schema.Boolean),
   browserLink: Schema.optional(Schema.Boolean),
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
