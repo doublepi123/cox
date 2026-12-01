@@ -111,11 +111,20 @@ const WorkflowTarget = {
   title: Schema.optional(WorkflowLabel),
   selector: Schema.optional(DesktopComputerWorkflowSelector),
 };
+const oneWorkflowTarget = (value: {
+  readonly title?: string | undefined;
+  readonly selector?: DesktopComputerWorkflowSelector | undefined;
+}) => (value.title === undefined) !== (value.selector === undefined);
 const WorkflowCondition = Schema.Struct({
   ...WorkflowTarget,
   role: Schema.optional(WorkflowLabel),
   value: Schema.optional(WorkflowValue),
-});
+}).check(
+  Schema.makeFilter(
+    (value) =>
+      oneWorkflowTarget(value) && (value.selector === undefined) !== (value.role === undefined),
+  ),
+);
 const WorkflowTimeout = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(5000));
 export const DesktopComputerWorkflowSteps = Schema.Array(
   Schema.Union([
@@ -153,7 +162,19 @@ export const DesktopComputerWorkflowSteps = Schema.Array(
       timeout_ms: WorkflowTimeout,
     }),
   ]),
-).check(Schema.isMinLength(1), Schema.isMaxLength(8));
+).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(8),
+  Schema.makeFilter((steps) =>
+    steps.every(
+      (step) =>
+        step.kind === "assert" ||
+        step.kind === "wait" ||
+        step.kind === "wait_actionable" ||
+        oneWorkflowTarget(step),
+    ),
+  ),
+);
 
 export const DesktopComputerAction = Schema.Union([
   DesktopBrowserLinkAction,

@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopComputerAction } from "@t3tools/contracts";
-import { executeComputerWorkflow } from "./workflow.ts";
+import { executeComputerWorkflow, readStableComputerNativeId } from "./workflow.ts";
 
 const identity = { app: "Fixture", pid: 12, processStart: 901, title: "Form" };
-const workflow = (steps: Extract<DesktopComputerAction, { kind: "workflow" }>["steps"]) =>
-  ({ kind: "workflow", windowId: "w", identity, steps }) as const;
+type Workflow = Extract<DesktopComputerAction, { kind: "workflow" }>;
+const workflow = (steps: Workflow["steps"], delivery?: Workflow["delivery"]): Workflow => ({
+  kind: "workflow",
+  windowId: "w",
+  identity,
+  steps,
+  ...(delivery ? { delivery } : {}),
+});
 
 type FixtureNode = {
   ref: string;
@@ -13,6 +19,15 @@ type FixtureNode = {
   enabled: boolean;
   value?: unknown;
   actions?: string[];
+  nativeId?: string;
+  evidence?: Record<string, string>;
+  secure?: boolean;
+  visible?: boolean;
+  offscreen?: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
 };
 
 function fixture() {
@@ -24,6 +39,8 @@ function fixture() {
     { ref: "submit", title: "Save", role: "AXButton", enabled: true },
   ];
   const state = { processStart: identity.processStart, active: false, now: 0, freeze: false };
+  const parents = new Map<string, FixtureNode>();
+  const attributes = new Map<string, string[][]>();
   const rpc = vi.fn(async (method: string, input: unknown) => {
     const params = input as {
       query?: { title: string };
@@ -32,10 +49,22 @@ function fixture() {
       action?: string;
     };
     if (method === "windows")
-      return [{ id: "w", ...identity, identity: { processStart: state.processStart } }];
+      return [
+        {
+          id: "w",
+          ...identity,
+          identity: { processStart: state.processStart },
+          x: 0,
+          y: 0,
+          width: 800,
+          height: 600,
+        },
+      ];
     if (method === "ax.query")
       return nodes.filter((node) => node.title.includes(params.query?.title ?? ""));
     if (method === "ax.node") return nodes.find((node) => node.ref === params.ref);
+    if (method === "ax.parent") return parents.get(params.ref!);
+    if (method === "ax.attributes") return attributes.get(params.ref!);
     if (method === "ax.setValue" && !state.freeze)
       nodes.find((node) => node.ref === params.ref)!.value = params.value;
     if (method === "ax.perform" && params.action === "press")
@@ -49,6 +78,7 @@ function fixture() {
       if (state.active) throw { code: "user-intervened", message: "User took over" };
     },
     authorize: vi.fn(async () => {}),
+    requireForeground: vi.fn(async () => {}),
     rpc,
     wait: async (ms) => {
       state.now += ms;
@@ -60,26 +90,33 @@ function fixture() {
       error as ReturnType<Parameters<typeof executeComputerWorkflow>[1]["failure"]>,
     progress: vi.fn(),
   };
-  return { nodes, state, options, rpc };
+  return { nodes, state, options, rpc, parents, attributes };
 }
 
 describe("bounded computer workflow", () => {
   it("verifies text, checkbox, popup, opened menu and async conditions without submit or keys", async () => {
     const { options, rpc, nodes } = fixture();
     const result = await executeComputerWorkflow(
-      workflow([
-        { kind: "set_text", title: "Model", from: "", value: "local model" },
-        { kind: "set_checkbox", title: "Enabled", checked: true },
-        { kind: "select_option", title: "Scheme", from: "Light", value: "Dark" },
-        { kind: "open_menu", title: "More", expected: { title: "More options", role: "AXMenu" } },
-        { kind: "wait", timeout_ms: 1200, expected: { title: "Ready", role: "AXStaticText" } },
-        { kind: "assert", expected: { title: "Model", role: "AXTextField", value: "local model" } },
-      ]),
+      workflow(
+        [
+          { kind: "set_text", title: "Model", from: "", value: "local model" },
+          { kind: "set_checkbox", title: "Enabled", checked: true },
+          { kind: "select_option", title: "Scheme", from: "Light", value: "Dark" },
+          { kind: "open_menu", title: "More", expected: { title: "More options", role: "AXMenu" } },
+          { kind: "wait", timeout_ms: 1200, expected: { title: "Ready", role: "AXStaticText" } },
+          {
+            kind: "assert",
+            expected: { title: "Model", role: "AXTextField", value: "local model" },
+          },
+        ],
+        "foreground",
+      ),
       options,
     );
     expect(result).toEqual({ status: "completed", completed: 6, remaining: 0 });
     expect(nodes.slice(0, 3).map(({ value }) => value)).toEqual(["local model", "1", "Dark"]);
     expect(options.authorize).toHaveBeenCalledOnce();
+    expect(options.requireForeground).toHaveBeenCalledTimes(3);
     expect(options.progress).toHaveBeenLastCalledWith(6, 6);
     expect(
       rpc.mock.calls.filter(([method]) => !["windows", "ax.query", "ax.node"].includes(method)),
@@ -122,8 +159,8 @@ describe("bounded computer workflow", () => {
     expect(
       await executeComputerWorkflow(
         workflow([
+          { kind: "set_text", title: "Model", from: "", value: "next" },
           { kind: "set_checkbox", title: "Enabled", checked: true },
-          { kind: "set_text", title: "Model", from: "", value: "later" },
         ]),
         options,
       ),
@@ -142,7 +179,7 @@ describe("bounded computer workflow", () => {
         options,
       ),
     ).toMatchObject({ status: "blocked", completed: 0, failure: { code: "ax-not-found" } });
-    expect(rpc.mock.calls.filter(([method]) => method === "ax.perform")).toHaveLength(1);
+    expect(rpc.mock.calls.filter(([method]) => method === "ax.perform")).toHaveLength(0);
   });
 
   it("reports unverified mutations and refuses a changed starting field value", async () => {
@@ -162,5 +199,183 @@ describe("bounded computer workflow", () => {
       failure: { code: "stale-ref" },
     });
     expect(rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toHaveLength(1);
+  });
+
+  it("resolves an exact native ID and scoped role/path instead of a duplicate label", async () => {
+    const { options, rpc, nodes, parents, attributes } = fixture();
+    const duplicate = { ...nodes[0]!, ref: "other", evidence: { enabled: "known" } };
+    nodes[0]!.evidence = { enabled: "known" };
+    nodes.push(duplicate);
+    parents.set("text", { ref: "box", role: "AXGroup", title: "Editor", enabled: true });
+    parents.set("other", { ref: "box2", role: "AXGroup", title: "Preview", enabled: true });
+    parents.set("box", { ref: "outer", role: "AXGroup", title: "Settings", enabled: true });
+    attributes.set("text", [
+      ["AXIdentifier", "form-model"],
+      ["AXValue", "private-content"],
+    ]);
+    attributes.set("other", [["AXIdentifier", "form-model-preview"]]);
+    const selector = {
+      nativeId: "form-model",
+      role: "AXTextField",
+      title: "Model",
+      ancestors: [
+        { role: "AXGroup", title: "Editor" },
+        { role: "AXGroup", title: "Settings" },
+      ],
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          { kind: "set_text", selector, from: "", value: "scoped" },
+          { kind: "assert", expected: { selector, value: "scoped" } },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "completed", completed: 2 });
+    expect(nodes[0]!.value).toBe("scoped");
+    expect(duplicate.value).toBe("");
+    expect(rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toEqual([
+      ["ax.setValue", { ref: "text", value: "scoped" }],
+    ]);
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          {
+            kind: "set_text",
+            selector: { title: "Model", role: "AXTextField" },
+            from: "",
+            value: "ambiguous",
+          },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "blocked", failure: { code: "ax-not-found" } });
+  });
+
+  it("refuses stale ancestor or identifier evidence without issuing a write", async () => {
+    const { options, rpc, nodes, parents } = fixture();
+    nodes[0]!.nativeId = "fixture-id";
+    parents.set("text", { ref: "group", title: "Allowed", role: "AXGroup", enabled: true });
+    options.rpc = async (method, payload) => {
+      if (method === "ax.node") parents.get("text")!.title = "Different group";
+      return rpc(method, payload);
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          {
+            kind: "set_text",
+            from: "",
+            value: "no",
+            selector: {
+              role: "AXTextField",
+              nativeId: "fixture-id",
+              ancestors: [{ role: "AXGroup", title: "Allowed" }],
+            },
+          },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "blocked", failure: { code: "stale-ref" } });
+    expect(rpc.mock.calls.every(([method]) => method !== "ax.setValue")).toBe(true);
+    const read = vi.fn(async () => [["AutomationId", "private-input"]]);
+    expect(
+      await readStableComputerNativeId(
+        { ref: "danger", role: "AXTextField", secure: true, evidence: {} },
+        read,
+      ),
+    ).toBeUndefined();
+    expect(
+      await readStableComputerNativeId({ ref: "transient", role: "AXTextField" }, read),
+    ).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("waits for consecutive enabled on-screen geometry, without raising or writing", async () => {
+    const { options, rpc, nodes, state } = fixture();
+    const control = nodes[0]!;
+    Object.assign(control, {
+      enabled: false,
+      x: -200,
+      y: 20,
+      width: 100,
+      height: 30,
+      nativeId: "stable",
+    });
+    options.wait = async (ms) => {
+      state.now += ms;
+      Object.assign(control, { enabled: true, x: state.now >= 400 ? 30 : -200 });
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          {
+            kind: "wait_actionable",
+            selector: { nativeId: "stable", role: "AXTextField" },
+            timeout_ms: 1000,
+          },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "completed", completed: 1 });
+    expect(state.now).toBe(600);
+    expect(rpc.mock.calls.every(([method]) => ["windows", "ax.query"].includes(method))).toBe(true);
+    control.evidence = { bounds: "unknown" };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          {
+            kind: "wait_actionable",
+            selector: { nativeId: "stable", role: "AXTextField" },
+            timeout_ms: 450,
+          },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "blocked", failure: { code: "timeout" } });
+    control.evidence = { bounds: "known" };
+    options.rpc = async (method, payload) => {
+      if (method === "ax.query") control.ref = `transient-${state.now}`;
+      return rpc(method, payload);
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          {
+            kind: "wait_actionable",
+            selector: { role: "AXTextField", title: "Model" },
+            timeout_ms: 500,
+          },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "completed", completed: 1 });
+  });
+
+  it("never auto-promotes background checkbox, popup or menu writes and verifies opt-in grant", async () => {
+    const { options, rpc } = fixture();
+    const steps: Workflow["steps"] = [
+      { kind: "set_checkbox", title: "Enabled", checked: true },
+      { kind: "select_option", title: "Scheme", from: "Light", value: "Dark" },
+      { kind: "open_menu", title: "More", expected: { title: "Menu", role: "AXMenu" } },
+    ];
+    for (const step of steps)
+      expect(await executeComputerWorkflow(workflow([step]), options)).toMatchObject({
+        status: "blocked",
+        failure: { code: "background-unavailable" },
+      });
+    expect(options.requireForeground).not.toHaveBeenCalled();
+    options.requireForeground = async () => {
+      throw { code: "background-unavailable", message: "No current grant" };
+    };
+    expect(
+      await executeComputerWorkflow(workflow([steps[0]!], "foreground"), options),
+    ).toMatchObject({
+      status: "blocked",
+      failure: { code: "background-unavailable" },
+    });
+    expect(
+      rpc.mock.calls.every(([method]) => ["windows", "ax.query", "ax.node"].includes(method)),
+    ).toBe(true);
   });
 });

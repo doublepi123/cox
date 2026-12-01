@@ -383,7 +383,12 @@ export async function executeComputerWorkflow(
         previous = undefined;
         return false;
       }
-      const current = JSON.stringify([selector.nativeId ?? nativeId(node) ?? node.ref, frame]);
+      const current = JSON.stringify([
+        selector.nativeId ?? nativeId(node) ?? label(node),
+        normalizedRole(node.role),
+        normalizedRole(node.nativeRole),
+        frame,
+      ]);
       const stable = current === previous;
       previous = current;
       return stable;
