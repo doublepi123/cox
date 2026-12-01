@@ -122,6 +122,7 @@ try {
   });
   await approval.getByRole("button", { name: "Send selected file" }).click();
   assert.deepEqual(await operation, { selected: true, verified: false });
+  console.log("Gateway screenshot selected.");
 
   operation = call({
     operation: "click",
@@ -134,6 +135,7 @@ try {
   await approval.getByRole("button", { name: "Allow click" }).click();
   assert.deepEqual(await operation, { dispatched: true });
   await destination.getByText(/Outcome unknown/).waitFor();
+  console.log("Gateway insert acknowledgement lost; reopening guide.");
 
   await destination.reload();
   await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
@@ -163,13 +165,16 @@ try {
 
   await destination.locator("#marker").selectOption("binding-figure");
   operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
-  await approval.getByLabel("Choose one file (4 MB max)").setInputFiles({
+  const bindingPicker = approval.getByLabel("Choose one file (4 MB max)");
+  await bindingPicker.waitFor();
+  await bindingPicker.setInputFiles({
     name: "binding.png",
     mimeType: "image/png",
     buffer: bindingPng,
   });
   await approval.getByRole("button", { name: "Send selected file" }).click();
   assert.deepEqual(await operation, { selected: true, verified: false });
+  console.log("Binding screenshot selected after approval appeared.");
   operation = call({ operation: "click", ref: await ref("button", "Insert image") });
   await approval.getByRole("button", { name: "Allow click" }).click();
   assert.deepEqual(await operation, { dispatched: true });
