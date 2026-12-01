@@ -80,40 +80,77 @@ export const DesktopComputerWorkflowIdentity = Schema.Struct({
 });
 export type DesktopComputerWorkflowIdentity = typeof DesktopComputerWorkflowIdentity.Type;
 
+const WorkflowAnchor = Schema.Union([
+  Schema.Struct({
+    title: WorkflowLabel,
+    role: WorkflowLabel,
+    nativeId: Schema.optional(WorkflowLabel),
+  }),
+  Schema.Struct({
+    nativeId: WorkflowLabel,
+    role: WorkflowLabel,
+    title: Schema.optional(WorkflowLabel),
+  }),
+]);
+export const DesktopComputerWorkflowSelector = Schema.Union([
+  Schema.Struct({
+    title: WorkflowLabel,
+    role: WorkflowLabel,
+    nativeId: Schema.optional(WorkflowLabel),
+    ancestors: Schema.optional(Schema.Array(WorkflowAnchor).check(Schema.isMaxLength(4))),
+  }),
+  Schema.Struct({
+    nativeId: WorkflowLabel,
+    role: WorkflowLabel,
+    title: Schema.optional(WorkflowLabel),
+    ancestors: Schema.optional(Schema.Array(WorkflowAnchor).check(Schema.isMaxLength(4))),
+  }),
+]);
+export type DesktopComputerWorkflowSelector = typeof DesktopComputerWorkflowSelector.Type;
+const WorkflowTarget = {
+  title: Schema.optional(WorkflowLabel),
+  selector: Schema.optional(DesktopComputerWorkflowSelector),
+};
 const WorkflowCondition = Schema.Struct({
-  title: WorkflowLabel,
-  role: WorkflowLabel,
+  ...WorkflowTarget,
+  role: Schema.optional(WorkflowLabel),
   value: Schema.optional(WorkflowValue),
 });
+const WorkflowTimeout = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(5000));
 export const DesktopComputerWorkflowSteps = Schema.Array(
   Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("set_text"),
-      title: WorkflowLabel,
+      ...WorkflowTarget,
       from: WorkflowValue,
       value: WorkflowValue,
     }),
     Schema.Struct({
       kind: Schema.Literal("set_checkbox"),
-      title: WorkflowLabel,
+      ...WorkflowTarget,
       checked: Schema.Boolean,
     }),
     Schema.Struct({
       kind: Schema.Literal("select_option"),
-      title: WorkflowLabel,
+      ...WorkflowTarget,
       from: WorkflowValue,
       value: WorkflowLabel,
     }),
     Schema.Struct({
       kind: Schema.Literal("open_menu"),
-      title: WorkflowLabel,
+      ...WorkflowTarget,
       expected: WorkflowCondition,
     }),
     Schema.Struct({ kind: Schema.Literal("assert"), expected: WorkflowCondition }),
     Schema.Struct({
       kind: Schema.Literal("wait"),
       expected: WorkflowCondition,
-      timeout_ms: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(5000)),
+      timeout_ms: WorkflowTimeout,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("wait_actionable"),
+      selector: DesktopComputerWorkflowSelector,
+      timeout_ms: WorkflowTimeout,
     }),
   ]),
 ).check(Schema.isMinLength(1), Schema.isMaxLength(8));
@@ -143,6 +180,7 @@ export const DesktopComputerAction = Schema.Union([
     windowId: WindowId,
     identity: DesktopComputerWorkflowIdentity,
     steps: DesktopComputerWorkflowSteps,
+    delivery: Schema.optional(DesktopComputerDelivery),
   }),
   Schema.Struct({
     kind: Schema.Literal("uiTree"),

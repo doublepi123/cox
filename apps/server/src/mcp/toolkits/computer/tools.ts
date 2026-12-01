@@ -195,11 +195,12 @@ export const ZoomTool = Tool.make("computer_zoom", {
 const WorkflowTool = Tool.make("computer_workflow", {
   ...shared,
   description:
-    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and identity.processStart from computer_windows, then inspect exact labels in computer_ui_tree. Supports setting text, toggling a readable checkbox, setting a native popup selection, opening a menu that exposes an explicit ShowMenu action, and asserting or waiting up to five seconds for expected UI. No coordinates, escape hatch, menu item activation, scripts, automatic submit, navigation, save or capture. On partial or uncertain results inspect before resuming; never repeat a batch blindly.",
+    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and identity.processStart from computer_windows. Prefer an exact selector with role plus an observed nativeId or title, optionally constrained by up to four ancestors nearest to farthest. Do not guess IDs or reuse transient refs as IDs. Assert, wait, or use wait_actionable up to five seconds for a unique enabled control with stable on-screen bounds. Background is the default and never asks for foreground automatically. Checkbox changes, native popup selection and ShowMenu require delivery foreground plus an existing explicit user-approved computer_foreground grant; otherwise stop. No coordinates, menu item activation, scripts, automatic submit, navigation, save or capture. Never repeat an uncertain write blindly.",
   parameters: Schema.Struct({
     window_id: WindowId,
     identity: DesktopComputerWorkflowIdentity,
     steps: DesktopComputerWorkflowSteps,
+    delivery: Delivery,
   }),
   success: Result,
 })

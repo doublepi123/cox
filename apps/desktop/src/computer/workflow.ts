@@ -2,11 +2,16 @@ import type {
   DesktopComputerAction,
   DesktopComputerError,
   DesktopComputerWorkflowIdentity,
+  DesktopComputerWorkflowSelector,
 } from "@t3tools/contracts";
 
 type Action = Extract<DesktopComputerAction, { kind: "workflow" }>;
 type Step = Action["steps"][number];
 type Condition = Extract<Step, { kind: "assert" }>["expected"];
+type Target = {
+  title?: string | undefined;
+  selector?: DesktopComputerWorkflowSelector | undefined;
+};
 type Failure = Pick<DesktopComputerError, "code" | "message" | "recovery">;
 type Node = Record<string, unknown> & { ref: string };
 
@@ -17,6 +22,8 @@ const checkboxRoles = new Set(["checkbox", "checkbutton"]);
 const popupRoles = new Set(["popupbutton", "popupcontrol", "dropdown"]);
 const menuButtonRoles = new Set(["menubutton"]);
 const menuRoles = new Set(["menu", "menulist", "popupmenu"]);
+const ancestorDepth = 16;
+const ancestorBudget = 120;
 
 export function asComputerRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -78,6 +85,73 @@ const isProtected = (node: Record<string, unknown>) =>
     (part) => typeof part === "string" && /secure|password/i.test(part),
   );
 const readable = (node: Node): boolean => asComputerRecord(node.evidence)?.value !== "unknown";
+const enabled = (node: Record<string, unknown>): boolean =>
+  node.enabled === true && asComputerRecord(node.evidence)?.enabled !== "unknown";
+const nativeId = (node: Record<string, unknown>) => {
+  const ids = [node.nativeId, node.identifier, node.automationId].filter(
+    (value): value is string => typeof value === "string" && !!value.trim(),
+  );
+  return ids.length && ids.every((value) => value === ids[0]) ? ids[0] : undefined;
+};
+export async function readStableComputerNativeId(
+  node: Record<string, unknown>,
+  read: (ref: string) => Promise<unknown>,
+): Promise<string | undefined> {
+  if (isProtected(node)) return undefined;
+  const direct = nativeId(node);
+  if (direct !== undefined) return direct;
+  if (typeof node.ref !== "string" || !node.ref || !asComputerRecord(node.evidence))
+    return undefined;
+  const attributes = await read(node.ref);
+  if (!Array.isArray(attributes)) return undefined;
+  const ids = attributes.flatMap((item): string[] =>
+    Array.isArray(item) &&
+    ["AXIdentifier", "AutomationId"].includes(item[0]) &&
+    typeof item[1] === "string" &&
+    validToken(item[1]) &&
+    item[1] !== "<no value>"
+      ? [item[1]]
+      : [],
+  );
+  return ids.length && ids.every((value) => value === ids[0]) ? ids[0] : undefined;
+}
+const validToken = (text: string | undefined) =>
+  text === undefined || (text.length >= 1 && text.length <= 160 && text.trim() === text);
+const validSelector = ({
+  title,
+  nativeId,
+  role,
+  ancestors,
+}: DesktopComputerWorkflowSelector): boolean =>
+  Boolean(title || nativeId) &&
+  validToken(title) &&
+  validToken(nativeId) &&
+  validToken(role) &&
+  Boolean(normalizedRole(role)) &&
+  (ancestors === undefined ||
+    (ancestors.length <= 4 && ancestors.every((ancestor) => validSelector(ancestor))));
+const validTarget = ({ title, selector }: Target) =>
+  selector === undefined
+    ? title !== undefined && validToken(title)
+    : title === undefined && validSelector(selector);
+
+function bounds(value: unknown) {
+  const source = asComputerRecord(value);
+  if (!source) return undefined;
+  const { x, y, width, height } = source;
+  return typeof x === "number" &&
+    Number.isFinite(x) &&
+    typeof y === "number" &&
+    Number.isFinite(y) &&
+    typeof width === "number" &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    height > 0
+    ? { x, y, width, height }
+    : undefined;
+}
 const supports = (node: Node, action: string): boolean =>
   Array.isArray(node.actions) &&
   node.actions.some((item) => normalizedRole(item) === normalizedRole(action));
@@ -106,6 +180,7 @@ export async function executeComputerWorkflow(
     guard(): void;
     rpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
     authorize(target: DesktopComputerWorkflowIdentity): Promise<void>;
+    requireForeground?(): Promise<void>;
     failure(error: unknown): Failure;
     progress(completed: number, total: number): void;
     wait(ms: number): Promise<void>;
@@ -126,27 +201,91 @@ export async function executeComputerWorkflow(
       ? options.rpc(method, params)
       : options.rpc(method, params, remaining);
   };
+  let windowBounds: ReturnType<typeof bounds>;
   const verifyTarget = async () => {
-    const target = readComputerTarget(await step("windows", {}), action.windowId);
+    const windows = await step("windows", {});
+    const target = readComputerTarget(windows, action.windowId);
     if (!target || !sameComputerTarget(target, action.identity))
       return stop(
         "stale-ref",
         "The selected window or process changed.",
         "Refresh computer_windows and inspect the current UI.",
       );
+    const window = Array.isArray(windows)
+      ? windows.map(asComputerRecord).find((item) => item?.id === action.windowId)
+      : undefined;
+    windowBounds = window?.isOnScreen === false ? undefined : bounds(window?.bounds ?? window);
     return target;
   };
-  const search = async (title: string, roles: ReadonlySet<string>): Promise<Node | undefined> => {
+  const stableId = (node: Record<string, unknown>) =>
+    readStableComputerNativeId(node, (ref) => step("ax.attributes", { ref }));
+  const locatorMatches = async (
+    node: Record<string, unknown>,
+    locator: { title?: string | undefined; nativeId?: string | undefined },
+  ) =>
+    (locator.title === undefined || label(node) === locator.title) &&
+    (locator.nativeId === undefined || (await stableId(node)) === locator.nativeId);
+  const inAncestorScope = async (
+    node: Record<string, unknown>,
+    selector: DesktopComputerWorkflowSelector | undefined,
+    take: () => void = () => {},
+  ) => {
+    const ancestors = selector?.ancestors ?? [];
+    if (!ancestors.length) return true;
+    const seen = new Set<string>();
+    let current = node;
+    let index = 0;
+    for (let depth = 0; depth < ancestorDepth; depth += 1) {
+      const ref = current.ref;
+      if (typeof ref !== "string" || !ref || seen.has(ref))
+        return stop("stale-ref", "The control's ancestry could not be verified.");
+      seen.add(ref);
+      take();
+      const parent = asComputerRecord(await step("ax.parent", { ref }));
+      if (!parent) return false;
+      const expected = ancestors[index]!;
+      if (
+        roleMatches(parent, new Set([normalizedRole(expected.role)])) &&
+        (await locatorMatches(parent, expected))
+      ) {
+        index += 1;
+        if (index === ancestors.length) return true;
+      }
+      if (roleMatches(parent, new Set(["window", "application", "desktop"]))) return false;
+      current = parent;
+    }
+    return stop("ax-not-found", "The control's ancestry exceeded the safe inspection limit.");
+  };
+  const search = async (target: Target, roles: ReadonlySet<string>): Promise<Node | undefined> => {
+    const selector = target.selector;
+    const locator = selector ?? target;
+    const title = locator.title;
+    const role = selector && normalizedRole(selector.role);
+    if (role && !roles.has(role))
+      return stop("invalid", "The selector role does not match this operation.");
     await verifyTarget();
-    const result = await step("ax.query", { target: action.windowId, query: { title, limit } });
+    const result = await step("ax.query", {
+      target: action.windowId,
+      query: { ...(title === undefined ? {} : { title }), limit },
+    });
     if (!Array.isArray(result) || result.length >= limit)
       return stop("ax-not-found", "The selector has too many matches to verify.");
-    const matches = result
-      .map(asComputerRecord)
-      .filter((node) => node && label(node) === title && roleMatches(node, roles));
-    if (matches.length > 1)
-      return stop("ax-not-found", "The selector matched more than one element.");
-    const node = matches[0];
+    let node: Record<string, unknown> | undefined;
+    let parentLookups = 0;
+    for (const candidate of result.map(asComputerRecord)) {
+      if (
+        !candidate ||
+        !roleMatches(candidate, role ? new Set([role]) : roles) ||
+        !(await locatorMatches(candidate, locator)) ||
+        !(await inAncestorScope(candidate, selector, () => {
+          if (++parentLookups > ancestorBudget)
+            stop("ax-not-found", "Too many ancestor lookups to verify a unique control.");
+        }))
+      )
+        continue;
+      if (node) return stop("ax-not-found", "The selector matched more than one element.");
+      node = candidate;
+    }
     if (!node) return undefined;
     if (isProtected(node)) return stop("protected", "The selected element is protected.");
     if (typeof node.ref !== "string" || !node.ref)
@@ -154,18 +293,18 @@ export async function executeComputerWorkflow(
     return { ...node, ref: node.ref };
   };
   const condition = async (expected: Condition, constrainedRoles?: ReadonlySet<string>) => {
-    const role = normalizedRole(expected.role);
+    const role = normalizedRole(expected.selector?.role ?? expected.role);
     if (constrainedRoles && !constrainedRoles.has(role))
       return stop("invalid", "An open_menu step must expect a menu element.");
-    const node = await search(expected.title, new Set([role]));
+    const node = await search(expected, new Set([role]));
     return node !== undefined && (expected.value === undefined || valueIs(node, expected.value));
   };
-  const waitFor = async (expected: Condition, timeoutMs: number, roles?: ReadonlySet<string>) => {
+  const waitUntil = async (test: () => Promise<boolean>, timeoutMs: number) => {
     const end = now() + timeoutMs;
     waitDeadline = end;
     try {
       for (let attempt = 0; attempt <= Math.ceil(timeoutMs / pollMs); attempt += 1) {
-        if ((await condition(expected, roles)) && now() <= end) return;
+        if ((await test()) && now() <= end) return;
         const left = end - now();
         if (left <= 0) break;
         options.guard();
@@ -180,42 +319,87 @@ export async function executeComputerWorkflow(
       waitDeadline = undefined;
     }
   };
-  const requireControl = async (title: string, roles: ReadonlySet<string>) => {
-    const node = await search(title, roles);
+  const waitFor = (expected: Condition, timeoutMs: number, roles?: ReadonlySet<string>) =>
+    waitUntil(() => condition(expected, roles), timeoutMs);
+  const requireControl = async (target: Target, roles: ReadonlySet<string>) => {
+    const node = await search(target, roles);
     if (!node) return stop("ax-not-found", "The expected control was not found.");
-    if (node.enabled !== true)
-      return stop("ax-unsupported", "The selected control is not enabled.");
+    if (!enabled(node)) return stop("ax-unsupported", "The selected control is not enabled.");
     return node;
   };
-  const change = async (node: Node, method: "ax.setValue" | "ax.perform", params: object) => {
+  const change = async (
+    node: Node,
+    target: Target,
+    method: "ax.setValue" | "ax.perform",
+    params: object,
+    foreground = false,
+  ) => {
+    if (foreground && (action.delivery !== "foreground" || !options.requireForeground))
+      return stop(
+        "background-unavailable",
+        "This action could take focus and is not allowed in a background workflow.",
+        "Use an already-approved foreground workflow only if the user wants to give up focus.",
+      );
     await verifyTarget();
     const latest = asComputerRecord(await step("ax.node", { ref: node.ref }));
     if (
       !latest ||
       latest.ref !== node.ref ||
-      latest.enabled !== true ||
+      !enabled(latest) ||
       isProtected(latest) ||
       label(latest) !== label(node) ||
       latest.role !== node.role ||
       latest.nativeRole !== node.nativeRole ||
+      nativeId(latest) !== nativeId(node) ||
       latest.value !== node.value ||
-      asComputerRecord(latest.evidence)?.value === "unknown"
+      asComputerRecord(latest.evidence)?.value === "unknown" ||
+      !(await locatorMatches(latest, target.selector ?? target)) ||
+      !(await inAncestorScope(latest, target.selector))
     )
       stop("stale-ref", "The control changed after inspection. No action was attempted.");
+    if (foreground) await options.requireForeground?.();
     options.guard();
     mayHaveChanged = true;
     await step(method, { ...params, ref: node.ref });
+  };
+  const waitActionable = async (selector: DesktopComputerWorkflowSelector, timeoutMs: number) => {
+    let previous: string | undefined;
+    await waitUntil(async () => {
+      const node = await search({ selector }, new Set([normalizedRole(selector.role)]));
+      const frame = bounds(node);
+      if (
+        !node ||
+        !frame ||
+        !windowBounds ||
+        !enabled(node) ||
+        node.offscreen === true ||
+        node.visible === false ||
+        asComputerRecord(node.evidence)?.bounds === "unknown" ||
+        frame.x >= windowBounds.x + windowBounds.width ||
+        frame.x + frame.width <= windowBounds.x ||
+        frame.y >= windowBounds.y + windowBounds.height ||
+        frame.y + frame.height <= windowBounds.y
+      ) {
+        previous = undefined;
+        return false;
+      }
+      const current = JSON.stringify([selector.nativeId ?? nativeId(node) ?? node.ref, frame]);
+      const stable = current === previous;
+      previous = current;
+      return stable;
+    }, timeoutMs);
   };
 
   try {
     if (total < 1 || total > 8) stop("invalid", "A workflow must contain one to eight steps.");
     for (const entry of action.steps) {
       if (
-        ("title" in entry && (!entry.title || entry.title !== entry.title.trim())) ||
+        (!(entry.kind === "assert" || entry.kind === "wait") && !validTarget(entry)) ||
         ("expected" in entry &&
-          (!entry.expected.title ||
-            entry.expected.title !== entry.expected.title.trim() ||
-            !normalizedRole(entry.expected.role)))
+          (!validTarget(entry.expected) ||
+            (entry.expected.selector
+              ? entry.expected.role !== undefined
+              : !normalizedRole(entry.expected.role))))
       )
         stop("invalid", "Provide trimmed, non-empty exact accessibility labels and roles.");
     }
@@ -232,40 +416,54 @@ export async function executeComputerWorkflow(
         case "wait":
           await waitFor(entry.expected, entry.timeout_ms);
           break;
+        case "wait_actionable":
+          await waitActionable(entry.selector, entry.timeout_ms);
+          break;
         case "set_text":
         case "select_option": {
           const roles = entry.kind === "set_text" ? textRoles : popupRoles;
-          const node = await requireControl(entry.title, roles);
+          const node = await requireControl(entry, roles);
           if (valueIs(node, entry.value)) break;
           if (!valueIs(node, entry.from))
             stop("stale-ref", "The control did not have the expected starting value.");
-          await change(node, "ax.setValue", { value: entry.value });
-          const result = await requireControl(entry.title, roles);
+          if (
+            entry.kind === "set_text" &&
+            !textRoles.has(normalizedRole(node.nativeRole ?? node.role))
+          )
+            stop("ax-unsupported", "The native control is not an ordinary text field.");
+          await change(
+            node,
+            entry,
+            "ax.setValue",
+            { value: entry.value },
+            entry.kind === "select_option",
+          );
+          const result = await requireControl(entry, roles);
           if (!valueIs(result, entry.value))
             stop("ax-action-failed", "The app did not reflect the requested value.");
           break;
         }
         case "set_checkbox": {
-          const node = await requireControl(entry.title, checkboxRoles);
+          const node = await requireControl(entry, checkboxRoles);
           const before = checked(node);
           if (before === undefined)
             stop("ax-unsupported", "The checkbox has no readable two-state value.");
           if (before === entry.checked) break;
-          await change(node, "ax.perform", { action: "press" });
-          const result = await requireControl(entry.title, checkboxRoles);
+          await change(node, entry, "ax.perform", { action: "press" }, true);
+          const result = await requireControl(entry, checkboxRoles);
           if (checked(result) !== entry.checked)
             stop("ax-action-failed", "The checkbox did not reflect the requested state.");
           break;
         }
         case "open_menu": {
           if (await condition(entry.expected, menuRoles)) break;
-          const node = await requireControl(entry.title, menuButtonRoles);
+          const node = await requireControl(entry, menuButtonRoles);
           if (!supports(node, "showMenu"))
             stop(
               "ax-unsupported",
               "The menu button does not advertise a dedicated show-menu action.",
             );
-          await change(node, "ax.perform", { action: "showMenu" });
+          await change(node, entry, "ax.perform", { action: "showMenu" }, true);
           await waitFor(entry.expected, 1000, menuRoles);
           break;
         }

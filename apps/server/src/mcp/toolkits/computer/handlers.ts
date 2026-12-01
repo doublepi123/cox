@@ -125,6 +125,7 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
         windowId: input.window_id,
         identity: input.identity,
         steps: input.steps,
+        ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
       });
     }),
   ),
