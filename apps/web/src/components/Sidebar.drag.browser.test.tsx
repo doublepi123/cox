@@ -9,6 +9,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useUiStateStore } from "~/uiStateStore";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -51,9 +52,14 @@ it("keeps the title when dragging a search result from a collapsed folder", asyn
   });
   const folder = page.getByRole("button", { name: /^render/ });
   await expect.element(folder).toBeVisible();
-  if (folder.element().getAttribute("aria-expanded") === "false") await userEvent.click(folder);
-  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
-  await userEvent.click(folder);
+  const rowId = folder.element().getAttribute("data-sidebar-row");
+  if (!rowId?.startsWith("folder:")) throw new Error("Expected a sidebar project folder row");
+  const { projectExpandedById, setProjectExpanded } = useUiStateStore.getState();
+  using _restoreFolderPreferences = {
+    [Symbol.dispose]: () => useUiStateStore.setState({ projectExpandedById }),
+  };
+  // Collapse is a precondition: this scenario exercises dragging, not the toggle.
+  await act(() => setProjectExpanded(rowId.slice("folder:".length), false));
   await expect.element(folder).toHaveAttribute("aria-expanded", "false");
   await expect.element(page.getByText(second.title, { exact: true })).not.toBeInTheDocument();
   await userEvent.fill(page.getByRole("combobox", { name: "Search threads" }), "search-target");
