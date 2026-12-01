@@ -74,7 +74,7 @@ try {
   const selected = () =>
     worker.evaluate(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      return { id: tab.id, url: tab.url };
+      return { id: tab?.id, url: tab?.url, status: tab?.status };
     });
   const beforeGesture = await selected();
   assert.equal(beforeGesture.url, undefined, "The bundled extension must not see unshared URLs.");
@@ -84,19 +84,47 @@ try {
     { timeout: 8_000 },
   );
   const window = search.stdout.trim().split("\n")[0];
-  await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
-  await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
-  let afterGesture = await selected();
-  for (let attempt = 0; afterGesture.url === undefined && attempt < 30; attempt += 1) {
-    await setTimeout(100);
-    afterGesture = await selected();
-  }
-  assert.deepEqual(afterGesture, {
-    id: beforeGesture.id,
-    url: site + "/document",
-  });
-  await popup.getByRole("button", { name: "Share this tab" }).click();
-  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+  const shareGuide = async () => {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await destination.bringToFront();
+      await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
+      if ((await selected()).url !== site + "/document")
+        await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
+      for (let poll = 0; poll < 20; poll += 1) {
+        const tab = await selected();
+        if (
+          tab.id === beforeGesture.id &&
+          tab.url === site + "/document" &&
+          tab.status === "complete"
+        )
+          break;
+        await setTimeout(100);
+      }
+      const active = await selected();
+      if (
+        active.id !== beforeGesture.id ||
+        active.url !== site + "/document" ||
+        active.status !== "complete"
+      )
+        continue;
+      await popup.getByRole("button", { name: "Share this tab" }).click();
+      if (
+        await popup
+          .getByText("Shared: " + site, { exact: true })
+          .waitFor({ timeout: 1_500 })
+          .then(
+            () => true,
+            () => false,
+          )
+      )
+        return;
+    }
+    throw new Error(
+      "Could not share the selected guide after the native activeTab gesture: " +
+        (await popup.locator("#error").textContent()),
+    );
+  };
+  await shareGuide();
   await assert.rejects(broker.execute("wrong-thread", { operation: "inspect" }), /No Chrome tab/);
   const call = (action) => broker.execute("fixture", action);
   const ref = async (role, name) => {
@@ -111,7 +139,7 @@ try {
   assert.equal(await destination.locator("#image").evaluate((input) => input.files.length), 0);
   const opened = context.waitForEvent("page");
   await popup.getByRole("button", { name: "Review Chrome request" }).click();
-  const approval = await opened;
+  let approval = await opened;
   await approval
     .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
     .waitFor();
@@ -136,16 +164,13 @@ try {
   assert.deepEqual(await operation, { dispatched: true });
   await destination.getByText(/Outcome unknown/).waitFor();
   console.log("Gateway insert acknowledgement lost; reopening guide.");
+  await approval.close();
 
   await destination.reload();
   await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
   assert.equal(broker.status("fixture").origin, null);
   await assert.rejects(call({ operation: "inspect" }), /No Chrome tab/);
-  await destination.bringToFront();
-  await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
-  await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
-  await popup.getByRole("button", { name: "Share this tab" }).click();
-  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+  await shareGuide();
   const checksum = createHash("sha256").update(png).digest("hex");
   const marker = destination.locator('li[data-marker="gateway-figure"]');
   let markerCount = await marker.count();
@@ -165,6 +190,9 @@ try {
 
   await destination.locator("#marker").selectOption("binding-figure");
   operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
+  const bindingApproval = context.waitForEvent("page");
+  await popup.getByRole("button", { name: "Review Chrome request" }).click();
+  approval = await bindingApproval;
   const bindingPicker = approval.getByLabel("Choose one file (4 MB max)");
   await bindingPicker.waitFor();
   await bindingPicker.setInputFiles({
