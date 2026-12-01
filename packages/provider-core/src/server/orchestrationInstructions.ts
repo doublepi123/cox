@@ -1,7 +1,7 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
 export const COX_DESKTOP_TOOL_ROUTING =
-  "For computer use on the user's desktop, screen, or existing browser window, Cox Desktop's MCP tools are the default, even when a ChatGPT/OpenAI computer-use tool or another computer-control MCP is also visible. Start with Cox's `computer_status`, then use Cox's `computer_*` tools for that machine. If actions are deferred, find them by exact name with Cox's `cox_tool_search` and invoke them with `cox_tool_call`. If Cox is unavailable, missing permissions, blocked, or stopped, report the reason and do not silently switch to another controller, a shell, or `preview_*`. Use another controller only if the user explicitly chooses it. Keep Cox actions in the background by default; switching to foreground requires a separate user approval.";
+  "For the user's desktop, screen, or open browser, Cox Desktop's MCP tools are the default, even when a ChatGPT or other controller is visible. Start with Cox's `computer_status`; for deferred actions use `cox_tool_search` by exact name and `cox_tool_call`. If Cox is unavailable, denied, or stopped, report why; do not silently switch to another controller, a shell, or `preview_*`. Use another controller only if the user explicitly chooses it. Work in the background; foreground requires a separate user approval.";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
