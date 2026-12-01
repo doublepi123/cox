@@ -60,6 +60,7 @@ function fixture() {
           height: 600,
         },
       ];
+    if (method === "ax.snapshot") return { complete: true, truncated: false, text: "Fixture" };
     if (method === "ax.query")
       return nodes.filter((node) => node.title.includes(params.query?.title ?? ""));
     if (method === "ax.node") return nodes.find((node) => node.ref === params.ref);
@@ -319,7 +320,9 @@ describe("bounded computer workflow", () => {
       ),
     ).toMatchObject({ status: "completed", completed: 1 });
     expect(state.now).toBe(600);
-    expect(rpc.mock.calls.every(([method]) => ["windows", "ax.query"].includes(method))).toBe(true);
+    expect(
+      rpc.mock.calls.every(([method]) => ["windows", "ax.query", "ax.snapshot"].includes(method)),
+    ).toBe(true);
     control.evidence = { bounds: "unknown" };
     expect(
       await executeComputerWorkflow(
@@ -377,5 +380,37 @@ describe("bounded computer workflow", () => {
     expect(
       rpc.mock.calls.every(([method]) => ["windows", "ax.query", "ax.node"].includes(method)),
     ).toBe(true);
+  });
+
+  it("does not accept structured first hits from a partial or unreadable accessibility tree", async () => {
+    const { options, rpc } = fixture();
+    for (const coverage of [
+      { complete: false, truncated: true, text: "Some controls" },
+      { complete: true, truncated: false, text: "Some controls\n… skipped 2 unreadable nodes" },
+      { truncated: false, text: "Legacy results have no completeness evidence" },
+    ]) {
+      options.rpc = async (method, payload) =>
+        method === "ax.snapshot" ? coverage : rpc(method, payload);
+      expect(
+        await executeComputerWorkflow(
+          workflow([
+            {
+              kind: "set_text",
+              selector: { role: "AXTextField", title: "Model" },
+              from: "",
+              value: "no",
+            },
+          ]),
+          options,
+        ),
+      ).toMatchObject({ status: "blocked", failure: { code: "ax-not-found" } });
+    }
+    expect(rpc.mock.calls.every(([method]) => method === "windows")).toBe(true);
+    expect(
+      await executeComputerWorkflow(
+        workflow([{ kind: "set_text", title: "Model", from: "", value: "legacy" }]),
+        options,
+      ),
+    ).toMatchObject({ status: "completed", completed: 1 });
   });
 });

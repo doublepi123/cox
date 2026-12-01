@@ -89,7 +89,7 @@ const enabled = (node: Record<string, unknown>): boolean =>
   node.enabled === true && asComputerRecord(node.evidence)?.enabled !== "unknown";
 const nativeId = (node: Record<string, unknown>) => {
   const ids = [node.nativeId, node.identifier, node.automationId].filter(
-    (value): value is string => typeof value === "string" && !!value.trim(),
+    (value): value is string => typeof value === "string" && validToken(value),
   );
   return ids.length && ids.every((value) => value === ids[0]) ? ids[0] : undefined;
 };
@@ -264,6 +264,32 @@ export async function executeComputerWorkflow(
     if (role && !roles.has(role))
       return stop("invalid", "The selector role does not match this operation.");
     await verifyTarget();
+    if (selector) {
+      const remaining = waitDeadline === undefined ? 2500 : Math.floor(waitDeadline - now());
+      const snapshot = asComputerRecord(
+        await step("ax.snapshot", {
+          target: action.windowId,
+          opts: {
+            maxNodes: 5_000,
+            maxDepth: 24,
+            timeoutMs: Math.max(1, Math.min(2500, remaining)),
+          },
+        }),
+      );
+      if (
+        !snapshot ||
+        snapshot.complete !== true ||
+        snapshot.truncated !== false ||
+        typeof snapshot.text !== "string" ||
+        /skipped \d+ unreadable nodes/.test(snapshot.text)
+      )
+        return stop(
+          "ax-not-found",
+          "The accessibility tree is incomplete; the structured selector cannot prove uniqueness.",
+          "Inspect the window or narrow it to a smaller view without changing focus.",
+        );
+      await verifyTarget();
+    }
     const result = await step("ax.query", {
       target: action.windowId,
       query: { ...(title === undefined ? {} : { title }), limit },
@@ -375,6 +401,7 @@ export async function executeComputerWorkflow(
         node.offscreen === true ||
         node.visible === false ||
         asComputerRecord(node.evidence)?.bounds === "unknown" ||
+        asComputerRecord(node.evidence)?.enabled === "absent" ||
         frame.x >= windowBounds.x + windowBounds.width ||
         frame.x + frame.width <= windowBounds.x ||
         frame.y >= windowBounds.y + windowBounds.height ||
