@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  COX_DESKTOP_TOOL_ROUTING,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_SECTIONS,
   OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -10,6 +11,23 @@ import {
 } from "./orchestrationInstructions.ts";
 
 describe("local agent instructions", () => {
+  it("routes desktop actions to Cox even when a competing MCP is visible", () => {
+    for (const instructions of [
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
+      t3AcpPromptWithInstructions({
+        prompt: "Inspect my open browser window.",
+        state: { interactionMode: "default", hasT3Mcp: true, deferredMcpProxy: true },
+      }),
+    ]) {
+      assert.include(instructions, COX_DESKTOP_TOOL_ROUTING);
+      assert.notInclude(instructions, "or your own");
+    }
+    assert.include(COX_DESKTOP_TOOL_ROUTING, "Cox Desktop's MCP tools are the default");
+    assert.include(COX_DESKTOP_TOOL_ROUTING, "do not silently switch");
+    assert.include(COX_DESKTOP_TOOL_ROUTING, "foreground requires a separate user approval");
+  });
+
   it("routes runtimes without native subagents through Cox delegation", () => {
     const [first, ...rest] = t3CodeOrchestrationSections(false);
     assert.include(first, "this runtime offers no native subagent tools");

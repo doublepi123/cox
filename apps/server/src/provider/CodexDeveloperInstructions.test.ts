@@ -55,6 +55,17 @@ describe("Codex runtime context", () => {
 });
 
 describe("Codex orchestration context", () => {
+  it.each([true, false])("prefers Cox Desktop when the preview browser is %s", (browser) => {
+    const context = buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser });
+    const instructions = Object.values(context)
+      .map(({ value }) => value)
+      .join("\n");
+    NodeAssert.match(instructions, /Cox Desktop's MCP tools are the default, even when a ChatGPT/);
+    NodeAssert.match(instructions, /Start with Cox's `computer_status`/);
+    NodeAssert.match(instructions, /Use another controller only if the user explicitly chooses it/);
+    NodeAssert.doesNotMatch(instructions, /or your own/);
+  });
+
   it("routes subagents native first, delegate_task for the rest", () => {
     const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
       .filter(([key]) => key.startsWith("cox_orchestration_"))

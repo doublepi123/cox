@@ -1519,6 +1519,7 @@ const directProxyTools = new Set([
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  "computer_status",
 ]);
 
 const layerDeferredProxyVisibility = McpServer.visibility(
@@ -1580,7 +1581,7 @@ const registerDeferredProxy = Effect.gen(function* () {
     tool: new McpSchema.Tool({
       name: PROXY_SEARCH,
       description:
-        "Find optional Cox tools and their argument schemas. Invoke a result using cox_tool_call.",
+        "Find optional Cox tools by name and get their argument schemas. For desktop control, call Cox computer_status first, then find the needed Cox computer_* action and invoke it through cox_tool_call.",
       inputSchema: {
         type: "object",
         properties: { query: { type: "string" } },

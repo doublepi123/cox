@@ -979,6 +979,7 @@ it.effect("an isolated computer side chat never replays stable or live parent hi
     assert.isNull(isolated.providerThreads[0]?.forkedFrom);
     assert.lengthOf(isolated.contextHandoffs, 1);
     assert.include(isolated.contextHandoffs[0]!.summaryText, "isolated computer task");
+    assert.include(isolated.contextHandoffs[0]!.summaryText, "Start with Cox's `computer_status`");
     assert.notInclude(isolated.contextHandoffs[0]!.summaryText, parentId);
     assert.notInclude(isolated.contextHandoffs[0]!.summaryText, "PRIVATE-");
     assert.equal(isolated.contextHandoffs[0]!.strategy, "manual_context");

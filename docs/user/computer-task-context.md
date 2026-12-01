@@ -8,6 +8,8 @@ Relevant fields: display name Ada; theme Forest.
 Completed: the form is open and both fields are filled.
 ```
 
+For desktop control in Cox, including ordinary chats and `/computer` side chats, the agent is instructed to check Cox Desktop first. If Cox control is unavailable or stopped, it should report the blocker rather than switch to ChatGPT computer use or another controller without your direction.
+
 Cox opens a new side chat for the step. It does not fork the provider's native conversation, replay the main chat, or include its recent activity. The main chat and its history stay where they are. The side chat follows the existing workspace and computer permissions. It is not an access sandbox. Attachments and thread references are not sent from the main chat; include only the relevant facts in the command. Use a new `/computer` command when a later step needs a fresh context as well.
 
 ## Compare first-content latency

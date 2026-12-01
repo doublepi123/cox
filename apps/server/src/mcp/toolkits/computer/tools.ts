@@ -73,7 +73,7 @@ const Delivery = Schema.optional(
 const StatusTool = Tool.make("computer_status", {
   ...shared,
   description:
-    "Report whether macOS computer control on this Cox Desktop is ready, and which system permissions are missing.",
+    "Start here for desktop computer use from Cox. Check whether the local Cox Desktop computer controller is ready and which system permissions are missing. Use this Cox controller by default, even when another computer-use MCP is visible. Does not move focus or send input.",
   parameters: Tool.EmptyParams,
   success: Result,
 })

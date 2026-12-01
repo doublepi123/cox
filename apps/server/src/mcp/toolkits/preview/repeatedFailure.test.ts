@@ -118,7 +118,8 @@ it.effect("refuses preview calls after two failures in a row until the cooldown 
       const second = yield* call("thread-a", "preview_wait_for", wait);
       expect(second.isError).toBe(true);
       expect(second.text).toContain("refuses further preview calls");
-      expect(second.text).toContain("computer-use tools");
+      expect(second.text).toContain("start with Cox computer_status");
+      expect(second.text).toContain("Do not silently switch to another desktop controller");
 
       const sent = operations.filter((operation) => operation === "waitFor").length;
       const refused = yield* call("thread-a", "preview_status", {});

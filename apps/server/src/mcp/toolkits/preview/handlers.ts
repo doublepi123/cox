@@ -53,7 +53,7 @@ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAu
 export const PREVIEW_FAILURE_LIMIT = 2;
 export const PREVIEW_FAILURE_COOLDOWN_MS = 5 * 60_000;
 const PREVIEW_FAILURE_GUIDANCE =
-  "Preview calls failed twice in a row on this tab, so Cox refuses further preview calls here for now. Stop using preview_* for this step: quote the error, then use the user's own browser through computer-use tools (Cox computer_* or your own) or another browser tool you have.";
+  "Preview calls failed twice in a row on this tab, so Cox refuses further preview calls here for now. Stop using preview_* for this step and report the error. If continuing in the user's own browser, use Cox Desktop: start with Cox computer_status. Do not silently switch to another desktop controller.";
 
 interface PreviewFailureRecord {
   readonly count: number;

@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -14,10 +15,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { McpSchema, McpServer } from "effect/ai";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("computer-mcp-thread");
@@ -226,6 +230,94 @@ const enableComputer = () => {
     });
 };
 const fields = [{ title: "Order reference", role: "AXTextField", value: "" }];
+
+it.effect(
+  "makes Cox status directly discoverable in deferred sessions without exposing input",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const transport = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(McpHttpServer.layerComputerToolkit, McpHttpServer.layerDeferredProxy),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(DesktopComputerLink.layerChannel(channel, 1_000)),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) =>
+                Effect.succeed(
+                  token === "computer-provider" && invocation.thread
+                    ? { ...invocation, thread: invocation.thread, client: undefined }
+                    : undefined,
+                ),
+            }),
+          ),
+          Layer.provide(layerState),
+        );
+        yield* HttpRouter.serve(transport, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const http = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer computer-provider",
+          "cox-tool-exposure": "deferred-proxy",
+        };
+        const body = (method: string, params: Record<string, unknown>) =>
+          HttpBody.text(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+            "application/json",
+          );
+        const initialized = yield* http.post("/mcp", {
+          headers,
+          body: body("initialize", client.initializePayload),
+        });
+        const request = (method: string, params: Record<string, unknown> = {}) =>
+          http
+            .post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": initialized.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: body(method, params),
+            })
+            .pipe(Effect.flatMap((response) => response.json));
+        expect(JSON.stringify(yield* request("tools/list"))).not.toContain(
+          '"name":"computer_status"',
+        );
+        enableComputer();
+        const advertised = yield* request("tools/list");
+        expect(advertised).toMatchObject({
+          result: {
+            tools: expect.arrayContaining([
+              expect.objectContaining({
+                name: "computer_status",
+                description: expect.stringContaining("Use this Cox controller by default"),
+              }),
+            ]),
+          },
+        });
+        expect(JSON.stringify(advertised)).not.toContain('"name":"computer_type"');
+        expect(
+          yield* request("tools/call", { name: "computer_status", arguments: {} }),
+        ).toHaveProperty("result");
+        expect(sent.at(-1)).toMatchObject({ threadId, action: { kind: "status" } });
+        expect(
+          yield* request("tools/call", {
+            name: "cox_tool_search",
+            arguments: { query: "computer_type" },
+          }),
+        ).toMatchObject({
+          result: {
+            structuredContent: {
+              tools: expect.arrayContaining([expect.objectContaining({ name: "computer_type" })]),
+            },
+          },
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect(
   "fills exact fields as one internal thread action without embedding images by default",

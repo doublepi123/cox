@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.2.57 — 2026-12-02
+
+- In Cox chats and `/computer` side chats, prefer Cox Desktop for the user's desktop,
+  screen, and existing browser windows, even when another computer-control MCP is available.
+- Make the read-only Cox computer status tool directly visible in deferred MCP sessions.
+  Report unavailable, blocked, or stopped control rather than silently switching controllers.
+  Background input remains the default; foreground still requires explicit approval.
+
+## 0.2.56 — 2026-12-02
+
+- Keep computer control in the background by default, without reusing prior foreground grants.
+- Select controls by native identifier or exact role, name, and ancestor; stop on ambiguous
+  matches. Inspect a window crop without creating a clickable frame.
+- Resume interrupted computer workflows from verified checkpoints without replaying uncertain
+  writes. The new desktop capabilities require Cox Desktop 0.2.48.
+
 ## 0.2.55 — 2026-12-01
 
 - Group guarded accessibility operations, including text, supported choices, checkboxes,

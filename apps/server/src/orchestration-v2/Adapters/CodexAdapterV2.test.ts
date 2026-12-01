@@ -249,6 +249,15 @@ describe("CodexAdapterV2 runtime policy", () => {
             });
             assert.equal(params.effort, reasoningEffort);
             assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            if (hasT3Mcp) {
+              assert.isTrue(
+                Object.values(params.additionalContext ?? {}).some(
+                  (entry) =>
+                    entry.kind === "application" &&
+                    entry.value.includes("Start with Cox's `computer_status`"),
+                ),
+              );
+            }
           }
         }
       }),
