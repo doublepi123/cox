@@ -5,9 +5,22 @@ import type {
   DesktopComputerError,
   DesktopComputerPermission,
   DesktopComputerUseState,
+  DesktopComputerWorkflowIdentity,
 } from "@t3tools/contracts";
 import { EngineRpcError, type EngineClient } from "./engine.ts";
+import {
+  readWindowsProcessStarts,
+  validProcessId,
+  type ProcessStartReader,
+} from "./app-identity.ts";
 import { fillComputerForm } from "./form.ts";
+import {
+  asComputerRecord,
+  executeComputerWorkflow,
+  readComputerTarget,
+  sameComputerTarget,
+} from "./workflow.ts";
+import { makeWorkflowTiming } from "./workflowTiming.ts";
 
 export function permissionState(capabilities: Record<string, unknown>, globalLive: boolean) {
   const permission = (value: unknown): "granted" | "denied" | "unknown" =>
@@ -30,6 +43,12 @@ export function permissionState(capabilities: Record<string, unknown>, globalLiv
 }
 
 export type ComputerAppIdentity = { bundleId: string | null; name: string | null };
+type ComputerCaller = { threadId: string; threadTitle: string; agent: string };
+type AuthorizedWindow = {
+  windowId: string;
+  threadId: string;
+  identity: DesktopComputerWorkflowIdentity;
+};
 
 export type ComputerExecutorOptions = {
   state(): DesktopComputerUseState;
@@ -52,6 +71,10 @@ export type ComputerExecutorOptions = {
   userIdleMs?(): number;
   wait?(ms: number): Promise<void>;
   appIdentity?(pid: number): Promise<ComputerAppIdentity | null>;
+  readProcessStarts?: ProcessStartReader;
+  authorizeTarget?(
+    input: ComputerCaller & DesktopComputerWorkflowIdentity & { windowId: string },
+  ): Promise<boolean>;
 };
 
 export const USER_PAUSE_MS = 1_000;
@@ -239,6 +262,8 @@ export class ComputerExecutor {
   private frames = new Map<string, CaptureFrame>();
   private foregroundWindows = new Map<string, Set<string>>();
   private roles = new Map<string, string>();
+  private elementWindows = new Map<string, AuthorizedWindow>();
+  private approvedWindows = new Map<string, AuthorizedWindow>();
   private activeCancels = new Map<string, () => void>();
   private resumeToken: string;
   private client: EngineClient;
@@ -253,6 +278,8 @@ export class ComputerExecutor {
   }
   latchFromEngine() {
     this.stopped = true;
+    this.approvedWindows.clear();
+    this.elementWindows.clear();
     for (const threadId of new Set([...this.queues.keys(), ...this.activeCancels.keys()]))
       this.cancelThread(threadId);
   }
@@ -278,10 +305,12 @@ export class ComputerExecutor {
     this.activeCancels.get(threadId)?.();
     for (const cancel of this.queues.get(threadId) ?? []) cancel();
     this.queues.delete(threadId);
+    this.forgetWindowTargets(threadId);
   }
   async threadEvent(threadId: string, state: string) {
     if (state === "cancelled" || state === "stopped") this.cancelThread(threadId);
     if (state === "waiting-model" || state === "waiting-user") return;
+    this.forgetWindowTargets(threadId);
     if (this.foregroundWindows.delete(threadId) || state === "completed" || state === "failed") {
       this.foregroundWindows.clear();
       await this.client.request("control.revoke", {}).catch(() => undefined);
@@ -296,6 +325,99 @@ export class ComputerExecutor {
       requested ??
       (this.foregroundWindows.get(threadId)?.has(windowId) ? "foreground" : "background")
     );
+  }
+  private forgetWindowTargets(threadId: string) {
+    for (const [id, target] of this.approvedWindows)
+      if (target.threadId === threadId) this.approvedWindows.delete(id);
+    for (const [ref, target] of this.elementWindows)
+      if (target.threadId === threadId) this.elementWindows.delete(ref);
+  }
+  private async currentTarget(threadId: string, windowId: string) {
+    return readComputerTarget(
+      await this.identifyWindows(await this.rpc(threadId, "windows", {}), windowId),
+      windowId,
+    );
+  }
+  private async identifyWindows(windows: unknown, onlyWindowId?: string): Promise<unknown[]> {
+    if (!Array.isArray(windows)) return [];
+    if ((this.options.platform ?? process.platform) !== "win32") return windows;
+    const targets = windows.map(asComputerRecord).filter((window) => {
+      const id = window?.id;
+      return (
+        typeof id === "string" &&
+        validProcessId(window?.pid) &&
+        (onlyWindowId === undefined || id === onlyWindowId) &&
+        !readComputerTarget([window], id)
+      );
+    });
+    if (targets.length === 0) return windows;
+    const pids = targets.flatMap((window) => (validProcessId(window?.pid) ? [window.pid] : []));
+    const starts = await (this.options.readProcessStarts ?? readWindowsProcessStarts)(pids);
+    return windows.map((window: unknown) => {
+      const item = asComputerRecord(window);
+      const id = item?.id;
+      if (
+        typeof id !== "string" ||
+        (onlyWindowId !== undefined && id !== onlyWindowId) ||
+        !validProcessId(item?.pid) ||
+        readComputerTarget([item], id)
+      )
+        return window;
+      const processStart = starts.get(item.pid);
+      return processStart === undefined
+        ? window
+        : { ...item, identity: { windowNumber: id, pid: item.pid, processStart } };
+    });
+  }
+  private async verifyAuthorizedWindow(target: AuthorizedWindow, guard: () => void) {
+    guard();
+    const current = await this.currentTarget(target.threadId, target.windowId);
+    guard();
+    if (!sameComputerTarget(current, target.identity))
+      throw {
+        code: "stale-ref",
+        message: "The authorized window or process changed.",
+        recovery: "Refresh computer_windows and inspect the selected window again.",
+      };
+  }
+  private async approveTarget(
+    caller: ComputerCaller,
+    windowId: string,
+    identity: DesktopComputerWorkflowIdentity,
+  ) {
+    if (!this.options.authorizeTarget) return;
+    if (!(await this.options.authorizeTarget({ ...caller, ...identity, windowId })))
+      throw {
+        code: "declined",
+        message: "The user did not authorize computer access to this target.",
+      };
+  }
+  private async authorizeAction(
+    caller: ComputerCaller,
+    action: DesktopComputerAction,
+    guard: () => void,
+  ): Promise<AuthorizedWindow | undefined> {
+    if (!this.options.authorizeTarget) return undefined;
+    if (action.kind === "status" || action.kind === "windows" || action.kind === "browserLink")
+      return undefined;
+    guard();
+    const known = action.kind === "element" ? this.elementWindows.get(action.ref) : undefined;
+    if (action.kind === "element" && known?.threadId !== caller.threadId)
+      throw {
+        code: "stale-ref",
+        message: "This accessibility reference has no verified target for this thread.",
+        recovery: "Read computer_ui_tree again and use a fresh reference.",
+      };
+    const windowId = action.kind === "element" ? known!.windowId : action.windowId;
+    const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
+    if (!identity)
+      throw { code: "stale-ref", message: "Cox could not identify the selected window." };
+    const target = { windowId, identity, threadId: caller.threadId };
+    if (known) await this.verifyAuthorizedWindow(target, guard);
+    await this.approveTarget(caller, windowId, identity);
+    await this.verifyAuthorizedWindow(target, guard);
+    this.approvedWindows.set(windowId, target);
+    return target;
   }
   execute(request: {
     threadId: string;
@@ -375,7 +497,100 @@ export class ComputerExecutor {
           step: request.action.kind,
         });
         try {
-          if (request.action.kind === "fillForm") {
+          const checkLive = () => {
+            if (
+              this.stopped &&
+              (!readOnly.has(request.action.kind) ||
+                (this.options.authorizeTarget &&
+                  request.action.kind !== "status" &&
+                  request.action.kind !== "windows"))
+            )
+              throw { code: "stopped", message: "Computer control is stopped." };
+            if (cancelled) throw { code: "cancelled", message: "Thread action was cancelled." };
+          };
+          if (request.action.kind === "workflow") {
+            activeForm = true;
+            const action = request.action;
+            const timing = makeWorkflowTiming();
+            let approved = false;
+            const guard = () => {
+              checkLive();
+              if (!this.options.state().ready)
+                throw { code: "permission", message: "Computer control is no longer ready." };
+              if (performance.now() >= deadline)
+                throw { code: "timeout", message: "The workflow reached its time limit." };
+              if (approved && (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS)
+                throw {
+                  code: "user-intervened",
+                  message: "The user is active. No further workflow steps were attempted.",
+                };
+            };
+            const result = await executeComputerWorkflow(action, {
+              guard,
+              authorize: async (identity) => {
+                if (!this.options.authorizeTarget)
+                  throw {
+                    code: "unavailable",
+                    message: "The workflow requires window-scoped approval.",
+                  };
+                await timing.user(() => this.approveTarget(request, action.windowId, identity));
+                const paused = await timing.user(() =>
+                  this.waitForUserPause(request, () => cancelled),
+                );
+                checkLive();
+                if (paused !== "ok")
+                  throw {
+                    code: "user-intervened",
+                    message: "The user is actively using the computer.",
+                  };
+                approved = true;
+              },
+              wait:
+                this.options.wait ??
+                ((ms: number) => new Promise<void>((resume) => setTimeout(resume, ms))),
+              rpc: (method, params, timeoutMs) =>
+                timing.tool(async () => {
+                  const result = await this.client.request(
+                    method,
+                    params,
+                    Math.max(
+                      1,
+                      Math.min(
+                        FORM_RPC_LIMIT_MS,
+                        deadline - performance.now(),
+                        timeoutMs ?? Infinity,
+                      ),
+                    ),
+                    request.threadId,
+                    true,
+                  );
+                  return method === "windows"
+                    ? this.identifyWindows(result, action.windowId)
+                    : result;
+                }),
+              failure: (error) => this.formFailure(error),
+              progress: (completed, total) =>
+                this.options.showOperation({
+                  threadId: request.threadId,
+                  threadTitle: request.threadTitle,
+                  agent: request.agent,
+                  state: "operating",
+                  step: `workflow:${completed}/${total}`,
+                }),
+            });
+            resolve({ ...result, timing: timing.finish() });
+          } else if (request.action.kind === "fillForm") {
+            const target = await this.authorizeAction(request, request.action, checkLive);
+            if (target) {
+              const paused = await this.waitForUserPause(request, () => cancelled);
+              checkLive();
+              if (paused !== "ok")
+                throw {
+                  code: "user-intervened",
+                  message: "The user is actively using the computer.",
+                };
+              await this.verifyAuthorizedWindow(target, checkLive);
+            }
             activeForm = true;
             const action = request.action;
             const result = await fillComputerForm(action, {
@@ -416,7 +631,23 @@ export class ComputerExecutor {
             const image = "capture" in result ? captureImage(result.capture) : undefined;
             if (image) this.frames.set(action.windowId, image);
             resolve(result);
-          } else resolve(await this.traced(request));
+          } else {
+            const target = await this.authorizeAction(request, request.action, checkLive);
+            if (target && backgroundInput.has(request.action.kind)) {
+              const paused = await this.waitForUserPause(request, () => cancelled);
+              checkLive();
+              if (paused !== "ok")
+                throw {
+                  code: "user-intervened",
+                  message: "The user is actively using the computer.",
+                };
+            }
+            const verify = async () => {
+              if (target) await this.verifyAuthorizedWindow(target, checkLive);
+              checkLive();
+            };
+            resolve(await this.traced(request, target, verify));
+          }
         } catch (error) {
           const known =
             typeof error === "object" &&
@@ -522,6 +753,17 @@ export class ComputerExecutor {
   async preview(windowId: string) {
     const frame = this.frames.get(windowId);
     if (!frame || frame.width === 0 || frame.height === 0) return undefined;
+    if (this.options.authorizeTarget) {
+      const target = this.approvedWindows.get(windowId);
+      if (
+        this.stopped ||
+        !target ||
+        !sameComputerTarget(await this.currentTarget(target.threadId, windowId), target.identity) ||
+        this.approvedWindows.get(windowId) !== target ||
+        this.stopped
+      )
+        return undefined;
+    }
     const result = await this.client.request("captureRegion", {
       target: windowId,
       region: { x: 0, y: 0, width: frame.width, height: frame.height },
@@ -563,6 +805,7 @@ export class ComputerExecutor {
   private async elementRole(ref: string) {
     const known = this.roles.get(ref);
     if (known !== undefined) return known;
+    if (this.options.authorizeTarget) return null;
     const node = await this.client.request<unknown>("ax.node", { ref }).catch(() => null);
     return typeof node === "object" &&
       node !== null &&
@@ -584,15 +827,41 @@ export class ComputerExecutor {
       )
         this.roles.set(node.ref, node.role);
   }
-  private async traced(request: {
-    threadId: string;
-    threadTitle: string;
-    agent: string;
-    action: DesktopComputerAction;
-  }) {
+  private rememberTargetReferences(value: unknown, target: AuthorizedWindow | undefined) {
+    if (!target) return;
+    const pending = [value];
+    let visited = 0;
+    while (pending.length > 0 && visited++ < 1024) {
+      const next = pending.pop();
+      if (Array.isArray(next)) {
+        for (let index = 0; index < Math.min(next.length, 1024); index++) pending.push(next[index]);
+        continue;
+      }
+      const node = asComputerRecord(next);
+      if (!node) continue;
+      if (typeof node.ref === "string" && node.ref.length > 0) {
+        this.elementWindows.set(node.ref, target);
+        if (this.elementWindows.size > 4096) {
+          const oldest = this.elementWindows.keys().next().value;
+          if (oldest !== undefined) this.elementWindows.delete(oldest);
+        }
+      }
+      pending.push(node.children, node.nodes, node.root, node.tree);
+    }
+  }
+  private async traced(
+    request: {
+      threadId: string;
+      threadTitle: string;
+      agent: string;
+      action: DesktopComputerAction;
+    },
+    target: AuthorizedWindow | undefined,
+    verify: () => Promise<void>,
+  ) {
     const trace = this.options.trace;
     const action = request.action;
-    if (!trace || !tracedKinds.has(action.kind)) return this.perform(request);
+    if (!trace || !tracedKinds.has(action.kind)) return this.perform(request, target, verify);
     const started = performance.now();
     const keyWindowBefore = await this.keyWindow();
     const role = action.kind === "element" ? await this.elementRole(action.ref) : undefined;
@@ -617,7 +886,7 @@ export class ComputerExecutor {
         outcome,
       });
     try {
-      const result = await this.perform(request);
+      const result = await this.perform(request, target, verify);
       await finish("ok");
       return result;
     } catch (error) {
@@ -635,6 +904,7 @@ export class ComputerExecutor {
     request: { threadId: string; threadTitle: string; agent: string },
     windowId: string,
     reason: string,
+    verify: () => Promise<void>,
   ) {
     this.options.showOperation({
       threadId: request.threadId,
@@ -655,6 +925,7 @@ export class ComputerExecutor {
         message: "Foreground control was declined.",
         recovery: "Do not continue in the foreground; use computer_element or ask the user.",
       };
+    await verify();
     this.options.showOperation({
       threadId: request.threadId,
       threadTitle: request.threadTitle,
@@ -666,14 +937,23 @@ export class ComputerExecutor {
       reason,
       confirmationId: randomUUID(),
     });
-    const granted = this.foregroundWindows.get(request.threadId) ?? new Set<string>();
-    granted.add(windowId);
-    this.foregroundWindows.set(request.threadId, granted);
-    return this.rpc(request.threadId, "raiseWindow", { windowId });
+    try {
+      await verify();
+      const result = await this.rpc(request.threadId, "raiseWindow", { windowId });
+      const granted = this.foregroundWindows.get(request.threadId) ?? new Set<string>();
+      granted.add(windowId);
+      this.foregroundWindows.set(request.threadId, granted);
+      return result;
+    } catch (error) {
+      this.foregroundWindows.delete(request.threadId);
+      await this.rpc(request.threadId, "control.revoke", {}).catch(() => undefined);
+      throw error;
+    }
   }
   private async inputDelivery(
     request: { threadId: string; threadTitle: string; agent: string },
     action: Extract<DesktopComputerAction, { kind: "click" | "type" | "press" | "scroll" }>,
+    verify: () => Promise<void>,
   ) {
     const delivery = this.delivery(request.threadId, action.windowId, action.delivery);
     if (
@@ -684,6 +964,7 @@ export class ComputerExecutor {
         request,
         action.windowId,
         `The agent asked to ${action.kind === "press" ? "press keys" : action.kind} in the foreground because background input cannot reach this window.`,
+        verify,
       );
     return delivery;
   }
@@ -693,7 +974,7 @@ export class ComputerExecutor {
         this.options.wait ??
         ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
       )(WINDOW_SETTLE_MS);
-    const windows = await this.rpc<unknown[]>(threadId, "windows", {});
+    const windows = await this.identifyWindows(await this.rpc(threadId, "windows", {}));
     const identify = this.options.appIdentity;
     if (!identify) return windows;
     return Promise.all(
@@ -712,12 +993,16 @@ export class ComputerExecutor {
       }),
     );
   }
-  private async perform(request: {
-    threadId: string;
-    threadTitle: string;
-    agent: string;
-    action: DesktopComputerAction;
-  }) {
+  private async perform(
+    request: {
+      threadId: string;
+      threadTitle: string;
+      agent: string;
+      action: DesktopComputerAction;
+    },
+    authorized: AuthorizedWindow | undefined,
+    verify: () => Promise<void>,
+  ) {
     const action = request.action;
     if (action.kind === "status") return { state: this.options.state() };
     if (action.kind === "windows") {
@@ -736,6 +1021,9 @@ export class ComputerExecutor {
         );
       });
     }
+    if (action.kind === "browserLink" || action.kind === "workflow")
+      throw { code: "invalid", message: "This request does not use the direct action dispatcher." };
+    await verify();
     if (action.kind === "screenshot") {
       const result = await this.rpc(request.threadId, "capture", { target: action.windowId });
       const image = captureImage(result);
@@ -749,18 +1037,27 @@ export class ComputerExecutor {
         ...(action.value === undefined ? {} : { value: action.value }),
         ...(action.limit === undefined ? {} : { limit: action.limit }),
       };
-      if (Object.keys(query).length === 0)
-        return this.rpc(request.threadId, "ax.snapshot", { target: action.windowId });
-      const nodes = await this.rpc(request.threadId, "ax.query", {
-        target: action.windowId,
-        query,
-      });
+      const nodes =
+        Object.keys(query).length === 0 && !authorized
+          ? await this.rpc(request.threadId, "ax.snapshot", { target: action.windowId })
+          : await this.rpc(request.threadId, "ax.query", {
+              target: action.windowId,
+              query: Object.keys(query).length === 0 ? { limit: 120 } : query,
+            });
+      this.rememberTargetReferences(nodes, authorized);
       this.rememberRoles(nodes);
       return nodes;
     }
     if (action.kind === "foreground")
-      return this.grantForeground(request, action.windowId, action.reason);
+      return this.grantForeground(request, action.windowId, action.reason, verify);
     const target = action.kind === "element" ? undefined : action.windowId;
+    const deliver = async (
+      input: Extract<DesktopComputerAction, { kind: "click" | "type" | "press" | "scroll" }>,
+    ) => {
+      const delivery = await this.inputDelivery(request, input, verify);
+      await verify();
+      return delivery;
+    };
     switch (action.kind) {
       case "click":
         return this.rpc(request.threadId, "click", {
@@ -769,7 +1066,7 @@ export class ComputerExecutor {
           y: action.y,
           frameId: action.frameId,
           opts: {
-            deliveryMode: await this.inputDelivery(request, action),
+            deliveryMode: await deliver(action),
             ...(action.button ? { button: action.button } : {}),
             ...(action.count ? { count: action.count } : {}),
           },
@@ -778,13 +1075,13 @@ export class ComputerExecutor {
         return this.rpc(request.threadId, "typeText", {
           target,
           text: action.text,
-          opts: { deliveryMode: await this.inputDelivery(request, action) },
+          opts: { deliveryMode: await deliver(action) },
         });
       case "press":
         return this.rpc(request.threadId, "keyChord", {
           target,
           keys: action.keys,
-          opts: { deliveryMode: await this.inputDelivery(request, action) },
+          opts: { deliveryMode: await deliver(action) },
         });
       case "scroll":
         return this.rpc(request.threadId, "scroll", {
@@ -794,7 +1091,7 @@ export class ComputerExecutor {
           dx: action.dx,
           dy: action.dy,
           frameId: action.frameId,
-          opts: { deliveryMode: await this.inputDelivery(request, action) },
+          opts: { deliveryMode: await deliver(action) },
         });
       case "element": {
         const method =

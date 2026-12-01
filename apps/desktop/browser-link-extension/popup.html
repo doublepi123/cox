@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cox Linked Browser</title>
+  <link rel="stylesheet" href="popup.css" />
+  <body>
+    <main>
+      <h1>Cox Linked Browser</h1>
+      <p id="status" role="status">Not paired</p>
+      <form id="pair">
+        <label
+          >Cox endpoint
+          <input id="endpoint" type="url" required autocomplete="off" spellcheck="false"
+        /></label>
+        <label>One-time code <input id="code" type="password" required autocomplete="off" /></label>
+        <button>Pair with Cox</button>
+      </form>
+      <section id="sharing" hidden>
+        <p>
+          Share only the selected Chrome tab with the Cox thread. Navigation or closing this tab
+          ends sharing.
+        </p>
+        <button id="share">Share this tab</button>
+        <button id="unshare" hidden>Stop sharing</button>
+        <button id="reset">Forget Cox</button>
+      </section>
+      <button id="openApproval" hidden>Review Chrome request</button>
+      <p id="target" hidden></p>
+      <form id="upload" hidden>
+        <label>Choose one file (4 MB max) <input id="file" type="file" required /></label>
+        <button>Send selected file</button>
+      </form>
+      <button id="acceptClick" hidden>Allow click</button>
+      <button id="decline" hidden>Decline</button>
+      <p id="error" role="alert"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

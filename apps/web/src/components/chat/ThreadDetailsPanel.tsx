@@ -53,6 +53,8 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import type { ComputerRunTiming } from "../../lib/computerRunTiming";
+import { ComputerRunTimingSection } from "./ComputerRunTimingSection";
 
 const GitActionsControl = memo(BaseGitActionsControl);
 
@@ -93,6 +95,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  computerTiming: ComputerRunTiming | null;
   taskList: TaskListPlan | null;
 }
 
@@ -336,7 +339,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
           usage: visible.usage ? (
-            <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+            <>
+              <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+              {props.computerTiming && <ComputerRunTimingSection timing={props.computerTiming} />}
+            </>
           ) : null,
           context:
             visible.context && props.usage.contextWindow ? (

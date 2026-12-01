@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
@@ -66,6 +67,9 @@ import {
 import { ComputerExecutor, initialComputerState, permissionState } from "./computer/executor.ts";
 import { macAppIdentityResolver } from "./computer/app-identity.ts";
 import { createComputerOverlayPage, type ComputerOverlayState } from "./computer/overlay-page.ts";
+import { createComputerAppApprovals } from "./computer/app-approval.ts";
+import { BrowserLink } from "./browser-link/broker.ts";
+import { installBrowserLink } from "./browser-link/ipc.ts";
 import { prepareComputerActionReply } from "./computer/reply.ts";
 import { createDesktopMenuTemplate } from "./native-menu.ts";
 import {
@@ -967,6 +971,63 @@ async function start() {
     const target = senderWindow(event);
     return target !== undefined && accessForWindow(target)?.kind === "local";
   };
+  const handoffWindowIds = new Map<
+    number,
+    { readonly expiresAt: number; readonly titles: Map<string, string> }
+  >();
+  const listHandoffWindows = async (size: { width: number; height: number }) => {
+    const coxWindows = new Set(
+      BrowserWindow.getAllWindows().map((candidate) => candidate.getMediaSourceId()),
+    );
+    return (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: size })).filter(
+      (source) => !coxWindows.has(source.id),
+    );
+  };
+  const isTrustedHandoffSender = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    computerSupported &&
+    senderWindow(event) === window &&
+    isTrustedLocalSender(event) &&
+    window?.isFocused() === true;
+  ipcMain.handle("cox:computer-handoff-windows", async (event) => {
+    if (!isTrustedHandoffSender(event)) throw new Error("Untrusted screenshot request.");
+    const sender = event.sender.id;
+    const selection = { expiresAt: performance.now() + 120_000, titles: new Map<string, string>() };
+    handoffWindowIds.set(sender, selection);
+    const windows = await listHandoffWindows({ width: 0, height: 0 });
+    if (!isTrustedHandoffSender(event) || handoffWindowIds.get(sender) !== selection)
+      throw new Error("Screenshot request is no longer active.");
+    for (const { id, name } of windows) selection.titles.set(id, name);
+    return windows.map(({ id, name }) => ({ id, title: name }));
+  });
+  ipcMain.handle("cox:computer-handoff-preview", async (event, id: unknown) => {
+    if (!isTrustedHandoffSender(event)) throw new Error("Untrusted screenshot request.");
+    const selection = handoffWindowIds.get(event.sender.id);
+    if (
+      typeof id !== "string" ||
+      !selection?.titles.has(id) ||
+      selection.expiresAt < performance.now()
+    )
+      throw new Error("Choose the source window again.");
+    if (
+      process.platform === "darwin" &&
+      systemPreferences?.getMediaAccessStatus("screen") === "denied"
+    )
+      throw new Error("Allow Screen Recording for Cox in System Settings to preview a window.");
+    const selected = (await listHandoffWindows({ width: 1200, height: 900 })).find(
+      (source) => source.id === id && source.name === selection.titles.get(id),
+    );
+    if (
+      !isTrustedHandoffSender(event) ||
+      handoffWindowIds.get(event.sender.id) !== selection ||
+      selection.expiresAt < performance.now()
+    )
+      throw new Error("Screenshot request is no longer active.");
+    if (!selected || selected.thumbnail.isEmpty())
+      throw new Error(
+        "This window is unavailable for capture. Check screen recording permissions.",
+      );
+    return { dataUrl: selected.thumbnail.toDataURL(), ...selected.thumbnail.getSize() };
+  });
   let computerEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
   let computerExecutor: ComputerExecutor | undefined;
   let computerLaunchRefused = false;
@@ -999,6 +1060,41 @@ async function start() {
   );
   let computerOverlayWindow: BrowserWindow | undefined;
   let computerOverlayState: ComputerOverlayState | undefined;
+  const browserLink = new BrowserLink();
+  installBrowserLink({
+    ipcMain,
+    isTrustedLocalSender,
+    browserLink,
+    canStart: () =>
+      computerSupported &&
+      computerUseEnabled &&
+      !computerState.stopped &&
+      connectionMode === "local",
+  });
+  const computerAppApprovals = createComputerAppApprovals(async (target) => {
+    if (!window || window.isDestroyed() || computerState.stopped || !computerUseEnabled)
+      return false;
+    const answer = await dialog.showMessageBox(window, {
+      type: "question",
+      message: text("Allow computer control for this app?"),
+      detail: [
+        `${target.app.slice(0, 120)} · ${target.title.slice(0, 160)}`,
+        `${target.threadTitle.slice(0, 160)} · ${target.agent.slice(0, 80)}`,
+        text(
+          "Only this conversation and app instance. Foreground control still needs separate confirmation.",
+        ),
+        text("This app permission does not approve destructive actions or file uploads."),
+      ].join("\n"),
+      buttons: [text("Don't Allow"), text("Allow for This Conversation")],
+      cancelId: 0,
+      defaultId: 0,
+    });
+    return answer.response === 1;
+  });
+  app.on("will-quit", () => {
+    computerAppApprovals.revoke();
+    browserLink.revoke();
+  });
   const computerThreadMeta = new Map<
     string,
     Pick<ComputerOverlayState, "environmentId" | "threadTitle" | "agent">
@@ -1056,6 +1152,8 @@ async function start() {
       enabled: computerState.enabled,
       ready: computerState.ready,
       formFill: true,
+      workflow: true,
+      browserLink: computerSupported,
       missing,
     });
     if (window && !window.isDestroyed() && connectionMode === "local")
@@ -1099,6 +1197,7 @@ async function start() {
           computerState.macosVersion,
         ),
         engineMessage: computerState.engineMessage,
+        stopped: computerState.stopped,
       };
     } else {
       const screenStatus = systemPreferences?.getMediaAccessStatus("screen") ?? "unknown";
@@ -1123,6 +1222,7 @@ async function start() {
           computerState.macosVersion,
         ),
         engineMessage: computerState.engineMessage,
+        stopped: computerState.stopped,
         restartRequired:
           computerLaunchRefused ||
           (launchScreen === "denied" && permissions.screenRecording === "granted"),
@@ -1137,6 +1237,8 @@ async function start() {
     writeFileSync(staged, JSON.stringify(enabled) + "\n", { mode: 0o600, flag: "wx" });
     renameSync(staged, computerUsePreference);
     if (!enabled) {
+      computerAppApprovals.revoke();
+      browserLink.revoke();
       await computerEngineStart;
       const engine = computerEngine;
       computerEngine = undefined;
@@ -1177,7 +1279,6 @@ async function start() {
     return computerEngineStart;
   };
   const openComputerEngine = async () => {
-    const stopped = computerState.stopped;
     computerState = {
       ...computerState,
       enabled: true,
@@ -1233,6 +1334,8 @@ async function start() {
           params.suspended === true
         ) {
           computerExecutor?.latchFromEngine();
+          computerAppApprovals.revoke();
+          browserLink.revoke();
           computerState = { ...computerState, stopped: true, ready: false };
           if (computerOverlayState)
             publishComputerOverlay({ ...computerOverlayState, state: "stopped" });
@@ -1241,6 +1344,7 @@ async function start() {
       });
       computerExecutor = new ComputerExecutor(engine.client, engine.resumeToken, {
         state: () => computerState,
+        authorizeTarget: computerAppApprovals.authorize,
         confirmForeground: async ({ agent, threadTitle, windowId, reason }) =>
           (
             await dialog.showMessageBox(window!, {
@@ -1276,7 +1380,7 @@ async function start() {
           }
         },
       });
-      if (stopped) {
+      if (computerState.stopped) {
         await engine.client.request("stopPath.stop", { source: "host-relay" });
         computerExecutor.latchFromEngine();
       }
@@ -1299,6 +1403,43 @@ async function start() {
     publishComputerState();
     return computerState;
   };
+  const resumeComputerUse = async () => {
+    if (
+      !window ||
+      window.isDestroyed() ||
+      !computerUseEnabled ||
+      !computerState.stopped ||
+      connectionMode !== "local"
+    )
+      return computerState;
+    const prior = computerOverlayState;
+    const answer = await dialog.showMessageBox(window, {
+      type: "question",
+      message: text("Resume computer control?"),
+      detail: prior
+        ? `${prior.threadTitle.slice(0, 160)} · ${prior.agent.slice(0, 80)}\n${text("Check the task before continuing. Previous actions will not be replayed.")}`
+        : text("Allow future computer actions. Previous actions will not be replayed."),
+      buttons: [text("Cancel"), text("Resume")],
+      cancelId: 0,
+      defaultId: 0,
+    });
+    if (
+      answer.response !== 1 ||
+      !computerUseEnabled ||
+      !computerState.stopped ||
+      connectionMode !== "local" ||
+      prior !== computerOverlayState
+    )
+      return computerState;
+    if (computerExecutor) await computerExecutor.resume();
+    else {
+      computerState = { ...computerState, stopped: false };
+      publishComputerState();
+    }
+    if (prior && prior === computerOverlayState && !computerState.stopped)
+      publishComputerOverlay({ ...prior, state: "waiting-model" });
+    return computerState;
+  };
   for (const [channel, action] of [
     ["cox:computer-use-state", async () => computerState],
     [
@@ -1308,10 +1449,7 @@ async function start() {
         return refreshComputerState();
       },
     ],
-    [
-      "cox:computer-use-resume",
-      async () => (computerExecutor ? computerExecutor.resume() : computerState),
-    ],
+    ["cox:computer-use-resume", resumeComputerUse],
   ] as const)
     ipcMain.handle(channel, (event) => {
       if (!isTrustedLocalSender(event) || !computerSupported)
@@ -1352,19 +1490,18 @@ async function start() {
       event.senderFrame !== event.sender.mainFrame
     )
       throw new Error("Untrusted computer overlay request.");
-    if (action === "stop") {
-      await computerExecutor?.stop();
+    if (action === "stop" || action === "revoke") {
+      computerAppApprovals.revoke();
+      browserLink.revoke();
       computerState = { ...computerState, stopped: true, ready: false };
       if (computerOverlayState)
         publishComputerOverlay({ ...computerOverlayState, state: "stopped" });
       publishComputerState();
+      await computerExecutor?.stop();
       return computerState;
     }
     if (action === "resume") {
-      const state = await computerExecutor?.resume();
-      if (computerOverlayState)
-        publishComputerOverlay({ ...computerOverlayState, state: "waiting-model" });
-      return state;
+      return resumeComputerUse();
     }
     if (action === "settings") {
       if (computerOverlayState?.state === "failed")
@@ -2156,22 +2293,25 @@ async function start() {
         void openSettings("/settings/labs", true, owner).catch(() => {});
     },
     stopComputerControl: () => {
-      void computerExecutor?.stop().then(() => {
-        computerState = { ...computerState, stopped: true, ready: false };
-        publishComputerOverlay(
-          computerOverlayState
-            ? { ...computerOverlayState, state: "stopped" }
-            : {
-                threadId: "",
-                environmentId: "",
-                threadTitle: "",
-                agent: "",
-                step: "",
-                state: "stopped",
-              },
-        );
-        publishComputerState();
+      computerAppApprovals.revoke();
+      browserLink.revoke();
+      void computerExecutor?.stop().catch((error: unknown) => {
+        log.write(`Computer control stop failed: ${String(error)}\n`);
       });
+      computerState = { ...computerState, stopped: true, ready: false };
+      publishComputerOverlay(
+        computerOverlayState
+          ? { ...computerOverlayState, state: "stopped" }
+          : {
+              threadId: "",
+              environmentId: "",
+              threadTitle: "",
+              agent: "",
+              step: "",
+              state: "stopped",
+            },
+      );
+      publishComputerState();
     },
     openLogs: () => {
       void shell.openPath(dirname(logPath));
@@ -2334,11 +2474,31 @@ async function start() {
         enabled: computerState.enabled,
         ready: computerState.ready,
         formFill: true,
+        workflow: true,
+        browserLink: computerSupported,
         missing: Object.entries(computerState.permissions)
           .filter(([, status]) => status !== "granted")
           .map(([permission]) => permission),
       }),
       onComputerRequest: async (request) => {
+        if (request.action.kind === "browserLink") {
+          try {
+            if (!computerUseEnabled || computerState.stopped || connectionMode !== "local")
+              throw new Error("Computer control is stopped, disabled, or not local.");
+            const result = await browserLink.execute(request.threadId, request.action.operation);
+            return { type: "cox:computer-reply", id: request.id, ok: true, result };
+          } catch (error) {
+            return {
+              type: "cox:computer-reply",
+              id: request.id,
+              ok: false,
+              error: {
+                code: "unavailable",
+                message: error instanceof Error ? error.message : String(error),
+              },
+            };
+          }
+        }
         computerThreadMeta.set(request.threadId, {
           environmentId: request.environmentId,
           threadTitle: request.threadTitle,
@@ -2371,18 +2531,9 @@ async function start() {
             request.action.kind,
             await computerExecutor.execute(request),
           );
-          const isForm = request.action.kind === "fillForm";
-          const targetId = "windowId" in request.action ? request.action.windowId : undefined;
           const prior = computerOverlayState;
-          const image =
-            reply.image ??
-            (!isForm && targetId
-              ? await computerExecutor.preview(targetId).catch(() => undefined)
-              : undefined);
-          if (
-            computerOverlayState === prior &&
-            (prior?.state !== "stopped" || reply.state === "stopped")
-          )
+          const image = reply.image;
+          if (prior?.state !== "stopped" || reply.state === "stopped")
             publishComputerOverlay({
               threadId: request.threadId,
               environmentId: request.environmentId,
@@ -2410,7 +2561,7 @@ async function start() {
             threadTitle: request.threadTitle,
             agent: request.agent,
             step: detail.message ?? "",
-            state: "failed",
+            state: computerState.stopped || detail.code === "stopped" ? "stopped" : "failed",
           });
           return {
             type: "cox:computer-reply",
@@ -2426,6 +2577,10 @@ async function start() {
         }
       },
       onComputerThread: (event) => {
+        if (event.state === "stopped" || event.state === "cancelled") {
+          computerAppApprovals.revoke(event.threadId);
+          browserLink.revoke(event.threadId);
+        }
         void computerExecutor?.threadEvent(event.threadId, event.state).catch((error: unknown) => {
           process.stderr.write(`Computer control thread event failed: ${String(error)}\n`);
         });
@@ -2459,6 +2614,8 @@ async function start() {
         }
       },
       onUnexpectedExit: (message) => {
+        computerAppApprovals.revoke();
+        browserLink.revoke();
         if (startingBackend) return;
         if (macUpdateLaunch && !macUpdateLaunch.acknowledged) {
           void macUpdateLaunch.fail().then(() => finishQuit());
@@ -2609,6 +2766,8 @@ async function start() {
     if (!connectionStore || !window || window.isDestroyed() || approvedQuit || quitPending) return;
     connectionGeneration++;
     connectionMode = "manager";
+    computerAppApprovals.revoke();
+    browserLink.revoke();
     origin = undefined;
     startingBackend = false;
     desktopReady = false;
@@ -2898,6 +3057,8 @@ async function start() {
       if (window && windowInstances.get(window) === LOCAL_INSTANCE_ID) detachInstanceWindow(window);
       ensureMainWindow(partition);
       connectionMode = "remote";
+      computerAppApprovals.revoke();
+      browserLink.revoke();
       showWindow();
       origin = profile.origin;
       startingBackend = false;

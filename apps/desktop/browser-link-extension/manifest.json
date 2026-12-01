@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Cox Linked Browser",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx17yn8Fv48NUAWJDOIIN8jJ+LcHUi72kSA1UZ/aruMR1lE98I0hfCh15URHNhxBfVWrqM3AHqv7mRBhCf08gqTTBWT0c96sy7xb8XNy4zrbTa/b5B+QNucIyjm/pV1v2AZC/xvv0L//kgB0OL4FT3sIW0JlqZQgOSVw/SoivlTjCXgOA5tygSL6LBAiBRtrhiP6jFv/4DHa5JYZfWaWfzcCwYfFerXJ7v5inZWGEcrkMweZ4dkJ3K9AeUg2vIjD3WlT4NCXGdvqW0iBpyJy43mh3X19YikWhru6VqmZl65DH5RTM5iQ/TlebJEdiqlajOe9eqSBNAyhs0ulYd9KbQQIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "commands": { "_execute_action": { "suggested_key": "Ctrl+Shift+Y" } },
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Cox Linked Browser" }
+}

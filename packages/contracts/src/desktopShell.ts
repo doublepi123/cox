@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { DesktopBrowserLinkSetup, DesktopBrowserLinkStatus } from "./desktopBrowserLink.ts";
 import type { DesktopComputerBridge } from "./desktopComputer.ts";
 
 export interface DesktopWindowState {
@@ -52,6 +53,10 @@ export type DesktopUpdateProgress = typeof DesktopUpdateProgress.Type;
 
 export interface DesktopShellBridge extends DesktopComputerBridge {
   readonly platform: string;
+  startBrowserLink?(threadId: string): Promise<DesktopBrowserLinkSetup | null>;
+  browserLinkStatus?(threadId: string): Promise<DesktopBrowserLinkStatus>;
+  revokeBrowserLink?(threadId: string): Promise<void>;
+  openBrowserLinkExtensionFolder?(threadId: string): Promise<void>;
   readonly windowKind?: "main" | "settings" | "usage";
   openSettings?(path: string): Promise<void>;
   openUsage?(path: string): Promise<void>;

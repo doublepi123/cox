@@ -5,7 +5,11 @@ import type { ComputerOverlayState } from "./overlay-page.ts";
 export function prepareComputerActionReply(kind: string, result: unknown) {
   let state: ComputerOverlayState["state"] = "waiting-model";
   let step = kind;
-  if (kind === "fillForm" && typeof result === "object" && result !== null) {
+  if (
+    (kind === "fillForm" || kind === "workflow") &&
+    typeof result === "object" &&
+    result !== null
+  ) {
     const { capture, ...summary } = result as Record<string, unknown>;
     const code =
       typeof summary.failure === "object" && summary.failure !== null && "code" in summary.failure
@@ -18,9 +22,14 @@ export function prepareComputerActionReply(kind: string, result: unknown) {
       step = "waiting-user";
     } else if (summary.status === "blocked" || summary.failure) {
       state = "failed";
-      step = "form-blocked";
+      step = kind === "workflow" ? "workflow-blocked" : "form-blocked";
     }
-    return { result: summary, image: captureImage(capture), state, step };
+    return {
+      result: summary,
+      image: kind === "fillForm" ? captureImage(capture) : undefined,
+      state,
+      step,
+    };
   }
   const image = kind === "screenshot" ? captureImage(result) : undefined;
   return {

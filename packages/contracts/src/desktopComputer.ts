@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { DesktopBrowserLinkAction } from "./desktopBrowserLink.ts";
 
 export const DesktopComputerPermission = Schema.Literals([
   "screenRecording",
@@ -61,7 +62,56 @@ export const DesktopComputerFormFields = Schema.Array(
   }),
 ).check(Schema.isMinLength(1), Schema.isMaxLength(6));
 
+const WorkflowLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
+const WorkflowValue = Schema.String.check(Schema.isMaxLength(2048));
+export const DesktopComputerWorkflowIdentity = Schema.Struct({
+  app: WorkflowLabel,
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  pid: Schema.Int.check(Schema.isGreaterThan(0)),
+  processStart: Schema.Number.check(Schema.isGreaterThan(0)),
+});
+export type DesktopComputerWorkflowIdentity = typeof DesktopComputerWorkflowIdentity.Type;
+
+const WorkflowCondition = Schema.Struct({
+  title: WorkflowLabel,
+  role: WorkflowLabel,
+  value: Schema.optional(WorkflowValue),
+});
+export const DesktopComputerWorkflowSteps = Schema.Array(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("set_text"),
+      title: WorkflowLabel,
+      from: WorkflowValue,
+      value: WorkflowValue,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("set_checkbox"),
+      title: WorkflowLabel,
+      checked: Schema.Boolean,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("select_option"),
+      title: WorkflowLabel,
+      from: WorkflowValue,
+      value: WorkflowLabel,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("open_menu"),
+      title: WorkflowLabel,
+      expected: WorkflowCondition,
+    }),
+    Schema.Struct({ kind: Schema.Literal("assert"), expected: WorkflowCondition }),
+    Schema.Struct({
+      kind: Schema.Literal("wait"),
+      expected: WorkflowCondition,
+      timeout_ms: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(5000)),
+    }),
+  ]),
+).check(Schema.isMinLength(1), Schema.isMaxLength(8));
+
 export const DesktopComputerAction = Schema.Union([
+  DesktopBrowserLinkAction,
   Schema.Struct({ kind: Schema.Literal("status") }),
   Schema.Struct({
     kind: Schema.Literal("windows"),
@@ -74,6 +124,12 @@ export const DesktopComputerAction = Schema.Union([
     windowId: WindowId,
     fields: DesktopComputerFormFields,
     screenshot: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workflow"),
+    windowId: WindowId,
+    identity: DesktopComputerWorkflowIdentity,
+    steps: DesktopComputerWorkflowSteps,
   }),
   Schema.Struct({
     kind: Schema.Literal("uiTree"),
@@ -235,10 +291,16 @@ export const DesktopComputerAvailability = Schema.Struct({
   ready: Schema.Boolean,
   missing: Schema.Array(DesktopComputerPermission),
   formFill: Schema.optional(Schema.Boolean),
+  workflow: Schema.optional(Schema.Boolean),
+  browserLink: Schema.optional(Schema.Boolean),
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
 
 export interface DesktopComputerBridge {
+  listComputerHandoffWindows?(): Promise<ReadonlyArray<{ id: string; title: string }>>;
+  previewComputerHandoffWindow?(
+    id: string,
+  ): Promise<{ dataUrl: string; width: number; height: number }>;
   getComputerUse?(): Promise<DesktopComputerUseState>;
   setComputerUseEnabled?(enabled: boolean): Promise<DesktopComputerUseState>;
   recheckComputerUse?(): Promise<DesktopComputerUseState>;

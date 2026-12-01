@@ -44,6 +44,27 @@ const metadata = JSON.parse(await readFile(join(resources, "backend.json"), "utf
   nodeVersion: string;
 };
 assert.equal(existsSync(join(resources, "server")), metadata.coxVersion !== null);
+const browserLinkManifest = JSON.parse(
+  await readFile(join(resources, "browser-link-extension", "manifest.json"), "utf8"),
+) as {
+  manifest_version: number;
+  permissions: string[];
+  host_permissions?: string[];
+  optional_host_permissions?: string[];
+  content_scripts?: unknown[];
+};
+assert.equal(browserLinkManifest.manifest_version, 3);
+assert.ok(browserLinkManifest.permissions.includes("activeTab"));
+assert.ok(
+  browserLinkManifest.permissions.every((permission) =>
+    ["activeTab", "scripting", "storage"].includes(permission),
+  ),
+);
+assert.deepEqual(browserLinkManifest.host_permissions ?? [], []);
+assert.deepEqual(browserLinkManifest.optional_host_permissions ?? [], []);
+assert.deepEqual(browserLinkManifest.content_scripts ?? [], []);
+for (const file of ["popup.css", "popup.html", "popup.js", "worker.js"])
+  assert.ok(existsSync(join(resources, "browser-link-extension", file)));
 const node = join(
   resources,
   "runtime",

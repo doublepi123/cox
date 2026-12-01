@@ -57,6 +57,18 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
       ...shellBridge,
       ...(process.platform === "darwin" || process.platform === "win32"
         ? {
+            startBrowserLink: (threadId: string) =>
+              ipcRenderer.invoke("cox:browser-link:start", threadId),
+            browserLinkStatus: (threadId: string) =>
+              ipcRenderer.invoke("cox:browser-link:status", threadId),
+            revokeBrowserLink: (threadId: string) =>
+              ipcRenderer.invoke("cox:browser-link:revoke", threadId),
+            openBrowserLinkExtensionFolder: (threadId: string) =>
+              ipcRenderer.invoke("cox:browser-link:extension-folder", threadId),
+          }
+        : {}),
+      ...(process.platform === "darwin" || process.platform === "win32"
+        ? {
             onComputerUse: (listener: (state: DesktopComputerUseState) => void) => {
               const handler = (_event: Electron.IpcRendererEvent, state: DesktopComputerUseState) =>
                 listener(state);
@@ -68,6 +80,9 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
               ipcRenderer.invoke("cox:computer-use-enabled", enabled),
             recheckComputerUse: () => ipcRenderer.invoke("cox:computer-use-recheck"),
             resumeComputerUse: () => ipcRenderer.invoke("cox:computer-use-resume"),
+            listComputerHandoffWindows: () => ipcRenderer.invoke("cox:computer-handoff-windows"),
+            previewComputerHandoffWindow: (id: string) =>
+              ipcRenderer.invoke("cox:computer-handoff-preview", id),
           }
         : {}),
       ...(process.platform === "darwin"
@@ -109,7 +124,7 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
     };
 if (process.argv.includes("--cox-computer-overlay=true")) {
   contextBridge.exposeInMainWorld("coxComputerOverlay", {
-    action: (action: "stop" | "resume" | "settings" | "dismiss") =>
+    action: (action: "stop" | "resume" | "settings" | "dismiss" | "revoke") =>
       ipcRenderer.invoke("cox:computer-overlay-action", action),
     navigate: (path: string) => ipcRenderer.invoke("cox:computer-overlay-navigate", path),
     collapse: (collapsed: boolean) =>

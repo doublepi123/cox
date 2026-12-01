@@ -1,5 +1,7 @@
 import {
   DesktopComputerFormFields,
+  DesktopComputerWorkflowIdentity,
+  DesktopComputerWorkflowSteps,
   DesktopComputerToolFailure,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
@@ -18,13 +20,13 @@ export const computerToolsVisible = (): boolean =>
   DesktopComputerLink.computerAvailability().enabled &&
   McpInvocationContext.hiddenFromOutsideClients();
 
-const computerFormVisible = (): boolean => {
+const computerInternalFeatureVisible = (feature: "formFill" | "workflow"): boolean => {
   const fiber = Fiber.getCurrent();
   const scope =
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
   return (
     computerToolsVisible() &&
-    DesktopComputerLink.computerAvailability().formFill === true &&
+    DesktopComputerLink.computerAvailability()[feature] === true &&
     scope?.client === undefined
   );
 };
@@ -96,6 +98,12 @@ const ScreenshotImage = Schema.Struct({
   height: Schema.Number,
 });
 const SavedScreenshot = {
+  artifactId: Schema.optional(
+    Schema.String.annotate({ description: "Private ID for computer_screenshot_artifact." }),
+  ),
+  sha256: Schema.optional(
+    Schema.String.annotate({ description: "SHA-256 of the saved PNG, for exact read-back." }),
+  ),
   screenshotPath: Schema.optional(
     Schema.String.annotate({
       description: "Private local path when save was explicitly requested.",
@@ -115,7 +123,7 @@ export const ScreenshotTool = Tool.make("computer_screenshot", {
   ...shared,
   dependencies: imageToolDependencies,
   description:
-    "Capture one window by id and return the image with its frameId and pixel size. Later clicks use pixels of this image. If the user wants the screenshot in a document, request save, insert the image from screenshotPath immediately, and verify the document before continuing. The tool does not upload or write to the document.",
+    "Capture one window by id and return the image with its frameId and pixel size. Later clicks use pixels of this image. If the user wants the screenshot in a document, request save, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing. The capture tool does not upload or write to the document.",
   parameters: Schema.Struct({
     window_id: WindowId,
     save: Schema.optional(
@@ -146,7 +154,7 @@ export const FillFormTool = Tool.make("computer_fill_form", {
   ...shared,
   dependencies: imageToolDependencies,
   description:
-    "Fill one to six text fields in a single window by exact accessibility title (description if untitled) and optional role. Use computer_ui_tree to verify unique field titles. Stops at the first field it cannot verify. If mayHaveChanged is true, check the affected field before retrying. Does not click, press keys, or submit. Set screenshot to true for an inline preview or save to true for a private local path. If the user requested a screenshot in a document, insert the image from screenshotPath immediately and verify the document before continuing.",
+    "Fill one to six text fields in a single window by exact accessibility title (description if untitled) and optional role. Use computer_ui_tree to verify unique field titles. Stops at the first field it cannot verify. If mayHaveChanged is true, check the affected field before retrying. Does not click, press keys, or submit. Set screenshot to true for an inline preview or save to true for a private artifact. If the user requested a screenshot in a document, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing.",
   parameters: Schema.Struct({
     window_id: WindowId,
     fields: DesktopComputerFormFields,
@@ -166,7 +174,21 @@ export const FillFormTool = Tool.make("computer_fill_form", {
   }),
 })
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, computerFormVisible);
+  .annotate(McpSchema.EnabledWhen, () => computerInternalFeatureVisible("formFill"));
+
+const WorkflowTool = Tool.make("computer_workflow", {
+  ...shared,
+  description:
+    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and identity.processStart from computer_windows, then inspect exact labels in computer_ui_tree. Supports setting text, toggling a readable checkbox, setting a native popup selection, opening a menu that exposes an explicit ShowMenu action, and asserting or waiting up to five seconds for expected UI. No coordinates, escape hatch, menu item activation, scripts, automatic submit, navigation, save or capture. On partial or uncertain results inspect before resuming; never repeat a batch blindly.",
+  parameters: Schema.Struct({
+    window_id: WindowId,
+    identity: DesktopComputerWorkflowIdentity,
+    steps: DesktopComputerWorkflowSteps,
+  }),
+  success: Result,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, () => computerInternalFeatureVisible("workflow"));
 
 const UiTreeTool = Tool.make("computer_ui_tree", {
   ...shared,
@@ -263,6 +285,7 @@ export const ComputerToolkit = Toolkit.make(
   ScrollTool,
   ElementTool,
   ForegroundTool,
+  WorkflowTool,
 );
 
 export const ComputerScreenshotToolkit = Toolkit.make(ScreenshotTool, FillFormTool);

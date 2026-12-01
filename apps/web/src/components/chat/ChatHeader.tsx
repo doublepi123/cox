@@ -52,6 +52,8 @@ import {
   type DesktopComputerControlIndicatorState,
 } from "../../lib/desktopComputerUse";
 import { MobileBranchOverflowTrigger } from "../BranchToolbar";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { LinkedChromeButton } from "./LinkedChromeButton";
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
@@ -112,6 +114,7 @@ export const ChatHeader = memo(function ChatHeader({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const computer = useDesktopComputerUse();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const activeProjectName = activeProject?.isScratch ? "No project" : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -488,6 +491,9 @@ export const ChatHeader = memo(function ChatHeader({
           <MobileBranchOverflowTrigger />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {activeThreadEnvironmentId === primaryEnvironmentId && canOperateThread ? (
+        <LinkedChromeButton key={activeThreadId} threadId={activeThreadId} />
+      ) : null}
       {computerControlState &&
       computerControlLabel &&
       (computerControlPlatform === "darwin" || computerControlPlatform === "win32") ? (

@@ -214,6 +214,7 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
+import { ComposerWindowHandoff } from "./ComposerWindowHandoff";
 import { Button } from "../ui/button";
 import { ComposerPrimaryActions, StopGenerationButton } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
@@ -2619,6 +2620,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
   const [folderPickerTarget, setFolderPickerTarget] = useState<string | null>(null);
+  const [windowHandoffTarget, setWindowHandoffTarget] = useState<string | null>(null);
+  if (windowHandoffTarget !== null && windowHandoffTarget !== attachmentTargetKey)
+    setWindowHandoffTarget(null);
   const isLocalFolderTarget = folderDropTarget({ environmentId, primaryEnvironmentId }) === "local";
   const addComposerFolderPath = (path: string) => {
     const inserted = insertComposerTextAtEndStable(`${serializeComposerFileLink(path)} `, {
@@ -3261,6 +3265,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const listComputerHandoffWindows = isLocalFolderTarget
+    ? window.coxDesktop?.listComputerHandoffWindows
+    : undefined;
+  const previewComputerHandoffWindow = isLocalFolderTarget
+    ? window.coxDesktop?.previewComputerHandoffWindow
+    : undefined;
   const composerAttachButton = showComposerAttachAction ? (
     <>
       <ComposerAttachButton
@@ -3269,7 +3279,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onPickFolder={
           isLocalFolderTarget ? () => setFolderPickerTarget(attachmentTargetKey) : undefined
         }
+        onPickWindow={
+          listComputerHandoffWindows && previewComputerHandoffWindow
+            ? () => setWindowHandoffTarget(attachmentTargetKey)
+            : undefined
+        }
       />
+      {listComputerHandoffWindows &&
+      previewComputerHandoffWindow &&
+      windowHandoffTarget === attachmentTargetKey ? (
+        <ComposerWindowHandoff
+          key={attachmentTargetKey}
+          bridge={{ listComputerHandoffWindows, previewComputerHandoffWindow }}
+          onClose={() => setWindowHandoffTarget(null)}
+          onAttach={async (file) => {
+            if (windowHandoffTarget !== attachmentTargetKeyRef.current) return false;
+            return addComposerAttachments([file]);
+          }}
+        />
+      ) : null}
       {isLocalFolderTarget && folderPickerTarget === attachmentTargetKey ? (
         <ComposerFolderPicker
           environmentId={environmentId}

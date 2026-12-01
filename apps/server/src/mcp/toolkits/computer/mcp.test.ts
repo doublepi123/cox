@@ -116,13 +116,15 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
   },
 };
 
-const layerTest = McpHttpServer.layerComputerToolkit.pipe(
+const layerComputerTest = McpHttpServer.layerComputerToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(DesktopComputerLink.layerChannel(channel, 1_000)),
   Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "cox-computer-mcp-" })),
+);
+const layerState = ServerConfig.layerTest(process.cwd(), { prefix: "cox-computer-mcp-" }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+const layerTest = layerComputerTest.pipe(Layer.provideMerge(layerState));
 
 const call = (
   name: string,
@@ -258,6 +260,89 @@ it.effect("does not send invalid or external form calls to desktop", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("exposes bounded workflows only when supported, and rejects out-of-scope calls", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    expect(yield* enabled("computer_workflow")).toBe(false);
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        formFill: true,
+        workflow: true,
+      });
+    expect(yield* enabled("computer_workflow")).toBe(true);
+    const identity = { app: "Fixture", title: "Form", pid: 10, processStart: 123 };
+    const steps = [{ kind: "assert", expected: { title: "Ready", role: "AXStaticText" } }];
+    const input = { window_id: "42", identity, steps };
+    const before = sent.length;
+    expect((yield* call("computer_workflow", input)).isError).not.toBe(true);
+    expect(sent[before]).toMatchObject({
+      action: { kind: "workflow", windowId: "42", identity, steps },
+    });
+    const after = sent.length;
+    for (const invalid of [
+      { ...input, identity: { ...identity, processStart: 0 } },
+      { ...input, steps: Array.from({ length: 9 }, () => steps[0]) },
+      { ...input, steps: [{ kind: "press", keys: ["enter"] }] },
+      { ...input, steps: [{ kind: "wait", expected: steps[0]!.expected, timeout_ms: 5001 }] },
+    ])
+      expect(yield* call("computer_workflow", invalid).pipe(Effect.flip)).toMatchObject({
+        _tag: "InvalidParams",
+      });
+    expect(
+      yield* call("computer_workflow", input, {
+        ...invocation,
+        client: { sessionId: "external", label: "MCP", access: "full-access" as const },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ _tag: "InvalidParams" });
+    expect(sent).toHaveLength(after);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("routes linked Chrome only to the internal caller's desktop thread", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    expect(yield* enabled("computer_linked_browser")).toBe(false);
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: false,
+        missing: ["accessibility"],
+        browserLink: true,
+      });
+    expect(yield* enabled("computer_linked_browser")).toBe(true);
+    const input = { action: { operation: "verify", role: "img", text: "Diagram inserted" } };
+    const before = sent.length;
+    expect((yield* call("computer_linked_browser", input)).isError).not.toBe(true);
+    expect(sent[before]).toMatchObject({
+      threadId,
+      action: { kind: "browserLink", operation: input.action },
+    });
+    const after = sent.length;
+    for (const outside of [
+      { ...invocation, thread: undefined },
+      {
+        ...invocation,
+        client: { sessionId: "external", label: "MCP", access: "full-access" as const },
+      },
+    ])
+      expect(
+        yield* call("computer_linked_browser", input, outside).pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "InvalidParams",
+      });
+    for (const invalid of [{ operation: "eval" }, { operation: "upload", filepath: "/secret" }])
+      expect(
+        yield* call("computer_linked_browser", { action: invalid }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "InvalidParams" });
+    expect(sent).toHaveLength(after);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("saves only on request to a private path and can omit the embedded image", () =>
   Effect.gen(function* () {
     enableComputer();
@@ -279,8 +364,23 @@ it.effect("saves only on request to a private path and can omit the embedded ima
           : undefined;
       expect(typeof savedPath).toBe("string");
       if (typeof savedPath !== "string") return;
-      expect(path.dirname(path.dirname(savedPath))).toBe(config.stateDir);
-      expect(path.basename(savedPath)).toBe("screenshot.png");
+      expect(path.relative(config.stateDir, savedPath).split(path.sep)).toEqual([
+        "computer-screenshots",
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+      ]);
+      expect(output.structuredContent).toHaveProperty(
+        "artifactId",
+        path.basename(path.dirname(savedPath)),
+      );
+      expect(output.structuredContent).toHaveProperty(
+        "sha256",
+        expect.stringMatching(/^[a-f0-9]{64}$/),
+      );
+      expect(path.basename(savedPath)).toBe(
+        `cox-screenshot-${path.basename(path.dirname(savedPath))}.png`,
+      );
       expect(Buffer.from(yield* fs.readFile(savedPath))).toEqual(png);
       if (process.platform !== "win32") {
         expect((yield* fs.stat(savedPath)).mode & 0o777).toBe(0o600);
@@ -290,6 +390,166 @@ it.effect("saves only on request to a private path and can omit the embedded ima
     }
     expect(saved[0]).not.toBe(saved[1]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not claim a saved screenshot if the PNG was replaced", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const fs = yield* FileSystem.FileSystem;
+    const output = yield* call("computer_screenshot", { window_id: "42", save: true });
+    const metadata = output.structuredContent;
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      !("artifactId" in metadata) ||
+      typeof metadata.artifactId !== "string" ||
+      !("screenshotPath" in metadata) ||
+      typeof metadata.screenshotPath !== "string"
+    )
+      return yield* Effect.die("Expected saved screenshot content metadata");
+    yield* fs.writeFile(metadata.screenshotPath, Buffer.concat([png, Buffer.from("changed")]));
+    const attempt = yield* call("computer_screenshot_artifact", {
+      action: "begin",
+      artifact_id: metadata.artifactId,
+      document: "guide",
+      target: "image",
+    });
+    expect(attempt.isError).toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "recovers a lost document reply with two screenshot artifacts without duplicate insertion",
+  () =>
+    Effect.gen(function* () {
+      const attach = new Map<string, Array<{ key: string; ref: string }>>();
+      const doc = {
+        insert(target: string, key: string) {
+          const attachments = attach.get(target) ?? [];
+          const ref = `attachment-${attachments.length + 1}`;
+          attachments.push({ key, ref });
+          attach.set(target, attachments);
+          return ref;
+        },
+        read(target: string, key: string) {
+          return attach.get(target)?.find((attachment) => attachment.key === key)?.ref;
+        },
+      };
+      const destination = { document: "fixture-doc-1", target: "figure-1" };
+      const capture = Effect.gen(function* () {
+        const result = yield* call("computer_screenshot", { window_id: "42", save: true });
+        const metadata = result.structuredContent;
+        if (
+          typeof metadata !== "object" ||
+          metadata === null ||
+          !("artifactId" in metadata) ||
+          typeof metadata.artifactId !== "string"
+        )
+          return yield* Effect.die("Expected saved artifact");
+        return metadata.artifactId;
+      });
+      const checkpoint = (action: string, artifactId: string, args: Record<string, unknown> = {}) =>
+        call("computer_screenshot_artifact", { action, artifact_id: artifactId, ...args });
+      const operationKey = (id: string) => `cox-screenshot-${id}`;
+      const firstId = yield* Effect.gen(function* () {
+        enableComputer();
+        const first = yield* capture;
+        const claims = yield* Effect.all(
+          [checkpoint("begin", first, destination), checkpoint("begin", first, destination)],
+          { concurrency: "unbounded" },
+        );
+        expect(
+          claims
+            .map((claim) => JSON.stringify(claim.structuredContent).includes('"mayInsert":true'))
+            .sort(),
+        ).toEqual([false, true]);
+        doc.insert(destination.target, operationKey(first));
+        return first;
+      }).pipe(Effect.provide(layerComputerTest));
+      yield* Effect.gen(function* () {
+        const recovered = yield* checkpoint("begin", firstId, destination);
+        expect(recovered.structuredContent).toMatchObject({
+          mayInsert: false,
+          artifact: { checkpoint: { state: "inserting" } },
+        });
+        const first = doc.read(destination.target, operationKey(firstId));
+        expect(first).toBe("attachment-1");
+        yield* checkpoint("inserted", firstId, { ...destination, attachment: first });
+        const verified = yield* checkpoint("verified", firstId, {
+          ...destination,
+          attachment: first,
+          verification: "document-read-1",
+        });
+        expect(verified.structuredContent).toMatchObject({
+          artifact: {
+            checkpoint: { state: "verified", attachment: first, verification: "document-read-1" },
+          },
+        });
+        const preview = yield* checkpoint("get", firstId, { include_image: true });
+        expect(preview.content.map((part) => part.type)).toEqual(["text", "image"]);
+        expect(preview.structuredContent).not.toHaveProperty("screenshot.data");
+        expect(attach.get(destination.target)).toHaveLength(1);
+
+        enableComputer();
+        const secondId = yield* capture;
+        expect(secondId).not.toBe(firstId);
+        const secondDestination = { ...destination, target: "figure-2" };
+        expect(
+          (yield* checkpoint("begin", secondId, secondDestination)).structuredContent,
+        ).toMatchObject({ mayInsert: true });
+        const second = doc.insert(secondDestination.target, operationKey(secondId));
+        expect(doc.read(secondDestination.target, operationKey(secondId))).toBe(second);
+        expect(
+          (yield* checkpoint("verified", secondId, {
+            ...secondDestination,
+            attachment: second,
+            verification: "document-read-2",
+          })).structuredContent,
+        ).toMatchObject({ artifact: { checkpoint: { state: "verified" } } });
+        expect(
+          (yield* call("computer_screenshot_artifact", { action: "list" })).structuredContent,
+        ).toMatchObject({
+          artifacts: expect.arrayContaining([
+            expect.objectContaining({ artifactId: secondId }),
+            expect.objectContaining({ artifactId: firstId }),
+          ]),
+        });
+        expect(attach.get(secondDestination.target)).toHaveLength(1);
+
+        const otherThread = {
+          ...invocation,
+          thread: { ...invocation.thread!, threadId: ThreadId.make("other") },
+        };
+        const otherEnvironment = { ...invocation, environmentId: EnvironmentId.make("other") };
+        for (const scope of [otherThread, otherEnvironment]) {
+          const get = yield* call(
+            "computer_screenshot_artifact",
+            { action: "get", artifact_id: firstId },
+            scope,
+          );
+          expect(get.isError).toBe(true);
+          expect(get.structuredContent).not.toHaveProperty("artifact");
+          expect(
+            (yield* call("computer_screenshot_artifact", { action: "list" }, scope))
+              .structuredContent,
+          ).toMatchObject({ artifacts: [] });
+        }
+        const outside = {
+          ...invocation,
+          client: { sessionId: "outside", label: "MCP", access: "full-access" as const },
+        };
+        expect(
+          yield* call(
+            "computer_screenshot_artifact",
+            { action: "get", artifact_id: firstId },
+            outside,
+          ).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "InvalidParams" });
+        expect((yield* checkpoint("begin", firstId, secondDestination)).isError).toBe(true);
+        const traversal = yield* checkpoint("get", "../../private.txt");
+        expect(traversal.isError).toBe(true);
+      }).pipe(Effect.provide(layerComputerTest));
+    }).pipe(Effect.provide(layerState)),
 );
 
 it.effect("marks computer failures as tool errors with their structured failure", () =>

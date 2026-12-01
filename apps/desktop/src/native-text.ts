@@ -20,6 +20,19 @@ const chinese = {
   Usage: "用量",
   "Computer Control…": "电脑操控…",
   "Allow foreground computer control?": "允许电脑控制切换到前台吗？",
+  "Allow computer control for this app?": "允许电脑控制操作此应用吗？",
+  "Only this conversation and app instance. Foreground control still needs separate confirmation.":
+    "仅对此对话与当前应用进程有效。前台控制仍需单独确认。",
+  "This app permission does not approve destructive actions or file uploads.":
+    "此应用授权不等于同意破坏性操作或上传文件。",
+  "Don't Allow": "不允许",
+  "Allow for This Conversation": "允许此对话使用",
+  "Resume computer control?": "恢复电脑控制吗？",
+  "Check the task before continuing. Previous actions will not be replayed.":
+    "继续前请确认当前任务。不会重放之前的操作。",
+  "Allow future computer actions. Previous actions will not be replayed.":
+    "允许后续电脑操作。不会重放之前的操作。",
+  Resume: "恢复",
   "Stop Computer Control": "停止电脑操控",
   Connections: "连接管理",
   Local: "本地",

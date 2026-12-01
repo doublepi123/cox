@@ -96,6 +96,8 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import * as DesktopComputerLink from "../computer/DesktopComputerLink.ts";
 import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import { BrowserLinkToolkit, layerBrowserLink } from "./toolkits/computer/browserLink.ts";
+import * as ScreenshotArtifacts from "./toolkits/computer/ScreenshotArtifacts.ts";
 import {
   ComputerScreenshotToolkit,
   ComputerToolkit,
@@ -1349,9 +1351,39 @@ const layerEnvironmentToolkit = toolkitRegistration(
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
+const registerScreenshotArtifacts = Effect.fn("McpHttpServer.registerScreenshotArtifacts")(
+  function* () {
+    const services = yield* Effect.context<
+      ServerConfig.ServerConfig | ThreadManagementService.ThreadManagementService
+    >();
+    const built = yield* decodeAsAdvertised(ScreenshotArtifacts.ArtifactToolkit);
+    yield* registerImageTool(
+      ScreenshotArtifacts.ArtifactTool,
+      (payload) =>
+        built.handle("computer_screenshot_artifact", payload as Schema.Json).pipe(
+          Stream.unwrap,
+          Stream.run(Sink.last()),
+          Effect.flatMap(Effect.fromOption),
+          Effect.filterOrFail(
+            (output) => !output.isFailure,
+            (output) => output.result,
+          ),
+        ),
+      (effect) => effect.pipe(Effect.provide(services)),
+      "computer",
+      (error) =>
+        typeof error === "object" && error !== null && "message" in error
+          ? String(error.message)
+          : "The screenshot artifact is unavailable.",
+    );
+  },
+);
+
 export const layerComputerToolkit = Layer.mergeAll(
   toolkitRegistration(ComputerToolkit, ComputerHandlers.layer),
+  toolkitRegistration(BrowserLinkToolkit, layerBrowserLink),
   imageToolRegistration(registerComputerImages(), ComputerHandlers.layerScreenshot),
+  imageToolRegistration(registerScreenshotArtifacts(), ScreenshotArtifacts.layerArtifact),
 );
 
 export const layerAttachmentToolkit = toolkitRegistration(

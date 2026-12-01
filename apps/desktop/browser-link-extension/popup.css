@@ -1,0 +1,36 @@
+:root {
+  color-scheme: light dark;
+  font:
+    13px system-ui,
+    sans-serif;
+}
+body {
+  min-width: 330px;
+  margin: 0;
+}
+main {
+  padding: 16px;
+}
+h1 {
+  font-size: 17px;
+  margin: 0 0 10px;
+}
+label {
+  display: block;
+  margin: 8px 0;
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 3px 0 0;
+  padding: 4px;
+}
+p {
+  overflow-wrap: anywhere;
+}
+button {
+  margin: 4px 4px 0 0;
+}
+#error:empty {
+  display: none;
+}

@@ -1528,6 +1528,53 @@ describe("PiAdapterV2", () => {
         assert.isFalse(fake.allRequests().some((request) => request.name === "delegate_task"));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  it.effect("persists only measured numeric OMO timing on the owning terminal provider turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const nativeRuntime: NonNullable<PiAdapterV2Options["runtime"]> = {
+        driver: "omo" as NonNullable<PiAdapterV2Options["runtime"]>["driver"],
+        label: "OMO",
+        connect: makePiRpcConnection,
+        buildLaunch: buildPiRpcLaunch,
+        materializeExtension: materializePiT3McpExtension,
+        modelTimingEventName: "cox.omo.model_timing",
+      };
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        nativeRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      const emit = (data: unknown) =>
+        fake.emit({ type: "extension_event", name: "cox.omo.model_timing", data });
+      yield* emit({ kind: "first_token", firstTokenMs: 1 });
+      yield* emit({ kind: "response", payload: "should never be persisted" });
+      yield* emit({ kind: "first_token", firstTokenMs: -4 });
+      yield* emit({ kind: "first_token", firstTokenMs: 40 });
+      yield* emit({ kind: "response" });
+      yield* emit({ kind: "first_token", firstTokenMs: 2 });
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      if (completed.type !== "provider_turn.updated") throw new Error("Expected provider turn");
+      assert.deepEqual(completed.providerTurn.modelTiming, {
+        source: "omo_provider_hooks",
+        observedModelRoundtrips: 2,
+        firstTokenMs: 40,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
   it.effect(
     "projects OMO Todo snapshots with stable plan identity, restores open work and clears removed tasks",
     () =>

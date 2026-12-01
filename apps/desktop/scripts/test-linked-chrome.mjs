@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { chromium } from "playwright-core";
+import { createComputerWorkflowFixture } from "../../../scripts/computer-workflow-fixture.mjs";
+import { BrowserLink } from "../src/browser-link/broker.ts";
+
+const run = promisify(execFile);
+if (process.platform !== "linux" || !process.env.DISPLAY)
+  throw new Error("Run this test inside a Linux xvfb-run display.");
+
+const extension = fileURLToPath(new URL("../browser-link-extension", import.meta.url));
+const profile = await mkdtemp(join(tmpdir(), "cox-linked-chrome-"));
+const broker = new BrowserLink();
+const fixture = createComputerWorkflowFixture();
+let context;
+
+try {
+  await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+  const site = `http://127.0.0.1:${fixture.address().port}`;
+  const setup = await broker.start({ threadId: "fixture" });
+  context = await chromium.launchPersistentContext(profile, {
+    headless: false,
+    ignoreDefaultArgs: ["--disable-extensions"],
+    args: [
+      "--disable-background-networking",
+      "--disable-sync",
+      "--no-first-run",
+      "--no-default-browser-check",
+      `--disable-extensions-except=${extension}`,
+      `--load-extension=${extension}`,
+    ],
+  });
+  const worker =
+    context.serviceWorkers()[0] ??
+    (await context.waitForEvent("serviceworker", { timeout: 10_000 }));
+  const destination = context.pages()[0];
+  await destination.goto(site + "/fixture-sign-in");
+  assert.equal(await destination.title(), "Cox guide fixture");
+
+  const popup = await context.newPage();
+  const popupUrl = new URL("popup.html", worker.url()).href;
+  await popup.goto(popupUrl);
+  await popup.locator("#endpoint").fill(setup.endpoint);
+  await popup.locator("#code").fill(setup.pairingCode);
+  await popup.getByRole("button", { name: "Pair with Cox" }).click();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+
+  await destination.bringToFront();
+  const selected = () =>
+    worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      return { id: tab.id, url: tab.url };
+    });
+  const beforeGesture = await selected();
+  assert.equal(beforeGesture.url, undefined, "The bundled extension must not see unshared URLs.");
+  const search = await run(
+    "xdotool",
+    ["search", "--sync", "--onlyvisible", "--name", "Cox guide fixture"],
+    { timeout: 8_000 },
+  );
+  const window = search.stdout.trim().split("\n")[0];
+  await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
+  await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
+  let afterGesture = await selected();
+  for (let attempt = 0; afterGesture.url === undefined && attempt < 30; attempt += 1) {
+    await setTimeout(100);
+    afterGesture = await selected();
+  }
+  assert.deepEqual(afterGesture, {
+    id: beforeGesture.id,
+    url: site + "/document",
+  });
+  await popup.getByRole("button", { name: "Share this tab" }).click();
+  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+  await assert.rejects(broker.execute("wrong-thread", { operation: "inspect" }), /No Chrome tab/);
+  const call = (action) => broker.execute("fixture", action);
+  const ref = async (role, name) => {
+    const { elements } = await call({ operation: "inspect" });
+    const match = elements.find((element) => element.role === role && element.name === name);
+    assert(match, `No visible ${role} named ${name}`);
+    return match.ref;
+  };
+
+  let operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
+  await popup.getByRole("button", { name: "Review Chrome request" }).waitFor();
+  assert.equal(await destination.locator("#image").evaluate((input) => input.files.length), 0);
+  const opened = context.waitForEvent("page");
+  await popup.getByRole("button", { name: "Review Chrome request" }).click();
+  const approval = await opened;
+  await approval
+    .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
+    .waitFor();
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await approval.getByLabel("Choose one file (4 MB max)").setInputFiles({
+    name: "fixture.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  await approval.getByRole("button", { name: "Send selected file" }).click();
+  assert.deepEqual(await operation, { selected: true, verified: false });
+
+  operation = call({
+    operation: "click",
+    ref: await ref("checkbox", "Simulate interruption after insert"),
+  });
+  await approval.getByRole("button", { name: "Allow click" }).click();
+  assert.deepEqual(await operation, { dispatched: true });
+  operation = call({ operation: "click", ref: await ref("button", "Insert image") });
+  await approval.getByText(/Insert image.*the webpage/).waitFor();
+  await approval.getByRole("button", { name: "Allow click" }).click();
+  assert.deepEqual(await operation, { dispatched: true });
+  await destination.getByText(/Outcome unknown/).waitFor();
+
+  await destination.reload();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(broker.status("fixture").origin, null);
+  await assert.rejects(call({ operation: "inspect" }), /No Chrome tab/);
+  await destination.bringToFront();
+  await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
+  await run("xdotool", ["key", "--clearmodifiers", "ctrl+shift+y"], { timeout: 5_000 });
+  await popup.getByRole("button", { name: "Share this tab" }).click();
+  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+  await destination.getByText(/gateway-figure.*[0-9a-f]{64}/).waitFor();
+  const checksum = createHash("sha256").update(png).digest("hex");
+  for (const [role, text] of [
+    ["img", "gateway-figure"],
+    ["listitem", `gateway-figure ${checksum}`],
+  ])
+    assert.match(
+      JSON.stringify(await call({ operation: "verify", role, text })),
+      /"verified":true,"matches":1/,
+    );
+
+  const pending = call({ operation: "click", ref: await ref("button", "Insert image") });
+  const rejected = assert.rejects(pending, /unshared or navigated/);
+  await approval.getByRole("button", { name: "Allow click" }).waitFor();
+  await destination.goto(site + "/gateway");
+  await rejected;
+  assert.equal(broker.status("fixture").origin, null);
+  console.log(
+    "Chrome activeTab, selected file, approval, uncertain read-back and revocation passed.",
+  );
+} finally {
+  await context?.close();
+  broker.revoke();
+  fixture.close();
+  await rm(profile, { recursive: true, force: true });
+}

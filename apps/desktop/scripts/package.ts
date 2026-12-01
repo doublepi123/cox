@@ -329,6 +329,11 @@ const artifacts = await build({
     artifactName: artifactBaseName + "-${os}-${arch}.${ext}",
     extraResources: [
       { from: join(directory, "dist", "backend-parent.js"), to: "backend-parent.mjs" },
+      {
+        from: join(directory, "browser-link-extension"),
+        to: "browser-link-extension",
+        filter: ["manifest.json", "popup.css", "popup.html", "popup.js", "worker.js"],
+      },
       { from: licenses, to: "licenses" },
       { from: runtime, to: "runtime" },
       { from: backendMetadata, to: "backend.json" },

@@ -653,10 +653,12 @@ export function ComposerAttachButton({
   addComposerAttachments,
   focusComposer,
   onPickFolder,
+  onPickWindow,
 }: {
   readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
   readonly focusComposer: () => void;
   readonly onPickFolder?: (() => void) | undefined;
+  readonly onPickWindow?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -678,7 +680,7 @@ export function ComposerAttachButton({
           });
         }}
       />
-      {onPickFolder ? (
+      {onPickFolder || onPickWindow ? (
         <Menu>
           <SharedTooltipTrigger
             render={
@@ -702,10 +704,18 @@ export function ComposerAttachButton({
               <FileIcon />
               {t("Files…")}
             </MenuItem>
-            <MenuItem onClick={onPickFolder}>
-              <FolderIcon />
-              {t("Folder…")}
-            </MenuItem>
+            {onPickFolder ? (
+              <MenuItem onClick={onPickFolder}>
+                <FolderIcon />
+                {t("Folder…")}
+              </MenuItem>
+            ) : null}
+            {onPickWindow ? (
+              <MenuItem onClick={onPickWindow}>
+                <ImageIcon />
+                {t("Window screenshot…")}
+              </MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
       ) : (

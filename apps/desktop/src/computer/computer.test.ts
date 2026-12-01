@@ -53,6 +53,72 @@ const state = (
 });
 
 describe("desktop computer host", () => {
+  it("routes bounded workflow through the engine only after window approval", async () => {
+    const identity = { app: "Fixture", title: "Local form", pid: 10, processStart: 123 };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      let value = "before";
+      const seen = [];
+      const identity = ${JSON.stringify(identity)};
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        seen.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [{ id: "1", ...identity, identity: { processStart: identity.processStart } }];
+        const node = { ref: "e1", title: "Model", role: "AXTextField", enabled: true, value };
+        if (m.method === "ax.query") result = [node];
+        if (m.method === "ax.node") result = node;
+        if (m.method === "ax.setValue") value = m.params.value;
+        if (m.method === "test.seen") result = seen;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    let allow = false;
+    const progress: string[] = [];
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      confirmForeground: async () => {
+        throw new Error("Unexpected foreground");
+      },
+      showOperation: ({ step }) => progress.push(step),
+      refreshState: async () => state(),
+      authorizeTarget: async (target) => {
+        expect(target).toMatchObject({ ...identity, windowId: "1", threadId: "t" });
+        return allow;
+      },
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Test", agent: "Agent", action });
+    try {
+      await expect(run({ kind: "screenshot", windowId: "1" })).rejects.toMatchObject({
+        code: "declined",
+      });
+      const action = {
+        kind: "workflow",
+        windowId: "1",
+        identity,
+        steps: [{ kind: "set_text", title: "Model", from: "before", value: "after" }],
+      } as const;
+      expect(await run(action)).toMatchObject({ status: "blocked", failure: { code: "declined" } });
+      expect(await client.request("test.seen")).not.toContain("ax.setValue");
+      expect(await client.request("test.seen")).not.toContain("capture");
+      allow = true;
+      expect(await run(action)).toMatchObject({
+        status: "completed",
+        completed: 1,
+        remaining: 0,
+        timing: { observedModelRoundtrips: 0, toolCalls: expect.any(Number) },
+      });
+      expect(progress).toContain("workflow:1/1");
+      const methods = await client.request<string[]>("test.seen");
+      expect(methods.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      expect(methods).not.toContain("click");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("requires a live global stop listener for input permission", () => {
     expect(
       permissionState(
@@ -60,6 +126,57 @@ describe("desktop computer host", () => {
         false,
       ),
     ).toEqual({ screenRecording: "granted", accessibility: "granted", input: "denied" });
+  });
+  it("uses fresh trusted Windows process starts instead of accepting reusable pid-only approval", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      let captures = 0;
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        let result = null;
+        if (m.method === "windows") result = [{ id: "7", app: "Fixture", title: "Form", pid: 31, identity: null }];
+        if (m.method === "capture") captures += 1;
+        if (m.method === "test.count") result = captures;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    let processStart = 500;
+    let allowChange = true;
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "win32",
+      state: () => state(),
+      confirmForeground: async () => false,
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async (target) => {
+        expect(target.pid).toBe(31);
+        expect(target.processStart).toBe(500);
+        if (allowChange) processStart += 1;
+        return true;
+      },
+      readProcessStarts: async (pids) => {
+        expect(pids).toEqual([31]);
+        return new Map([[31, processStart]]);
+      },
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Test", agent: "Agent", action });
+    try {
+      await expect(run({ kind: "windows" })).resolves.toMatchObject([
+        { id: "7", identity: { processStart: 500 } },
+      ]);
+      await expect(run({ kind: "screenshot", windowId: "7" })).rejects.toMatchObject({
+        code: "stale-ref",
+      });
+      expect(await client.request("test.count")).toBe(0);
+      processStart = 500;
+      allowChange = false;
+      await run({ kind: "screenshot", windowId: "7" });
+      expect(await client.request("test.count")).toBe(1);
+    } finally {
+      await client.close();
+    }
   });
   it("treats unavailable Windows input as denied", () => {
     expect(
@@ -227,7 +344,7 @@ describe("desktop computer host", () => {
       `const rl=require('node:readline').createInterface({input:process.stdin});rl.on('line',line=>{const m=JSON.parse(line);const result=m.method==='engine.hello'?{abi:'senpi-desktop/1',protocolVersion:'1'}:{resumeToken:'token',capabilities:m.params};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`,
     );
     const opened = await openEngine(process.execPath, [source]);
-    expect(opened.capabilities).toEqual({ showCursor: false });
+    expect(opened.capabilities).toEqual({ showCursor: false, reportMode: "object" });
     expect(opened.resumeToken).toBe("token");
     await opened.client.close();
   });

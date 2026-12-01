@@ -1488,6 +1488,13 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
+  modelTiming: Schema.optional(
+    Schema.Struct({
+      source: Schema.Literal("omo_provider_hooks"),
+      observedModelRoundtrips: NonNegativeInt,
+      firstTokenMs: Schema.optional(NonNegativeInt),
+    }),
+  ),
   model: Schema.optional(TrimmedNonEmptyString),
   /** True when the provider dropped this turn's request before persisting it to native history. */
   promptDropped: Schema.optional(Schema.Literal(true)),

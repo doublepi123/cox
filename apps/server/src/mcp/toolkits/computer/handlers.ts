@@ -8,13 +8,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
-import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { saveScreenshot } from "./ScreenshotArtifacts.ts";
 import { ComputerScreenshotToolkit, ComputerToolkit } from "./tools.ts";
 
 const PERMISSION_NAMES: Record<DesktopComputerPermission, string> = {
@@ -114,6 +112,22 @@ const result = (action: DesktopComputerAction) =>
   run(action).pipe(Effect.map((reply) => ({ result: reply.result })));
 
 export const layer = McpToolAccess.toLayer(ComputerToolkit, {
+  computer_workflow: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const invocation = yield* McpInvocationContext.McpInvocationContext;
+      if (invocation.client !== undefined)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Computer workflows are only available to internal Cox threads.",
+        });
+      return yield* result({
+        kind: "workflow",
+        windowId: input.window_id,
+        identity: input.identity,
+        steps: input.steps,
+      });
+    }),
+  ),
   computer_status: McpToolAccess.readsAsCaller(() => result({ kind: "status" })),
   computer_windows: McpToolAccess.readsAsCaller((input) =>
     result({
@@ -183,41 +197,6 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
   computer_foreground: McpToolAccess.actsAsCaller((input) =>
     result({ kind: "foreground", windowId: input.window_id, reason: input.reason }),
   ),
-});
-
-const MAX_SAVED_SCREENSHOT_BYTES = 20 * 1024 * 1024;
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-const saveScreenshot = Effect.fn("ComputerToolkit.saveScreenshot")(function* (
-  image: DesktopComputerImage | undefined,
-) {
-  if (!image || image.mimeType !== "image/png") {
-    return { saveError: "No PNG screenshot was captured." };
-  }
-  if (image.data.length > Math.ceil(MAX_SAVED_SCREENSHOT_BYTES / 3) * 4) {
-    return { saveError: "The screenshot exceeds the private save size limit." };
-  }
-  const bytes = Buffer.from(image.data, "base64");
-  if (
-    bytes.length > MAX_SAVED_SCREENSHOT_BYTES ||
-    !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
-  ) {
-    return { saveError: "The captured data was not a supported PNG screenshot." };
-  }
-  const config = yield* ServerConfig.ServerConfig;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  return yield* Effect.gen(function* () {
-    const directory = yield* fs.makeTempDirectory({
-      directory: config.stateDir,
-      prefix: "computer-screenshot-",
-    });
-    const file = path.join(directory, "screenshot.png");
-    yield* fs
-      .writeFile(file, bytes, { mode: 0o600, flag: "wx" })
-      .pipe(Effect.onError(() => fs.remove(directory, { recursive: true }).pipe(Effect.ignore)));
-    return { screenshotPath: file };
-  }).pipe(Effect.orElseSucceed(() => ({ saveError: "Could not save a private screenshot." })));
 });
 
 const pngScreenshot = (image: DesktopComputerImage) =>

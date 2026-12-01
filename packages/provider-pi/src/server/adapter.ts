@@ -236,6 +236,7 @@ export interface PiAdapterV2Options {
     ) => Effect.Effect<void, PiRpcError | PiRpcTimeoutError>;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
     readonly nativeSubagents?: { readonly requestName: string };
+    readonly modelTimingEventName?: string;
     readonly applyRuntimePolicy?: (
       connection: PiRpcConnection,
       policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -435,6 +436,7 @@ interface ActivePiTurn {
   readonly unreadSteers: Array<MessageId>;
   todo?: { readonly planId: PlanId; readonly startedAt: DateTime.Utc; signature: string };
   stopTreeRefs?: PiTurnTreeRefs | null;
+  modelTiming?: NonNullable<OrchestrationV2ProviderTurn["modelTiming"]>;
 }
 
 interface PiTurnTreeRefs {
@@ -2205,6 +2207,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
+            ...(turn.modelTiming === undefined ? {} : { modelTiming: turn.modelTiming }),
           },
         });
         yield* updateProviderThread(
@@ -2385,6 +2388,31 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
+        if (
+          options.runtime?.modelTimingEventName !== undefined &&
+          event.type === "extension_event" &&
+          event.name === options.runtime.modelTimingEventName
+        ) {
+          if (turn === null) return;
+          const kind = recordString(event.data, "kind");
+          const previous = turn.modelTiming;
+          if (kind === "response") {
+            turn.modelTiming = {
+              ...previous,
+              source: "omo_provider_hooks",
+              observedModelRoundtrips: (previous?.observedModelRoundtrips ?? 0) + 1,
+            };
+          } else if (kind === "first_token" && previous && previous.firstTokenMs === undefined) {
+            const firstTokenMs = recordNumber(event.data, "firstTokenMs");
+            if (
+              firstTokenMs !== undefined &&
+              Number.isSafeInteger(firstTokenMs) &&
+              firstTokenMs >= 0
+            )
+              turn.modelTiming = { ...previous, firstTokenMs };
+          }
+          return;
+        }
         switch (event["type"]) {
           case "t3.native_subagents": {
             if (options.runtime?.nativeSubagents === undefined) {

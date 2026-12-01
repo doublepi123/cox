@@ -4010,6 +4010,22 @@ export const en = {
   "Files…": "Files…",
   "Folder…": "Folder…",
   "Attach folder": "Attach folder",
+  "Window screenshot…": "Window screenshot…",
+  Window: "Window",
+  "Attach a window screenshot": "Attach a window screenshot",
+  "Preview stays on this device until you attach it. The screenshot is not sent as a message automatically.":
+    "Preview stays on this device until you attach it. The screenshot is not sent as a message automatically.",
+  "Loading windows…": "Loading windows…",
+  "Choose a window": "Choose a window",
+  "Untitled window": "Untitled window",
+  "No windows are available for capture.": "No windows are available for capture.",
+  "Preview selected window": "Preview selected window",
+  "Attach only a selected region": "Attach only a selected region",
+  "Drag a box around the part to attach.": "Drag a box around the part to attach.",
+  "Choose center region": "Choose center region",
+  "Private window preview": "Private window preview",
+  "Attach screenshot to draft": "Attach screenshot to draft",
+  "Could not attach this screenshot.": "Could not attach this screenshot.",
   "Loading folders…": "Loading folders…",
   "Could not open this folder.": "Could not open this folder.",
   "Folder path": "Folder path",
@@ -4864,6 +4880,14 @@ export const en = {
     "Start a fresh session; earlier messages stay visible",
   "Run one computer step in an isolated side chat":
     "Run one computer step in an isolated side chat",
+  "Computer run timing": "Computer run timing",
+  "Run total (request to completion)": "Run total (request to completion)",
+  "Model roundtrips observed": "Model roundtrips observed",
+  "{measured}/{total} provider turns": "{measured}/{total} provider turns",
+  "First observed model token": "First observed model token",
+  "Computer tool wall time": "Computer tool wall time",
+  "Recorded user wait": "Recorded user wait",
+  "Not measured": "Not measured",
   "Computer task not started": "Computer task not started",
   "Open an existing main chat to start an isolated computer task.":
     "Open an existing main chat to start an isolated computer task.",
@@ -4969,4 +4993,19 @@ export const en = {
   "Account usage from Cursor": "Account usage from Cursor",
   "Allow usage access to show this agent's limits.":
     "Allow usage access to show this agent's limits.",
+  "Linked Chrome": "Linked Chrome",
+  "Share a single existing Chrome tab with this thread. Navigation ends sharing. Approve each click and file in Chrome.":
+    "Share a single existing Chrome tab with this thread. Navigation ends sharing. Approve each click and file in Chrome.",
+  "Shared Chrome site: {origin}": "Shared Chrome site: {origin}",
+  "Paired. Select your tab in Chrome, then choose Share this tab from the Cox Linked Browser extension.":
+    "Paired. Select your tab in Chrome, then choose Share this tab from the Cox Linked Browser extension.",
+  "First install the bundled extension: open chrome://extensions, turn on Developer mode, then Load unpacked and select the opened folder.":
+    "First install the bundled extension: open chrome://extensions, turn on Developer mode, then Load unpacked and select the opened folder.",
+  "In Chrome, open Cox Linked Browser. Paste the endpoint and one-time code shown here, then pair and share the tab you selected.":
+    "In Chrome, open Cox Linked Browser. Paste the endpoint and one-time code shown here, then pair and share the tab you selected.",
+  "Cox endpoint": "Cox endpoint",
+  "One-time code": "One-time code",
+  "Show extension folder": "Show extension folder",
+  "Revoke Chrome link": "Revoke Chrome link",
+  "Generate pairing code": "Generate pairing code",
 } as const;

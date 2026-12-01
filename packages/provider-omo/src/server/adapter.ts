@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 import { prepareOmoConfiguration } from "./configuration.ts";
 import { buildOmoLaunch, materializeOmoExtension, omoSessionSelection } from "./extension.ts";
+import { OMO_MODEL_TIMING_EVENT } from "./modelTiming.ts";
 import { makeOmoRpcConnection } from "./runtime.ts";
 import { omoTodoSnapshot } from "./todo.ts";
 import { applyOmoRuntimePolicy } from "./permissions.ts";
@@ -64,6 +65,7 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
               })
               .pipe(Effect.asVoid),
           nativeSubagents: { requestName: "cox.omo.tasks" },
+          modelTimingEventName: OMO_MODEL_TIMING_EVENT,
           applyRuntimePolicy: applyOmoRuntimePolicy,
           todo: {
             requestName: "cox.omo.todo",

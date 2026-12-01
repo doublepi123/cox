@@ -1,0 +1,34 @@
+name: Linked Chrome fixture
+
+on:
+  push:
+    paths:
+      - ".github/workflows/linked-chrome.yml"
+      - "apps/desktop/browser-link-extension/**"
+      - "apps/desktop/src/browser-link/**"
+      - "apps/desktop/scripts/test-linked-chrome.mjs"
+      - "scripts/computer-workflow-fixture.mjs"
+      - "pnpm-lock.yaml"
+  pull_request:
+    paths:
+      - ".github/workflows/linked-chrome.yml"
+      - "apps/desktop/browser-link-extension/**"
+      - "apps/desktop/src/browser-link/**"
+      - "apps/desktop/scripts/test-linked-chrome.mjs"
+      - "scripts/computer-workflow-fixture.mjs"
+      - "pnpm-lock.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter @cox/desktop exec playwright-core install --with-deps chromium
+      - run: sudo apt-get install -y xvfb xauth xdotool
+      - run: xvfb-run -a --server-args="-screen 0 1280x900x24" node apps/desktop/scripts/test-linked-chrome.mjs

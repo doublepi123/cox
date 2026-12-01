@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.2.55 — 2026-12-01
+
+- Group guarded accessibility operations, including text, supported choices, checkboxes,
+  menu opening, and UI assertions, in one local computer workflow. Return partial progress
+  when the target changes, the user intervenes, or verification fails.
+- Keep private screenshot identities and document insertion checkpoints. Check an attempted
+  insertion before replaying it; do not repeat an ambiguous non-idempotent write.
+- Show computer-task timing in thread details; distinguish measured model timing, computer-tool
+  spans, approval waits, and elapsed task time.
+- Cox Desktop 0.2.47 can attach a user-selected window or region to the draft and approve
+  computer control by app. Its optional, packaged Linked Chrome extension shares one
+  explicitly selected tab, with separate user confirmation for clicks and file choice.
+- See the [isolated two-image workflow check](docs/user/computer-workflow-verification.md).
+
 ## 0.2.54 — 2026-12-01
 
 - Fill and verify up to six accessible text fields in one Cox Desktop computer tool call, with

@@ -1,6 +1,6 @@
 {
   "name": "cox-workspace",
-  "version": "0.2.54",
+  "version": "0.2.55",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "test:smoke": "node scripts/runtime-smoke.mjs",
     "test:dev-smoke": "node scripts/dev-smoke.mjs",
     "typecheck": "pnpm -r --if-present typecheck && pnpm --filter @t3tools/web exec tsc --noEmit",
-    "test": "vp test run --project root scripts/dev-runner.test.ts scripts/local-only.test.ts scripts/package-release.test.ts scripts/package-npm.test.ts scripts/cursor-sdk-smoke.test.ts scripts/lib/third-party-licenses.test.ts packages/provider-core/src/server/orchestrationInstructions.test.ts apps/desktop && pnpm --filter @cox/mobile test",
+    "test": "vp test run --project root scripts/dev-runner.test.ts scripts/local-only.test.ts scripts/package-release.test.ts scripts/package-npm.test.ts scripts/cursor-sdk-smoke.test.ts scripts/lib/third-party-licenses.test.ts packages/provider-core/src/server/orchestrationInstructions.test.ts apps/desktop && node --test scripts/computer-workflow-fixture.test.mjs && pnpm --filter @cox/mobile test",
     "lint": "vp lint",
     "fmt": "vp fmt",
     "bench": "vp run -r bench",

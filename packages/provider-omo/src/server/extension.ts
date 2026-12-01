@@ -8,6 +8,7 @@ import { omoPermissionPreset } from "./permissions.ts";
 import { OMO_SUBAGENT_TRANSCRIPT_SOURCE } from "./subagents.ts";
 import { OMO_RUNTIME_ASSETS_SOURCE } from "./runtimeAssets.ts";
 import { OMO_MEMORY_SOURCE } from "./memory.ts";
+import { OMO_MODEL_TIMING_SOURCE } from "./modelTiming.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type { ModelSelection } from "@t3tools/contracts";
 
@@ -28,6 +29,7 @@ import coxBridge from "./pi-t3-mcp-extension.ts";
 
 ${OMO_RUNTIME_ASSETS_SOURCE}
 ${OMO_MEMORY_SOURCE}
+${OMO_MODEL_TIMING_SOURCE}
 
 const excluded = new Set([
   "config-startup", "config-watch", "model-profile", "onboarding", "onboarding-scan",
@@ -37,6 +39,7 @@ const excluded = new Set([
 
 export default async function coxOmo(pi) {
   const runtime = await loadCoxOmoRuntimeAssets();
+  installOmoModelTiming(pi);
   const { entry, tasks } = runtime;
   pi.on("session_start", (_event, ctx) => runtime.assertNativeSession(ctx));
   const config = JSON.parse(process.env.COX_OMO_TASK_CONFIG || "{}");

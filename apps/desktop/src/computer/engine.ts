@@ -302,7 +302,7 @@ export async function openEngine(
     const opened = await client.request<{
       resumeToken: string;
       capabilities: Record<string, unknown>;
-    }>("session.open", { showCursor: false });
+    }>("session.open", { showCursor: false, reportMode: "object" });
     return { client, ...opened };
   } catch (error) {
     await client.close();
