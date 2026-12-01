@@ -32,7 +32,7 @@ permissions:
   contents: read
 jobs:
   resolve:
-    if: github.repository == 'doublepi123/cox' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.repository == 'doublepi123/cox' && github.event_name == 'workflow_dispatch' && inputs.client_ref == 'desktop-v0.2.48' && inputs.cox_version == '0.2.55' && inputs.client_only && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -61,8 +61,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, windows-2025]
-        flavor: ${{ fromJSON(needs.resolve.outputs.flavors) }}
+        include:
+          - os: macos-15
+            flavor: bundled
     runs-on: ${{ matrix.os == 'macos-15' && 'macos-26' || matrix.os }}
     timeout-minutes: 60
     env:
@@ -278,6 +279,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     concurrency:
       group: desktop-assets-${{ needs.resolve.outputs.release_tag }}
       cancel-in-progress: false
@@ -291,6 +293,60 @@ jobs:
           pattern: cox-desktop-*
           path: downloads
           merge-multiple: true
+      - name: Verify provenance of the five passing exact-tag installer artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT_COMMIT: ${{ needs.resolve.outputs.client_commit }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46683153479" --jq . > previous-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46683153479/jobs" --jq . > previous-jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46683153479/artifacts" --jq . > previous-artifacts.json
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          const read = path => JSON.parse(fs.readFileSync(path, "utf8"));
+          const run = read("previous-run.json");
+          assert.equal(run.head_sha, process.env.CLIENT_COMMIT);
+          assert.equal(run.head_branch, "desktop-v0.2.48");
+          assert.equal(run.event, "push");
+          assert.equal(run.workflow_id, 408918781);
+          assert.equal(run.path, ".github/workflows/desktop-release.yml");
+          assert.equal(run.repository.full_name, process.env.GITHUB_REPOSITORY);
+          assert.equal(run.status, "completed");
+          const expected = [
+            ["client-only", "macos-15"],
+            ["client-only", "macos-15-intel"],
+            ["bundled", "macos-15-intel"],
+            ["client-only", "windows-2025"],
+            ["bundled", "windows-2025"],
+          ];
+          const jobs = read("previous-jobs.json").jobs;
+          for (const [flavor, os] of expected)
+            assert.ok(jobs.some(job => job.name === `build (${os}, ${flavor})` && job.conclusion === "success"));
+          assert.deepEqual(
+            read("previous-artifacts.json").artifacts.filter(item => !item.expired).map(item => item.name).sort(),
+            expected.map(([flavor, os]) => `cox-desktop-0.2.48-cox-0.2.55-${flavor}-${os}`).sort(),
+          );
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46683153479
+          pattern: cox-desktop-0.2.48-cox-0.2.55-*
+          path: previous-downloads
+          merge-multiple: true
+      - name: Combine exact-tag artifacts without overwriting
+        shell: bash
+        run: |
+          set -euo pipefail
+          for item in previous-downloads/*; do
+            test -f "$item"
+            name="${item##*/}"
+            test ! -e "downloads/$name"
+            mv -- "$item" "downloads/$name"
+          done
       - name: Verify and publish both version identities
         shell: bash
         env:
