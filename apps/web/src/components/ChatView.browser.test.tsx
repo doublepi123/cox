@@ -693,12 +693,12 @@ it("sends /computer only to a new isolated side chat", async () => {
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
   const history = threadWithHistory("computer-scope", 2);
-  using _environment = installFakeEnvironment([history], { isolatedSideChats: true });
+  using _environment = installFakeEnvironment([history]);
   await using _app = await mountThread(history.id);
 
+  await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
   const editor = page.getByTestId("composer-editor");
-  await editor.click();
-  await userEvent.keyboard("/computer");
+  await userEvent.type(editor, "/computer");
   await expect.element(page.getByRole("option", { name: /^\/computer/ })).toBeVisible();
   await userEvent.keyboard(" Goal: preview with color Forest. Completed: form open.");
   await userEvent.keyboard("{Enter}");

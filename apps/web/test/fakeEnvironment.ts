@@ -63,7 +63,12 @@ const descriptor = {
   // A matching version, since a mismatch adds an update banner a typical user never sees.
   serverVersion: APP_VERSION,
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-  capabilities: { repositoryIdentity: true, freshContext: true },
+  capabilities: {
+    repositoryIdentity: true,
+    freshContext: true,
+    sideChats: true,
+    isolatedSideChats: true,
+  },
 };
 const auth = {
   policy: "loopback-browser",
@@ -494,7 +499,6 @@ const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStrea
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | undefined;
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
-let activeServerConfig = serverConfig;
 let sequence = 1;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -568,7 +572,6 @@ const handlers: Record<string, (input: never) => unknown> = {
     commands.push(command);
     if (
       shellSubscriber &&
-      activeServerConfig.environment.capabilities.isolatedSideChats &&
       typeof command === "object" &&
       command !== null &&
       "type" in command &&
@@ -603,7 +606,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     return Effect.succeed({ sequence });
   },
   [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: activeServerConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -618,9 +621,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(() => activeServerConfig),
+  initialConfig: Effect.succeed(serverConfig),
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: activeServerConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -654,23 +657,7 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 );
 
 /** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(
-  fixtures: ReadonlyArray<FakeThread>,
-  options?: { readonly isolatedSideChats?: boolean },
-): Disposable {
-  activeServerConfig = options?.isolatedSideChats
-    ? {
-        ...serverConfig,
-        environment: {
-          ...serverConfig.environment,
-          capabilities: {
-            ...serverConfig.environment.capabilities,
-            sideChats: true,
-            isolatedSideChats: true,
-          },
-        },
-      }
-    : serverConfig;
+export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
   threads = fixtures;
   commands.length = 0;
   globalThis.fetch = async (input, init) => {
@@ -694,7 +681,6 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
-      activeServerConfig = serverConfig;
     },
   };
 }
