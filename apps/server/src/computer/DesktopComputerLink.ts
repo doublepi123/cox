@@ -124,7 +124,15 @@ export const makeLink = (
           ((call.action.kind === "workflow" || call.action.kind === "workflowStatus") &&
             currentAvailability.workflow !== true) ||
           ((call.action.kind === "workflowStatus" ||
-            (call.action.kind === "workflow" && call.action.resumeToken !== undefined)) &&
+            (call.action.kind === "workflow" &&
+              (call.action.resumeToken !== undefined ||
+                call.action.delivery !== undefined ||
+                call.action.steps.some(
+                  (step) =>
+                    step.kind === "wait_actionable" ||
+                    ("selector" in step && step.selector !== undefined) ||
+                    ("expected" in step && step.expected.selector !== undefined),
+                )))) &&
             currentAvailability.workflowResume !== true)
         )
           return yield* new DesktopComputerLinkError({ reason: "unavailable" });

@@ -75,13 +75,13 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
                   recovery: "Call computer_windows for current window ids.",
                 },
               }
-            : request.action.kind === "screenshot"
+            : request.action.kind === "screenshot" || request.action.kind === "zoom"
               ? {
                   type: "cox:computer-reply",
                   id: request.id,
                   ok: true,
                   result: { frameId: "f1", width: 2, height: 1 },
-                  image,
+                  image: request.action.kind === "zoom" ? { ...image, frameId: null } : image,
                 }
               : request.action.kind === "fillForm"
                 ? {
@@ -180,6 +180,38 @@ it.effect("serves computer tools over MCP only while the desktop enables them", 
     const shot = yield* call("computer_screenshot", { window_id: "42" });
     expect(shot.isError).not.toBe(true);
     expect(shot.content.map((part) => part.type)).toEqual(["text", "image"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("advertises and routes window crops only to a compatible local desktop", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    expect(yield* enabled("computer_zoom")).toBe(false);
+    const cropped = { window_id: "42", region: { x: 0, y: 0, width: 2, height: 1 } };
+    expect(yield* call("computer_zoom", cropped).pipe(Effect.flip)).toMatchObject({
+      _tag: "InvalidParams",
+    });
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        zoom: true,
+      });
+    expect(yield* enabled("computer_zoom")).toBe(true);
+    const result = yield* call("computer_zoom", cropped);
+    expect(result.isError).toBe(false);
+    expect(result.content.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(result.structuredContent).not.toHaveProperty("frameId");
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "zoom", windowId: "42", region: cropped.region },
+    });
+    const count = sent.length;
+    expect(
+      (yield* call("computer_zoom", { ...cropped, region: { ...cropped.region, x: -1 } })).isError,
+    ).toBe(true);
+    expect(sent).toHaveLength(count);
   }).pipe(Effect.provide(layerTest)),
 );
 

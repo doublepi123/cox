@@ -19,6 +19,7 @@ interface Entry {
   readonly recovered: Set<number>;
   completed: number;
   inFlight: boolean;
+  dispatched: boolean;
   status: "running" | "blocked" | "completed";
   expiresAt: number;
 }
@@ -103,7 +104,7 @@ export function makeWorkflowCheckpoints(now: () => number = () => performance.no
         item = prior;
         item.status = "running";
       } else {
-        if (prior?.status === "blocked")
+        if (prior?.status === "blocked" && prior.dispatched)
           throw mismatch(
             "This thread has an interrupted workflow. Starting over may repeat an operation.",
           );
@@ -123,6 +124,7 @@ export function makeWorkflowCheckpoints(now: () => number = () => performance.no
           recovered: new Set(),
           completed: 0,
           inFlight: false,
+          dispatched: false,
           status: "running",
           expiresAt: 0,
         };
@@ -135,6 +137,7 @@ export function makeWorkflowCheckpoints(now: () => number = () => performance.no
           if (item.status !== "running" || item.completed !== index || item.inFlight)
             throw mismatch("The workflow dispatch checkpoint changed.");
           item.inFlight = true;
+          item.dispatched = true;
         },
         complete(index, outcome) {
           if (item.status !== "running" || item.completed !== index)

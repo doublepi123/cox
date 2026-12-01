@@ -118,15 +118,20 @@ describe("desktop computer host", () => {
       await client.close();
     }
   });
-  it.each([true, false])(
-    "restores after a physical Stop only with fresh proof of the uncertain operation (applied=%s)",
-    async (applied) => {
+  it.each([
+    [true, false],
+    [false, false],
+    [true, true],
+  ])(
+    "restores only with fresh proof after Stop (applied=%s, prefix changed=%s)",
+    async (applied, prefixChanged) => {
       const identity = { app: "Fixture", title: "Local form", pid: 10, processStart: 123 };
       const client = await fakeEngine(`
         const rl = require("node:readline").createInterface({ input: process.stdin });
         const initial = ${JSON.stringify(identity)};
         const nodes = [
-          { ref: "first", title: "First", role: "AXTextField", enabled: true, value: "before" },
+          { ref: "first", title: "First", nativeId: "gateway-name", role: "AXTextField", enabled: true, value: "before" },
+          { ref: "other-field", title: "First", nativeId: "unrelated-name", role: "AXTextField", enabled: true, value: "before" },
           { ref: "second", title: "Second", role: "AXTextField", enabled: true, value: "before" },
           { ref: "third", title: "Third", role: "AXTextField", enabled: true, value: "before" },
         ];
@@ -137,6 +142,7 @@ describe("desktop computer host", () => {
           if (m.id === undefined) return;
           let result = null;
           if (m.method === "windows") result = [{ id: "1", ...initial, identity: { processStart } }];
+          if (m.method === "ax.snapshot") result = { complete: true, truncated: false, text: "Fixture" };
           if (m.method === "ax.query") result = nodes.filter(n => n.title === m.params.query.title);
           if (m.method === "ax.node") result = nodes.find(n => n.ref === m.params.ref);
           if (m.method === "ax.setValue") {
@@ -147,6 +153,7 @@ describe("desktop computer host", () => {
           }
           if (m.method === "test.sent") result = sent;
           if (m.method === "test.processStart") processStart = m.params.value;
+          if (m.method === "test.changePrefix") nodes[0].value = "changed during takeover";
           process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
         });
       `);
@@ -177,7 +184,12 @@ describe("desktop computer host", () => {
         windowId: "1",
         identity,
         steps: [
-          { kind: "set_text", title: "First", from: "before", value: "private goal" },
+          {
+            kind: "set_text",
+            selector: { title: "First", nativeId: "gateway-name", role: "AXTextField" },
+            from: "before",
+            value: "private goal",
+          },
           { kind: "set_text", title: "Second", from: "before", value: "uncertain private goal" },
           { kind: "set_text", title: "Third", from: "before", value: "later private goal" },
         ],
@@ -214,15 +226,17 @@ describe("desktop computer host", () => {
         });
         expect(approvalReasons).toEqual([undefined]);
         await client.request("test.processStart", { value: identity.processStart });
+        if (prefixChanged) await client.request("test.changePrefix");
+        const canResume = applied && !prefixChanged;
         expect(await run(resume)).toMatchObject({
-          status: applied ? "completed" : "blocked",
-          completed: applied ? 3 : 1,
+          status: canResume ? "completed" : "blocked",
+          completed: canResume ? 3 : 1,
         });
         expect(approvalReasons).toEqual([undefined, true]);
         expect(await client.request("test.sent")).toEqual(
-          applied ? ["first", "second", "third"] : ["first", "second"],
+          canResume ? ["first", "second", "third"] : ["first", "second"],
         );
-        if (applied)
+        if (canResume)
           expect(await run({ kind: "workflowStatus" })).toMatchObject({
             steps: [{ state: "verified" }, { state: "recovered" }, { state: "verified" }],
           });

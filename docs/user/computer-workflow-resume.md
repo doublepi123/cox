@@ -14,7 +14,9 @@ same window/process, the same delivery mode, and the original ordered plan. A ba
 workflow cannot become a foreground one on resume. A foreground workflow still needs an
 explicit foreground grant; a desktop Stop clears any earlier grant.
 
-Cox does not rerun the verified prefix. If the interrupted step might already have changed
+Cox does not rerun the verified prefix. Before continuing, it checks the latest completed
+persistent write still matches, unless the interrupted step itself targets that value.
+If the interrupted step might already have changed
 the app, Cox first checks its expected result in the same target with fresh accessibility
 data. If it can verify the result, the receipt marks the step as recovered and Cox continues.
 If the result is missing or ambiguous, Cox stops without sending that operation again.

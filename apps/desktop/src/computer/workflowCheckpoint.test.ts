@@ -25,6 +25,13 @@ it("forgets expired receipts and refuses replay through another process-local le
   expect(() => ledger.begin("thread", action, resume)).toThrow();
 });
 
+it("permits a corrected workflow after a failed observation that never dispatched a write", () => {
+  const ledger = makeWorkflowCheckpoints();
+  const first = ledger.begin("thread", action, undefined);
+  expect(first.finish({ status: "blocked" })?.resume_token).toBeDefined();
+  expect(() => ledger.begin("thread", action, undefined)).not.toThrow();
+});
+
 it.each([true, false])("never dispatches a checkbox toggle twice (applied=%s)", async (applied) => {
   const ledger = makeWorkflowCheckpoints();
   const checkbox = {

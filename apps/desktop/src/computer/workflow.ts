@@ -459,6 +459,36 @@ export async function executeComputerWorkflow(
     const target = await verifyTarget();
     await options.authorize(target);
     await verifyTarget();
+    if (options.checkpoint && completed > 0 && completed < total) {
+      const previous = action.steps
+        .slice(0, completed)
+        .findLast(
+          (entry) =>
+            entry.kind === "set_text" ||
+            entry.kind === "select_option" ||
+            entry.kind === "set_checkbox",
+        );
+      const interrupted = mayHaveChanged ? action.steps[completed] : undefined;
+      const sameTarget =
+        (previous !== undefined &&
+          interrupted !== undefined &&
+          "title" in previous &&
+          "title" in interrupted &&
+          previous.title !== undefined &&
+          previous.title === interrupted.title) ||
+        (previous !== undefined &&
+          interrupted !== undefined &&
+          "selector" in previous &&
+          "selector" in interrupted &&
+          previous.selector !== undefined &&
+          JSON.stringify(previous.selector) === JSON.stringify(interrupted.selector));
+      if (previous && !sameTarget && !(await verifyInterruptedStep(previous)))
+        stop(
+          "stale-ref",
+          "A previously verified value changed after the interruption. Cox did not send another action.",
+          "Inspect the current app state before continuing.",
+        );
+    }
     options.progress(completed, total);
     for (const entry of action.steps.slice(completed)) {
       if (mayHaveChanged) {

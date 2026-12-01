@@ -66,7 +66,7 @@ const BACKGROUND =
 const Delivery = Schema.optional(
   Schema.Literals(["background", "foreground"]).annotate({
     description:
-      "background (default) leaves the user's focus alone; foreground asks the user once, then raises the window first. Use foreground when background input is unavailable.",
+      "Omission always means background. Pass foreground only when the user has agreed to give up focus; Cox checks the separate window grant.",
   }),
 );
 
