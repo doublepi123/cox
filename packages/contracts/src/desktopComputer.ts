@@ -189,6 +189,7 @@ export const DesktopComputerAction = Schema.Union([
     title: Schema.optional(Schema.String),
     value: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Number),
+    includeNativeId: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     kind: Schema.Literal("click"),

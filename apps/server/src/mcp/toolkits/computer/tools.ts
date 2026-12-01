@@ -217,6 +217,12 @@ const UiTreeTool = Tool.make("computer_ui_tree", {
     title: Schema.optional(Schema.String),
     value: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Number),
+    include_native_id: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Add a stable native identifier when available and up to four labeled ancestors, for at most 12 matching nodes. Prefer a narrow role or title query.",
+      }),
+    ),
   }),
   success: Result,
 })

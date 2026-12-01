@@ -19,6 +19,7 @@ import {
   asComputerRecord,
   executeComputerWorkflow,
   readComputerTarget,
+  readStableComputerNativeId,
   sameComputerTarget,
 } from "./workflow.ts";
 import { makeWorkflowTiming } from "./workflowTiming.ts";
@@ -525,6 +526,14 @@ export class ComputerExecutor {
             };
             const result = await executeComputerWorkflow(action, {
               guard,
+              requireForeground: async () => {
+                await this.verifyForegroundTarget(
+                  request.threadId,
+                  action.windowId,
+                  action.identity.pid,
+                );
+                guard();
+              },
               authorize: async (identity) => {
                 if (!this.options.authorizeTarget)
                   throw {
@@ -799,6 +808,21 @@ export class ComputerExecutor {
   }
   private async keyWindow() {
     return keyWindow(await this.client.request("windows", {}).catch(() => null));
+  }
+  private async verifyForegroundTarget(threadId: string, windowId: string, pid: number) {
+    const denied = {
+      code: "control-required",
+      message: "A current user-approved foreground grant for the active window is required.",
+      recovery:
+        "Do not raise the window again automatically. Ask the user to select or approve the intended window.",
+    };
+    if (!this.foregroundWindows.get(threadId)?.has(windowId)) throw denied;
+    const windows = await this.rpc(threadId, "windows", {});
+    const focused = Array.isArray(windows)
+      ? windows.filter((window) => asComputerRecord(window)?.focused === true)
+      : [];
+    const target = focused.length === 1 ? asComputerRecord(focused[0]) : undefined;
+    if (target?.id !== windowId || target?.pid !== pid) throw denied;
   }
   private async elementRole(ref: string) {
     const known = this.roles.get(ref);
@@ -1075,7 +1099,11 @@ export class ComputerExecutor {
         ...(action.role === undefined ? {} : { role: action.role }),
         ...(action.title === undefined ? {} : { title: action.title }),
         ...(action.value === undefined ? {} : { value: action.value }),
-        ...(action.limit === undefined ? {} : { limit: action.limit }),
+        ...(action.includeNativeId
+          ? { limit: Math.min(12, Math.max(1, action.limit ?? 12)) }
+          : action.limit === undefined
+            ? {}
+            : { limit: action.limit }),
       };
       const nodes =
         Object.keys(query).length === 0 && !authorized
@@ -1086,6 +1114,47 @@ export class ComputerExecutor {
             });
       this.rememberTargetReferences(nodes, authorized);
       this.rememberRoles(nodes);
+      if (action.includeNativeId && authorized && Array.isArray(nodes)) {
+        const withIds: unknown[] = [];
+        for (const value of nodes.slice(0, 12)) {
+          const node = asComputerRecord(value);
+          if (
+            !node ||
+            typeof node.ref !== "string" ||
+            node.secure === true ||
+            [node.role, node.nativeRole].some(
+              (role) => typeof role === "string" && /secure|password/i.test(role),
+            )
+          ) {
+            withIds.push(value);
+            continue;
+          }
+          const id = await readStableComputerNativeId(node, async (ref) => {
+            await verify();
+            return this.rpc(request.threadId, "ax.attributes", { ref }).catch(() => undefined);
+          });
+          const selectorAncestors: { role: string; title: string }[] = [];
+          let ref: string | undefined = node.ref;
+          const seen = new Set<string>();
+          for (let depth = 0; ref && depth < 4 && !seen.has(ref); depth += 1) {
+            seen.add(ref);
+            const parent = asComputerRecord(
+              await this.rpc(request.threadId, "ax.parent", { ref }).catch(() => undefined),
+            );
+            if (!parent) break;
+            const role = typeof parent.nativeRole === "string" ? parent.nativeRole : parent.role;
+            if (typeof role !== "string" || /^(?:ax)?(?:application|window|desktop)$/i.test(role))
+              break;
+            const title = parent.title || parent.description;
+            if (typeof title === "string" && title.length <= 160 && title.trim() === title && title)
+              selectorAncestors.push({ role, title });
+            ref = typeof parent.ref === "string" ? parent.ref : undefined;
+          }
+          withIds.push({ ...node, ...(id ? { nativeId: id } : {}), selectorAncestors });
+        }
+        await verify();
+        return withIds;
+      }
       return nodes;
     }
     if (action.kind === "foreground")
@@ -1167,6 +1236,12 @@ export class ComputerExecutor {
               code: "control-required",
               message: "A current user-approved foreground grant is required.",
             };
+          if (action.delivery === "foreground")
+            await this.verifyForegroundTarget(
+              request.threadId,
+              authorized.windowId,
+              authorized.identity.pid,
+            );
           await verify();
         }
         if (action.action === "focus") {

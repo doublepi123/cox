@@ -41,6 +41,24 @@ try {
     context.serviceWorkers()[0] ??
     (await context.waitForEvent("serviceworker", { timeout: 10_000 }));
   const destination = context.pages()[0];
+  const fixtureForm = await context.newPage();
+  await fixtureForm.goto(site + "/gateway");
+  await fixtureForm.getByLabel("Gateway URL").fill("https://example.invalid/v1");
+  await fixtureForm.getByLabel("Gateway name").fill("Demo gateway");
+  await fixtureForm.getByLabel("Gateway protocol").selectOption("OpenAI-compatible");
+  await fixtureForm.getByLabel("Enable in draft").check();
+  assert.equal(await fixtureForm.locator("#saved").innerText(), "Draft only");
+  const png = await fixtureForm.locator("main").screenshot();
+  await fixtureForm.goto(site + "/binding");
+  await fixtureForm.getByLabel("Provider").selectOption("Codex");
+  await fixtureForm.getByText("Model services ready", { exact: true }).waitFor();
+  await fixtureForm.getByLabel("Model service").selectOption("Demo gateway");
+  const bindingPng = await fixtureForm.locator("main").screenshot();
+  assert.notEqual(
+    createHash("sha256").update(png).digest("hex"),
+    createHash("sha256").update(bindingPng).digest("hex"),
+  );
+  await fixtureForm.close();
   await destination.goto(site + "/fixture-sign-in");
   assert.equal(await destination.title(), "Cox guide fixture");
 
@@ -97,10 +115,6 @@ try {
   await approval
     .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
     .waitFor();
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=",
-    "base64",
-  );
   await approval.getByLabel("Choose one file (4 MB max)").setInputFiles({
     name: "fixture.png",
     mimeType: "image/png",
@@ -147,6 +161,33 @@ try {
     assert.deepEqual({ verified, matches, origin }, { verified: true, matches: 1, origin: site });
   }
 
+  await destination.locator("#marker").selectOption("binding-figure");
+  operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
+  await approval.getByLabel("Choose one file (4 MB max)").setInputFiles({
+    name: "binding.png",
+    mimeType: "image/png",
+    buffer: bindingPng,
+  });
+  await approval.getByRole("button", { name: "Send selected file" }).click();
+  assert.deepEqual(await operation, { selected: true, verified: false });
+  operation = call({ operation: "click", ref: await ref("button", "Insert image") });
+  await approval.getByRole("button", { name: "Allow click" }).click();
+  assert.deepEqual(await operation, { dispatched: true });
+  await destination.getByText("Inserted and acknowledged", { exact: true }).waitFor();
+  const bindingChecksum = createHash("sha256").update(bindingPng).digest("hex");
+  const binding = destination.locator('li[data-marker="binding-figure"]');
+  await binding.waitFor();
+  assert.equal(await marker.count(), 1);
+  assert.equal(await binding.count(), 1);
+  assert.equal(await binding.innerText(), "binding-figure " + bindingChecksum);
+  const verification = await call({
+    operation: "verify",
+    role: "listitem",
+    text: "binding-figure " + bindingChecksum,
+  });
+  assert.equal(verification.verified, true);
+  assert.equal(verification.matches, 1);
+
   const pending = call({ operation: "click", ref: await ref("button", "Insert image") });
   const rejected = assert.rejects(pending, /unshared or navigated/);
   await approval.getByRole("button", { name: "Allow click" }).waitFor();
@@ -154,7 +195,7 @@ try {
   await rejected;
   assert.equal(broker.status("fixture").origin, null);
   console.log(
-    "Chrome activeTab, selected file, approval, uncertain read-back and revocation passed.",
+    "Chrome activeTab, both configuration screenshots, no duplicate after uncertain read-back and revocation passed.",
   );
 } finally {
   await context?.close();

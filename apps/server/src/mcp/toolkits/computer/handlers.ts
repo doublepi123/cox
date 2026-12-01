@@ -145,6 +145,7 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.value === undefined ? {} : { value: input.value }),
       ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.include_native_id === true ? { includeNativeId: true } : {}),
     }),
   ),
   computer_click: McpToolAccess.actsAsCaller((input) =>

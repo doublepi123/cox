@@ -18,10 +18,28 @@ a real document for this check.
 4. Open **Codex binding**. Select **Codex**, wait for **Model services ready**, select
    **Demo gateway**, and capture the second image. Insert it as **binding-figure** and
    verify the guide shows exactly one image for each marker.
-5. Repeat with user activity or a different window appearing during a batch. It must stop
-   rather than apply another action or submit a draft. Resume against a fresh view of the
-   target, using the completed steps and existing screenshot, not the old window or element
-   handle.
+5. Repeat with duplicate labels, delayed controls, and user activity during a batch.
+   Query `computer_ui_tree` with `include_native_id: true` and a narrow filter. Prefer a
+   stable identifier when exposed; otherwise use role, exact label and labeled ancestors.
+   `wait_actionable` waits for one stable, enabled, visible control. An ambiguous match
+   must not write. `computer_zoom` can inspect an area of an approved window without an
+   input action. The crop has no clickable frame ID.
+6. Stop midway and keep Cox Desktop open. As the user, resume computer control from the Cox
+   controls if it was stopped. Use `computer_workflow_status` to see the latest step receipt
+   if the previous tool response was lost. Resume using the original exact window, identity,
+   steps and delivery and the provided `resume_token`. A possibly applied write is verified
+   before continuing and must not be sent a second time. If Cox cannot prove its outcome,
+   it stops. Switching the target process or restarting Desktop invalidates the in-memory
+   checkpoint; screenshot artifacts remain separately recoverable.
+7. Keep a different application in front during an authorized background text step. The
+   background step must not raise the target, move the physical pointer, or take keyboard
+   focus. Pop-up selection, checkbox changes and opening menus through generic accessibility
+   actions may change focus. Use a linked browser where applicable, make the selection
+   yourself, or explicitly approve `computer_foreground` for the selected native window and
+   request `delivery: "foreground"`. Omitting delivery never inherits a foreground grant.
+   On macOS, generic pointer/pixel and key delivery can borrow focus even when called
+   background by the engine, so Cox stops those requests by default rather than simulating
+   input. App approval prompts wait for the user to return to Cox rather than taking focus.
 
 For browser access, use only the selected tab in the disposable profile. Check a second tab
 and a navigation to a new document are not silently granted access. The screenshot or file
