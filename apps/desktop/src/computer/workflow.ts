@@ -182,6 +182,7 @@ export async function executeComputerWorkflow(
     rpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
     authorize(target: DesktopComputerWorkflowIdentity): Promise<void>;
     requireForeground?(): Promise<void>;
+    textWriteMayFocus?: boolean;
     failure(error: unknown): Failure;
     progress(completed: number, total: number): void;
     wait(ms: number): Promise<void>;
@@ -533,7 +534,7 @@ export async function executeComputerWorkflow(
             entry,
             "ax.setValue",
             { value: entry.value },
-            entry.kind === "select_option",
+            entry.kind === "select_option" || options.textWriteMayFocus === true,
           );
           const result = await requireControl(entry, roles);
           if (!valueIs(result, entry.value))

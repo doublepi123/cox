@@ -1192,7 +1192,7 @@ async function start() {
     backend?.publishComputerAvailability({
       enabled: computerState.enabled,
       ready: computerState.ready,
-      formFill: true,
+      formFill: process.platform === "darwin",
       zoom: true,
       workflow: true,
       workflowResume: true,
@@ -2539,7 +2539,7 @@ async function start() {
       computerAvailability: () => ({
         enabled: computerState.enabled,
         ready: computerState.ready,
-        formFill: true,
+        formFill: process.platform === "darwin",
         zoom: true,
         workflow: true,
         workflowResume: true,

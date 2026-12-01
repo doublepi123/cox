@@ -31,7 +31,7 @@ a real document for this check.
    before continuing and must not be sent a second time. If Cox cannot prove its outcome,
    it stops. Switching the target process or restarting Desktop invalidates the in-memory
    checkpoint; screenshot artifacts remain separately recoverable.
-7. Keep a different application in front during an authorized background text step. The
+7. On macOS, keep a different application in front during an authorized background text step. The
    background step must not raise the target, move the physical pointer, or take keyboard
    focus. Pop-up selection, checkbox changes and opening menus through generic accessibility
    actions may change focus. Use a linked browser where applicable, make the selection
@@ -40,6 +40,9 @@ a real document for this check.
    On macOS, generic pointer/pixel and key delivery can borrow focus even when called
    background by the engine, so Cox stops those requests by default rather than simulating
    input. App approval prompts wait for the user to return to Cox rather than taking focus.
+   On Windows, UI Automation's value writer can take focus even for a text field. Native
+   value writes are therefore not dispatched in background on Windows; use a linked
+   browser or explicitly authorized foreground workflow instead.
 
 For browser access, use only the selected tab in the disposable profile. Check a second tab
 and a navigation to a new document are not silently granted access. The screenshot or file

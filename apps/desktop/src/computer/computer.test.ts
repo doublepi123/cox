@@ -163,6 +163,7 @@ describe("desktop computer host", () => {
         return true;
       });
       const executor = new ComputerExecutor(client, "resume", {
+        platform: "darwin",
         state: () => state(),
         confirmForeground: async () => {
           throw new Error("Unexpected foreground");
@@ -270,6 +271,7 @@ describe("desktop computer host", () => {
     let allow = false;
     const progress: string[] = [];
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
       state: () => state(),
       confirmForeground: async () => {
         throw new Error("Unexpected foreground");
@@ -584,6 +586,61 @@ describe("desktop computer host", () => {
           (method) => !["windows", "ax.query", "ax.node", "test.methods"].includes(method),
         ),
       ).toEqual(["ax.setValue"]);
+    } finally {
+      await client.close();
+    }
+  });
+  it("rejects Windows UI Automation value writes before any background action is sent", async () => {
+    const identity = { app: "Fixture", title: "Form", pid: 10, processStart: 5 };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      const identity = ${JSON.stringify(identity)};
+      const field = { ref: "e1", title: "Name", role: "Edit", value: "before", enabled: true };
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [{ id: "1", ...identity, identity }];
+        if (m.method === "ax.query") result = [field];
+        if (m.method === "ax.node") result = field;
+        if (m.method === "test.methods") result = methods;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "win32",
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => {
+        throw new Error("Default input must not request foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "uiTree", windowId: "1" });
+      await expect(
+        run({ kind: "element", ref: "e1", action: "setValue", value: "after" }),
+      ).rejects.toMatchObject({ code: "background-unavailable" });
+      await expect(
+        run({ kind: "fillForm", windowId: "1", fields: [{ title: "Name", value: "after" }] }),
+      ).rejects.toMatchObject({ code: "background-unavailable" });
+      await expect(
+        run({
+          kind: "workflow",
+          windowId: "1",
+          identity,
+          steps: [{ kind: "set_text", title: "Name", from: "before", value: "after" }],
+        }),
+      ).resolves.toMatchObject({ status: "blocked", failure: { code: "background-unavailable" } });
+      const methods = await client.request<string[]>("test.methods");
+      expect(methods).not.toContain("ax.setValue");
+      expect(methods).not.toContain("control.grant");
+      expect(methods).not.toContain("raiseWindow");
     } finally {
       await client.close();
     }

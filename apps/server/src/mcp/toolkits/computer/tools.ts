@@ -297,7 +297,7 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on a fresh accessibility ref from computer_ui_tree. An ordinary text setValue can work in background. Focus, press, other value writes, and Mac click or typeText can change focus: they require a current user-approved computer_foreground grant and explicit delivery:"foreground". A \`stopped\` failure means stop and tell the user; never retry around it.`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. An ordinary macOS text setValue can work in background. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus: they require a current user-approved computer_foreground grant and explicit delivery:"foreground". A \`stopped\` failure means stop and tell the user; never retry around it.`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),

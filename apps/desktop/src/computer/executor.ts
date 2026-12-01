@@ -558,6 +558,7 @@ export class ComputerExecutor {
                 guard();
               },
               checkpoint: session.checkpoint,
+              textWriteMayFocus: (this.options.platform ?? process.platform) === "win32",
               authorize: async (identity) => {
                 if (!this.options.authorizeTarget)
                   throw {
@@ -618,6 +619,14 @@ export class ComputerExecutor {
             });
             resolve({ ...result, checkpoint: session.finish(result), timing: timing.finish() });
           } else if (request.action.kind === "fillForm") {
+            if ((this.options.platform ?? process.platform) === "win32")
+              throw {
+                code: "background-unavailable",
+                message:
+                  "Windows native value writes may take keyboard focus. Cox did not send them.",
+                recovery:
+                  "Use a deliberately linked browser, or ask for foreground control and use a foreground workflow.",
+              };
             const target = await this.authorizeAction(request, request.action, checkLive);
             if (target) {
               const paused = await this.waitForUserPause(request, () => cancelled);
@@ -1238,7 +1247,8 @@ export class ComputerExecutor {
           opts: { deliveryMode: await deliver(action) },
         });
       case "element": {
-        const mac = (this.options.platform ?? process.platform) === "darwin";
+        const platform = this.options.platform ?? process.platform;
+        const mac = platform === "darwin";
         if (authorized) {
           const node =
             action.action === "setValue"
@@ -1254,7 +1264,7 @@ export class ComputerExecutor {
           const requiresForeground =
             action.action === "focus" ||
             action.action === "press" ||
-            (action.action === "setValue" && !ordinaryText) ||
+            (action.action === "setValue" && (!ordinaryText || platform === "win32")) ||
             (mac && (action.action === "click" || action.action === "typeText"));
           const prior =
             authorized && this.foregroundWindows.get(request.threadId)?.has(authorized.windowId);
