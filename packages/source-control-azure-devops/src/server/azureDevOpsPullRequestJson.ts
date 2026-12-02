@@ -14,7 +14,7 @@ import type {
   PullRequestMergeability,
   PullRequestState,
 } from "@t3tools/contracts";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";
@@ -45,8 +45,8 @@ const RawPullRequestSchema = Schema.Struct({
   mergeStatus: Schema.optional(Schema.NullOr(Schema.String)),
   createdBy: Schema.optional(Schema.NullOr(RawIdentitySchema)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawIdentitySchema))),
-  sourceRefName: TrimmedNonEmptyString,
-  targetRefName: TrimmedNonEmptyString,
+  sourceRefName: GitRefName,
+  targetRefName: GitRefName,
   creationDate: TrimmedNonEmptyString,
   closedDate: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -240,8 +240,8 @@ function toPullRequest(
       repositoryName: raw.repository?.name,
     }),
   );
-  const headBranch = trimmed(normalizeRefName(raw.sourceRefName));
-  const baseBranch = trimmed(normalizeRefName(raw.targetRefName));
+  const headBranch = normalizeRefName(raw.sourceRefName) || null;
+  const baseBranch = normalizeRefName(raw.targetRefName) || null;
   if (url === null || headBranch === null || baseBranch === null) return null;
   return {
     number: raw.pullRequestId,
