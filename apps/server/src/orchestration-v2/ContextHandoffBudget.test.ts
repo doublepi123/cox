@@ -218,6 +218,16 @@ describe("handoff budget", () => {
     assert.equal(envelopeReads, 1);
   });
 
+  it("uses singular wording for one selected and omitted item", () => {
+    const selected = selectHistory({
+      messages: [message("item", "user", "Hello")],
+      coverage: "Provider context handoff",
+      omittedItems: 1,
+      budget: 8_192,
+    });
+    assert.include(selected.context, "Selected 1 intact item; omitted 1 item.");
+  });
+
   it("fits the final envelope at intermediate selected/omitted digit boundaries", () => {
     const candidates = Array.from({ length: 20 }, (_, index) =>
       message(`boundary:${index}`, "user", "Short request"),
