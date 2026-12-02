@@ -51,10 +51,12 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 // Checked with Claude Code 2.1.296, Codex 0.162.1, Pi 1.2.0 and dsh 0.2.0-rc.2; others may parse more.
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
 
+const parseParams = (text: string) => new URLSearchParams(`?${text}`);
+
 function parseBody(request: WebhookRequest): unknown {
   const [mediaType = ""] = (request.headers["content-type"] ?? "").split(";", 1);
   if (mediaType.trim().toLowerCase() === "application/x-www-form-urlencoded") {
-    return Object.fromEntries(new URLSearchParams(request.bodyText));
+    return Object.fromEntries(parseParams(request.bodyText));
   }
   // Senders mislabel content types; accept any parseable JSON body.
   try {
@@ -140,9 +142,9 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(new URLSearchParams(redactQuery(request.query)));
+          return Object.fromEntries(parseParams(redactQuery(request.query)));
         }
-        return new URLSearchParams(request.query).get(segments.join(".")) ?? undefined;
+        return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }
       default:
         return undefined;
