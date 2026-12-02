@@ -61,6 +61,8 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -738,6 +740,40 @@ describe("worktree setup visibility", () => {
     expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     const other = { ...base, threadId: ThreadId.make("another-thread") };
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
+  });
+
+  it("keeps a background setup failure that settled after a queued follow-up", () => {
+    const failure = {
+      ...settledDone,
+      stages: [stage("checkout", "done"), stage("setup-script", "failed"), stage("agent", "done")],
+    };
+    const queuedAt = "2026-03-29T00:01:00.000Z";
+    const input = {
+      recorded: null,
+      turnStarted: true,
+      userMessages: [{ id: "first", createdAt: now }],
+      runs: [
+        {
+          status: "queued" as const,
+          userMessageId: MessageId.make("second"),
+          requestedAt: DateTime.makeUnsafe(queuedAt),
+        },
+      ],
+    };
+    const late = { ...failure, endedAt: "2026-03-29T00:02:00.000Z" };
+    expect(resolveVisibleWorktreeSetup({ ...input, live: late })).toBe(late);
+    expect(resolveVisibleWorktreeSetup({ ...input, live: failure })).toBeNull();
+  });
+
+  it("lets a retried setup replace a failure held after the tracker dropped it", () => {
+    const failed = { ...settledDone, phase: "failed" as const, sequence: 9 };
+    const retry = { ...base, sequence: 0 };
+    const held = holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, null);
+    expect(held?.snapshot).toBe(failed);
+    expect(holdWorktreeSetupSnapshot(held, retry)?.snapshot).toBe(retry);
+    expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot).toBe(
+      failed,
+    );
   });
 });
 
