@@ -8070,9 +8070,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
                   }),
-                  ...(threadInput.threadId.startsWith("thread:delegated-task:")
-                    ? { threadSource: "subagent" }
-                    : {}),
+                  threadSource: threadInput.threadId.startsWith("thread:delegated-task:")
+                    ? "subagent"
+                    : "user",
                 }),
               ),
               Effect.tap((response) => {
