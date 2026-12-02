@@ -7,6 +7,8 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  draftModelPickMatchesThread,
+  getModelSelectionStringOptionValue,
   DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
@@ -40,6 +42,50 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("treats reordered repeated option ids as a change when the first value differs", () => {
+    const left = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "low" },
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    const right = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "reasoningEffort", value: "low" },
+    ]);
+
+    expect(getModelSelectionStringOptionValue(left, "reasoningEffort")).toBe("low");
+    expect(getModelSelectionStringOptionValue(right, "reasoningEffort")).toBe("high");
+    expect(modelSelectionsEqual(left, right)).toBe(false);
+  });
+
+  it("ignores order between distinct option ids that collate equally", () => {
+    const composed = { id: "caf\u00e9", value: "a" };
+    const decomposed = { id: "cafe\u0301", value: "b" };
+    const codex = ProviderInstanceId.make("codex");
+
+    expect(
+      modelSelectionsEqual(
+        createModelSelection(codex, "gpt-5.6", [composed, decomposed]),
+        createModelSelection(codex, "gpt-5.6", [decomposed, composed]),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match a draft fast pick against a thread whose first fastMode is off", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const thread = createModelSelection(codex, "gpt-5.6", [
+      { id: "fastMode", value: false },
+      { id: "fastMode", value: true },
+    ]);
+
+    expect(
+      draftModelPickMatchesThread(
+        createModelSelection(codex, "gpt-5.6", [{ id: "fastMode", value: true }]),
+        thread,
+      ),
+    ).toBe(false);
+    expect(draftModelPickMatchesThread(createModelSelection(codex, "gpt-5.6"), thread)).toBe(true);
+  });
+
   it.each([
     null,
     {},
