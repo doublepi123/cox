@@ -30,6 +30,23 @@ describe("KeybindingsSettings.logic", () => {
     expect(translate("zh", commandLabel("terminal.next"))).toBe("终端：下一个");
   });
 
+  it("finds shortcuts by the translated source badges", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "chat.new", key: "mod+alt+n" },
+        { command: "script.build.run", key: "mod+alt+b" },
+      ]),
+      "Linux x86_64",
+    );
+    const search = (query: string) =>
+      filterKeybindingRows(rows, query, (source: "Custom" | "Project") =>
+        translate("zh", source),
+      ).map((row) => row.command);
+    expect(search("自定义")).toEqual(["chat.new"]);
+    expect(search("项目")).toEqual(["script.build.run"]);
+    expect(search("Custom")).toEqual(["chat.new"]);
+  });
+
   it("lists back and forward under Navigation", () => {
     const groups = groupKeybindingRows(
       buildKeybindingRows(

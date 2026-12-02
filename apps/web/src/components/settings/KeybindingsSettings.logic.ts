@@ -355,6 +355,7 @@ export function buildKeybindingRows(
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
+  translateSource?: (source: "Custom" | "Project") => string,
 ): ReadonlyArray<KeybindingRow> {
   const normalizedQuery = query.trim().toLowerCase();
   if (normalizedQuery.length === 0) return rows;
@@ -365,7 +366,9 @@ export function filterKeybindingRows(
       row.key.toLowerCase().includes(normalizedQuery) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
-      row.source.toLowerCase().includes(normalizedQuery)
+      row.source.toLowerCase().includes(normalizedQuery) ||
+      (row.source !== "Default" &&
+        translateSource?.(row.source).toLowerCase().includes(normalizedQuery))
     );
   });
 }

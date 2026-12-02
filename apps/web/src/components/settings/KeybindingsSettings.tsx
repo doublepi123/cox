@@ -1394,7 +1394,7 @@ export function KeybindingsSettingsPanel() {
   }
   const whenVariables = buildWhenVariableOptions();
   const { commandOptions, allRows } = useKeybindingCatalog();
-  const rows = filterKeybindingRows(allRows, query);
+  const rows = filterKeybindingRows(allRows, query, t);
   const groups = groupKeybindingRows(rows);
   const shownGroups = useDeferredValue(groups, null);
   const anchorIds = keybindingAnchorIds(rows);
