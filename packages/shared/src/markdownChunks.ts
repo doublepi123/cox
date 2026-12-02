@@ -171,7 +171,9 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
-const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}|\t)/;
+const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
+// Narrower than continuations: list state only clears on lines this does not match.
+const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
 const definitionParser = unified().use(remarkParse);
@@ -609,7 +611,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+          if (!BODY_CODE_INDENT.test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
@@ -772,7 +774,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
-            isBodyLine[lineIndex] = 1;
+            isBodyLine[lineIndex] = ATX_HEADING.test(line) ? 2 : 1;
           }
         }
       }
@@ -822,8 +824,10 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         block = [];
       };
       for (let i = start; i < end; i++) {
-        if (isBodyLine[i] === 1) block.push(sourceLines[i]!);
-        else flushBlock();
+        // A heading line always ends a paragraph, so its code spans cannot pair across it.
+        if (isBodyLine[i] === 2) flushBlock();
+        if (isBodyLine[i]) block.push(sourceLines[i]!);
+        if (isBodyLine[i] !== 1) flushBlock();
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
