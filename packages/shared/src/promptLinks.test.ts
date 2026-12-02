@@ -120,6 +120,10 @@ describe("link round trips", () => {
     );
   });
 
+  it("normalizes a trailing slash on new-thread prompt links", () => {
+    expect(promptLinkAppPath("http://127.0.0.1:4773/new/?prompt=hi")).toBe("/new?prompt=hi");
+  });
+
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBeNull();
