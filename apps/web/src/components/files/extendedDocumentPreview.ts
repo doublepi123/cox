@@ -835,13 +835,30 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/iy;
+  const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
+  const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  const unicodeBody = (start: number) => {
+    let depth = 0;
+    rtfToken.lastIndex = start;
+    for (let token; (token = rtfToken.exec(source)) && (depth || token[0] === "{");) {
+      if (token[0] === "{") depth++;
+      else if (token[1]) rtfToken.lastIndex += Number(token[1]);
+      else if (token[0] === "}" && !--depth) {
+        unicodeHeader.lastIndex = rtfToken.lastIndex;
+        return unicodeHeader.test(source) ? unicodeHeader.lastIndex : undefined;
+      }
+    }
+  };
+  const enterGroup = () => {
+    if (stack.length > 100) throw new Error("This rich text document is nested too deeply.");
+    stack.push({ ...state });
+  };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
       flush();
       fallback = 0;
-      if (stack.length > 100) throw new Error("This rich text document is nested too deeply.");
-      stack.push({ ...state });
+      enterGroup();
       // Only this destination's own row marker can render while its contents are skipped.
       nestedTablePropertiesHeader.lastIndex = i;
       state.nestedTableProperties = !state.skip && nestedTablePropertiesHeader.test(source);
@@ -933,7 +950,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label));
       } else if (word === "fontfile") state.fontFile = true;
-      else if (word === "cpg" && state.fontTable && !state.fontFile) {
+      else if (word === "upr") {
+        const body = unicodeBody(i);
+        if (body !== undefined) {
+          enterGroup();
+          state.nestedTableProperties = false;
+          i = body;
+        }
+      } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
           fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
         } catch {
@@ -980,6 +1004,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
+      else if (word === "up" || word === "dn")
+        state.script = arg === 0 ? null : word === "up" ? "sup" : "sub";
       else if (word === "deleted") state.deleted = arg !== 0;
       else if (word === "v") state.hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
@@ -1008,10 +1034,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
-        else [noteDepth, noteParent, html] = [stack.length, html, ""];
+        else {
+          [noteDepth, noteParent, html] = [stack.length, html, ""];
+          state.inTable = false;
+        }
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
-      else if (!hidden() && word === "page") finishPage();
+      else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
+      else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
+        finishPage();
       else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
@@ -1023,7 +1054,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else html += "<br>";
         nestedRowEnd = -1;
       } else if (!hidden() && (word === "par" || word === "line")) html += lineBreak();
-      else if (!hidden() && (word === "sect" || word === "column")) {
+      else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
       } else if (word === "tab") emit("\t");
       else if (word === "endash") emit("–");
@@ -1038,6 +1069,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   }
   if (stack.length) throw new Error("This rich text document is damaged.");
   flush();
-  if (html || !pages.length) finishPage();
+  if (html || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }
