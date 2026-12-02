@@ -77,6 +77,11 @@ describe("splitMarkdown", () => {
 
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
+    const invalidTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading"].join("\n");
+    expect(splitLargeMarkdown(invalidTag).map((chunk) => chunk.text.split("\n")[0])).toEqual([
+      "<pre\u00a0>",
+      "# heading",
+    ]);
   });
 
   it("still closes fences and recognizes blank lines with ASCII spaces, tabs, and CRLF", () => {
@@ -765,6 +770,32 @@ describe("chunked Markdown footnotes", () => {
     // The unreferenced `[^a]` definition is dropped when the section renders.
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^1] [^2]\n\n")).toBe(true);
+  });
+
+  it.each([" \t", "  \t", "   \t"])(
+    "keeps footnotes in code indented with %j literal",
+    (indent) => {
+      const { footnotes } = splitMarkdown(
+        `Filler ${"x".repeat(4100)}\n\nParagraph\n\n${indent}code[^a]\n\n[^a]: note`,
+      );
+      expect(footnotes).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["`open\n- Item[^a]`", ["a", "b"]],
+    ["`open\n> Quote[^a]`", ["a", "b"]],
+    ["`open\n***\nText[^a]`", ["a", "b"]],
+    ["`open\n===\nText[^a]`", ["a", "b"]],
+    ["`open\n---\nText[^a]`", ["a", "b"]],
+    ["> `open\n> Quote[^a]`", ["b"]],
+    ["`open\n2. Item[^a]`", ["b"]],
+  ])("scans footnotes according to the paragraph boundary in %j", (body, references) => {
+    const { chunks, footnotes } = splitMarkdown(
+      `Filler ${"x".repeat(4100)}\n\n${body}\n\nReal[^b]\n\n[^a]: First note\n[^b]: Second note`,
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(references);
   });
 
   it("scans a heading that interrupts a paragraph apart from the surrounding code spans", () => {

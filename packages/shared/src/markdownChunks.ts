@@ -15,6 +15,7 @@ const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|\r?$)/;
 // "===" is paragraph text unless it underlines one, so it is left out.
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
 // A column-0 paragraph, quote or table after a blank line closes any open list, quote or table.
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*\r?$/;
 const BLOCK_START = /^[\p{L}\p{N}`[!|>]/u;
 const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 // Further markers on an item's first line open nested items that start on the same line.
@@ -23,7 +24,7 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
-  [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
   // "<!-->" and "<!--->" close themselves, so the closer is searched from just after "<!".
   [/^ {0,3}<!(?=--)/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
@@ -495,6 +496,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
   let listMarker = "";
   let emptyListItem = false;
   let paragraphOpen = false;
+  let afterQuote = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -611,7 +613,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!BODY_CODE_INDENT.test(line)) {
+          if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
@@ -685,6 +687,12 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
           // spaces only when that fence is outside every list item.
           openedFence = fence && (dedented || /^ ?[`~]/.test(line));
           const thematicBreak = THEMATIC_BREAK.test(line);
+          const setextHeading: boolean =
+            !ambiguousHtml &&
+            paragraphOpen &&
+            !afterQuote &&
+            listContentIndent === Infinity &&
+            SETEXT_UNDERLINE.test(line);
           const contentColumn = dedented ? 0 : listContentIndent;
           const canStartBlock = indent - contentColumn <= 3;
           const content = canStartBlock ? line.slice(whitespace.length) : "";
@@ -759,6 +767,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
           paragraphOpen =
             !blank &&
             !isDefinition &&
+            !setextHeading &&
             closes === null &&
             (canStartBlock || paragraphOpen) &&
             (item && opensItem
@@ -766,6 +775,8 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
                 !startsIndentedCode &&
                 !opensNonParagraph(itemContent)
               : !opensNonParagraph(line));
+          const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
+          afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
           if (
             isBodyLine !== null &&
             closes === null &&
@@ -774,7 +785,12 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
-            isBodyLine[lineIndex] = ATX_HEADING.test(line) ? 2 : 1;
+            isBodyLine[lineIndex] =
+              ATX_HEADING.test(line) || thematicBreak || setextHeading
+                ? 2
+                : (item && opensItem) || opensQuote
+                  ? 3
+                  : 1;
           }
         }
       }
@@ -824,10 +840,9 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         block = [];
       };
       for (let i = start; i < end; i++) {
-        // A heading line always ends a paragraph, so its code spans cannot pair across it.
-        if (isBodyLine[i] === 2) flushBlock();
+        if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
         if (isBodyLine[i]) block.push(sourceLines[i]!);
-        if (isBodyLine[i] !== 1) flushBlock();
+        if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
