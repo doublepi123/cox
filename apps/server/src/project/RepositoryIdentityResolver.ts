@@ -1,4 +1,5 @@
 import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -50,7 +51,7 @@ function isLocalRemoteUrl(url: string): boolean {
 }
 
 // `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
-// A configured URL that names a forge wins; a shorthand like `gh:` is known only once rewritten.
+// A configured URL that names a forge wins unless a shorthand rewrites to a recognized forge.
 function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
@@ -60,6 +61,9 @@ function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   }
   return urls;
 }
+
+const isRecognizedRemote = (url: string) =>
+  (sourceControlDefinitions.recognizeRemote(url)?.kind ?? "unknown") !== "unknown";
 
 function parseRemoteFetchUrls(
   stdout: string,
@@ -74,7 +78,12 @@ function parseRemoteFetchUrls(
     const configured = configuredUrls.get(remoteName);
     const remoteUrl =
       configured !== undefined &&
-      (sourceControlDefinitions.recognizeRemote(configured)?.kind ?? "unknown") !== "unknown"
+      isRecognizedRemote(configured) &&
+      !(
+        !configured.includes("://") &&
+        parseGitRemoteHost(configured)?.hostname.includes(".") === false &&
+        isRecognizedRemote(fetchUrl)
+      )
         ? configured
         : fetchUrl;
     if (

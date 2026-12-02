@@ -156,14 +156,25 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           prefix: "cox-repository-identity-instead-of-shorthand-test-",
         });
         yield* git(shorthandCwd, ["init"]);
-        yield* git(shorthandCwd, ["remote", "add", "origin", "gh:T3Tools/t3code.git"]);
-        yield* git(shorthandCwd, ["config", "url.https://github.com/.insteadOf", "gh:"]);
-
-        const shorthandIdentity = yield* resolver.resolve(shorthandCwd);
-
-        expect(shorthandIdentity?.canonicalKey).toBe("github.com/t3tools/t3code");
-        expect(shorthandIdentity?.provider).toBe("github");
-        expect(shorthandIdentity?.locator.remoteUrl).toBe("https://github.com/T3Tools/t3code.git");
+        for (const [prefix, remote, provider, canonicalKey] of [
+          ["gh:", "https://github.com/", "github", "github.com/t3tools/t3code"],
+          ["github:", "https://github.com/", "github", "github.com/t3tools/t3code"],
+          ["https://gitlab/", "https://gitlab/", "gitlab", "gitlab/t3tools/t3code"],
+        ] as const) {
+          yield* git(shorthandCwd, ["config", "url.https://github.com/.insteadOf", prefix]);
+          yield* git(shorthandCwd, [
+            "remote",
+            prefix === "gh:" ? "add" : "set-url",
+            remoteName,
+            prefix + "T3Tools/t3code.git",
+          ]);
+          const rewritten = yield* git(shorthandCwd, ["remote", "-v"]);
+          expect(rewritten.stdout).toContain("https://github.com/T3Tools/t3code.git (fetch)");
+          const found = yield* resolver.resolve(shorthandCwd, { refresh: true });
+          expect(found?.canonicalKey).toBe(canonicalKey);
+          expect(found?.provider).toBe(provider);
+          expect(found?.locator.remoteUrl).toBe(remote + "T3Tools/t3code.git");
+        }
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
