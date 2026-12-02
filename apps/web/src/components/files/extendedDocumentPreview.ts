@@ -578,10 +578,14 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
+            const display = odsCellText(cell);
+            const hiddenValue =
+              !display &&
+              cell.children.some((child) => child.name === "text:p" && !child.children.length);
             const value =
-              cell.name === "table:covered-table-cell"
+              cell.name === "table:covered-table-cell" || hiddenValue
                 ? ""
-                : odsCellText(cell) ||
+                : display ||
                   cell.attrs["office:value"] ||
                   cell.attrs["office:date-value"] ||
                   cell.attrs["office:boolean-value"] ||
