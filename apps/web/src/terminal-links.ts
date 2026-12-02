@@ -46,6 +46,8 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 // every frame, so separator-free output must not be rescanned at every suffix.
 const FILE_PATH_PATTERN =
   /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._-])[\p{L}\p{M}\p{N}._-]+(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+(?:\(\d+,\d+\)(?=:\s+(?:error|warning) CS\d+:)|(?::\d+){0,2})/gu;
+const BASH_SCRIPT_DIAGNOSTIC_PATTERN =
+  /^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
@@ -54,6 +56,8 @@ const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
+const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
+const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
@@ -139,9 +143,15 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(trimmed)?.[0]
         : undefined;
+    const diagnosticRow =
+      kind === "path" && located === trimmed && splitFilePathPosition(trimmed).line === undefined
+        ? (quotedPath === undefined ? LINE_AFTER_PATH_PATTERN : LINE_AFTER_QUOTE_PATTERN).exec(
+            line.slice(start + trimmed.length),
+          )?.[1]
+        : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text: trimmed,
+      text: diagnosticRow === undefined ? trimmed : `${trimmed}:${diagnosticRow}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
@@ -191,7 +201,13 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     ...urlMatches,
     ...quotedMatches,
   ]);
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches]
+  const scriptMatches = collectMatches(line, "path", BASH_SCRIPT_DIAGNOSTIC_PATTERN, [
+    ...promptMatches,
+    ...urlMatches,
+    ...quotedMatches,
+    ...pathMatches,
+  ]);
+  return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches, ...scriptMatches]
     .filter(
       (match) =>
         match.kind === "url" ||

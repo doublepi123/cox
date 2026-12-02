@@ -265,6 +265,34 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py", 12],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`, 12],
+    ["Build file '/home/dev/app/build.gradle' line: 12", "/home/dev/app/build.gradle", 12],
+    ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh", 3],
+    ["run.sh: line 3: foo: command not found", "run.sh", 3],
+    ["PHP Warning: x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php", 12],
+    ['syntax error at /home/dev/app/job.pl line 7, near "}"', "/home/dev/app/job.pl", 7],
+  ])("opens the path at the diagnostic line in %s", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each(["run.sh: line 3", "my run.sh: line 3: foo: command not found"])(
+    "leaves a standalone mention without the Bash diagnostic shape unlinked: %s",
+    (line) => expect(extractTerminalLinks(line)).toEqual([]),
+  );
+
+  it("keeps the position already in a quoted traceback path", () => {
+    const path = "/home/dev/app/x.py:5";
+    const line = `  File "${path}", line 12`;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: path, start: 8, end: 8 + path.length },
+    ]);
+  });
+
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
     const path = "C:/Users/someone/project/src/file.ts:42";
