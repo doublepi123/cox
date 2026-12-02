@@ -1,7 +1,18 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { attachmentUploadBlockReason } from "./attachmentUploadState";
+import {
+  attachmentUploadBlockReason,
+  formatAttachmentUploadProgress,
+} from "./attachmentUploadState";
+
+it("shows exact upload percentages without rounding partial percentages up", () => {
+  expect(
+    [475136 / 1638400, 57 / 100, 475135 / 1638400, 0.2899999999999999].map(
+      formatAttachmentUploadProgress,
+    ),
+  ).toEqual(["29%", "57%", "28%", "28%"]);
+});
 
 const environmentId = EnvironmentId.make("environment-1");
 
