@@ -158,6 +158,7 @@ async function createCoxOmoMemoryComponent(options) {
           'async run($1,$2){if($1.some(v=>["push","fetch","pull","clone","ls-remote"].includes(v)))throw Error("Remote memory transport is disabled in Cox.");let $3=[...$4,"-c","protocol.allow=never",...$1]',
           "git remote");
         source = applyPattern(source, /if\(!(\w+)\.oneShot\|\|(\w+)\((\w+),\1\.exists\)\)/g, "if(true)", "oneshot");
+        source = applyPattern(source, /\{hasUI:\w+\.hasUI,(env:\w+,pi:\w+)\}/g, "{$1}", "durable RPC memory surface");
         source = applyPattern(source, /(\w+)=new (\w+)\(\{identity:(\w+)\((\w+)\),memoryRoot:/g,
           "$1=new $2({...t.runnerOptions,env:t.env,supervisorPath:t.supervisorPath,identity:$3($4),memoryRoot:",
           "runtime constructor");
