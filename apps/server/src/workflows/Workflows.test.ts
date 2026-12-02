@@ -2232,8 +2232,8 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
       Effect.map(WorkflowStore.make, (real) =>
         WorkflowStore.WorkflowStore.of({
           ...real,
-          stepsCancelled: (runId, except) => {
-            if (!first) return real.stepsCancelled(runId, except);
+          stepsCancelled: (...args) => {
+            if (!first) return real.stepsCancelled(...args);
             first = false;
             return Effect.andThen(Deferred.succeed(reached, undefined), Effect.never);
           },
@@ -2355,6 +2355,40 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
         assert.deepStrictEqual(agents.interrupted, [
           { threadId: "thread-1", environment: "env-b", turnId: `${run.runId}/land/0` },
         ]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("retries stopping an agent after its workflow has been cancelled", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1" },
+          {
+            idempotencyKey: "retry-cancel-stop",
+          },
+        );
+        yield* agents.started(runId, "write/0");
+        yield* workflows.waitFor(runId, (run) => run.detail === "agent write");
+        agents.refuseStops(1);
+        yield* workflows.cancel(runId);
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        assert.equal(agents.interrupted.length, 0);
+
+        yield* workflows.sweep;
+        assert.equal(agents.interrupted.length, 1);
+        assert.equal(agents.interrupted[0]?.turnId, `${runId}/write/0`);
+        assert.equal(
+          (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
+          "failed",
+        );
+        yield* workflows.sweep;
+        assert.equal(agents.interrupted.length, 1);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
