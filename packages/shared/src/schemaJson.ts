@@ -28,9 +28,13 @@ const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
   );
 
   stripped = stripped.replace(
-    /("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,
-    (match, stringLiteral: string | undefined, bracket: string | undefined) =>
-      stringLiteral ? match : (bracket ?? ""),
+    /("(?:[^"\\]|\\.)*")|([[{]\s*,)|,(\s*[}\]])/g,
+    (
+      match,
+      stringLiteral: string | undefined,
+      leadingComma: string | undefined,
+      bracket: string | undefined,
+    ) => (stringLiteral || leadingComma ? match : (bracket ?? "")),
   );
 
   return decodeJsonString(stripped).pipe(Effect.mapError((error) => error.issue));
