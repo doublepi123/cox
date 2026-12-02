@@ -192,6 +192,11 @@ describe("extractTerminalLinks", () => {
       "/app/src/Program.cs:12:5",
     ],
     [
+      "src/Program.cs(12,5): error CS1002: ; expected",
+      "src/Program.cs(12,5)",
+      "src/Program.cs:12:5",
+    ],
+    [
       String.raw`C:\app\UnitTest1.cs(12): error VSTEST1: Assert.True() Failure`,
       String.raw`C:\app\UnitTest1.cs(12)`,
       String.raw`C:\app\UnitTest1.cs:12`,
