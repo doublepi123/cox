@@ -8187,6 +8187,237 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
+it.layer(
+  Layer.fresh(
+    EffectOutbox.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(layerSharedApplicationDataPlaneTest, ThreadCommandExecutor.layer),
+      ),
+    ),
+  ),
+)("workflow restart interruption", (it) => {
+  it.effect.each(["pending", "published", "failed before retry", "retry settled"] as const)(
+    "stops a workflow's restart continuation while it is %s",
+    (restart) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make(`workflow-deadline:${restart}`);
+        const threadId = ThreadId.make(`workflow-deadline:${restart}`);
+
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project`),
+          projectId,
+          title: "Workflow deadline",
+          workspaceRoot: `/tmp/workflow-deadline-${restart}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow deadline",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:original`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:original`),
+          text: "Original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeWithEffects({
+          events: [
+            {
+              id: EventId.make(`${threadId}:cut`),
+              type: "run.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: { ...source, status: "cancelled", completedAt: now },
+            },
+          ],
+          effects: [
+            {
+              id: `effect:restart-continuation:${source.id}`,
+              commandId: CommandId.make(`${threadId}:recovery`),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: source.id },
+            },
+          ],
+        });
+        // Send the recovery command directly to model a worker that already passed its preflight.
+        const publish = orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make(`command:restart-continuation:${source.id}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:restart`),
+          text: "Continue the original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          restartContinuationOfRunId: source.id,
+        });
+        if (restart === "published") {
+          yield* publish;
+          const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+          assert.equal(continuation.status, "starting");
+        }
+
+        const interrupt = threadManagement.interruptThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make(`${threadId}:workflow-deadline`),
+          runId: source.id,
+          followRestart: true,
+        });
+        const result =
+          restart === "failed before retry" || restart === "retry settled"
+            ? yield* Effect.gen(function* () {
+                yield* publish;
+                const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+                const nodeId = continuation.rootNodeId;
+                assert.isNotNull(nodeId);
+                const queued = yield* orchestrator.dispatch({
+                  type: "message.dispatch",
+                  createdBy: "user",
+                  creationSource: "web",
+                  commandId: CommandId.make(`${threadId}:queued`),
+                  threadId,
+                  messageId: MessageId.make(`${threadId}:queued`),
+                  text: "Later work",
+                  attachments: [],
+                  modelSelection,
+                  dispatchMode: { type: "queue_after_active" },
+                });
+                const released = eventSink
+                  .stream({ threadId, afterSequence: queued.sequence })
+                  .pipe(
+                    Stream.filter(
+                      ({ event }) =>
+                        event.type === "run.updated" && event.payload.queueHeld === true,
+                    ),
+                    Stream.runHead,
+                  );
+                const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+                const held = yield* Deferred.make<void>();
+                const resume = yield* Deferred.make<void>();
+                const withLock = executor.withLock;
+                let pauseNext = true;
+                const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] =
+                  (key, effect) => {
+                    if (key !== threadId || !pauseNext) return withLock(key, effect);
+                    pauseNext = false;
+                    return Deferred.succeed(held, undefined).pipe(
+                      Effect.andThen(Deferred.await(resume)),
+                      Effect.andThen(withLock(key, effect)),
+                    );
+                  };
+                const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+                return yield* Effect.gen(function* () {
+                  yield* eventSink.write({
+                    events: [
+                      {
+                        id: EventId.make(`${threadId}:failure-item`),
+                        type: "turn-item.updated",
+                        threadId,
+                        runId: continuation.id,
+                        occurredAt: now,
+                        payload: {
+                          id: TurnItemId.make(`${threadId}:failure-item`),
+                          type: "error",
+                          threadId,
+                          runId: continuation.id,
+                          nodeId,
+                          providerThreadId: continuation.providerThreadId,
+                          providerTurnId: null,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 2,
+                          status: "failed",
+                          title: "Provider failure",
+                          startedAt: now,
+                          completedAt: now,
+                          updatedAt: now,
+                          failure: {
+                            class: "provider_error",
+                            message: "Provider start timed out.",
+                            code: null,
+                            retryable: null,
+                          },
+                        },
+                      },
+                      {
+                        id: EventId.make(`${threadId}:failed`),
+                        type: "run.updated",
+                        threadId,
+                        runId: continuation.id,
+                        occurredAt: now,
+                        payload: { ...continuation, status: "failed", completedAt: now },
+                      },
+                    ],
+                  });
+                  yield* Deferred.await(held);
+                  if (restart === "retry settled") {
+                    yield* Deferred.succeed(resume, undefined);
+                    yield* released;
+                    assert.isTrue(yield* orchestrator.restartContinuationPending(continuation));
+                    const outbox = yield* EffectOutbox.EffectOutboxV2;
+                    const cancelled = yield* outbox.cancelUnsettled({
+                      threadId,
+                      effectTypes: ["provider-runtime.continue"],
+                      reason: "Recovery was disabled",
+                    });
+                    assert.include(cancelled, `effect:restart-continuation:${continuation.id}`);
+                    return yield* interrupt;
+                  }
+                  const result = yield* interrupt;
+                  yield* Deferred.succeed(resume, undefined);
+                  yield* released;
+                  assert.isFalse(yield* orchestrator.restartContinuationPending(continuation));
+                  return result;
+                }).pipe(
+                  Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())),
+                  Effect.ensuring(Deferred.succeed(resume, undefined)),
+                );
+              })
+            : yield* interrupt;
+        if (restart === "pending") yield* publish;
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.slice(1).map((run) => run.status),
+          {
+            pending: [],
+            published: ["interrupted"],
+            "failed before retry": ["failed", "queued"],
+            "retry settled": ["failed", "queued"],
+          }[restart],
+        );
+        assert.equal(
+          result.type,
+          restart === "retry settled" ? "already_terminal" : "interrupt_requested",
+        );
+      }),
+  );
+});
+
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {
   it.effect("interrupts a pending provider start without launching provider work", () =>
     Effect.gen(function* () {

@@ -69,7 +69,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
-import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -203,6 +203,7 @@ export interface ThreadManagementInterruptInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
+  readonly followRestart?: boolean;
   readonly reason?: string;
 }
 
@@ -583,19 +584,6 @@ function latestWaitableRun(
           DateTime.toEpochMillis(earlier.completedAt) >= cancelledAt),
     );
   });
-}
-
-function latestRestartContinuation(
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  run: OrchestrationV2Run,
-): OrchestrationV2Run {
-  let current = run;
-  for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
-    if (next === undefined) break;
-    current = next;
-  }
-  return current;
 }
 
 export function latestActiveRun(
@@ -1374,6 +1362,28 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         runId: input.runId,
       });
+    }
+    if (input.followRestart === true && explicitRun !== undefined) {
+      const result = yield* orchestrator.interruptRunFollowingRestart({
+        type: "run.interrupt",
+        threadId: input.threadId,
+        commandId: input.commandId,
+        runId: explicitRun.id,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      });
+      if (result.dispatch !== undefined) {
+        return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
+      }
+      if (!isTerminalRunStatus(result.run.status)) {
+        return yield* new ThreadManagementThreadNotInterruptibleError({
+          threadId: input.threadId,
+          runId: result.run.id,
+        });
+      }
+      return {
+        type: "already_terminal",
+        run: { ...result.run, status: result.run.status },
+      } as const;
     }
     if (explicitRun !== undefined && isTerminalRunStatus(explicitRun.status)) {
       return {
