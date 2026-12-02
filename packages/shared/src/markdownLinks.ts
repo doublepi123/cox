@@ -37,12 +37,16 @@ const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 // must sit under a user root, and nothing after a bin folder counts.
 const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/;
 const SPACED_PATH_BODY_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: (?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
+  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
 
 function isSpacedAbsoluteFilePath(text: string): boolean {
   const root = SPACED_ABSOLUTE_PATH_ROOT_PATTERN.exec(text)?.[0];
   if (root === undefined) return false;
-  const body = text.slice(root.length).replace(POSITION_SUFFIX_PATTERN, "");
+  const hashIndex = text.lastIndexOf("#");
+  const beforeHash = hashIndex >= 0 ? text.slice(0, hashIndex) : text;
+  const position = splitFilePathPosition(beforeHash, text.slice(beforeHash.length));
+  const path = position.line !== undefined && position.path === beforeHash ? beforeHash : text;
+  const body = path.slice(root.length).replace(POSITION_SUFFIX_PATTERN, "");
   if (!SPACED_PATH_BODY_PATTERN.test(body)) return false;
   const firstSpace = body.indexOf(" ");
   const foldersBeforeSpace = body.slice(0, firstSpace).split(PATH_SEPARATOR_PATTERN).slice(0, -1);
