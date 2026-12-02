@@ -462,6 +462,14 @@ const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
+const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const truncatePreviewText = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  const boundary = previewGraphemes.segment(text).containing(limit)?.index ?? limit;
+  return text.slice(0, boundary);
+};
+
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
 const pushBounded = <A>(
@@ -625,8 +633,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type(),
-          message: tab.dialog.message().slice(0, 4000),
-          defaultValue: tab.dialog.defaultValue().slice(0, 4000),
+          message: truncatePreviewText(tab.dialog.message(), 4_000),
+          defaultValue: truncatePreviewText(tab.dialog.defaultValue(), 4_000),
         }
       : null;
 
@@ -695,9 +703,7 @@ const make = Effect.gen(function* () {
     // Chromium's error page loads after `requestfailed` and must not clear LoadFailed.
     if (url === "about:blank" || url.startsWith("chrome-error://")) return;
     const generation = tab.navigationGeneration;
-    const title = (await tab.page.title().catch(() => ""))
-      .slice(0, 512)
-      .replace(/\p{Surrogate}$/u, "");
+    const title = truncatePreviewText(await tab.page.title().catch(() => ""), 512);
     if (tab.navigationGeneration !== generation || tab.loading || tab.page.url() !== url) return;
     report(tab, { _tag: "Success", url: url.slice(0, 2048), title });
   };

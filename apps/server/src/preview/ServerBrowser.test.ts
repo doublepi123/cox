@@ -1121,9 +1121,10 @@ it.live("reports a pending dialog without evaluating the page and resolves it ex
         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
       );
       yield* Effect.promise(() => started.promise);
+      const message = `Delete row?${" ".repeat(3_988)}`;
       const dialog = {
         type: () => "confirm",
-        message: () => "Delete row?",
+        message: () => message + "😀",
         defaultValue: () => "",
         accept: vi.fn(async () => {
           resolvedEvaluation.resolve({ result: { value: true } });
@@ -1138,7 +1139,7 @@ it.live("reports a pending dialog without evaluating the page and resolves it ex
         operation: "status",
         input: {},
       });
-      expect(status.dialog).toMatchObject({ type: "confirm", message: "Delete row?" });
+      expect(status.dialog).toMatchObject({ type: "confirm", message });
       expect(page.title).not.toHaveBeenCalled();
       expect(dialog.dismiss).not.toHaveBeenCalled();
       const reuse = yield* broker
@@ -1295,15 +1296,19 @@ it.effect("an app link's aborted request leaves the page it was clicked on", () 
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("preview titles do not end with a split emoji", () =>
+it.effect.each([
+  { length: 511, emoji: "😀" },
+  { length: 510, emoji: "🇯🇵" },
+  { length: 510, emoji: "👨‍👩‍👧" },
+])("preview titles never end with a split emoji ($emoji)", ({ length, emoji }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
       const events = yield* manager.subscribeEvents;
       const page = contexts[0]!.page;
-      const prefix = "a".repeat(511);
-      page.title.mockResolvedValue(prefix + "😀");
+      const prefix = "a".repeat(length);
+      page.title.mockResolvedValue(prefix + emoji);
       yield* Effect.promise(() => page.goto("https://example.com/long-title"));
       while (true) {
         const event = yield* PubSub.take(events);
