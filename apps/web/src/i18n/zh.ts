@@ -1085,6 +1085,7 @@ export const zh = {
   "Could not save on {name}: {message}": "无法保存到 {name}：{message}",
   "Saved on {names}.": "已保存到 {names}。",
   "Failed to save project actions": "无法保存项目操作",
+  "Project action no longer exists.": "该项目操作已不存在。",
   "No available machine, or another action change is saving.":
     "没有可用的本机环境，或正在保存其他操作更改。",
   "Actions not saved": "操作未保存",

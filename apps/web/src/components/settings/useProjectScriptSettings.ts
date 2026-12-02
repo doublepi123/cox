@@ -208,6 +208,24 @@ export function useProjectScriptSettings(
     const id = scriptId ?? nextProjectScriptId(input.name, existingIds);
     const next = buildProjectScript(id, input);
     const creating = scriptId === null || retryingCreation;
+    // Another window may have deleted the action since the editor opened.
+    const missing =
+      !creating &&
+      targets.some(
+        ({ settings, project }) =>
+          !(
+            project ? resolveProjectScripts(settings, project) : settings.defaultProjectScripts
+          ).some((script) => script.id === id),
+      );
+    if (missing) {
+      return Promise.resolve(
+        reportScriptFailure(
+          AsyncResult.failure(
+            Cause.fail(new Error(translateCurrent("Project action no longer exists."))),
+          ),
+        ),
+      );
+    }
     return persist(
       (current) => {
         const updated = current.map((script) =>

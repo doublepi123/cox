@@ -1242,6 +1242,7 @@ export const en = {
   "Could not save on {name}: {message}": "Could not save on {name}: {message}",
   "Saved on {names}.": "Saved on {names}.",
   "Failed to save project actions": "Failed to save project actions",
+  "Project action no longer exists.": "Project action no longer exists.",
   "No available machine, or another action change is saving.":
     "No available machine, or another action change is saving.",
   "Actions not saved": "Actions not saved",
