@@ -313,6 +313,44 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["https://example.com/docs.)", "https://example.com/docs", 0],
+    ["./src/index.ts:12.)", "./src/index.ts:12", 0],
+    ["https://example.com/docs。", "https://example.com/docs", 0],
+    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12", 0],
+    ["https://example.com/文档。", "https://example.com/文档。", 0],
+    ["**https://example.com/docs**", "https://example.com/docs", 2],
+    ["see **https://example.com/docs**.", "https://example.com/docs", 6],
+    ["https://example.com/search?q=*", "https://example.com/search?q=*", 0],
+    ["**https://example.com/files/***", "https://example.com/files/*", 2],
+    ["(**https://example.com/docs**)", "https://example.com/docs", 3],
+    ["**https://example.com/search?q=**)**", "https://example.com/search?q=**", 2],
+    ["see **/etc/hosts** now", "/etc/hosts", 6],
+    ["(**./src/main.ts:12:3**)", "./src/main.ts:12:3", 3],
+    ["**~/notes/todo.md**.", "~/notes/todo.md", 2],
+    ["**(https://example.com/docs)**", "https://example.com/docs", 3],
+    ["**[https://example.com/docs]**.", "https://example.com/docs", 3],
+    ["**see (https://example.com/docs)**", "https://example.com/docs", 7],
+    ["https://example.com/search?q=)*", "https://example.com/search?q=)*", 0],
+    ["**see** (https://example.com/q=)*", "https://example.com/q=)*", 9],
+    ["**see**: https://example.com/search?q=)**", "https://example.com/search?q=)**", 9],
+    ["`**`: https://example.com/search?q=)**", "https://example.com/search?q=)**", 6],
+    ["2*3 https://example.com/search?q=)*", "https://example.com/search?q=)*", 4],
+    ["a*b (https://example.com/q=)*", "https://example.com/q=)*", 5],
+    ["**see https://example.com**", "https://example.com", 6],
+    ["**see https://example.com.**", "https://example.com", 6],
+    ["(**see https://example.com**)", "https://example.com", 7],
+    ["*see `https://example.com/?q=*`*", "https://example.com/?q=*", 6],
+    ["a ` stray **see (https://example.com)**", "https://example.com", 17],
+    ["**see ./src/app.ts**", "./src/app.ts", 6],
+    ["**(see ./src/app.ts)**", "./src/app.ts", 7],
+    ["(**see ./src/app.ts**)", "./src/app.ts", 7],
+  ])("preserves the link target and range in %s", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("trims mixed unmatched closing delimiters from terminal URLs", () => {
     const text = "https://example.test/wiki/Topic_(detail)";
     expect(extractTerminalLinks(`[(${text})]`)).toEqual([

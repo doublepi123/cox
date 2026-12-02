@@ -4,7 +4,7 @@ import {
   resolvePathLinkTarget,
   splitFilePathPosition,
 } from "@t3tools/shared/fileLinks";
-import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { safeDecodeURIComponent, scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 import { isMacPlatform } from "./lib/utils";
 
@@ -68,13 +68,17 @@ const REQUEST_ROUTE_PATTERN =
 
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
-  const output = value.replace(
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN,
-    "",
-  );
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
+  const stop = scriptPunctuationAfterAscii(rawValue);
+  const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
+  const trailingPunctuation =
+    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
+  const unpunctuated = value.replace(trailingPunctuation, "");
+  const closesEmphasis = emphasis.length > 0 && unpunctuated.endsWith(emphasis);
+  const output = closesEmphasis
+    ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+    : unpunctuated;
   if (output.length === 0) return output;
-
   const excess = new Map<string, number>(
     (
       [
@@ -85,12 +89,29 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
   let end = output.length;
-  while ((excess.get(output.charAt(end - 1)) ?? 0) > 0) {
-    const close = output.charAt(end - 1);
+  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
     excess.set(close, (excess.get(close) ?? 0) - 1);
     end -= 1;
+    close = output.charAt(end - 1);
   }
-  return output.slice(0, end);
+  const peeled = output.slice(0, end).replace(trailingPunctuation, "");
+  return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
+    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
+    : peeled;
+}
+
+function openingEmphasisBefore(line: string, start: number): string {
+  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
+  const open: string[] = [];
+  for (const run of text.matchAll(/\*+/gu)) {
+    const before = text.charAt(run.index - 1);
+    const after = text.charAt(run.index + run[0].length);
+    if (/^[\s([{]?$/u.test(before)) {
+      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+    } else if (open.at(-1) === run[0]) open.pop();
+  }
+  return open.at(-1) ?? "";
 }
 
 function toPosition(_: string, row: string, column?: string): string {
@@ -117,7 +138,17 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    let emphasisStart = start;
+    while (line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
+    const emphasis = line.slice(emphasisStart, start);
+    const trimmed =
+      quotedPath === undefined
+        ? trimClosingDelimiters(
+            raw,
+            kind,
+            emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
+          )
+        : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
