@@ -117,6 +117,18 @@ so write it for the shell of the machine the project is on; this one is for `sh`
 }
 ```
 
+## Move a thread or recover its workspace
+
+Choose **Move to project…** from an idle thread’s menu or the command palette to change where its next turn runs. The conversation and its link stay the same. Cox leaves the files in their original folders.
+
+If a turn fails because its workspace is missing, select **Recover workspace…** in the error banner.
+
+- **Use folder for this thread** sets a folder for this conversation alone.
+- **Replace project folder** updates the missing project folder for threads that use it directly. This option is available from a thread that uses the project folder rather than its own worktree.
+- **No project** moves the conversation to a Cox-managed folder.
+
+If you restore the original folder yourself, select **Check workspace again** in the banner to re-enable sending.
+
 ## Rewind
 
 Rewinding a thread restores its project folder and each repository it works in. Two cases are not
