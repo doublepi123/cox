@@ -95,7 +95,10 @@ export function projectCloneDisplayName(
   snapshot: Pick<ProjectCloneSnapshot, "repository" | "destinationPath">,
 ): string {
   if (snapshot.repository) return snapshot.repository.nameWithOwner;
-  const segments = snapshot.destinationPath.split(/[/\\]/).filter((segment) => segment.length > 0);
+  const separator = /^(?:[a-zA-Z]:|\\\\)/.test(snapshot.destinationPath) ? /[/\\]/ : "/";
+  const segments = snapshot.destinationPath
+    .split(separator)
+    .filter((segment) => segment.length > 0);
   return segments[segments.length - 1] ?? snapshot.destinationPath;
 }
 
