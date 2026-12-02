@@ -218,6 +218,7 @@ export function applyProviderInstanceMutation(
   mutation: ProviderInstanceMutation,
 ): ServerSettings {
   const providerInstances = { ...settings.providerInstances };
+  let projectSettingsOverrides = settings.projectSettingsOverrides;
   const deletedDefaultProviderInstances = new Set(settings.deletedDefaultProviderInstances);
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
@@ -245,11 +246,21 @@ export function applyProviderInstanceMutation(
       deletedDefaultProviderInstances.add(mutation.instanceId);
     } else {
       deletedDefaultProviderInstances.delete(mutation.instanceId);
+      if (mutation.operation === "remove" && existing !== undefined) {
+        const overrides = { ...projectSettingsOverrides };
+        for (const [projectId, entry] of Object.entries(projectSettingsOverrides)) {
+          if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
+          const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
+          overrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+        }
+        projectSettingsOverrides = overrides;
+      }
     }
   }
   return {
     ...settings,
     providerInstances,
+    projectSettingsOverrides,
     deletedDefaultProviderInstances: [...deletedDefaultProviderInstances],
   };
 }
@@ -728,13 +739,20 @@ function migrateLegacyProviderSettings(
     if (Array.isArray(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
-    if (
-      settings.deletedDefaultProviderInstances.includes(instanceId) ||
-      Object.hasOwn(providerInstances, instanceId)
-    )
-      continue;
+    if (settings.deletedDefaultProviderInstances.includes(instanceId)) continue;
 
     const { enabled: rawEnabled, ...config } = blob as Record<string, unknown>;
+    const existing = providerInstances[instanceId];
+    if (existing !== undefined) {
+      if (
+        existing.driver === driver &&
+        existing.config === undefined &&
+        Object.keys(config).length > 0
+      ) {
+        providerInstances[instanceId] = { ...existing, config };
+      }
+      continue;
+    }
     const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;
     const enabled =
       explicitEnabled ??
