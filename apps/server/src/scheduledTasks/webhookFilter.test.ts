@@ -85,6 +85,21 @@ describe("findFailedWebhookFilter", () => {
     );
   });
 
+  it("compares arrays by element only when the path has a wildcard segment", () => {
+    const request: WebhookRequest = {
+      ...issueComment,
+      bodyText: JSON.stringify({ "marker[]suffix": { labels: ["bug"] } }),
+    };
+    const literalPath = "body.marker[]suffix.labels";
+    assert.deepEqual(
+      findFailedWebhookFilter([{ path: literalPath, op: "equals", value: "bug" }], request),
+      { index: 0, path: literalPath },
+    );
+    assert.isNull(
+      findFailedWebhookFilter([{ path: `${literalPath}[]`, op: "equals", value: "bug" }], request),
+    );
+  });
+
   it("still compares scalars without a wildcard", () => {
     assert.isNull(
       findFailedWebhookFilter(
