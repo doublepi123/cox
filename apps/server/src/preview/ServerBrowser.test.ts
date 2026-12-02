@@ -1122,10 +1122,11 @@ it.live("reports a pending dialog without evaluating the page and resolves it ex
       );
       yield* Effect.promise(() => started.promise);
       const message = `Delete row?${" ".repeat(3_988)}`;
+      const defaultValue = "a".repeat(3_998);
       const dialog = {
         type: () => "confirm",
         message: () => message + "😀",
-        defaultValue: () => "",
+        defaultValue: () => defaultValue + "🇺🇸",
         accept: vi.fn(async () => {
           resolvedEvaluation.resolve({ result: { value: true } });
         }),
@@ -1139,7 +1140,7 @@ it.live("reports a pending dialog without evaluating the page and resolves it ex
         operation: "status",
         input: {},
       });
-      expect(status.dialog).toMatchObject({ type: "confirm", message });
+      expect(status.dialog).toMatchObject({ type: "confirm", message, defaultValue });
       expect(page.title).not.toHaveBeenCalled();
       expect(dialog.dismiss).not.toHaveBeenCalled();
       const reuse = yield* broker
@@ -1794,9 +1795,10 @@ it.live("pastes long mixed Unicode text through the viewer as one edit", () =>
         </script>`,
       );
       yield* click(140, 75);
-      const text = "中文🐈".repeat(10_000);
+      const text = "中文🐈".repeat(10_000) + "🇺🇸👨‍👩‍👧";
       yield* viewer.input({ type: "text", text });
-      yield* viewer.input({ type: "text", text: "a".repeat(PREVIEW_STREAM_TEXT_MAX_LENGTH + 1) });
+      const overLimit = "a".repeat(PREVIEW_STREAM_TEXT_MAX_LENGTH - 2) + "🇺🇸";
+      yield* viewer.input({ type: "text", text: overLimit });
       expect(yield* evaluate("document.querySelector('textarea').value")).toBe(text);
       expect(yield* evaluate("document.body.dataset.edits")).toBe("1");
     }),
