@@ -248,15 +248,22 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   }
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-  if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
+  const lastRaw = snippetGraphemes
+    .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
+    .containing(rawEnd - start - 1);
+  if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
   // Emphasis and code marks do not show in a thread either.
   const shown = text
     .slice(start, rawEnd)
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
-  if (isLowSurrogate(shown.charCodeAt(end))) end--;
+  // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
+  let end = 0;
+  for (const { segment } of snippetGraphemes.segment(shown)) {
+    if (end + segment.length > SNIPPET_LENGTH - 2) break;
+    end += segment.length;
+  }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
