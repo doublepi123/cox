@@ -21,7 +21,12 @@ import {
   hasTrailingPathSeparator,
   isFilesystemBrowseQuery,
 } from "./projects.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import { request } from "../rpc/client.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 export function resolveFilesystemReadAccess(input: {
   readonly isCatalogReady: boolean;
@@ -185,6 +190,11 @@ export function createFilesystemEnvironmentAtoms<R, E>(
     getMetadata: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:get-metadata",
       tag: WS_METHODS.filesystemGetMetadata,
+    }),
+    workspaceRecovery: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:workspace-recovery",
+      execute: ({ path }: { readonly path: string; readonly failureKey: string }) =>
+        request(WS_METHODS.filesystemGetMetadata, { paths: [path] }),
     }),
     browse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:browse",

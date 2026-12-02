@@ -249,7 +249,8 @@ import {
 import { type TerminalContextDraft } from "../lib/terminalContext";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { useEnvironmentQueryRefresh } from "../state/query";
+import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
+import { filesystemEnvironment } from "../state/filesystem";
 import { useEnvironmentScope } from "~/state/session";
 import {
   primaryServerAvailableEditorsAtom,
@@ -1278,15 +1279,36 @@ export default function ChatView(props: ChatViewProps) {
     workspacePath === undefined
       ? null
       : `This thread's workspace folder no longer exists or is not a directory: ${workspacePath}. Restore the folder at this path before retrying.`;
+  const workspaceFailure =
+    workspacePath !== undefined &&
+    serverRuntime?.lastError === missingWorkspaceMessage &&
+    (serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE ||
+      serverRuntime?.lastErrorCode == null);
+  const workspaceRecovery = useEnvironmentQuery(
+    workspaceFailure && workspacePath !== undefined
+      ? filesystemEnvironment.workspaceRecovery({
+          environmentId,
+          input: {
+            path: workspacePath,
+            failureKey: activeLatestRun?.runId ?? routeThreadKey,
+          },
+        })
+      : null,
+  );
+  const workspaceIsRestored = workspaceRecovery.data?.entries[0]?.kind === "directory";
+  const workspaceMissing =
+    workspaceFailure &&
+    workspaceRecovery.error === null &&
+    workspaceRecovery.data !== null &&
+    !workspaceIsRestored;
   const canRecoverWorkspace =
     canOperateThread &&
     serverConfig?.environment.capabilities.threadWorkspaceMoves === true &&
     activeThreadShell?.archivedAt === null &&
     activeThreadShell.lineage.relationshipToParent !== "subagent" &&
     threadErrorIsServerRuntimeError &&
-    serverRuntime?.lastError === missingWorkspaceMessage &&
-    (serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE ||
-      serverRuntime?.lastErrorCode == null);
+    workspaceFailure &&
+    !workspaceIsRestored;
   const providerEnvironmentId = (activeThread ? activeEnvironment : primaryEnvironment)
     ?.environmentId;
   const providerStatuses =
@@ -2538,7 +2560,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0 ||
     showPlanFollowUpPrompt;
-  const compactDisabled = compactThreadUnavailable || isWorking;
+  const compactDisabled = compactThreadUnavailable || isWorking || workspaceMissing;
   const compactDisabledReason = compactDisabled
     ? !canOperateThread
       ? "This connection cannot change threads."
@@ -2938,7 +2960,7 @@ export default function ChatView(props: ChatViewProps) {
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
-    canResume,
+    canResume: canResume && !workspaceMissing,
     hasHeldQueuedRuns,
     isSendBusy,
     isRevertingCheckpoint,
@@ -2970,6 +2992,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend } = useComposerSend({
     environmentId,
+    workspaceMissing,
     routeThreadKey,
     currentRouteThreadKeyRef,
     draftId,
@@ -3082,6 +3105,7 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
+          workspaceMissing={workspaceMissing}
           editBlockedReason={queuedRunEditBlockedReason({
             openQuestionCount: pendingUserInputs.length,
           })}
@@ -3422,7 +3446,11 @@ export default function ChatView(props: ChatViewProps) {
               setDismissedProviderStatusBannerKey={setDismissedProviderStatusBannerKey}
               onOpenProviderSetup={openProviderSetupStable}
               threadId={activeThread.id}
-              threadError={timelineThreadError}
+              threadError={
+                threadErrorIsServerRuntimeError && workspaceFailure && workspaceIsRestored
+                  ? null
+                  : timelineThreadError
+              }
               threadErrorClass={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null
               }
@@ -3430,6 +3458,14 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              {...(workspaceFailure && !workspaceIsRestored
+                ? {
+                    workspaceCheck: {
+                      refresh: workspaceRecovery.refresh,
+                      pending: workspaceRecovery.isPending,
+                    },
+                  }
+                : {})}
               {...(canRecoverWorkspace && activeThreadRef !== null && workspacePath !== undefined
                 ? {
                     onRecoverWorkspace: () =>
@@ -3676,20 +3712,22 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume}
+                                canResume={canResume && !workspaceMissing}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? "This connection cannot change threads."
-                                    : isRevertingCheckpoint
-                                      ? "Rewinding conversation"
-                                      : feedbackUploading
-                                        ? "Sending feedback"
-                                        : threadDetailLoading
-                                          ? "Messages loading"
-                                          : worktreeSetupBlocksSend
-                                            ? t("Preparing worktree")
-                                            : null
+                                    : workspaceMissing && !queuedRunEdit.isEditing
+                                      ? t("Workspace folder missing")
+                                      : isRevertingCheckpoint
+                                        ? "Rewinding conversation"
+                                        : feedbackUploading
+                                          ? "Sending feedback"
+                                          : threadDetailLoading
+                                            ? "Messages loading"
+                                            : worktreeSetupBlocksSend
+                                              ? t("Preparing worktree")
+                                              : null
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={isDraftHeroState ? [] : composerBannerItems}

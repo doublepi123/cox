@@ -144,6 +144,20 @@ async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsContro
   return renderUi(<QueuedRunsControl {...baseProps} {...props} />);
 }
 
+it("keeps queued edits available while a missing workspace blocks send now", async () => {
+  setupReorderQueue();
+  const onEditQueuedRun = vi.fn();
+  await using screen = await renderQueue({ workspaceMissing: true, onEditQueuedRun });
+  await expect.element(screen.getByText("first", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Send now" }).first())
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Edit queued message" }).first().click();
+  expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ text: "first" }),
+  );
+});
+
 it("renders assistant citation chips and preserves the citation when editing", async () => {
   setup();
   const quotedText = "Cache the parsed config per worktree.";

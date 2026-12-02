@@ -25,6 +25,7 @@ export function ChatBannerLane(props: {
   threadErrorCode: string | null;
   threadErrorBannerKey: string | null;
   onRecoverWorkspace?: () => void;
+  workspaceCheck?: { readonly refresh: () => void; readonly pending: boolean };
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
 }) {
@@ -54,6 +55,7 @@ export function ChatBannerLane(props: {
         errorClass={threadErrorClass}
         errorCode={threadErrorCode}
         {...(props.onRecoverWorkspace ? { onRecoverWorkspace: props.onRecoverWorkspace } : {})}
+        {...(props.workspaceCheck ? { workspaceCheck: props.workspaceCheck } : {})}
         onDismiss={() => {
           setThreadError(threadId, null);
           dismissThreadErrorBannerForSession(threadErrorBannerKey);

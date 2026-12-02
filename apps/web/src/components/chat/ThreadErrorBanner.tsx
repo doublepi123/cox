@@ -76,12 +76,14 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   errorClass,
   errorCode,
   onRecoverWorkspace,
+  workspaceCheck,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
   onDismiss?: () => void;
   onRecoverWorkspace?: () => void;
+  workspaceCheck?: { readonly refresh: () => void; readonly pending: boolean };
 }) {
   const { t: translateUi } = useTranslation();
   if (!error) return null;
@@ -112,7 +114,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
           )}
         </AlertDescription>
-        {(chatGptLimit || onRecoverWorkspace || onDismiss) && (
+        {(chatGptLimit || onRecoverWorkspace || workspaceCheck || onDismiss) && (
           <AlertAction>
             {onRecoverWorkspace ? (
               <Button variant="default" size="sm" onClick={onRecoverWorkspace}>
@@ -125,6 +127,16 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               </Button>
             ) : chatGptLimit ? (
               <ChatGptUsageButton variant="default" size="sm" />
+            ) : null}
+            {workspaceCheck ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={workspaceCheck.pending}
+                onClick={workspaceCheck.refresh}
+              >
+                {translateUi("Check workspace again")}
+              </Button>
             ) : null}
             {onDismiss ? (
               <Button
