@@ -18,6 +18,14 @@ describe("isScratchProject", () => {
 });
 
 describe("resolveProjectPathForDispatch", () => {
+  it("resolves double-slash paths against the root of the target platform", () => {
+    expect(resolveProjectPathForDispatch("//tmp/scout-first/../scout-target", null, "Linux")).toBe(
+      "/tmp/scout-target",
+    );
+    expect(resolveProjectPathForDispatch("//server/share/../../other", null, "Win32")).toBe(
+      "//server/share/other",
+    );
+  });
   it("collapses dot segments in a typed home path so the project is not named ..", () => {
     const path = resolveProjectPathForDispatch("~/code/app/..", null);
     expect(path).toBe("~/code");

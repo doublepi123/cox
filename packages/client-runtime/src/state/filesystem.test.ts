@@ -105,6 +105,17 @@ describe("filesystem read access", () => {
     });
   });
 
+  it("browses up from a double-slash POSIX path and stops at a Windows share", () => {
+    expect(getFilesystemBrowsePath("//tmp/scout-first/", "Linux")).toMatchObject({
+      parentPath: "/tmp/",
+      canBrowseUp: true,
+    });
+    expect(getFilesystemBrowsePath("//server/share/", "Win32")).toMatchObject({
+      parentPath: null,
+      canBrowseUp: false,
+    });
+  });
+
   it("completes Tab like a shell", () => {
     const entry = (name: string) => ({ name, fullPath: `/Users/me/${name}` });
     expect(getFilesystemBrowseTabCompletion([entry("Creations")], "Creation")).toEqual({
