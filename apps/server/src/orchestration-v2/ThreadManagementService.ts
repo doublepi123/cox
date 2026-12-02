@@ -826,6 +826,7 @@ const make = Effect.gen(function* () {
         );
       case "thread.project.move":
       case "thread.project.move-agent":
+      case "thread.workspace.move":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             projection.thread.projectId === command.projectId

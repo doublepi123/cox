@@ -542,6 +542,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.mark-unread":
     case "thread.project.move":
     case "thread.project.move-agent":
+    case "thread.workspace.move":
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
@@ -3598,6 +3599,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.mark-unread"
           | "thread.project.move"
           | "thread.project.move-agent"
+          | "thread.workspace.move"
           | "thread.metadata.update"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
@@ -3631,13 +3633,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
-    if (command.type === "thread.project.move" || command.type === "thread.project.move-agent") {
+    if (
+      command.type === "thread.project.move" ||
+      command.type === "thread.project.move-agent" ||
+      command.type === "thread.workspace.move"
+    ) {
       if (!isListedThreadLineage(thread.lineage)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} is not a top-level thread.`,
         });
+      }
+      if (command.type === "thread.workspace.move") {
+        const reject = (cause: string) =>
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        if (
+          thread.projectId !== command.expectedProjectId ||
+          thread.worktreePath !== command.expectedWorktreePath
+        ) {
+          return yield* reject("The thread's workspace changed. Try again.");
+        }
+        if (thread.archivedAt !== null)
+          return yield* reject("An archived thread cannot change workspace.");
       }
       if (thread.projectId !== command.expectedProjectId) {
         return yield* new OrchestratorDispatchError({
@@ -3654,10 +3676,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} cannot move to missing project ${command.projectId}.`,
         });
       }
-      if (thread.projectId === command.projectId) return;
-      if (command.type === "thread.project.move-agent") {
-        const directory = yield* fileSystem.stat(target.value.workspaceRoot).pipe(Effect.option);
-        if (Option.isNone(directory) || directory.value.type !== "Directory") {
+      if (command.type !== "thread.workspace.move" && thread.projectId === command.projectId)
+        return;
+      if (
+        command.type === "thread.project.move-agent" ||
+        command.type === "thread.workspace.move"
+      ) {
+        const destination =
+          command.type === "thread.workspace.move"
+            ? (command.worktreePath ?? target.value.workspaceRoot)
+            : target.value.workspaceRoot;
+        const directory = yield* fileSystem.stat(destination).pipe(Effect.option);
+        if (
+          Option.isNone(directory) ||
+          directory.value.type !== "Directory" ||
+          (command.type === "thread.workspace.move" && target.value.archivedAt != null)
+        ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -3694,7 +3728,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `The calling agent no longer owns the active run of thread ${command.threadId}.`,
         });
       }
+      const latest =
+        command.type === "thread.workspace.move" ? latestStartedRun(projection.runs) : undefined;
       if (
+        (latest !== undefined && (yield* awaitsCheckpointCapture(latest))) ||
         threadHasUnfinishedWork({
           runs: projection.runs.filter((run) => run.id !== activeRun?.id),
           runtimeRequests: projection.runtimeRequests,
@@ -4051,6 +4088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.settle" ||
       command.type === "thread.project.move" ||
       command.type === "thread.project.move-agent" ||
+      command.type === "thread.workspace.move" ||
       (command.type === "thread.metadata.update" &&
         command.worktreePath !== undefined &&
         command.worktreePath !== thread.worktreePath);
@@ -4089,7 +4127,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const detachSessionIds = new Set(
       command.type === "thread.archive" || command.type === "thread.settle"
         ? (providerContext?.providerSessions ?? []).map((session) => session.id)
-        : command.type === "thread.project.move"
+        : command.type === "thread.project.move" || command.type === "thread.workspace.move"
           ? (providerContext?.providerSessions ?? []).map((session) => session.id)
           : command.type === "thread.metadata.update" &&
               command.worktreePath !== undefined &&
@@ -4396,11 +4434,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.project.move":
         case "thread.project.move-agent":
+        case "thread.workspace.move":
           return {
             ...thread,
             projectId: command.projectId,
             branch: null,
-            worktreePath: null,
+            worktreePath: command.type === "thread.workspace.move" ? command.worktreePath : null,
             branchPullRequest: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
@@ -4785,6 +4824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.marked-unread" as const;
         case "thread.project.move":
         case "thread.project.move-agent":
+        case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
@@ -4818,7 +4858,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
-    if (command.type === "thread.project.move" || command.type === "thread.project.move-agent") {
+    if (
+      command.type === "thread.project.move" ||
+      command.type === "thread.project.move-agent" ||
+      (command.type === "thread.workspace.move" && thread.projectId !== command.projectId)
+    ) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -4961,7 +5005,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? "Thread settled."
                       : command.type === "thread.project.move"
                         ? "Project changed."
-                        : command.type === "thread.metadata.update"
+                        : command.type === "thread.metadata.update" ||
+                            command.type === "thread.workspace.move"
                           ? "Workspace changed."
                           : command.type === "thread.runtime-mode.set"
                             ? "Runtime mode changed."
@@ -4984,7 +5029,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? "Thread settled."
                       : command.type === "thread.project.move"
                         ? "Project changed."
-                        : command.type === "thread.metadata.update"
+                        : command.type === "thread.metadata.update" ||
+                            command.type === "thread.workspace.move"
                           ? "Workspace changed."
                           : command.type === "thread.runtime-mode.set"
                             ? "Runtime mode changed."
@@ -14112,6 +14158,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.mark-unread":
       case "thread.project.move":
       case "thread.project.move-agent":
+      case "thread.workspace.move":
       case "thread.metadata.update":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":

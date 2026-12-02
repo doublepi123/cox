@@ -25,6 +25,7 @@ import {
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
   isUnknownUnionMember,
+  NonBlankString,
   NonNegativeInt,
   PlanId,
   PositiveInt,
@@ -3822,6 +3823,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     runId: RunId,
     providerSessionId: ProviderSessionId,
     continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.workspace.move"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    worktreePath: Schema.NullOr(NonBlankString),
+    expectedProjectId: ProjectId,
+    expectedWorktreePath: Schema.NullOr(NonBlankString),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({

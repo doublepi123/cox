@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -9128,6 +9129,56 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
       const stayed = shell.threads.find((thread) => thread.id === busyThreadId);
       assert.equal(stayed?.projectId, scratchProjectId);
     }),
+  );
+
+  it.effect("rebinds an idle thread to an existing directory and refuses a stale move", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const worktreePath = yield* fs.makeTempDirectoryScoped();
+      const projectId = ProjectId.make("runtime-layer-workspace-rebind");
+      const threadId = ThreadId.make("runtime-layer-workspace-thread");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-workspace-create"),
+        projectId,
+        title: "Workspace",
+        workspaceRoot: root,
+      });
+      yield* threads.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-workspace-thread-create"),
+        threadId,
+        projectId,
+        title: "Keep this conversation",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "old-branch",
+        worktreePath: null,
+      });
+      const move = {
+        type: "thread.workspace.move" as const,
+        commandId: CommandId.make("runtime-layer-workspace-rebind-command"),
+        threadId,
+        projectId,
+        worktreePath,
+        expectedProjectId: projectId,
+        expectedWorktreePath: null,
+      };
+      yield* threads.dispatch(move);
+      const saved = yield* threads.getThreadShell(threadId);
+      assert.equal(saved?.id, threadId);
+      assert.equal(saved?.worktreePath, worktreePath);
+      assert.isNull(saved?.branch);
+      const stale = yield* threads
+        .dispatch({ ...move, commandId: CommandId.make("runtime-layer-workspace-stale") })
+        .pipe(Effect.flip);
+      assert.match(String(stale.cause), /workspace changed/i);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("moves only conversation content into another project", () =>
