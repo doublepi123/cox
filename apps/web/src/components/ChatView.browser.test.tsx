@@ -16,6 +16,7 @@ import "./ThreadRouteView";
 
 import { AppRoot } from "~/AppRoot";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { usePromptStashStore } from "~/promptStashStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -38,6 +39,23 @@ const threadStreamFailure = vi.hoisted(() => ({
   kind: "empty" as "empty" | "cached",
   delivered: new Set<string>(),
 }));
+
+const stashAttachmentCheck = vi.hoisted(() => ({
+  started: vi.fn(),
+  pending: null as Promise<void> | null,
+}));
+vi.mock(import("~/lib/attachmentUploadQueue"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    verifyStashedAttachmentUpload: async (input) => {
+      if (!stashAttachmentCheck.pending) return actual.verifyStashedAttachmentUpload(input);
+      stashAttachmentCheck.started();
+      await stashAttachmentCheck.pending;
+      return { status: "missing" };
+    },
+  };
+});
 
 const compression = vi.hoisted(() => ({ gate: null as Promise<void> | null }));
 vi.mock(import("~/lib/imageCompression"), async (original) => {
@@ -192,8 +210,10 @@ vi.mock(import("./chat/useComposerSend"), async (original) => {
 
 const compactHistory = threadWithHistory("compact-mid-turn", 2);
 const compactRunning = runningRun(compactHistory.id, "compact-live-run", 3, "compact-live-user");
+const stashLeaveThread = threadWithHistory("thread-stash-leave", 1);
 installFakeEnvironment([
   { ...compactHistory, runs: [...compactHistory.runs, compactRunning] },
+  stashLeaveThread,
   threadWithHistory("thread-stream-empty", 1),
   threadWithHistory("thread-stream-cached", 1),
   threadWithHistory("thread-send-destination", 1),
@@ -304,6 +324,65 @@ const recoverThreadStream = async () => {
     timeout: 10_000,
   });
 };
+
+it("keeps a saved prompt when leaving its chat during attachment verification", async () => {
+  using _drafts = isolateComposerDrafts();
+  const thread = stashLeaveThread;
+  returningUserSettings();
+  const entryId = "stash-leave";
+  let finishCheck!: () => void;
+  stashAttachmentCheck.started.mockClear();
+  stashAttachmentCheck.pending = new Promise((resolve) => {
+    finishCheck = resolve;
+  });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      finishCheck();
+      stashAttachmentCheck.pending = null;
+      usePromptStashStore.getState().takeEntry(entryId);
+    },
+  };
+  usePromptStashStore.getState().stashEntry({
+    id: entryId,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Review these notes",
+    attachments: [],
+    files: [
+      {
+        id: "file-notes",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        attachmentId: "attachment-notes",
+        environmentId: ENVIRONMENT_ID,
+      },
+    ],
+    droppedImageNames: [],
+  });
+  const draftId = DraftId.make("draft-stash-leave");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-stash-leave-draft"),
+    });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Answer 0 for thread-stash-leave.")).toBeVisible();
+  await page.getByRole("button", { name: /^Stashed prompts/ }).click();
+  await page.getByRole("button", { name: /^Restore stashed prompt/ }).click();
+  await vi.waitFor(() => expect(stashAttachmentCheck.started).toHaveBeenCalledOnce());
+  await router.navigate({ to: `/draft/${draftId}` });
+  await expect.element(page.getByText("Answer 0 for thread-stash-leave.")).not.toBeInTheDocument();
+  await act(finishCheck);
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toContain(entryId);
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.prompt ?? "",
+  ).toBe("");
+});
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _drafts = isolateComposerDrafts();
