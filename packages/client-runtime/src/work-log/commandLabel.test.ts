@@ -13,6 +13,7 @@ describe("commandProgramName", () => {
   it.each([
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
+    ["bash -c - '-e'", "-e"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
@@ -41,6 +42,7 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["bash - -c 'git status'", "bash"],
     ["zsh -onoclobber run.sh", "zsh"],
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
@@ -221,6 +223,8 @@ describe("commandProgramName", () => {
     ['cd . <<""\npretend\n\nprintf ok', "printf"],
     [": <<< hi\nprintf '%s' visible", "printf"],
     [": <<<-hi && printf '%s' visible", "printf"],
+    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
+    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

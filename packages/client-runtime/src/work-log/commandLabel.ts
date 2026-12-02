@@ -240,7 +240,7 @@ function shellCommandArgumentIndex(
   let commandMode = false;
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
-    if (option === "--") return commandMode ? index + 1 : null;
+    if (option === "--" || option === "-") return commandMode ? index + 1 : null;
     if (!/^[-+]/.test(option)) return commandMode ? index : null;
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
@@ -618,6 +618,7 @@ function readHeredocDelimiter(
   for (; index < command.length; index += 1) {
     const character = command[index]!;
     if (escaping) {
+      if (quote === '"' && !'$`"\\\n'.includes(character)) delimiter += "\\";
       delimiter += character;
       escaping = false;
       continue;
