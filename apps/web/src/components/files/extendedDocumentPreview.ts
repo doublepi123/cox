@@ -29,6 +29,7 @@ const escape = (value: string) =>
 const namespacePrefixes: Record<string, string> = {
   "urn:oasis:names:tc:opendocument:xmlns:office:1.0": "office",
   "urn:oasis:names:tc:opendocument:xmlns:style:1.0": "style",
+  "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0": "fo",
   "urn:oasis:names:tc:opendocument:xmlns:table:1.0": "table",
   "urn:oasis:names:tc:opendocument:xmlns:text:1.0": "text",
   "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0": "draw",
@@ -215,6 +216,48 @@ function odfStyleHidden(
   }
   return undefined;
 }
+function odfStyleMarks(
+  styles: ReadonlyMap<string, XmlNode>,
+  family: "text" | "paragraph",
+  name = "",
+) {
+  const found: Partial<Record<string, string>> = {};
+  let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
+  for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
+    seen.add(style);
+    const properties = find(style, "style:text-properties")[0]?.attrs ?? {};
+    for (const key of [
+      "fo:font-weight",
+      "fo:font-style",
+      "style:text-underline-style",
+      "style:text-line-through-style",
+      "style:text-position",
+    ])
+      found[key] ??= properties[key]?.trim();
+    style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
+  }
+  const position = found["style:text-position"];
+  const raised = position?.startsWith("super")
+    ? 1
+    : position?.startsWith("sub")
+      ? -1
+      : Math.sign(parseFloat(position ?? "") || 0);
+  const script: "sup" | "sub" | null | undefined =
+    position === undefined ? undefined : raised > 0 ? "sup" : raised < 0 ? "sub" : null;
+  const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
+  const marks = [
+    ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
+    ...(on("fo:font-style") ? ["em"] : []),
+    ...(on("style:text-underline-style") ? ["u"] : []),
+    ...(on("style:text-line-through-style") ? ["s"] : []),
+  ];
+  return {
+    marks,
+    script,
+    normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
+    normalStyle: found["fo:font-style"] === "normal",
+  };
+}
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
 // the saved text:is-hidden, so only a literal condition can be decided here; others stay undecided.
 function odfFieldHidden(field: XmlNode): boolean | undefined {
@@ -231,21 +274,28 @@ async function odfHtml(
   archive: JSZip,
   listStyles: ReadonlyMap<string, XmlNode>,
   odfNotes: string[],
+  slide: number,
   imageAlt = "",
   inRepeatedRow = false,
   list: readonly [string, number] = ["", 0],
   inOrderedList = false,
   listEnds = new Map<string, number>(),
   hidden = false,
+  script: "sup" | "sub" | null = null,
 ): Promise<string> {
+  const slideNumber = node.name === "text:page-number" && slide > 0 && text(node) === "<number>";
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideNumber ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text") return pipe(text(node), escape, boundedMarkup);
+  if (node.name === "#text" || slideNumber) {
+    const value = escape(slideNumber ? String(slide) : text(node));
+    return boundedMarkup(script && value ? `<${script}>${value}</${script}>` : value);
+  }
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
       `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
@@ -275,7 +325,9 @@ async function odfHtml(
     if (hidden) return "";
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
-    const html = body ? (await odfHtml(body, archive, listStyles, odfNotes)).trimStart() : "";
+    const html = body
+      ? (await odfHtml(body, archive, listStyles, odfNotes, slide)).trimStart()
+      : "";
     odfNotes.push(
       html.startsWith("<p>")
         ? `<p>${boundedMarkup(mark)}${html.slice(3)}`
@@ -322,6 +374,11 @@ async function odfHtml(
       : "";
   let children = "";
   const paragraph = node.name === "text:p" || node.name === "text:h";
+  const style =
+    node.name === "text:span" || paragraph
+      ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
+      : undefined;
+  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   const childHidden =
     node.name === "text:span" || paragraph
       ? (odfStyleHidden(
@@ -357,12 +414,14 @@ async function odfHtml(
       archive,
       listStyles,
       odfNotes,
+      slide,
       childImageAlt,
       repeatedRow,
       nextList,
       numberingLevel !== undefined,
       listEnds,
       childHidden,
+      childScript,
     );
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
@@ -417,7 +476,12 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${children}</${tag}>`;
+  if (style?.normalWeight) attributes += " data-odf-normal-weight";
+  if (style?.normalStyle) attributes += " data-odf-normal-style";
+  const content = (style?.marks ?? [])
+    .filter((mark) => mark !== "strong" || node.name !== "text:h")
+    .reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  const markup = `<${tag}${attributes}>${content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
@@ -581,36 +645,33 @@ export async function openDocument(
   if (!pages.length || pages.length > 500)
     throw new Error("This document has no pages or too many pages to preview.");
   const listStyles = new Map<string, XmlNode>();
-  if (find(root, "text:list").length || kind === "odt") {
-    const styles = await archive.file("styles.xml")?.async("string");
-    let named: XmlNode[] = [];
-    if (styles) {
-      try {
-        named = find(parseXml(styles), "office:styles");
-      } catch (cause) {
-        if (!(cause instanceof Error)) throw cause;
-      }
+  const styles = await archive.file("styles.xml")?.async("string");
+  let named: XmlNode[] = [];
+  if (styles) {
+    try {
+      named = find(parseXml(styles), "office:styles");
+    } catch (cause) {
+      if (!(cause instanceof Error)) throw cause;
     }
-    for (const style of [...named, root].flatMap((part) =>
-      find(part, "text:list-style", "office:body"),
-    )) {
-      if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
-    }
-    if (kind === "odt")
-      for (const [prefix, part] of [
-        ...named.map((part) => ["common", part] as const),
-        ["auto", root] as const,
-      ])
-        for (const style of find(part, "style:style", "office:body")) {
-          const family = style.attrs["style:family"];
-          if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
-            listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
-        }
   }
+  for (const style of [...named, root].flatMap((part) =>
+    find(part, "text:list-style", "office:body"),
+  )) {
+    if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
+  }
+  for (const [prefix, part] of [
+    ...named.map((part) => ["common", part] as const),
+    ["auto", root] as const,
+  ])
+    for (const style of find(part, "style:style", "office:body")) {
+      const family = style.attrs["style:family"];
+      if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
+        listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
+    }
   const rendered = [];
   for (const [index, page] of pages.entries()) {
     const notes: string[] = [];
-    const html = await odfHtml(page, archive, listStyles, notes);
+    const html = await odfHtml(page, archive, listStyles, notes, kind === "odp" ? index + 1 : 0);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : `Page ${index + 1}`,
       html: notes.length ? `${html}${boundedMarkup("<hr>")}${notes.join("")}` : html,

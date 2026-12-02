@@ -229,6 +229,111 @@ O, then {\up0 level} again.}
     ]);
   });
 
+  it("keeps bold, italic, underline and strikethrough from ODT character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold" fo:font-style="italic" style:text-underline-style="solid" style:text-line-through-style="solid"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p>A <text:span text:style-name="T1">styled</text:span> <text:span text:style-name="T2">plain</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>A <span><strong><em><u><s>styled</s></u></em></strong></span> <span>plain</span></p>",
+    );
+  });
+
+  it("resets bold inside an ODT span styled at normal weight", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="B">Bold <text:span text:style-name="N">normal</text:span> <text:span text:style-name="I">inherited</text:span> bold</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><strong>Bold <span data-odf-normal-weight>normal</span> <span><em>inherited</em></span> bold</strong></span></p>",
+    );
+  });
+
+  it("resets italic inside an ODT span styled at normal font style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="I">Italic <text:span text:style-name="N">upright</text:span> italic</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><em>Italic <span data-odf-normal-style>upright</span> italic</em></span></p>",
+    );
+  });
+
+  it("keeps bold, italic and underline set by ODT paragraph styles", async () => {
+    // LibreOffice writes these for a bold Table Heading or Title paragraph, or a paragraph styled in HTML.
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles><style:style style:name="Title" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style></office:styles></office:document-styles>',
+      )
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Title"><style:text-properties fo:font-style="italic" style:text-underline-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="Title">Bold</text:p><text:p text:style-name="P1">Both</text:p></office:text></office:body></office:document-content>',
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><strong>Bold</strong></p><p><strong><em><u>Both</u></em></strong></p>",
+    );
+  });
+
+  it("keeps bold, italic and underline from ODP character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic" style:text-underline-style="solid" fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="p1"><draw:frame><draw:text-box><text:p>Plain <text:span text:style-name="T1">Marked</text:span> end</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Plain <span><strong><em><u>Marked</u></em></strong></span> end</p>",
+    );
+  });
+
+  it("keeps superscript and subscript from ODT character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="-8% 80%"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-position="0% 100%"/></style:style></office:automatic-styles><office:body><office:text><text:p>E=mc<text:span text:style-name="T1">2</text:span> H<text:span text:style-name="T2">2</text:span>O <text:span text:style-name="T1">up<text:span text:style-name="T3">base</text:span></text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>E=mc<span><sup>2</sup></span> H<span><sub>2</sub></span>O <span><sup>up</sup><span>base</span></span></p>",
+    );
+  });
+
+  it("keeps underline and strikethrough set by an ODT heading paragraph style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties fo:font-weight="bold" style:text-underline-style="solid"/></style:style><style:style style:name="P3" style:family="paragraph"><style:text-properties style:text-line-through-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:h text:style-name="P2" text:outline-level="2">Underlined</text:h><text:h text:style-name="P3" text:outline-level="3">Struck</text:h></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<h2><u>Underlined</u></h2><h3><s>Struck</s></h3>");
+  });
+
+  it("shows each ODP slide's number for a slide number field", async () => {
+    // Impress saves the field in a slide shape as the placeholder "<number>", not the slide number.
+    const field = "<text:page-number>&lt;number&gt;</text:page-number>";
+    const page = (name: string, paragraph: string) =>
+      `<draw:page draw:name="${name}"><draw:frame><draw:text-box>${paragraph}</draw:text-box></draw:frame></draw:page>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:presentation>${page("One", `<text:p>Slide ${field}</text:p>`)}${page("Two", `<text:p>Slide <text:span text:style-name="T1">${field}</text:span><text:span text:style-name="T2">${field}</text:span></text:p>`)}</office:presentation></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p>Slide 1</p>",
+      "<p>Slide <span><sup>2</sup></span></p>",
+    ]);
+  });
+
   it("shows RTF footnotes after the page text", () => {
     // LibreOffice Writer marks the footnote destination with \*; Word does not.
     const libreOffice = String.raw`{\rtf1\ansi{\pard The north region}{{\super \chftn{\*\footnote \chftn\pard\plain \s24\fi-340\li340{
