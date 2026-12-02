@@ -153,6 +153,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "run-env-split-string", envSplitStringScript);
         const envUnsetScript = "#!/usr/bin/env -u FOO node\nconsole.log('hello')\n";
         yield* writeTextFile(cwd, "run-env-unset", envUnsetScript);
+        const envOptionScripts = [
+          ["run-env-grouped-unset", "#!/usr/bin/env -S -iu PYTHONPATH node\n"],
+          ["run-env-argv0", "#!/usr/bin/env -a example node\n"],
+          ["run-env-long-argv0", "#!/usr/bin/env --argv0 example node\n"],
+        ] as const;
+        for (const [name, contents] of envOptionScripts) {
+          yield* writeTextFile(cwd, name, contents);
+        }
         const image = path.join(cwd, "image");
         yield* fs.writeFile(
           image,
@@ -170,6 +178,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               path.join(cwd, "run-env-node"),
               path.join(cwd, "run-env-split-string"),
               path.join(cwd, "run-env-unset"),
+              ...envOptionScripts.map(([name]) => path.join(cwd, name)),
               image,
               archive,
             ],
@@ -180,6 +189,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           { kind: "file", byteLength: envNodeScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envSplitStringScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envUnsetScript.length, mimeType: "text/javascript" },
+          ...envOptionScripts.map(([, contents]) => ({
+            kind: "file",
+            byteLength: contents.length,
+            mimeType: "text/javascript",
+          })),
           { kind: "file", byteLength: 8, mimeType: "image/png" },
           { kind: "file", byteLength: 22, mimeType: "application/zip" },
         ]);
