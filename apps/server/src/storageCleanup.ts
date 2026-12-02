@@ -633,7 +633,7 @@ const make = Effect.gen(function* () {
   // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
   const branchChanged = Effect.fn("StorageCleanup.branchChanged")(function* (
     cwd: string,
-    branch: string | null,
+    branch: string | null | undefined,
   ) {
     const failure = (detail: string) =>
       new GitCommandError({
@@ -677,8 +677,9 @@ const make = Effect.gen(function* () {
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return true;
     const ref = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
-    const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-    return (name?.startsWith("(") ? null : name) !== branch;
+    const refName = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+    const name = refName?.startsWith("(") ? null : refName;
+    return branch === undefined ? name === null : name !== branch;
   });
 
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
@@ -1247,7 +1248,7 @@ const make = Effect.gen(function* () {
             projectCommands: "permitted",
             inspect: Effect.fnUntraced(
               function* (checkout) {
-                const changed = yield* branchChanged(checkout.worktreePath, thread.branch!);
+                const changed = yield* branchChanged(checkout.worktreePath, undefined);
                 if (changed) return { keep: "repository or branch changed", force: false };
                 const keep = yield* localChangesReason(checkout.worktreePath, settings);
                 if (keep !== null) return { keep, force: false };
