@@ -53,6 +53,11 @@ it.each([
     decodeUpsertSchedule({ type: "webhook", dedupe: { coalesceKey: replayKey } }),
   ).toThrow();
 });
+it.each(["replayKey", "coalesceKey"])("explains the placeholder required in %s", (field) => {
+  expect(() => decodeUpsertSchedule({ type: "webhook", dedupe: { [field]: "links" } })).toThrow(
+    /placeholder.*\{\{body\.id\}\}/,
+  );
+});
 it("accepts dedupe templates whose key names contain spaces", () => {
   const dedupe = {
     replayKey: "{{query.pull request}}",
