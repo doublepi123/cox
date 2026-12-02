@@ -15,6 +15,7 @@ import {
 import {
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
@@ -201,7 +202,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
     cursors: INITIAL_BRANCH_CURSORS,
   });
   const { environmentId, cwd } = target;
-  const query = target.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(target.query ?? "");
   const targetKey =
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
@@ -227,6 +228,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
         };
   const failed = results.find((result) => result._tag === "Failure");
   const isPending = results.some((result) => result.waiting);
+  const isLoadingFirstPage = data === null && isPending && failed === undefined;
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
   const [settled, setSettled] = useState<{
@@ -237,10 +239,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
   if (data !== null && sourceKey !== null && settled?.results !== results) {
     setSettled({ sourceKey, results, data });
   }
-  const shownData =
-    data === null && isPending && failed === undefined && settled?.sourceKey === sourceKey
-      ? settled.data
-      : data;
+  const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
   const error =
     failed?._tag === "Failure"
@@ -276,6 +275,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
     refs: shownData?.refs ?? EMPTY_REFS,
     error,
     isPending,
+    isLoadingFirstPage,
     isFetchingNextPage,
     refresh,
     loadNext,

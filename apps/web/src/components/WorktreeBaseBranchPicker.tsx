@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 
@@ -42,7 +42,7 @@ export function WorktreeBaseBranchPicker({
   const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
-  const deferredQuery = useDeferredValue(query.trim());
+  const deferredQuery = useDeferredValue(trimAsciiWhitespace(query));
   const branches = usePaginatedBranches({
     environmentId,
     cwd,
@@ -69,7 +69,7 @@ export function WorktreeBaseBranchPicker({
   });
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
   const filteredItems = items.filter((itemValue) =>
     shouldIncludeBranchPickerItem({
       itemValue,
@@ -81,7 +81,7 @@ export function WorktreeBaseBranchPicker({
   const hasNextPage = branches.data?.nextCursor != null;
   const statusText =
     branches.error ??
-    (branches.isPending && branches.data === null
+    (branches.isLoadingFirstPage
       ? t("Loading refs...")
       : branches.isFetchingNextPage
         ? t("Loading more refs...")
@@ -115,6 +115,7 @@ export function WorktreeBaseBranchPicker({
       isFetchingNextPage={branches.isFetchingNextPage}
       onLoadNext={branches.loadNext}
       statusText={statusText}
+      isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {

@@ -14,6 +14,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  trimAsciiWhitespace,
   type ContextMenuItem,
   type EnvironmentId,
   type VcsRef,
@@ -236,7 +237,7 @@ export function BranchToolbarBranchSelector({
     // spaces.
     query: sanitizeNewRefName(deferredBranchQuery.trim()),
   });
-  const trimmedBranchQuery = branchQuery.trim();
+  const trimmedBranchQuery = trimAsciiWhitespace(branchQuery);
   const deferredTrimmedBranchQuery = deferredBranchQuery.trim();
   const refs = branchRefState.refs;
   const branchByName = new Map(refs.map((refName) => [refName.name, refName] as const));
@@ -331,7 +332,7 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = isInitialBranchesLoadPending
+  const branchStatusText = branchRefState.isLoadingFirstPage
     ? t("Loading refs...")
     : isFetchingNextPage
       ? t("Loading more refs...")
@@ -713,6 +714,7 @@ export function BranchToolbarBranchSelector({
       isFetchingNextPage={isFetchingNextPage}
       onLoadNext={branchRefState.loadNext}
       statusText={branchStatusText}
+      isLoadingRefs={branchRefState.isLoadingFirstPage}
       renderItem={renderPickerItem}
       getItemType={(item) =>
         item === checkoutPullRequestItemValue

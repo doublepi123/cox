@@ -31,6 +31,7 @@ vi.mock(import("../state/queries"), async (original) => ({
       refs,
       error: null,
       isPending: !resolved,
+      isLoadingFirstPage: !resolved,
       isFetchingNextPage: false,
       refresh: () => {},
       loadNext: () => {},
@@ -83,6 +84,35 @@ describe("WorktreeBaseBranchPicker", () => {
       expect(onValueChange).toHaveBeenCalledExactlyOnceWith(selected);
     },
   );
+
+  it("shows loading until a search for a ref with Unicode spaces returns", async () => {
+    setup();
+    const onValueChange = vi.fn();
+    const picker = () => (
+      <WorktreeBaseBranchPicker
+        environmentId={EnvironmentId.make("primary")}
+        cwd="/repo"
+        value=""
+        onValueChange={onValueChange}
+        startFromOrigin={false}
+        onStartFromOriginChange={() => {}}
+      />
+    );
+    await using screen = await render(picker());
+    await userEvent.click(screen.getByRole("combobox"));
+    const query = "\u00a0topic\u3000";
+    const search = page.getByPlaceholder("Search refs...");
+    await search.fill(query);
+    await expect.element(page.getByText("Loading refs...", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("No refs found.")).not.toBeInTheDocument();
+
+    mocks.resolvedQueries.add(query);
+    await screen.rerender(picker());
+    await expect.element(page.getByText("No refs found.")).toBeVisible();
+    await expect
+      .element(page.getByText("Loading refs...", { exact: true }))
+      .not.toBeInTheDocument();
+  });
 
   it("does not offer a non-matching retained ref while a search is pending", async () => {
     setup();
