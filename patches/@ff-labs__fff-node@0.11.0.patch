@@ -66,6 +66,14 @@ index 452102d720cc19b0560cfc9e2f1a320687047c92..3d3211c70a7de4b97792edb32cc9466c
      /**
       * Wait for the initial file scan to complete.
       * Non-blocking: polls `isScanning` and yields to the event loop between checks.
+@@ -358,6 +366,7 @@
+      * const all = finder.watch((events) => console.log(events.length));
+      * ```
+      */
++    watchAsync(callback: WatchBatchCallback, options?: WatchOptions): Promise<Result<WatchUnsubscribe>>;
+     watch(callback: WatchBatchCallback, options?: WatchOptions): Result<WatchUnsubscribe>;
+     watch(pattern: string, callback: WatchBatchCallback, options?: WatchOptions): Result<WatchUnsubscribe>;
+     /**
 diff --git a/dist/index.js b/dist/index.js
 index 7c1d722eabc8d8eb98998eb48c5fe9d70b749d10..138e590bdcb1bc4fd33f7d195b8d588ac7f86cc9 100644
 --- a/dist/index.js
@@ -119,14 +127,14 @@ index 7c1d722eabc8d8eb98998eb48c5fe9d70b749d10..138e590bdcb1bc4fd33f7d195b8d588a
    const { rawPtr, struct: structData } = callRaw(funcName, paramsType, paramsValue);
 +  return envelopeFromRaw(rawPtr, structData);
 +}
-+async function readResultEnvelopeOnNativeThread(funcName, handle) {
++async function readResultEnvelopeOnNativeThread(funcName, handle, [types, values] = [[], []]) {
 +  loadLibrary();
 +  const rawPtr = await load({
 +    library: LIBRARY_KEY,
 +    funcName,
 +    retType: DataType.External,
-+    paramsType: [DataType.External],
-+    paramsValue: [handle],
++    paramsType: [DataType.External, ...types],
++    paramsValue: [handle, ...values],
 +    freeResultMemory: false,
 +    runInNewThread: true
 +  });
@@ -420,6 +428,44 @@ index 7c1d722eabc8d8eb98998eb48c5fe9d70b749d10..138e590bdcb1bc4fd33f7d195b8d588a
        if (!progress.ok) return progress;
        if (!progress.value.isScanning && progress.value.isWarmupComplete) {
          return { ok: true, value: true };
+@@ -1919,6 +2001,37 @@
+     };
+   }
++  watchAsync(callback, options) {
++    const guard = this.ensureAlive();
++    if (!guard.ok) return Promise.resolve(guard);
++    const handle = guard.value;
++    const registered = ensureWatchCallbackRegistered(handle);
++    if (!registered.ok) return Promise.resolve(registered);
++    const ignore = options?.ignore ?? [];
++    const subscription = Symbol();
++    const call = readResultEnvelopeOnNativeThread("fff_watch_args", handle, [
++      [DataType.String, DataType.StringArray, DataType.U32],
++      ["", ignore, ignore.length]
++    ]).then((result) => {
++      if ("ok" in result) return result;
++      const watchId = Number(result.struct.int_value);
++      freeResult(result.rawPtr);
++      if (this.handle !== handle) return this.ensureAlive();
++      watchHandlers.set(watchId, callback);
++      this.watchers.add(watchId);
++      return {
++        ok: true,
++        value: () => {
++          if (!this.watchers.delete(watchId)) return;
++          if (this.handle !== null) ffiUnwatch(this.handle, watchId);
++        }
++      };
++    }, (cause) => err(String(cause))).finally(() => {
++      this.nativeThreadCalls.delete(subscription);
++    });
++    this.nativeThreadCalls.set(subscription, call);
++    return call;
++  }
+   /**
+    * Get health check information.
+    *
+    * Useful for debugging and verifying the file finder is working correctly.
 diff --git a/package.json b/package.json
 index e000a78b3f79826200979ebb3fe297b599bcea67..84325461c2d963cb42cf72267079d36a419c1398 100644
 --- a/package.json

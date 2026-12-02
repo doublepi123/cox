@@ -7,6 +7,7 @@ import type {
   GrepCursor,
   MixedItem,
   Result,
+  WatchBatchCallback,
 } from "@ff-labs/fff-node";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,6 +44,7 @@ const WORKSPACE_INDEX_PAGE_SIZE = WORKSPACE_INDEX_MAX_ENTRIES + 2;
 const WORKSPACE_INDEX_SCAN_TIMEOUT = "15 seconds";
 const WORKSPACE_INDEX_SCAN_TIMEOUT_MS = 15_000;
 const PASSIVE_REFRESH_INTERVAL_MS = 60_000;
+const IGNORE_FILE_PATH = /(^|[\\/])\.(git)?ignore$/u;
 const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
@@ -529,7 +531,47 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     return ignored;
   });
-  let ignoredPaths = yield* loadIgnoredPaths();
+  let ignoredPaths = new Set<string>();
+  let ignoreGeneration = 0;
+  let loadedIgnoreGeneration = -1;
+  let watching = false;
+  const ignoreReloadPermit = yield* Semaphore.make(1);
+  const onWatchBatch: WatchBatchCallback = (events) => {
+    if (
+      events.some(
+        (event) =>
+          event.kind === "rescan" ||
+          IGNORE_FILE_PATH.test(event.path) ||
+          (event.from !== undefined && IGNORE_FILE_PATH.test(event.from)),
+      )
+    ) {
+      ignoreGeneration += 1;
+    }
+  };
+  const reloadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPaths")(function* (
+    force = false,
+  ) {
+    if (!force && watching && loadedIgnoreGeneration === ignoreGeneration) return;
+    yield* ignoreReloadPermit.withPermit(
+      Effect.gen(function* () {
+        if (!watching) {
+          yield* Effect.gen(function* () {
+            const result = yield* Effect.promise(() =>
+              finder.watchAsync(onWatchBatch).catch(() => undefined),
+            );
+            if (result?.ok) {
+              watching = true;
+              ignoreGeneration += 1;
+            }
+          }).pipe(Effect.uninterruptible);
+        }
+        if (!force && loadedIgnoreGeneration === ignoreGeneration) return;
+        const generation = ignoreGeneration;
+        ignoredPaths = yield* loadIgnoredPaths();
+        loadedIgnoreGeneration = generation;
+      }),
+    );
+  });
   yield* waitForIndexReady(
     cwd,
     finder,
@@ -588,6 +630,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     execute: (pageSize: number) => Result<SearchPage<I>>,
     pathOf: (item: I) => string,
   ): Effect.fn.Return<SearchPage<I>, WorkspaceSearchIndexSearchFailed> {
+    yield* reloadIgnoredPaths();
     let size = pageSize;
     while (true) {
       const fetchSize = size;
@@ -690,7 +733,16 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     );
     return visible.flat();
   });
+  let symlinkGeneration = loadedIgnoreGeneration;
   let symlinks = yield* Effect.cached(scanSymlinks());
+  const visibleSymlinks = Effect.gen(function* () {
+    const generation = loadedIgnoreGeneration;
+    if (symlinkGeneration !== generation) {
+      symlinks = yield* Effect.cached(scanSymlinks());
+      symlinkGeneration = generation;
+    }
+    return yield* symlinks;
+  });
 
   const refreshPermit = yield* Semaphore.make(1);
   let lastRefreshStartedAt: number | undefined;
@@ -733,7 +785,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             cause,
           }),
       );
-      ignoredPaths = yield* loadIgnoredPaths();
+      yield* reloadIgnoredPaths(true);
       symlinks = yield* Effect.cached(scanSymlinks());
     },
     (effect, mode) =>
@@ -755,7 +807,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const mapped = mapMixedSearchResult(result, WORKSPACE_INDEX_MAX_ENTRIES);
       const sortedEntries = withDirectoryAncestors([
         ...mapped.entries,
-        ...(yield* symlinks),
+        ...(yield* visibleSymlinks),
       ]).toSorted((left, right) => left.path.localeCompare(right.path));
       const entries = sortedEntries.slice(0, WORKSPACE_INDEX_MAX_ENTRIES);
       return {
@@ -812,7 +864,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       result = yield* searchNames(query.replaceAll("{", ""), limit, kind, imageOnly);
     }
     const queryText = query.toLowerCase();
-    const links = (yield* symlinks).filter(
+    const links = (yield* visibleSymlinks).filter(
       (entry) =>
         (kind === undefined || entry.kind === kind) &&
         (!imageOnly || (entry.kind === "file" && isProjectFaviconPath(entry.path))) &&
@@ -828,6 +880,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(
     "WorkspaceSearchIndex.searchContents",
   )(function* (input) {
+    yield* reloadIgnoredPaths();
     const wholeWordPrefilter = buildWholeWordPrefilter(input);
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? { searchQuery: wholeWordPrefilter.pattern, regexMode: true }

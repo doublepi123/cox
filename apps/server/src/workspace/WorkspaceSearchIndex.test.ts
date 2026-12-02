@@ -4,6 +4,7 @@ import {
   type GrepCursor,
   type GrepOptions,
   type GrepResult,
+  type WatchBatchCallback,
 } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
@@ -54,6 +55,7 @@ it.effect("filters image searches before applying the result limit", () =>
       }));
       const finder = {
         destroy: vi.fn(),
+        watchAsync: async () => ({ ok: true, value: () => undefined }),
         waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
         fileSearch,
       } as unknown as FileFinder;
@@ -129,6 +131,7 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
       );
       const finder = {
         destroy: vi.fn(),
+        watchAsync: async () => ({ ok: true, value: () => undefined }),
         waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
         grep,
       } as unknown as FileFinder;
@@ -246,6 +249,7 @@ it.effect("refreshes the index through FFF's asynchronous scan", () =>
       const scanFilesAsync = vi.fn(async () => ({ ok: true as const, value: undefined }));
       const finder = {
         destroy: vi.fn(),
+        watchAsync: async () => ({ ok: true, value: () => undefined }),
         waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
         scanFilesAsync,
         isScanning: () => false,
@@ -272,6 +276,71 @@ it.effect("refreshes the index through FFF's asynchronous scan", () =>
       yield* searchIndex.refresh();
       expect(scanFilesAsync).toHaveBeenCalledTimes(2);
     }),
+  ),
+);
+
+it.live("reloads Git and .ignore rules when the index watcher reports a rescan", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "cox-ignore-rescan-" });
+    const gitignore = path.join(cwd, ".gitignore");
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fs.writeFileString(gitignore, "");
+    yield* fs.writeFileString(path.join(cwd, "match.ts"), "needle\n");
+    const hasSymlink = (yield* HostProcess.Platform) !== "win32";
+    if (hasSymlink) yield* fs.symlink("match.ts", path.join(cwd, "match-link.ts"));
+    const callbacks: WatchBatchCallback[] = [];
+    const file = fileItem("match.ts");
+    const files = { items: [file], totalMatched: 1, scores: [], totalFiles: 1 };
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: async () => ({ ok: true, value: true }),
+        watchAsync: async (callback: WatchBatchCallback) => {
+          callbacks.push(callback);
+          return { ok: true, value: () => undefined };
+        },
+        fileSearch: () => ({ ok: true, value: files }),
+        grep: () => ({
+          ok: true,
+          value: {
+            items: [{ ...file, lineNumber: 1, lineContent: "needle", matchRanges: [[0, 6]] }],
+            totalMatched: 1,
+            nextCursor: null,
+          },
+        }),
+      } as unknown as FileFinder,
+    });
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const entries = index.search("match", 10, "file");
+    const contents = index.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+    expect((yield* entries).entries).toContainEqual({ path: "match.ts", kind: "file" });
+    expect((yield* contents).matches.map((match) => match.path)).toEqual(["match.ts"]);
+
+    if (hasSymlink) {
+      expect((yield* entries).entries).toContainEqual({ path: "match-link.ts", kind: "file" });
+    }
+    yield* fs.writeFileString(gitignore, "match*.ts\n");
+    for (const notify of callbacks) notify([{ kind: "rescan", path: cwd }]);
+    expect((yield* entries).entries).toEqual([]);
+    expect((yield* contents).matches).toEqual([]);
+
+    yield* fs.writeFileString(path.join(cwd, ".ignore"), "!match.ts\n");
+    for (const notify of callbacks) notify([{ kind: "rescan", path: cwd }]);
+    expect((yield* entries).entries).toContainEqual({ path: "match.ts", kind: "file" });
+    expect((yield* contents).matches.map((match) => match.path)).toEqual(["match.ts"]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(VcsProcessModule.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 );
 
