@@ -86,7 +86,7 @@ export const definition = defineSourceControl({
   checkoutCommand: ({ number }) => `glab mr checkout ${number}`,
   changeRequestCloseCommand: /\bglab\s+mr\s+(?:merge|accept|close)\b/u,
   changeRequestCreateCommand: /\bglab\s+mr\s+create\b/u,
-  authorProfileUrl: (login, repositoryUrl) =>
+  authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
   reviewSummaryRequired: () => false,

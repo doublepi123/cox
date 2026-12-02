@@ -99,6 +99,19 @@ describe("GitHub change request URLs", () => {
   });
 });
 
+describe("GitHub author profiles", () => {
+  it("links people but not bots, whose GraphQL logins have no `[bot]` suffix", () => {
+    const repositoryUrl = "https://github.com/owner/repo";
+    expect(definition.authorProfileUrl({ login: "octocat" }, repositoryUrl)).toBe(
+      "https://github.com/octocat",
+    );
+    expect(
+      definition.authorProfileUrl({ login: "macroscopeapp", isBot: true }, repositoryUrl),
+    ).toBe(null);
+    expect(definition.authorProfileUrl({ login: "dependabot[bot]" }, repositoryUrl)).toBe(null);
+  });
+});
+
 describe("GitHub remotes", () => {
   const recognize = (url: string) => recognizeRemoteWith(definition, url);
 
