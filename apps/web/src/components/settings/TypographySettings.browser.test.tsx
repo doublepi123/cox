@@ -146,6 +146,13 @@ describe("TypographySection", () => {
     await act(() => vi.advanceTimersByTime(400));
     expect(state.settings).toBe(savedSettings);
     await expect.element(input).toHaveValue("monospace ");
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => input.element().dispatchEvent(escape));
+    expect(escape.defaultPrevented).toBe(false);
     await userEvent.tab();
     await expect.element(input).toHaveValue("monospace");
 
