@@ -140,6 +140,20 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
   const composer = screen.container.querySelector("textarea")!;
   composer.focus();
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const held = new KeyboardEvent("keydown", {
+    key: "s",
+    ...mod,
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    composer.dispatchEvent(held);
+  });
+  expect(held.defaultPrevented).toBe(true);
+  expect(promptRef.current).toBe("Side chat question");
+  expect(usePromptStashStore.getState().entries).toHaveLength(0);
+
   const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
   await act(() => {
     composer.dispatchEvent(event);

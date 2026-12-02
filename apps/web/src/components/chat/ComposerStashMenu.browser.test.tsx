@@ -8,9 +8,11 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 
 function Composer({
   dialog = false,
+  disabled = false,
   initialOpen = true,
 }: {
   dialog?: boolean;
+  disabled?: boolean;
   initialOpen?: boolean;
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
@@ -29,9 +31,11 @@ function Composer({
   const [answer, setAnswer] = useState<string | null>(null);
   return (
     <>
+      <div tabIndex={-1} role="region" aria-label="Message timeline" />
       <form ref={composerFormRef}>
         <textarea
           aria-label="Message"
+          disabled={disabled}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -45,6 +49,7 @@ function Composer({
         type="button"
         data-prompt-stash-badge="true"
         aria-label={`Stashed prompts: ${entries.length}. Open stash.`}
+        onPointerDown={(event) => event.preventDefault()}
         onClick={() => setOpen((current) => !current)}
       >
         Open stash
@@ -168,3 +173,40 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(stash()).not.toBeInTheDocument();
   await expect.element(editor()).toHaveValue("second prompt");
 });
+
+it("restores the highlighted prompt when focus is on a different restore button", async () => {
+  await using _screen = await render(<Composer />);
+  const first = page.getByRole("button", { name: "Restore stashed prompt: first prompt" });
+  const second = page.getByRole("button", { name: "Restore stashed prompt: second prompt" });
+  await focus(first.element());
+  await act(async () => {
+    second.element().dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  });
+  expect(first.element()).toBe(document.activeElement);
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("second prompt");
+  await expect.element(stash()).not.toBeInTheDocument();
+});
+
+it.each([false, true])(
+  "takes stash keys after opening from the timeline or a button (disabled composer: %s)",
+  async (disabled) => {
+    await using _screen = await render(<Composer initialOpen={false} disabled={disabled} />);
+    const timeline = page.getByRole("region", { name: "Message timeline" }).element();
+    const badge = page.getByRole("button", { name: /Open stash/ });
+
+    await focus(timeline);
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{Escape}");
+    await expect.element(stash()).not.toBeInTheDocument();
+
+    await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{ArrowDown}{Enter}");
+    await expect.element(editor()).toHaveValue("second prompt");
+    await expect.element(stash()).not.toBeInTheDocument();
+    expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
+  },
+);
