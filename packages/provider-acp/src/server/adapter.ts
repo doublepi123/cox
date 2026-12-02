@@ -1303,7 +1303,7 @@ function pathFromToolCall(
     for (const location of locations) {
       const path = unknownRecord(location)?.path;
       if (typeof path === "string" && path.trim().length > 0) {
-        return { path: path.trim(), fromQuery: false };
+        return { path, fromQuery: false };
       }
     }
   }
@@ -1311,7 +1311,10 @@ function pathFromToolCall(
   for (const key of ["path", "filePath", "file_path", "url", "query", "pattern"]) {
     const candidate = rawInput?.[key];
     if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return { path: candidate.trim(), fromQuery: key === "query" || key === "pattern" };
+      return {
+        path: key === "query" || key === "pattern" ? candidate.trim() : candidate,
+        fromQuery: key === "query" || key === "pattern",
+      };
     }
   }
   return undefined;
@@ -1912,17 +1915,18 @@ function buildAcpStandardToolTurnItem(input: {
     };
   }
   switch (toolCall.kind) {
-    case "read":
+    case "read": {
+      const displayPath = path?.trim();
       return {
         ...base,
-        title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
+        title: displayPath ? formatReadToolLabel(displayPath) : (title ?? "Read file"),
         type: "dynamic_tool",
         toolName: "Read",
-        ...(path !== undefined &&
-        path.length <= 4096 &&
-        !/[\r\n]/.test(path) &&
-        isWorkspaceImagePreviewPath(path)
-          ? { viewedImagePath: path }
+        ...(displayPath !== undefined &&
+        displayPath.length <= 4096 &&
+        !/[\r\n]/.test(displayPath) &&
+        isWorkspaceImagePreviewPath(displayPath)
+          ? { viewedImagePath: displayPath }
           : {}),
         input:
           path === undefined ||
@@ -1931,6 +1935,7 @@ function buildAcpStandardToolTurnItem(input: {
             : { ...rawInputRecord, path },
         ...(rawOutput === undefined ? {} : { output: rawOutput }),
       };
+    }
     case "search": {
       const searchTitle = nonEmptyText(toolCall.data.title, title ?? "").replace(/:\s*$/u, "");
       const backendSearch = acpBackendWebSearch(rawInputRecord, rawOutput, searchTitle);
