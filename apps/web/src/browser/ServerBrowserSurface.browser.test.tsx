@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PREVIEW_STREAM_TEXT_MAX_LENGTH } from "@t3tools/contracts";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
@@ -73,6 +73,32 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
 describe("ServerBrowserSurface clipboard commands", () => {
+  it("forwards a long paste whole, and sends nothing beyond the shared limit or without control", async () => {
+    const text = "中🐈".repeat(5_000);
+    const paste = (input: HTMLTextAreaElement, content: string) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", content);
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+    };
+    setup();
+    {
+      const { screen, input } = await renderSurface("you");
+      await using _screen = screen;
+      paste(input, text);
+      paste(input, "a".repeat(PREVIEW_STREAM_TEXT_MAX_LENGTH + 1));
+      expect(mocks.sent).toEqual([{ type: "text", text }]);
+    }
+    setup();
+    {
+      const { screen, input } = await renderSurface("agent");
+      await using _screen = screen;
+      paste(input, text);
+      expect(mocks.sent).toEqual([]);
+    }
+  });
+
   it("sends a native Copy or Cut menu command to the page once", async () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you");

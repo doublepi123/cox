@@ -164,6 +164,15 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  it("keeps typing on the selected tab when a second tab is present", async () => {
+    await page.setContent('<input id="original">');
+    const other = await context.newPage();
+    await other.setContent('<input id="other" autofocus>');
+    await ServerBrowserPage.type(page, { locator: "#original", text: "original tab" });
+    expect(await page.locator("#original").inputValue()).toBe("original tab");
+    expect(await other.locator("#other").inputValue()).toBe("");
+  });
+
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
@@ -192,6 +201,58 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
     expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
     expect(await page.locator("#sent").inputValue()).toBe("");
+  });
+
+  it.each(["clear", "first character"] as const)(
+    "stops typing when the page moves focus after %s",
+    async (when) => {
+      await page.setContent(`
+        <label for="entry">Entry</label><input id="entry" value="${when === "clear" ? "old" : ""}">
+        <input id="other">
+        <script>
+          entry.addEventListener("input", () => other.focus(), { once: true });
+        </script>
+      `);
+      await expect(
+        ServerBrowserPage.type(page, {
+          locator: when === "clear" ? "text=Entry" : "#entry",
+          text: "example text",
+          clear: when === "clear",
+          timeoutMs: 2_000,
+        }),
+      ).rejects.toThrow(/focus changed/i);
+      expect(await page.locator("#entry").inputValue()).toBe(when === "clear" ? "" : "e");
+      expect(await page.locator("#other").inputValue()).toBe("");
+    },
+  );
+
+  it("refuses duplicate dropdown labels without changing the selected value", async () => {
+    await page.setContent(`
+      <select id="region">
+        <option value="none">Choose</option>
+        <option value="north">Default</option>
+        <option value="south">Default</option>
+      </select>
+    `);
+    await expect(
+      ServerBrowserPage.select(page, { locator: "#region", values: ["Default"] }),
+    ).rejects.toThrow(/matches more than one option/i);
+    expect(await page.locator("#region").inputValue()).toBe("none");
+    await expect(
+      ServerBrowserPage.select(page, { locator: "#region", values: ["south"] }),
+    ).resolves.toEqual({ selected: ["south"] });
+  });
+
+  it("finishes a scroll before returning even when the page requests smooth scrolling", async () => {
+    await page.setContent(`
+      <style>html, #pane {scroll-behavior: smooth} #pane {height: 100px;overflow: auto}</style>
+      <div id="pane"><div style="height: 1200px"></div></div>
+      <div style="height: 2400px"></div>
+    `);
+    await ServerBrowserPage.scroll(page, { deltaY: 400 });
+    expect(await page.evaluate("scrollY")).toBe(400);
+    await ServerBrowserPage.scroll(page, { locator: "#pane", deltaY: 300 });
+    expect(await page.locator("#pane").evaluate((element) => element.scrollTop)).toBe(300);
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
@@ -575,6 +636,32 @@ describe("server browser action timeout", () => {
 });
 
 describe("server browser click", () => {
+  it("never dispatches a click after its shared setup timeout has elapsed", async () => {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const click = vi.fn(async () => {});
+    const boundingBox = vi.fn(async (_options: { timeout: number }) => {
+      now += 60;
+      return { x: 0, y: 0, width: 20, height: 20 };
+    });
+    const page = {
+      locator: () => ({
+        scrollIntoViewIfNeeded: async () => {
+          now += 50;
+        },
+        boundingBox,
+        click,
+      }),
+      once: () => {},
+      off: () => {},
+    } as unknown as Page;
+    await expect(
+      ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 100 }),
+    ).rejects.toThrow(/no click was sent/i);
+    expect(boundingBox).toHaveBeenCalledWith({ timeout: 50 });
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("clicks a target the page replaced while it was being scrolled into view", async () => {
     let scrolls = 0;
     const clicks: Array<unknown> = [];
@@ -731,7 +818,8 @@ describe("server browser recording encoder", () => {
     await encoder.frame("", 8);
 
     const MiB = 1024 * 1024;
-    for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) recorder?.ondataavailable?.({ data: { size } });
+    for (const size of [20 * MiB, 20 * MiB, 20 * MiB])
+      recorder?.ondataavailable?.({ data: { size } });
     expect(await encoder.stop()).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * MiB });
   });
 });

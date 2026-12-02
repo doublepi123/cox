@@ -33,6 +33,7 @@ import { it } from "@effect/vitest";
 import {
   type BrowserRecordingFrameRate,
   EnvironmentId,
+  PREVIEW_STREAM_TEXT_MAX_LENGTH,
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
@@ -1060,11 +1061,16 @@ it.live("stops typing long text at the request's deadline and says how far it go
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const page = contexts[0]!.page;
-      page.evaluate.mockImplementation(async () => true as never);
+      Object.assign(page, {
+        evaluateHandle: async () => ({
+          asElement: () => ({ evaluate: async () => true }),
+          dispose: async () => {},
+        }),
+      });
       let now = 1_700_000_000_000;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
       yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
-      // Each piece of keys takes 10 seconds here: over the request's 5, under the 15-second default.
+      // The first key takes 10 seconds here: over the request's 5, under the 15-second default.
       const type = vi.fn(async (_text: string) => void (now += 10_000));
       Object.assign(page, { keyboard: { type } });
       const failure = yield* broker
@@ -1077,8 +1083,8 @@ it.live("stops typing long text at the request's deadline and says how far it go
         })
         .pipe(Effect.flip);
       expect(failure._tag).toBe("PreviewAutomationTimeoutError");
-      expect(failure.message).toMatch(/after 64 of 200 characters/);
-      expect(type.mock.calls).toEqual([["a".repeat(64)]]);
+      expect(failure.message).toMatch(/after sending 1 of 200/);
+      expect(type.mock.calls).toEqual([["a"]]);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1769,6 +1775,28 @@ const realSelectPage = (html: string) =>
     const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
     return { page, viewer, click, output, evaluate };
   });
+
+it.live("pastes long mixed Unicode text through the viewer as one edit", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, click, evaluate } = yield* realSelectPage(
+        `<textarea style="position:absolute;left:40px;top:60px;width:200px;height:60px"></textarea>
+        <script>
+          document.body.dataset.edits = '0';
+          document.querySelector("textarea").addEventListener("input", () => {
+            document.body.dataset.edits = String(Number(document.body.dataset.edits) + 1);
+          });
+        </script>`,
+      );
+      yield* click(140, 75);
+      const text = "中文🐈".repeat(10_000);
+      yield* viewer.input({ type: "text", text });
+      yield* viewer.input({ type: "text", text: "a".repeat(PREVIEW_STREAM_TEXT_MAX_LENGTH + 1) });
+      expect(yield* evaluate("document.querySelector('textarea').value")).toBe(text);
+      expect(yield* evaluate("document.body.dataset.edits")).toBe("1");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(

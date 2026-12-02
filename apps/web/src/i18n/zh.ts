@@ -4677,6 +4677,7 @@ export const zh = {
   Watching: "观看中",
   "Release control": "交还控制",
   "Take control": "接管控制",
+  "Browser text is too long. Paste it in smaller pieces.": "文本太长，请分段粘贴到浏览器。",
   "Take control to respond.": "接管控制后即可响应。",
   "Floating browser preview": "悬浮浏览器预览",
   "Browser preview actions": "浏览器预览操作",

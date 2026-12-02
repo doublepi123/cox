@@ -16,10 +16,11 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type {
-  EnvironmentId,
-  PreviewStreamHostSetup,
-  PreviewViewportSetting,
+import {
+  PREVIEW_STREAM_TEXT_MAX_LENGTH,
+  type EnvironmentId,
+  type PreviewStreamHostSetup,
+  type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import {
   type ClipboardEvent,
@@ -235,6 +236,18 @@ export function ServerBrowserSurface(props: {
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
     clientRef.current?.send(input);
+  };
+
+  const sendText = (text: string) => {
+    if (!text || controlRef.current?.controller !== "you") return;
+    if (text.length > PREVIEW_STREAM_TEXT_MAX_LENGTH) {
+      toastManager.add({
+        type: "error",
+        title: t("Browser text is too long. Paste it in smaller pieces."),
+      });
+      return;
+    }
+    send({ type: "text", text });
   };
 
   const clearInput = () => {
@@ -764,7 +777,7 @@ export function ServerBrowserSurface(props: {
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);
     else {
       const text = textarea.value.replace(/^\u200b/, "");
-      if (text) send({ type: "text", text });
+      sendText(text);
     }
     resetInput(textarea);
   };
@@ -843,7 +856,7 @@ export function ServerBrowserSurface(props: {
           onInput={handleInput}
           onCompositionEnd={(event) => {
             const text = event.data.replace(/^\u200b/, "");
-            if (text) send({ type: "text", text });
+            sendText(text);
             resetInput(event.currentTarget);
           }}
           onCopy={(event) => handleClipboard(COPY, event)}
@@ -851,7 +864,7 @@ export function ServerBrowserSurface(props: {
           onPaste={(event) => {
             event.preventDefault();
             const text = event.clipboardData.getData("text/plain");
-            if (text) send({ type: "text", text });
+            sendText(text);
           }}
         />
         {selectMenu && control?.controller === "you" ? (

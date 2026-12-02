@@ -4840,6 +4840,8 @@ export const en = {
   Watching: "Watching",
   "Release control": "Release control",
   "Take control": "Take control",
+  "Browser text is too long. Paste it in smaller pieces.":
+    "Browser text is too long. Paste it in smaller pieces.",
   "Take control to respond.": "Take control to respond.",
   "Floating browser preview": "Floating browser preview",
   "Browser preview actions": "Browser preview actions",

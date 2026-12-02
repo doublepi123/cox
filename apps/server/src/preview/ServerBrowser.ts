@@ -12,6 +12,7 @@ import {
   type BrowserProfile,
   type PreviewReportProfilesInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  PREVIEW_STREAM_TEXT_MAX_LENGTH,
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
@@ -2539,8 +2540,12 @@ const make = Effect.gen(function* () {
         return;
       }
       case "text":
-        if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: message.text.slice(0, 10_000) });
+        if (
+          typeof message.text === "string" &&
+          message.text.length > 0 &&
+          message.text.length <= PREVIEW_STREAM_TEXT_MAX_LENGTH
+        ) {
+          await session.send("Input.insertText", { text: message.text });
         }
         return;
       case "resize": {

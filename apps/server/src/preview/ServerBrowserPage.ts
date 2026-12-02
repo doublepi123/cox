@@ -19,7 +19,14 @@ import {
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
-import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
+import type {
+  CDPSession,
+  ConsoleMessage,
+  ElementHandle,
+  Frame,
+  Locator,
+  Page,
+} from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 
@@ -740,19 +747,33 @@ const clickTarget = async (
   timeout: number,
   pointer: PointerReporter,
 ) => {
-  const point = await targetPoint(page, locator, input, () => timeout);
+  const deadline = Date.now() + timeout;
+  const remaining = () => {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new ServerBrowserOperationError(
+        "PreviewAutomationTimeoutError",
+        "The click timed out while preparing its target; no click was sent.",
+        { timeoutMs: timeout },
+      );
+    }
+    return left;
+  };
+  const point = await targetPoint(page, locator, input, remaining);
+  remaining();
   await pointer(point, "click");
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
-  const clicked =
-    locator === null
-      ? page.mouse.click(point.x, point.y, options)
-      : locator.click({ ...options, timeout });
   let onDialog = constVoid;
   const dialogOpened = new Promise<"dialog">((resolve) => {
     onDialog = () => resolve("dialog");
     page.once("dialog", onDialog);
   });
   try {
+    const timeout = remaining();
+    const clicked =
+      locator === null
+        ? page.mouse.click(point.x, point.y, options)
+        : locator.click({ ...options, timeout });
     if ((await Promise.race([clicked, dialogOpened])) === "dialog") void clicked.catch(constVoid);
   } finally {
     page.off("dialog", onDialog);
@@ -766,6 +787,9 @@ type FocusCandidate = {
   readonly disabled?: boolean;
   readonly readOnly?: boolean;
   readonly isContentEditable?: boolean;
+  readonly isConnected: boolean;
+  readonly ownerDocument: { hasFocus(): boolean };
+  closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
   getRootNode(): { readonly activeElement?: FocusCandidate | null };
@@ -773,7 +797,7 @@ type FocusCandidate = {
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
-const focusTextTarget = (target: FocusCandidate | null) => {
+const resolveTextTarget = (target: FocusCandidate | null) => {
   let element =
     target ??
     (globalThis as unknown as { document: { activeElement: FocusCandidate | null } }).document
@@ -782,9 +806,11 @@ const focusTextTarget = (target: FocusCandidate | null) => {
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
     // Focus inside a frame cannot be checked from here, and an editable frame would pass as contentEditable.
     if (element && ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName))
-      return false;
+      return null;
+  } else if (!["INPUT", "TEXTAREA"].includes(target.tagName) && !target.isContentEditable) {
+    element = target.closest("label")?.control ?? target;
   }
-  if (element == null) return false;
+  if (element == null) return null;
   // Require an enabled, focused text target to avoid losing input or sending it to the previous field.
   const nonText = [
     "button",
@@ -802,15 +828,25 @@ const focusTextTarget = (target: FocusCandidate | null) => {
     element.tagName === "TEXTAREA" ||
     (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
   if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
-    return false;
+    return null;
   }
-  element.focus?.();
+  return element;
+};
+
+const isFocusedTextTarget = (element: FocusCandidate) => {
   const active = element.getRootNode().activeElement;
-  return active != null && (active === element || element.contains(active));
+  return (
+    element.isConnected &&
+    element.ownerDocument.hasFocus() &&
+    !element.disabled &&
+    !element.readOnly &&
+    active != null &&
+    (active === element || element.contains(active))
+  );
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
-const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
+const pageAnswer = async <A>(answer: Promise<A>, timeout: number, message?: string) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -818,7 +854,7 @@ const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
         reject(
           new ServerBrowserOperationError(
             "PreviewAutomationTimeoutError",
-            `The page did not answer within ${timeout}ms, so no text was typed.`,
+            message ?? `The page did not answer within ${timeout}ms, so no text was typed.`,
             { timeoutMs: timeout },
           ),
         ),
@@ -845,31 +881,48 @@ const valueOnlyInput = (
 };
 
 // Keys reach pages that build their value from keydown. Line breaks stay text: Enter would submit the form.
-const typeKeys = async (page: Page, text: string, timeoutMs: number, deadline: number) => {
+const typeKeys = async (
+  page: Page,
+  text: string,
+  verifyFocus: () => Promise<void>,
+  timeoutMs: number,
+  deadline: number,
+) => {
+  const normalized = text.replace(/\r\n?/gu, "\n");
   let typed = 0;
-  for (const [index, part] of text.split(/([\r\n]+)/u).entries()) {
-    // Keys cost about a millisecond each, so long text is sent in pieces that stop at the deadline.
-    const pieces = index % 2 === 1 ? [part] : (part.match(/[^]{1,64}/gu) ?? []);
-    for (const piece of pieces) {
-      if (Date.now() >= deadline) {
-        const reason = `Typing stopped after ${typed} of ${text.length} characters, which the field now holds. Type the rest in another call or raise timeoutMs.`;
-        throw new ServerBrowserOperationError("PreviewAutomationTimeoutError", reason, {
-          timeoutMs,
-          reason,
-        });
-      }
-      if (index % 2 === 1) await page.keyboard.insertText(piece.replace(/\r\n?/gu, "\n"));
-      else await page.keyboard.type(piece);
-      typed += piece.length;
+  const checkBudget = () => {
+    if (Date.now() >= deadline) {
+      const reason = `Typing timed out after sending ${typed} of ${normalized.length} text units. Check the field before retrying.`;
+      throw new ServerBrowserOperationError("PreviewAutomationTimeoutError", reason, {
+        timeoutMs,
+        reason,
+      });
     }
+  };
+  for (const piece of normalized) {
+    checkBudget();
+    await verifyFocus();
+    checkBudget();
+    if (piece === "\n") await page.keyboard.insertText(piece);
+    else await page.keyboard.type(piece);
+    typed += piece.length;
   }
 };
 
 export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
-  // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
-  const remaining = () => Math.max(1, deadline - Date.now());
+  const remaining = () => {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new ServerBrowserOperationError(
+        "PreviewAutomationTimeoutError",
+        "Typing reached its deadline. Check the original field before retrying.",
+        { timeoutMs },
+      );
+    }
+    return left;
+  };
   const locator = targetLocator(page, input);
   if (locator !== null && input.clear) {
     // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
@@ -878,27 +931,47 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       await locator.fill(input.text, { timeout: remaining() });
       return;
     }
-    // fill follows a label to its control and leaves that control focused for the keys.
-    await locator.fill("", { timeout: remaining() });
-    await typeKeys(page, input.text, timeoutMs, deadline);
-    return;
   }
-  const focused =
+  const timeout = remaining();
+  const targetRequest =
     locator === null
-      ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
-        await pageAnswer(page.evaluate(focusTextTarget, null), remaining())
-      : await locator.evaluate(focusTextTarget, undefined, { timeout: remaining() });
-  if (focused !== true) {
-    throw new ServerBrowserOperationError(
-      "PreviewAutomationTargetNotEditableError",
-      "The target is not an enabled text field, so no text was typed.",
-    );
+      ? page.evaluateHandle(resolveTextTarget, null)
+      : locator.evaluateHandle(resolveTextTarget, undefined);
+  const handle = await pageAnswer(targetRequest, timeout).catch((error: unknown) => {
+    void targetRequest.then((late) => late.dispose()).catch(constVoid);
+    throw error;
+  });
+  try {
+    const target = handle.asElement() as ElementHandle<FocusCandidate> | null;
+    if (target === null) {
+      throw new ServerBrowserOperationError(
+        "PreviewAutomationTargetNotEditableError",
+        "The target is not an enabled text field, so no text was typed.",
+      );
+    }
+    const verifyFocus = async () => {
+      const focused = await pageAnswer(
+        target.evaluate(isFocusedTextTarget).catch(() => false),
+        remaining(),
+        "The page stopped answering while typing. Check the field before retrying.",
+      );
+      if (!focused) {
+        throw new ServerBrowserOperationError(
+          "PreviewAutomationTargetNotEditableError",
+          "The target's focus changed or the field was replaced. Typing stopped; check the original field before retrying.",
+        );
+      }
+    };
+    if (input.clear) await target.fill("", { timeout: remaining() });
+    else if (locator !== null) {
+      const timeout = remaining();
+      await pageAnswer(target.focus(), timeout);
+    }
+    await verifyFocus();
+    await typeKeys(page, input.text, verifyFocus, timeoutMs, deadline);
+  } finally {
+    void handle.dispose().catch(constVoid);
   }
-  if (input.clear) {
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.press("Delete");
-  }
-  await typeKeys(page, input.text, timeoutMs, deadline);
 };
 
 export const hover = async (
@@ -923,33 +996,54 @@ export const select = async (
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const options = await locator.evaluate(
+  const deadline = Date.now() + timeout;
+  const selection = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
-        ? Array.from(
-            (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
-              .options,
-            ({ value, label }) => ({ value, label: label.trim() }),
+        ? (({ multiple, options }) => ({
+            multiple,
+            options: Array.from(options, ({ value, label }) => ({ value, label: label.trim() })),
+          }))(
+            element as unknown as {
+              multiple: boolean;
+              options: ArrayLike<{ value: string; label: string }>;
+            },
           )
         : null,
     undefined,
     { timeout },
   );
-  const values =
-    options &&
-    input.values.map(
-      (entry) =>
-        (
-          options.find((option) => option.value === entry) ??
-          options.find((option) => option.label === entry.trim())
-        )?.value ?? entry,
-    );
-  if (values === null)
+  if (selection === null)
     throw new ServerBrowserOperationError(
       "PreviewAutomationTargetNotEditableError",
       "This element is not a <select>. Click a custom dropdown, then click its option.",
     );
-  return { selected: await locator.selectOption(values, { timeout }) };
+  if (!selection.multiple && input.values.length > 1) {
+    throw new ServerBrowserOperationError(
+      "PreviewAutomationExecutionError",
+      "This dropdown supports only one selected value; no option was changed.",
+    );
+  }
+  const values = input.values.map((entry) => {
+    if (selection.options.some((option) => option.value === entry)) return entry;
+    const matches = selection.options.filter((option) => option.label === entry.trim());
+    if (matches.length > 1) {
+      throw new ServerBrowserOperationError(
+        "PreviewAutomationExecutionError",
+        "The label matches more than one option. Use its exact value; no option was changed.",
+      );
+    }
+    return matches[0]?.value ?? entry;
+  });
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    throw new ServerBrowserOperationError(
+      "PreviewAutomationTimeoutError",
+      "The dropdown timed out before selection; no option was changed.",
+      { timeoutMs: timeout },
+    );
+  }
+  return { selected: await locator.selectOption(values, { timeout: remaining }) };
 };
 
 export const drag = async (
@@ -989,10 +1083,13 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
   const locator = targetLocator(page, input);
   if (locator === null) {
     // Page-side code is passed as source: the server compiles without DOM types.
-    await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
+    await page.evaluate(`scrollBy({left:${delta[0]},top:${delta[1]},behavior:"instant"})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  await locator.evaluate(
+    (element, [left, top]) => element.scrollBy({ left, top, behavior: "instant" }),
+    delta,
+  );
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
