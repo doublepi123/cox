@@ -162,7 +162,7 @@ it.effect("prints exact dates while keeping sub-millisecond windows and rates", 
     lines.forEach(summarizer.addLine);
     const summary = summarizer.finish();
     assert.strictEqual(summary.spanCount, 2);
-    assert.strictEqual(summary.spans[0]?.perMinute?.toFixed(1), "120000.0");
+    assert.strictEqual(summary.spans[0]?.perMinute?.toFixed(1), "119994.1");
 
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "cox-trace-boundary-" });
@@ -175,6 +175,15 @@ it.effect("prints exact dates while keeping sub-millisecond windows and rates", 
     );
   }).pipe(Effect.provide(services), Effect.scoped),
 );
+
+it("computes rates for spans ending nanoseconds apart", () => {
+  const summarizer = makeTraceSpanSummary();
+  for (const endTimeUnixNano of ["1795478400000000000", "1795478400000000100"]) {
+    summarizer.addLine(JSON.stringify({ name: "rpc", durationMs: 0.001, endTimeUnixNano }));
+  }
+  const [rpc] = summarizer.finish().spans;
+  assert.strictEqual(rpc?.perMinute, 1_200_000_000);
+});
 
 it("includes an end time in scientific notation at the window boundary", () => {
   const summarizer = makeTraceSpanSummary({ nowMs: 1_795_478_400_001, duration: Duration.zero });
