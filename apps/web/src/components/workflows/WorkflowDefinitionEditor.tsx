@@ -141,6 +141,7 @@ function Surface({
   const [deleting, setDeleting] = useState(false);
   // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
   const released = useRef(false);
+  const surface = useRef<HTMLDivElement>(null);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const dirty = edited !== null && edited !== baseline;
@@ -197,6 +198,7 @@ function Surface({
     // Busy from the dialog on, so a save cannot slip in while it asks.
     setDeleting(true);
     const gone = await onDelete();
+    if (surface.current === null) return;
     setDeleting(false);
     if (!gone) return;
     released.current = true;
@@ -241,7 +243,7 @@ function Surface({
           : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div ref={surface} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       {actions === null
         ? null
         : createPortal(
@@ -310,7 +312,12 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => setEdited(file.contents)}
+            onEditChange={({ file }) => {
+              const undone =
+                file.contents.replace(/\r\n?/g, "\n") === baseline.replace(/\r\n?/g, "\n");
+              if (stale && !saving && undone) adopt();
+              else setEdited(file.contents);
+            }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
