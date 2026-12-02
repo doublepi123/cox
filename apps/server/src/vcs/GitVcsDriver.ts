@@ -382,7 +382,10 @@ export class GitVcsDriver extends Context.Service<
       subject: string,
       body: string,
       options?: GitCommitOptions,
-    ) => Effect.Effect<{ commitSha: string }, GitCommandError | GitNothingToCommitError>;
+    ) => Effect.Effect<
+      { commitSha: string; indexSyncFailed?: boolean },
+      GitCommandError | GitNothingToCommitError
+    >;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,

@@ -3175,6 +3175,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
     if (filePaths && filePaths.length > 0) {
+      const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
+      const selection = (yield* supportsPathspecFromFile(cwd))
+        ? {
+            args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
+            options: { stdin: `${pathspecs.join("\0")}\0` },
+          }
+        : { args: ["--", ...pathspecs], options: {} };
       if (env) {
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
@@ -3246,23 +3253,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
-        yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset"]).pipe(
-          Effect.catchTags({ GitCommandError: () => Effect.void }),
+        yield* runGit(
+          "GitVcsDriver.commit.reset",
+          cwd,
+          ["reset", "--quiet", ...selection.args],
+          selection.options,
         );
       }
-      const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
-      const fromStdin = yield* supportsPathspecFromFile(cwd);
       yield* runGit(
         "GitVcsDriver.commit.addSelected",
         cwd,
-        fromStdin
-          ? [...config, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]
-          : [...config, "add", "-A", "--", ...pathspecs],
-        {
-          ...(env ? { env } : {}),
-          ...(fromStdin ? { stdin: `${pathspecs.join("\0")}\0` } : {}),
-        },
+        [...config, "add", "-A", ...selection.args],
+        { ...selection.options, ...(env ? { env } : {}) },
       );
+      return selection;
     } else {
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
@@ -3523,8 +3527,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
-    if (options?.stage !== undefined) {
-      yield* stageCommitChanges(cwd, options.stage.filePaths);
+    const selection =
+      options?.stage === undefined
+        ? undefined
+        : yield* stageCommitChanges(cwd, options.stage.filePaths);
+    if (selection) {
+      const hasSelectedChanges = yield* runGit(
+        "GitVcsDriver.commit.stagedChanges",
+        cwd,
+        ["commit", "--dry-run", "--short", "--untracked-files=no", "--only", ...selection.args],
+        { ...selection.options, appendTruncationMarker: true },
+      ).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.exitCode === 1,
+          () => Effect.succeed(false),
+        ),
+      );
+      if (!hasSelectedChanges) {
+        return yield* new GitVcsDriver.GitNothingToCommitError({
+          operation: "GitVcsDriver.commit",
+          cwd,
+          detail: "Staging found no changes.",
+        });
+      }
+    } else if (options?.stage !== undefined) {
       const staged = yield* executeGit(
         "GitVcsDriver.commit.stagedChanges",
         cwd,
@@ -3568,6 +3595,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (trimmedBody.length > 0) {
       args.push("-m", trimmedBody);
     }
+    if (selection) args.push("--only", ...selection.args);
     const progress =
       options?.progress?.onOutputLine === undefined
         ? options?.progress
@@ -3579,16 +3607,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ?? Effect.void,
           };
     yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
+      ...selection?.options,
       maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
       ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(progress ? { progress } : {}),
     }).pipe(Effect.asVoid);
+    const indexSyncFailed = selection
+      ? yield* runGit(
+          "GitVcsDriver.commit.syncSelectedIndex",
+          cwd,
+          ["reset", "--quiet", "HEAD", ...selection.args],
+          selection.options,
+        ).pipe(
+          Effect.as(false),
+          Effect.catch((cause) =>
+            Effect.logWarning("committed, but could not sync the selected paths in the index", {
+              cause,
+            }).pipe(Effect.as(true)),
+          ),
+        )
+      : false;
     const commitSha = yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
       "rev-parse",
       "HEAD",
     ]).pipe(Effect.map((stdout) => stdout.trim()));
 
-    return { commitSha };
+    return { commitSha, indexSyncFailed };
   });
 
   // `push -u` exits 0 without the upstream when another writer holds the config lock.
