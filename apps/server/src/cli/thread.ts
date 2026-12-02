@@ -44,6 +44,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const READ_PAGE_LIMIT = 100;
 const TITLE_MAX_CHARS = 80;
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServerNotRunningError>()(
   "ThreadServerNotRunningError",
@@ -699,15 +700,9 @@ export const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  let end = TITLE_MAX_CHARS - 1;
-  // Never cut a combining mark off its letter.
-  while (end > 0 && /\p{M}/u.test(firstLine.charAt(end))) end -= 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${firstLine.slice(0, end).trimEnd()}…`;
+  const cut = TITLE_MAX_CHARS - 1;
+  const segment = titleGraphemes.segment(firstLine).containing(cut);
+  return `${firstLine.slice(0, segment?.index ?? cut).trimEnd()}…`;
 };
 
 const launchWorkspaceStrategy = (input: {
