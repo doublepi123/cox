@@ -135,7 +135,12 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
             ),
         })
         .pipe(
-          Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+          Effect.mapError((cause) =>
+            cause._tag === "TaskFolderCheckoutBlockedError" ||
+            cause._tag === "WorktreeRecreateNoBaseError"
+              ? cause
+              : new WorktreeRecreateError({ worktreePath, branch, cause }),
+          ),
         );
       return recreated || !existed ? worktreePath : undefined;
     }
@@ -159,7 +164,12 @@ export class ThreadWorktreeRestore extends Context.Service<
   {
     readonly restore: (
       thread: Pick<OrchestrationV2AppThread, "id" | "projectId" | "worktreePath" | "branch">,
-    ) => Effect.Effect<void, WorktreeRecreateError | WorktreeRecreateNoBaseError>;
+    ) => Effect.Effect<
+      void,
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolders.TaskFolderCheckoutBlockedError
+    >;
     readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("cox/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
