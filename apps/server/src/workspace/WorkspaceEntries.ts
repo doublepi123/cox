@@ -256,7 +256,8 @@ export const make = Effect.gen(function* () {
       for (const dirent of dirents) {
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
-          (!showHidden && dirent.name.startsWith("."))
+          (!showHidden && dirent.name.startsWith(".")) ||
+          dirent.name.trimEnd() !== dirent.name
         ) {
           continue;
         }

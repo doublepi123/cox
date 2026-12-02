@@ -9,7 +9,11 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { vi } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { ProjectListEntriesInput, ProjectListEntriesResult } from "@t3tools/contracts";
+import {
+  FilesystemBrowseResult,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -897,6 +901,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const encoded = yield* Schema.encodeEffect(ProjectListEntriesResult)(listed);
 
         expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
+      }),
+    );
+
+    it.effect("lists siblings of whitespace-only folders with exact names", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir({ prefix: "cox-workspace-browse-blank-" });
+        for (const name of [" ", "padded ", " lead", "normal"]) {
+          yield* writeTextFile(cwd, `${name}/README.md`, "");
+        }
+
+        const encoded = yield* Schema.encodeEffect(FilesystemBrowseResult)(
+          yield* workspaceEntries.browse({ partialPath: yield* appendSeparator(cwd) }),
+        );
+
+        expect(encoded.entries).toEqual([
+          { name: " lead", fullPath: path.join(cwd, " lead") },
+          { name: "normal", fullPath: path.join(cwd, "normal") },
+        ]);
       }),
     );
 
