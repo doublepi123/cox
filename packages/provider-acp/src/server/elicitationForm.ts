@@ -7,7 +7,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { unknownRecord } from "./clientPolicy.ts";
 
 type Field =
-  | { readonly kind: "text" }
+  | { readonly kind: "text"; readonly allowsEmpty: boolean }
   | { readonly kind: "number"; readonly integer: boolean }
   | { readonly kind: "boolean" }
   | { readonly kind: "choice"; readonly values: ReadonlySet<string> }
@@ -73,10 +73,9 @@ function enumOptions(entries: unknown): Option[] | undefined {
 
 function titledOption(entry: unknown): Option | undefined {
   const option = unknownRecord(entry);
-  const label = text(option?.title) ?? text(option?.const);
-  return typeof option?.const === "string" && label !== undefined
-    ? { label, description: text(option.description) ?? label, value: option.const }
-    : undefined;
+  if (typeof option?.const !== "string") return undefined;
+  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+  return { label, description: text(option.description) ?? label, value: option.const };
 }
 
 function parseField(
@@ -85,7 +84,8 @@ function parseField(
   switch (property.type) {
     case "string": {
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        return { field: { kind: "text" }, options: [] };
+        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+        return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
@@ -138,7 +138,9 @@ function typedAnswer(
 ): EffectAcpSchema.ElicitationContentValue | undefined {
   switch (field.kind) {
     case "text":
-      return typeof answer === "string" ? answer : undefined;
+      return typeof answer === "string" && (answer !== "" || field.allowsEmpty)
+        ? answer
+        : undefined;
     case "boolean":
       if (typeof answer === "boolean") return answer;
       return answer === "true" ? true : answer === "false" ? false : undefined;
@@ -265,10 +267,12 @@ export function parseElicitationForm(
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const typed = typedAnswer(field, answer);
         const companionId = companions.get(id);
+        const companion = companionId === undefined ? undefined : fields.get(companionId);
         if (typed !== undefined) entries.push([id, typed]);
-        else if (companionId !== undefined && typeof answer === "string")
-          entries.push([companionId, answer]);
-        else if (required.has(id)) return undefined;
+        else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
+        } else if (required.has(id)) return undefined;
       }
       return Object.fromEntries(entries);
     },
