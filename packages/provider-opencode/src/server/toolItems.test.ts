@@ -131,8 +131,9 @@ describe("openCodeToolTurnItem", () => {
 
   it.each([
     {
-      name: "keeps colon-delimited glob file names verbatim",
+      name: "labels a glob as a file search and keeps colon-delimited file names verbatim",
       toolName: "glob",
+      expectedTitle: "Searched files example in src",
       output: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
       results: [
         {
@@ -153,7 +154,7 @@ describe("openCodeToolTurnItem", () => {
       output: "a".repeat(7_999) + "😀a",
       results: [{ snippet: "a".repeat(7_999) }],
     },
-  ])("$name", ({ toolName, output, results }) => {
+  ])("$name", ({ toolName, output, results, expectedTitle }) => {
     const item = openCodeToolTurnItem(
       {
         id: TurnItemId.make("search-item"),
@@ -178,6 +179,6 @@ describe("openCodeToolTurnItem", () => {
         completedMetadata: undefined,
       },
     );
-    expect(item).toMatchObject({ results });
+    expect(item).toMatchObject({ results, ...(expectedTitle && { title: expectedTitle }) });
   });
 });

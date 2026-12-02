@@ -170,14 +170,19 @@ export function openCodeToolTurnItem(
       };
     }
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const query = recordString(input, "pattern", "query");
+      const path = recordString(input, "path", "filePath");
+      const pattern = query ?? path;
+      const searchRoot = (path ?? pattern)?.trim();
       const isListing = tool.name.toLowerCase().includes("glob");
       return {
         ...base,
         title:
-          formatSearchToolLabel({ input, ...(pattern === undefined ? {} : { pattern }) }) ??
-          base.title,
+          formatSearchToolLabel(
+            isListing && query !== undefined
+              ? { globPattern: query, path }
+              : { input, ...(pattern === undefined ? {} : { pattern }) },
+          ) ?? base.title,
         type: "file_search",
         ...(pattern === undefined ? {} : { pattern }),
         ...(!output?.trim() || searchRoot === undefined
