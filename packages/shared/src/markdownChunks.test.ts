@@ -24,6 +24,50 @@ const starts = (text: string) =>
   splitLargeMarkdown(text, 1).map((chunk) => chunk.text.split("\n")[0]);
 
 describe("splitMarkdown", () => {
+  it("collects references immediately after an actual Setext heading", () => {
+    const text = [
+      "Read [guide]. " + "filler ".repeat(600),
+      "",
+      "Notes",
+      "===",
+      "[guide]: /guide",
+      "",
+      "Subject",
+      "--",
+      "[subject]: /subject",
+      "",
+      "Notes",
+      "===",
+      "===",
+      "[second]: /not-a-definition",
+      "",
+      "> quote",
+      "lazy",
+      "===",
+      "[quote]: /not-a-definition",
+      "",
+      "a | b",
+      "--- | ---",
+      "===",
+      "[table]: /not-a-definition",
+    ].join("\n");
+    expect(splitMarkdown(text).definitions).toBe("[guide]: /guide\n[subject]: /subject");
+  });
+
+  it("collects references after an HTML block, excluding definitions inside it", () => {
+    const text = [
+      "Read [guide]. " + "filler ".repeat(600),
+      "",
+      "<!-- Links",
+      "[hidden]: /inside-a-comment",
+      "-->",
+      "[guide]: /guide",
+      "",
+      "<pre></pre>",
+      "[pre]: /pre",
+    ].join("\n");
+    expect(splitMarkdown(text).definitions).toBe("[guide]: /guide\n[pre]: /pre");
+  });
   it("cuts only where a new top-level block starts, and keeps every byte", () => {
     const text = [
       "# Title",
