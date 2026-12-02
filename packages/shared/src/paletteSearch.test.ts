@@ -366,6 +366,11 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
     // A pasted query with a separate accent mark matches the composed title.
     expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
+    // Letters with a stroke have no accent mark to strip, but still have a plain look-alike.
+    expect(rankTitles("lodz", [thread("Łódź trip")])).toEqual(["Łódź trip"]);
+    expect(rankTitles("kobenhavn", [thread("København plan")])).toEqual(["København plan"]);
+    expect(rankTitles("da nang", [thread("Đà Nẵng notes")])).toEqual(["Đà Nẵng notes"]);
+    expect(rankTitles("agri", [thread("Ağrı map")])).toEqual(["Ağrı map"]);
     // Three letters of the last word are enough, as it is typed.
     expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
       "Migrate to Go modules",
@@ -379,6 +384,29 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
         thread("Old work", { branch: "vscode", activityAt: NOW - 400 * DAY }),
       ]),
     ).toContain("VS Code remote support");
+  });
+
+  it("matches quoted phrases across decomposed accents before whitespace", () => {
+    const query = foldSearchQuery('"café install"');
+    const composed = scoreThreadSearch(query, { title: "Café install", activityAt: null }, 0);
+    expect(composed).toMatchObject({ wholeWords: true, ranges: [{ start: 0, end: 12 }] });
+    expect(scoreThreadSearch(query, { title: "Cafe\u0301 install", activityAt: null }, 0)).toEqual({
+      ...composed,
+      ranges: [{ start: 0, end: 13 }],
+    });
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u0301install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"кафе install"'),
+        { title: "кафе\u0301 install", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
   });
 
   it("matches a query in double quotes only as whole words together, as typed", () => {

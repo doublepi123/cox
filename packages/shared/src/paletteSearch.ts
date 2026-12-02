@@ -39,6 +39,16 @@ export interface SearchRange {
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
+// Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
+const STROKE_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+};
+
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
   return character
@@ -46,7 +56,8 @@ function foldCharacter(character: string): string {
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
     .replace("ς", "σ")
-    .replace(/[‘’]/, "'");
+    .replace(/[‘’]/, "'")
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
 /**
@@ -147,6 +158,8 @@ function prepareSearchField(source: string): SearchField {
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
+// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
+const COMBINING_ACCENT = /[\u0300-\u036f]/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
@@ -449,9 +462,12 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     if (!field.wordStarts[start] && !ownBoundary) continue;
     let end = start + first.length;
     for (let word = 1; word < words.length && end !== -1; word++) {
-      let next = end;
+      let separator = end;
+      while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
+      let next = separator;
       while (next < text.length && WHITESPACE.test(text[next]!)) next++;
-      end = next > end && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
+      end =
+        next > separator && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
     }
     if (end === -1) continue;
     const endsWord =
