@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
+import * as NodeUtil from "node:util";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
@@ -29,20 +30,35 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
 
+const appendDetail = (detail: string, message: string): string => {
+  if (message.length === 0) return detail;
+  const trimmed = detail.trimEnd();
+  return trimmed.endsWith(".") ? `${trimmed} ${message}` : `${trimmed}. ${message}`;
+};
+
 export const formatFailureDetail = (detail: string, cause?: unknown): string => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
-  if (isAcpRequestError(unwrapped)) {
-    let message = unwrapped.errorMessage.trim();
-    if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-      message = `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
-    }
-    if (message.length > 0) {
-      const trimmed = detail.trimEnd();
-      const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
-      return `${prefix}${message}`;
-    }
+  if (!isAcpRequestError(unwrapped)) return detail;
+  let message = unwrapped.errorMessage.trim();
+  if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
+    message = `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
   }
-  return detail;
+  return appendDetail(detail, message);
+};
+
+const lastPrintedLines = (output: string): string => {
+  const lines = NodeUtil.stripVTControlCharacters(output)
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .map((line) => line.slice(line.lastIndexOf("\r") + 1).trim())
+    .filter((line) => line.length > 0)
+    .slice(-5)
+    .join(" ");
+  if (lines.length <= MAX_ERROR_MESSAGE_LENGTH) return lines;
+  let tail = lines.slice(-(MAX_ERROR_MESSAGE_LENGTH - 1));
+  const firstCodeUnit = tail.charCodeAt(0);
+  if (firstCodeUnit >= 0xdc00 && firstCodeUnit <= 0xdfff) tail = tail.slice(1);
+  return `…${tail.trimStart()}`;
 };
 
 type Runtime = Pick<
@@ -206,7 +222,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           failure("start", "Could not open the provider sign-in terminal.", cause),
         ),
       );
+    let printed = "";
     const detachData = process.onData((data) => {
+      printed = (printed + data).slice(-4_096);
       Queue.offerUnsafe(output, data.slice(-16_384));
     });
     const detachExit = process.onExit(({ exitCode }) => {
@@ -249,7 +267,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.forkScoped,
     );
     if ((yield* Deferred.await(exited)) !== 0)
-      return yield* failure("start", "The provider login command did not finish successfully.");
+      return yield* failure(
+        "start",
+        appendDetail(
+          "The provider login command did not finish successfully.",
+          lastPrintedLines(printed),
+        ),
+      );
   });
 
   const authenticate = Effect.fn("AcpRegistryAuth.authenticate")(function* (
