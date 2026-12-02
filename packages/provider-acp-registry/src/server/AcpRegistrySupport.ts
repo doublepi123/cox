@@ -336,7 +336,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
   }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const libc = (yield* HostProcess.IsMusl) ? "musl" : "gnu";
+    const libc = input.platform === "linux" && (yield* HostProcess.IsMusl) ? "musl" : "gnu";
     const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
     const registryDirectory = path.join(input.cacheDir, "acp-registry");
     const installsDirectory = input.toolsDir;
@@ -705,7 +705,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
   });
-  const linuxLibc = (yield* HostProcess.IsMusl) ? "musl" : "gnu";
+  const linuxLibc = platform === "linux" && (yield* HostProcess.IsMusl) ? "musl" : "gnu";
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
   const registryDirectory = path.join(input.cacheDir, "acp-registry");

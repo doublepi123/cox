@@ -22,6 +22,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { vi } from "vite-plus/test";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -2176,6 +2177,45 @@ describe("AcpRegistrySupport", () => {
 });
 
 describe("acpRegistryManagedBinaryDirectories", () => {
+  it.effect("does not probe Linux libc for Windows registry targets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fs.makeTempDirectoryScoped();
+      const toolsDir = path.join(cacheDir, "tools");
+      const getReport = vi.spyOn(process.report, "getReport");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          getReport.mockRestore();
+        }),
+      );
+      yield* AcpRegistrySupport.makeAcpRegistryCatalog({ cacheDir, toolsDir, registryUrl });
+      yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir,
+        platform: "win32",
+        architecture: "x64",
+      });
+      expect(getReport).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer().pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.succeed(HostProcess.Architecture, "x64"),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no network")),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("lists managed package and binary command directories", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
