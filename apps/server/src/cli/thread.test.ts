@@ -512,6 +512,20 @@ it("titles from a long first line without cutting a combining mark off its lette
   assert.strictEqual(decomposed, `${"a".repeat(78)}…`);
 });
 
+it("keeps a Myanmar vowel sign, flag, and joined emoji whole when shortening the title", () => {
+  for (const [size, text] of [
+    [78, "ကာ"],
+    [77, "🇺🇸"],
+    [76, "👨‍👩‍👧"],
+  ] as const) {
+    const prefix = "a".repeat(size);
+    assert.strictEqual(
+      titleFromMessage(prefix + text + " and the rest of a long line"),
+      prefix + "…",
+    );
+  }
+});
+
 it("titles from a long first line without cutting a mark outside the BMP off its letter", () => {
   const title = titleFromMessage(
     `${"a".repeat(77)}\u{11107}\u{11127} and the rest of a long first line`,

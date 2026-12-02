@@ -701,8 +701,12 @@ export const titleFromMessage = (message: string) => {
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   const cut = TITLE_MAX_CHARS - 1;
-  const segment = titleGraphemes.segment(firstLine).containing(cut);
-  return `${firstLine.slice(0, segment?.index ?? cut).trimEnd()}…`;
+  const segments = titleGraphemes.segment(firstLine);
+  let end = segments.containing(cut)?.index ?? cut;
+  while (end > 0 && /^\p{M}/u.test(firstLine.slice(end, end + 2))) {
+    end = segments.containing(end - 1)?.index ?? 0;
+  }
+  return `${firstLine.slice(0, end).trimEnd()}…`;
 };
 
 const launchWorkspaceStrategy = (input: {
