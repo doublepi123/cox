@@ -7,9 +7,10 @@ import { act, render } from "../../../test/render";
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+  useAtomCommand: (() => commandFixture.mutate) as never,
 }));
 const platformFixture = vi.hoisted(() => ({ enabled: false }));
+const commandFixture = vi.hoisted(() => ({ mutate: vi.fn() }));
 
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
@@ -223,6 +224,51 @@ it("re-enables Save when a When editor closes on an expression it could not pars
 
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+it("blocks visual When edits while the expression cannot be parsed", async () => {
+  await using screen = await render(<KeybindingsSettingsPanel />);
+  await screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" }).click();
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+  await expression.fill("terminalFocus");
+  const negate = screen
+    .getByRole("button", { name: "Negate terminalFocus" })
+    .element() as HTMLButtonElement;
+  await expression.fill("terminalFocus &&");
+  const buttons = screen.getByRole("button", { name: "Condition", exact: true });
+  await expect.element(buttons).toBeDisabled();
+  negate.focus();
+  await expect.element(expression).toHaveFocus();
+  await expression.fill("terminalFocus");
+  await expect.element(buttons).toBeEnabled();
+  await screen.getByRole("button", { name: "Negate terminalFocus" }).click();
+  await expect.element(expression).toHaveValue("!terminalFocus");
+});
+
+it("keeps an unfinished new keybinding row open when another row saves", async () => {
+  await commandFixture.mutate.withImplementation(
+    async () => ({ _tag: "Success" as const, value: [] }),
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+      await screen.getByRole("button", { name: "Add keybinding" }).click();
+      await userEvent.keyboard("composer.cycleHost");
+      await page.getByRole("option", { name: "Composer: Cycle Host" }).click();
+      await existingPill.click();
+      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      const saves = screen.getByRole("button", { name: "Save", exact: true });
+      await vi.waitFor(() => expect(saves.elements()).toHaveLength(2));
+      const save = saves.elements().find((button) => !button.matches(":disabled"));
+      if (!(save instanceof HTMLButtonElement)) throw new Error("Existing row cannot be saved");
+      await act(async () => {
+        save.click();
+        await vi.waitFor(() => expect(commandFixture.mutate).toHaveBeenCalled());
+        await commandFixture.mutate.mock.results.at(-1)?.value;
+      });
+      await expect
+        .element(screen.getByRole("combobox", { name: "Command", exact: true }))
+        .toHaveTextContent("Composer: Cycle Host");
+    },
+  );
 });
 
 it("filters actions and allows additional shortcuts for assigned commands", async () => {

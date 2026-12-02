@@ -602,11 +602,23 @@ function WhenExpressionBuilder({
           <div className="text-sm font-medium text-foreground">{t("When")}</div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="button" variant="outline" size="compact" onClick={addRootCondition}>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={!parseResult.ok}
+            onClick={addRootCondition}
+          >
             <PlusIcon className="size-3.5" />
             {t("Condition")}
           </Button>
-          <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={!parseResult.ok}
+            onClick={addRootGroup}
+          >
             <PlusIcon className="size-3.5" />
             {t("Group")}
           </Button>
@@ -639,27 +651,29 @@ function WhenExpressionBuilder({
       </div>
 
       <div className="relative">
-        {value ? (
-          <WhenExpressionNodeEditor
-            node={value}
-            variables={variables}
-            onChange={updateExpressionValue}
-            onRemove={() => updateExpressionValue(undefined)}
-          />
-        ) : (
-          <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-3">
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="compact" onClick={addRootCondition}>
-                <PlusIcon className="size-3.5" />
-                {t("Condition")}
-              </Button>
-              <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
-                <PlusIcon className="size-3.5" />
-                {t("Group")}
-              </Button>
+        <div inert={!parseResult.ok}>
+          {value ? (
+            <WhenExpressionNodeEditor
+              node={value}
+              variables={variables}
+              onChange={updateExpressionValue}
+              onRemove={() => updateExpressionValue(undefined)}
+            />
+          ) : (
+            <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-3">
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="compact" onClick={addRootCondition}>
+                  <PlusIcon className="size-3.5" />
+                  {t("Condition")}
+                </Button>
+                <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
+                  <PlusIcon className="size-3.5" />
+                  {t("Group")}
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
         {parseError ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-xs">
             {t("Fix the expression above to continue editing visually.")}
@@ -1405,7 +1419,7 @@ export function KeybindingsSettingsPanel() {
       });
     })();
   };
-  const saveKeybinding = (input: ServerUpsertKeybindingInput) => {
+  const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
     if (
       !primaryEnvironment ||
       !connectedEnvironments.every((target) =>
@@ -1429,7 +1443,7 @@ export function KeybindingsSettingsPanel() {
       setSavingCommand(null);
       const failed = results.find((result) => result._tag === "Failure");
       if (!failed) {
-        setIsAddingBinding(false);
+        if (closesNewRow) setIsAddingBinding(false);
         return;
       }
       if (!isAtomCommandInterrupted(failed)) {
@@ -1545,7 +1559,7 @@ export function KeybindingsSettingsPanel() {
               allRows={allRows}
               variables={whenVariables}
               isSaving={savingCommand !== null}
-              onSave={saveKeybinding}
+              onSave={(input) => saveKeybinding(input, true)}
               onCancel={cancelAdd}
             />
           </SettingsGroup>
