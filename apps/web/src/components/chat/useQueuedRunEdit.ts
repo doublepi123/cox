@@ -24,6 +24,8 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -285,7 +287,10 @@ export function useQueuedRunEdit(input: {
     if (activeThreadId === null) return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedEditDraftTarget(routeThreadRef, request.runId);
-    const text = stripAttachmentOnlyBootstrapPrompt(request.text);
+    const text = restoreTrailingTokenSpace(
+      stripAttachmentOnlyBootstrapPrompt(request.text),
+      collectComposerPromptInlineTokens,
+    );
     const message = serverProjection?.messages.find(
       (candidate) => candidate.id === request.messageId,
     );
