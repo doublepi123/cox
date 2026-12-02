@@ -242,6 +242,24 @@ describe("document preview contents", () => {
     expect((await book.page(29)).html).toBe("<figcaption></figcaption>".repeat(30_000));
   });
 
+  it("links EPUB anchors with a query and no path to the current chapter", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><body><p id="note">Hi</p><a href="#note">control</a><a href="?x=1#note">query</a></body></html>',
+      );
+    const { html } = await (await openEpub(archive)).page(0);
+    expect(html).toContain('<a href="#" data-epub-index="0" data-epub-anchor="note">query</a>');
+  });
+
   it("skips broken EPUB encryption metadata and reports declared DRM", async () => {
     const archive = new JSZip()
       .file(
@@ -1488,6 +1506,42 @@ describe("document preview contents", () => {
     }
   });
 
+  it("keeps each EPUB image's SVG view fragment", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="p" href="panels.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "panels.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="100" height="100" fill="red"/><rect x="100" width="100" height="100" fill="blue"/></svg>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><head><style>p{background:url("panels.svg#svgView(viewBox(100 0 100 100))")}</style></head><body><img src="panels.svg#svgView(viewBox(0,0,100,100))" alt="red"/><img src="panels.svg#svgView(viewBox(100,0,100,100))" alt="blue"/><object type="image/svg+xml" data="panels.svg#svgView(viewBox(50,0,100,100))">mixed</object><video poster="panels.svg#svgView(viewBox(0,0,50,50))"/></body></html>',
+      );
+    const { html, assets, styles } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      expect(styles?.[0]?.css).toContain(
+        `url("${assets[0]}#svgView(viewBox(100%200%20100%20100))")`,
+      );
+      expect(html).toContain(`poster="${assets[0]}#svgView(viewBox(0,0,50,50))"`);
+      const sources = [...html.matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+      expect(sources).toEqual([
+        `${assets[0]}#svgView(viewBox(0,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(100,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(50,0,100,100))`,
+      ]);
+    } finally {
+      for (const url of assets) URL.revokeObjectURL(url);
+    }
+  });
+
   it("keeps line-continued fonts in EPUB SVG stylesheets", async () => {
     const font = Buffer.concat([Buffer.from("OTTO"), Buffer.alloc(8)]).toString("base64");
     const continued = `${font.slice(0, 8)}\\\n${font.slice(8)}`;
@@ -1510,6 +1564,38 @@ describe("document preview contents", () => {
     const { styles } = await (await openEpub(archive)).page(0);
     expect(styles?.[0]?.css).toContain(`font-family: A; src: url("data:font/otf;base64,${font}")`);
     expect(styles?.[0]?.css).toContain("font-family: B; src: url(about:blank)");
+  });
+
+  it("loads EPUB stylesheet assets whose URLs use CSS escapes", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    const rules = String.raw`.control{background:url("cover art.png")} .quoted{background:url("cover\ art.png")} .bare{background:url(cover\ art.png)} .hex{background:url(cover\20 art.png)}`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover%20art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("cover art.png", png, { base64: true })
+      .file("crlf.css", String.raw`.crlf{background:url(cover\20` + "\r\n" + "art.png)}")
+      .file(
+        "one.xhtml",
+        `<html><head><style>${rules}</style><link rel="stylesheet" href="crlf.css"/></head><body><p class="control">a</p><p class="quoted">b</p><p class="bare">c</p><p class="hex">d</p><p class="crlf">e</p></body></html>`,
+      );
+    const { styles, assets } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      const url = `url("${assets[0]}")`;
+      expect(styles?.map((style) => style.css)).toEqual([
+        `.control{background:${url}} .quoted{background:${url}} .bare{background:${url}} .hex{background:${url}}`,
+        `.crlf{background:${url}}`,
+      ]);
+    } finally {
+      for (const asset of assets) URL.revokeObjectURL(asset);
+    }
   });
 
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
