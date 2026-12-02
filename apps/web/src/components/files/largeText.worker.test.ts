@@ -13,14 +13,16 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   let pageIndex = 0;
   let complete = false;
   let resolveLoaded = () => {};
-  const loaded = new Promise<void>((resolve) => {
+  let rejectLoaded = (_error: Error) => {};
+  const loaded = new Promise<void>((resolve, reject) => {
     resolveLoaded = resolve;
+    rejectLoaded = reject;
   });
   vi.stubGlobal(
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
-        if (result.type === "error") throw new Error(result.message);
+        if (result.type === "error") rejectLoaded(new Error(result.message));
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
           if (complete) resolveLoaded();
@@ -79,6 +81,24 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       ["Doe, Jane", "Engineer"],
       ['Pri"nce', 'Writer\r\nand "artist"'],
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  [1024 * 1024, ""],
+  [1024 * 1024, "\n"],
+  [1024 * 1024 + 1, ""],
+  [1024 * 1024 + 1, "\n"],
+])("limits a %i-byte TSV record ending with %j", async (length, terminator) => {
+  try {
+    const opened = openWorker({ text: "a".repeat(length) + terminator, delimiter: "\t" });
+    if (length > 1024 * 1024) {
+      await expect(opened).rejects.toThrow("A line or record exceeds the 1 MB preview limit.");
+    } else {
+      expect((await (await opened)(0))[0]?.[0]).toHaveLength(length);
+    }
   } finally {
     vi.unstubAllGlobals();
   }
