@@ -765,6 +765,7 @@ O, then {\up0 level} again.}
                     "\u001b[Aepoch 2\u001b[",
                     "2K\u001b[?25h\n",
                     "abcde\rX\u001b[1K\n",
+                    "Processing…\r\u001b[2\0KDone\n",
                   ],
                 },
                 {
@@ -779,7 +780,7 @@ O, then {\up0 level} again.}
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "text", text: "epoch 1\n\n  cde\n" },
+      { kind: "text", text: "epoch 1\n\n  cde\nDone\n" },
       { kind: "text", text: "ready" },
     ]);
   });

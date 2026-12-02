@@ -3,6 +3,12 @@ import { expect, it } from "vite-plus/test";
 import { notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
+  ["Status: waiting\r\u001b[9G\u001b[\0Kdone", "Status: done"],
+  ["Status: waiting\u001b[7\0D\u001b[Kdone", "Status: done"],
+  ["Status: waiting\r\u001b\0[9G\u001b[Kdone", "Status: done"],
+  ["HELLO\u001b\u00007\u001b[1G\u001b[KX\u001b\u00008!", "X    !"],
+  ["\uD83D\0\uDE00\u001b[2G\u001b[K!", "\uD83D!"],
+  ["keep\u001b\0]0;\u009b2K\u0007end\u001b[K", "keepend"],
   ["Processing…\r\u001b[2KDone", "Done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[7D\u001b[Kdone", "Status: done"],
