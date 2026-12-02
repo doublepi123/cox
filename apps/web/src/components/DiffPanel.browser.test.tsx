@@ -37,6 +37,7 @@ const state = vi.hoisted(() => ({
   previews: new Map<string | null, ResultAtom<ReviewDiffPreviewResult>>(),
   patch: null as unknown as ResultAtom<ReviewDiffPreviewSource>,
   filePatches: new Map<string, PatchAtom>(),
+  fileContextMenu: vi.fn(),
   requestedPaths: new Set<string>(),
   diffFilesCollapsed: false,
   diffLayout: "stacked" as ClientSettings["diffLayout"],
@@ -120,7 +121,7 @@ vi.mock("~/state/queries", () => ({
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
 vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
-vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
+vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => state.fileContextMenu }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
@@ -954,6 +955,33 @@ it("opens a repository-relative file from a nested project without a remote", as
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
     ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" }),
+  );
+});
+
+it("passes the exact filename to the diff header context menu", async () => {
+  await using _viewport = await viewportScope(1280, 800);
+  const path = " notes.txt";
+  using context = setupFiles([path]);
+  state.fileContextMenu.mockClear();
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div className="flex h-[600px] flex-col">
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await context.load(path);
+  const title = () =>
+    Array.from(screen.container.querySelectorAll("diffs-container"))
+      .map((block) => block.shadowRoot?.querySelector("[data-title]"))
+      .find((candidate) => candidate?.textContent === path);
+  await vi.waitFor(() => expect(title()).toBeDefined());
+  await act(async () =>
+    title()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, composed: true })),
+  );
+  expect(state.fileContextMenu).toHaveBeenCalledWith(
+    expect.objectContaining({ filePath: path }),
+    expect.anything(),
   );
 });
 
