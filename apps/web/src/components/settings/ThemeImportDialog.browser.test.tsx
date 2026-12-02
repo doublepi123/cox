@@ -20,6 +20,7 @@ import { ThemeImportDialog } from "./ThemeImportDialog";
 
 it.each([
   ["Dusk", "a".repeat(47), "a".repeat(47)],
+  ["Dusk", "dark", "Dusk (1)"],
   ["a".repeat(47), "a".repeat(47), "a".repeat(44) + " (1)"],
   ["a".repeat(46), "a".repeat(46) + " ", "a".repeat(44) + " (1)"],
 ])("keeps a well-formed copy name for %s", async (label, filename, expected) => {
@@ -51,6 +52,23 @@ it.each([
   await page.getByRole("button", { name: "Add theme", exact: true }).click();
   await page.getByRole("button", { name: "Keep both" }).click();
   expect(getCustomThemes().find(({ id }) => id !== original.id)?.label).toBe(expected);
+});
+
+it("clears a stale import error as soon as the JSON is edited", async () => {
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  await editor.fill("{");
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await editor.fill(JSON.stringify(theme("New Theme")));
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 });
 
 it.each(["paste", "batch"])("imports a VS Code JSONC theme via %s", async (source) => {

@@ -7,9 +7,11 @@ import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
   installCustomTheme,
+  isReservedThemeId,
   parseThemeFile,
   removeCustomTheme,
   THEME_FILE_VERSION,
+  themeIdFromName,
   updateCustomTheme,
   type ThemeDefinition,
 } from "../../themePalette";
@@ -315,7 +317,11 @@ function ThemeImportBody({
     preferredName?: string | null,
   ): ThemeDefinition => {
     const name = preferredName ? truncateThemeName(preferredName).trimEnd() : null;
-    if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
+    if (
+      name &&
+      name.toLowerCase() !== theme.label.toLowerCase() &&
+      !isReservedThemeId(themeIdFromName(name))
+    ) {
       const candidate = parseThemeFile({
         version: THEME_FILE_VERSION,
         name,
@@ -455,7 +461,14 @@ function ThemeImportBody({
                 {t("Theme JSON")}
               </label>
             </div>
-            <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
+            <ThemeJsonEditor
+              id="theme-json-editor"
+              onChange={(nextJson) => {
+                setJson(nextJson);
+                setError(null);
+              }}
+              value={json}
+            />
           </div>
         );
         if (conflicts) {
