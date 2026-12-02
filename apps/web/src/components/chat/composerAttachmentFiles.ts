@@ -22,13 +22,13 @@ interface FileAttachmentCapabilityState {
   readonly maxFileAttachmentBytes: number | null;
 }
 
-const IMAGE_MIME_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
-  gif: "image/gif",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
+const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
+  ["gif", "image/gif"],
+  ["jpeg", "image/jpeg"],
+  ["jpg", "image/jpeg"],
+  ["png", "image/png"],
+  ["webp", "image/webp"],
+]);
 
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
@@ -39,7 +39,7 @@ function inferImageMimeTypeFromName(name: string): string | null {
   if (dotIndex <= 0) {
     return null;
   }
-  return IMAGE_MIME_TYPE_BY_EXTENSION[name.slice(dotIndex + 1).toLowerCase()] ?? null;
+  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
 }
 
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
@@ -162,14 +162,6 @@ export function attachmentsToReleaseOnUploadCapabilityLoss(
   );
 }
 
-function isOnlyFileNames(text: string, files: ReadonlyArray<File>): boolean {
-  const names = new Set(files.map((file) => file.name));
-  return text
-    .split(/\r?\n/)
-    .filter((line) => line.length > 0)
-    .every((line) => names.has(line));
-}
-
 /**
  * A browser's Copy Image puts only an <img> in text/html; a chat message (QQ, WeChat) puts its text
  * beside the <img>; rich text sources (Word, Pages) put only the text there.
@@ -220,7 +212,8 @@ export function shouldHandleComposerAttachmentPaste(input: {
   }
   // Rich text sources (Word, Pages) add a picture of the text. Copy Image adds the image URL as
   // text beside an <img>, and a Finder copy adds the file names.
-  return (
-    hasImage && (input.htmlIsOnlyImage === true || isOnlyFileNames(input.plainText, input.files))
-  );
+  const lines = input.plainText.split(/\r?\n/).filter((line) => line.length > 0);
+  if (lines.length === 0) return hasImage;
+  const names = new Set(input.files.map((file) => file.name));
+  return lines.every((line) => names.has(line)) || (hasImage && input.htmlIsOnlyImage === true);
 }
