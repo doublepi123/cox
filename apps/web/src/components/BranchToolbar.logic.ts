@@ -199,13 +199,13 @@ export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
-  currentGitBranch: string | null;
+  currentGitBranch: string | null | undefined;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
-    return activeThreadBranch ?? currentGitBranch;
+    return activeThreadBranch ?? currentGitBranch ?? null;
   }
-  return currentGitBranch ?? activeThreadBranch;
+  return currentGitBranch === undefined ? activeThreadBranch : currentGitBranch;
 }
 
 export function resolveBranchTriggerLabel(input: {

@@ -10,6 +10,7 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveBranchToolbarPrBranch,
+  resolveBranchToolbarValue,
   resolveLocalCheckoutBranchMismatch,
   resolveLockedWorkspaceLabel,
   sanitizeNewRefName,
@@ -52,6 +53,28 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
       }),
     ).toBe("worktree");
   });
+});
+
+describe("resolveBranchToolbarValue", () => {
+  it.each([
+    ["local", null, "feature", "feature"],
+    ["local", null, null, null],
+    ["local", null, undefined, "main"],
+    ["worktree", "/repo-wt", null, null],
+    ["worktree", null, null, "main"],
+  ] as const)(
+    "resolves the branch in %s mode with worktree %s and HEAD %s",
+    (envMode, activeWorktreePath, currentGitBranch, expected) => {
+      expect(
+        resolveBranchToolbarValue({
+          envMode,
+          activeWorktreePath,
+          activeThreadBranch: "main",
+          currentGitBranch,
+        }),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("resolveBranchToolbarPrBranch", () => {
