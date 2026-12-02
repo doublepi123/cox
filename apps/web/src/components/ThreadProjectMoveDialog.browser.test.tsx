@@ -4,6 +4,19 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+vi.mock("~/state/filesystem", () => ({
+  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  filesystemEnvironment: { browse: () => "workspace-browser-query" },
+}));
+vi.mock("~/state/query", async (original) => ({
+  ...(await original<typeof import("~/state/query")>()),
+  useEnvironmentQuery: () => ({
+    data: { parentPath: "/work", entries: [{ name: "recovered", fullPath: "/work/recovered" }] },
+    error: null,
+    isPending: false,
+  }),
+}));
+
 const state = vi.hoisted(() => ({ move: vi.fn(), recover: vi.fn() }));
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -104,7 +117,9 @@ it("lets a missing workspace be replaced without moving the project", async () =
     }),
   );
   const folder = page.getByRole("textbox", { name: "Workspace folder" });
-  await folder.fill("/work/recovered");
+  await page.getByRole("button", { name: "Browse folders" }).click();
+  await page.getByRole("button", { name: "recovered", exact: true }).click();
+  await expect.element(folder).toHaveValue("/work/recovered");
   const useFolder = page.getByRole("button", { name: "Use folder for this thread" });
   await useFolder.click();
   await expect.element(useFolder).toBeDisabled();

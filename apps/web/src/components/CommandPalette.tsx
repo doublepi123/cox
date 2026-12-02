@@ -227,6 +227,7 @@ import {
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { openThreadProjectMoveDialog } from "./ThreadProjectMoveDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -463,6 +464,10 @@ function OpenCommandPaletteDialog(props: {
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
+  );
+  const canMoveActiveThread = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
   );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
@@ -1334,6 +1339,31 @@ function OpenCommandPaletteDialog(props: {
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "thread.copyReference",
       run: copyActiveThreadReference,
+    });
+  }
+
+  if (
+    activeThread !== null &&
+    activeThread.archivedAt === null &&
+    activeThread.lineage.relationshipToParent !== "subagent" &&
+    canMoveActiveThread &&
+    activeThreadServerConfig?.environment.capabilities.threadProjectMove === true &&
+    projects.some(
+      (project) =>
+        project.environmentId === activeThread.environmentId &&
+        project.id !== activeThread.projectId &&
+        !project.isScratch &&
+        project.archivedAt == null,
+    )
+  ) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:move-thread-to-project",
+      title: t("Move to project…"),
+      searchTerms: ["move thread", "change workspace", "project"],
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openThreadProjectMoveDialog(threadRef),
     });
   }
 

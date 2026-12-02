@@ -3178,6 +3178,7 @@ export const zh = {
   "The workspace folder is missing. Choose where this thread should work next.":
     "原工作区目录已丢失。请选择此对话接下来使用的目录。",
   "Workspace folder": "工作区目录",
+  "Browse folders": "浏览目录",
   "Workspace folder missing": "工作区目录已丢失",
   "Check workspace again": "重新检查工作区",
   "Workspace recovered": "工作区已恢复",

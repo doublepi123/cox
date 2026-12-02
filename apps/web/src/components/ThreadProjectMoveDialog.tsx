@@ -1,4 +1,9 @@
-import type { ProjectId, ScopedThreadRef, ThreadWorkspaceDestination } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadWorkspaceDestination,
+} from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -9,6 +14,8 @@ import { create } from "zustand";
 
 import { useTranslation } from "../i18n";
 import { readThreadShell, useProjects, useThreadShell } from "../state/entities";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import { useEnvironmentQuery } from "../state/query";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -62,6 +69,51 @@ export function ThreadProjectMoveDialogHost() {
   );
 }
 
+function WorkspaceFolderBrowser(props: {
+  readonly environmentId: EnvironmentId;
+  readonly folder: string;
+  readonly disabled: boolean;
+  readonly onPick: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  const access = useFilesystemReadAccess(props.environmentId);
+  const partialPath =
+    props.folder === "" ? "~/" : /[\\/]$/.test(props.folder) ? props.folder : `${props.folder}/`;
+  const listing = useEnvironmentQuery(
+    access.canReadFiles
+      ? filesystemEnvironment.browse({ environmentId: props.environmentId, input: { partialPath } })
+      : null,
+  );
+  if (access.isPending || listing.isPending) return <p role="status">{t("Loading folders…")}</p>;
+  if (!access.canReadFiles || listing.error)
+    return <p role="status">{t("Could not open this folder.")}</p>;
+  if (!listing.data) return null;
+  const { parentPath, entries } = listing.data;
+  return (
+    <div className="flex max-h-40 flex-col items-start overflow-y-auto">
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={props.disabled}
+        onClick={() => props.onPick(parentPath)}
+      >
+        {parentPath}
+      </Button>
+      {entries.map((entry) => (
+        <Button
+          key={entry.fullPath}
+          type="button"
+          variant="ghost"
+          disabled={props.disabled}
+          onClick={() => props.onPick(entry.fullPath)}
+        >
+          {entry.name}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function ThreadProjectMoveDialog(props: {
   readonly request: MoveRequest;
   readonly threadTitle: string;
@@ -72,6 +124,7 @@ function ThreadProjectMoveDialog(props: {
   const { threadRef, recovery } = props.request;
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
+  const [browseFolders, setBrowseFolders] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moveToProject = useOrchestrationCommand(threadEnvironment.moveToProject, {
@@ -89,7 +142,8 @@ function ThreadProjectMoveDialog(props: {
       (project) =>
         project.environmentId === props.request.threadRef.environmentId &&
         project.id !== props.request.sourceProjectId &&
-        !project.isScratch,
+        !project.isScratch &&
+        project.archivedAt == null,
     )
     .toSorted((left, right) => left.title.localeCompare(right.title));
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -191,6 +245,15 @@ function ThreadProjectMoveDialog(props: {
                   />
                 </label>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={pending}
+                    aria-expanded={browseFolders}
+                    onClick={() => setBrowseFolders(!browseFolders)}
+                  >
+                    {t("Browse folders")}
+                  </Button>
                   <Button type="submit" disabled={pending || !folder.trim()}>
                     {t("Use folder for this thread")}
                   </Button>
@@ -215,6 +278,14 @@ function ThreadProjectMoveDialog(props: {
                     {t("No project")}
                   </Button>
                 </div>
+                {browseFolders ? (
+                  <WorkspaceFolderBrowser
+                    environmentId={threadRef.environmentId}
+                    folder={folder}
+                    disabled={pending}
+                    onPick={setFolder}
+                  />
+                ) : null}
               </form>
             ) : null}
             <Input

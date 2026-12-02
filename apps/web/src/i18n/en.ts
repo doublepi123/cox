@@ -3386,6 +3386,7 @@ export const en = {
   "The workspace folder is missing. Choose where this thread should work next.":
     "The workspace folder is missing. Choose where this thread should work next.",
   "Workspace folder": "Workspace folder",
+  "Browse folders": "Browse folders",
   "Workspace folder missing": "Workspace folder missing",
   "Check workspace again": "Check workspace again",
   "Workspace recovered": "Workspace recovered",
