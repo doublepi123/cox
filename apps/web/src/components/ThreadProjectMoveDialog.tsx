@@ -1,4 +1,4 @@
-import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedThreadRef, ThreadWorkspaceDestination } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -25,18 +25,27 @@ import {
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
 
+interface WorkspaceRecovery {
+  readonly missingPath: string;
+  readonly canReplaceProjectFolder: boolean;
+}
+
 interface MoveRequest {
   readonly threadRef: ScopedThreadRef;
   readonly sourceProjectId: ProjectId;
+  readonly recovery?: WorkspaceRecovery;
 }
 
 const useMoveRequest = create<{ readonly request: MoveRequest | null }>(() => ({ request: null }));
 
-export function openThreadProjectMoveDialog(threadRef: ScopedThreadRef): void {
+export function openThreadProjectMoveDialog(
+  threadRef: ScopedThreadRef,
+  recovery?: WorkspaceRecovery,
+): void {
   const thread = readThreadShell(threadRef);
   if (thread === null) return;
   useMoveRequest.setState({
-    request: { threadRef, sourceProjectId: thread.projectId },
+    request: { threadRef, sourceProjectId: thread.projectId, ...(recovery ? { recovery } : {}) },
   });
 }
 
@@ -46,7 +55,7 @@ export function ThreadProjectMoveDialogHost() {
   if (request === null || thread === null) return null;
   return (
     <ThreadProjectMoveDialog
-      key={`${request.threadRef.environmentId}:${request.threadRef.threadId}:${request.sourceProjectId}`}
+      key={`${request.threadRef.environmentId}:${request.threadRef.threadId}:${request.sourceProjectId}:${request.recovery?.missingPath ?? ""}`}
       request={request}
       threadTitle={thread.title}
     />
@@ -60,13 +69,21 @@ function ThreadProjectMoveDialog(props: {
   const { t } = useTranslation();
   const projects = useProjects();
   const inputRef = useRef<HTMLInputElement>(null);
+  const { threadRef, recovery } = props.request;
   const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moveToProject = useOrchestrationCommand(threadEnvironment.moveToProject, {
     reportFailure: false,
   });
-  const close = () => useMoveRequest.setState({ request: null });
+  const moveWorkspace = useOrchestrationCommand(threadEnvironment.moveWorkspace, {
+    reportFailure: false,
+  });
+  const close = () =>
+    useMoveRequest.setState((state) =>
+      state.request === props.request ? { request: null } : state,
+    );
   const candidates = projects
     .filter(
       (project) =>
@@ -82,7 +99,31 @@ function ThreadProjectMoveDialog(props: {
       : `${project.title}\n${project.workspaceRoot}`.toLocaleLowerCase().includes(normalizedQuery),
   );
 
+  const recoveryTarget = async (target: ThreadWorkspaceDestination) => {
+    setPending(true);
+    setError(null);
+    const result = await moveWorkspace({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, target },
+    });
+    if (result._tag === "Failure") {
+      setPending(false);
+      if (!isAtomCommandInterrupted(result)) {
+        const failure = squashAtomCommandFailure(result);
+        setError(failure instanceof Error ? failure.message : t("Failed to move thread"));
+      }
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: t("Workspace recovered"),
+      description: result.value.cwd,
+    });
+    close();
+  };
+
   const selectProject = async (project: EnvironmentProject) => {
+    if (recovery) return recoveryTarget({ type: "project", projectId: project.id });
     setPending(true);
     setError(null);
     const result = await moveToProject({
@@ -118,15 +159,64 @@ function ThreadProjectMoveDialog(props: {
     >
       <DialogPopup width="md" initialFocus={inputRef}>
         <DialogHeader>
-          <DialogTitle>{t("Move thread to project")}</DialogTitle>
+          <DialogTitle>
+            {t(recovery ? "Recover thread workspace" : "Move thread to project")}
+          </DialogTitle>
           <DialogDescription>
-            {t(
-              "Only conversation content is moved. Code and uncommitted changes stay in the original project; future work uses the target project.",
-            )}
+            {recovery
+              ? t("The workspace folder is missing. Choose where this thread should work next.")
+              : t(
+                  "Only conversation content is moved. Code and uncommitted changes stay in the original project; future work uses the target project.",
+                )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex min-h-0 flex-col gap-3">
+            {recovery ? (
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!pending && folder.trim())
+                    void recoveryTarget({ type: "directory", path: folder });
+                }}
+              >
+                <p className="break-all text-muted-foreground text-sm">{recovery.missingPath}</p>
+                <label className="flex flex-col gap-2 text-sm">
+                  {t("Workspace folder")}
+                  <Input
+                    value={folder}
+                    disabled={pending}
+                    onChange={(event) => setFolder(event.target.value)}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={pending || !folder.trim()}>
+                    {t("Use folder for this thread")}
+                  </Button>
+                  {recovery.canReplaceProjectFolder ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={pending || !folder.trim()}
+                      onClick={() =>
+                        void recoveryTarget({ type: "project-directory", path: folder })
+                      }
+                    >
+                      {t("Replace project folder")}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => void recoveryTarget({ type: "scratch" })}
+                  >
+                    {t("No project")}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
             <Input
               ref={inputRef}
               aria-label={t("Search projects")}

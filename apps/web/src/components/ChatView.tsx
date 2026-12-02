@@ -56,10 +56,12 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { openThreadProjectMoveDialog } from "./ThreadProjectMoveDialog";
 import { MobileConnectionBanner } from "./chat/MobileConnectionBanner";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  WORKSPACE_MISSING_ERROR_CODE,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -1271,6 +1273,20 @@ export default function ChatView(props: ChatViewProps) {
   const serverConfig = activeThread
     ? (activeEnvironment?.serverConfig ?? null)
     : (primaryEnvironment?.serverConfig ?? null);
+  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const missingWorkspaceMessage =
+    workspacePath === undefined
+      ? null
+      : `This thread's workspace folder no longer exists or is not a directory: ${workspacePath}. Restore the folder at this path before retrying.`;
+  const canRecoverWorkspace =
+    canOperateThread &&
+    serverConfig?.environment.capabilities.threadWorkspaceMoves === true &&
+    activeThreadShell?.archivedAt === null &&
+    activeThreadShell.lineage.relationshipToParent !== "subagent" &&
+    threadErrorIsServerRuntimeError &&
+    serverRuntime?.lastError === missingWorkspaceMessage &&
+    (serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE ||
+      serverRuntime?.lastErrorCode == null);
   const providerEnvironmentId = (activeThread ? activeEnvironment : primaryEnvironment)
     ?.environmentId;
   const providerStatuses =
@@ -3414,6 +3430,16 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              {...(canRecoverWorkspace && activeThreadRef !== null && workspacePath !== undefined
+                ? {
+                    onRecoverWorkspace: () =>
+                      openThreadProjectMoveDialog(activeThreadRef, {
+                        missingPath: workspacePath,
+                        canReplaceProjectFolder:
+                          activeThread?.worktreePath === null && !activeProjectIsScratch,
+                      }),
+                  }
+                : {})}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />

@@ -3381,6 +3381,14 @@ export const en = {
   "Turn into project": "Turn into project",
   "Move to project…": "Move to project…",
   "Move thread to project": "Move thread to project",
+  "Recover workspace…": "Recover workspace…",
+  "Recover thread workspace": "Recover thread workspace",
+  "The workspace folder is missing. Choose where this thread should work next.":
+    "The workspace folder is missing. Choose where this thread should work next.",
+  "Workspace folder": "Workspace folder",
+  "Workspace recovered": "Workspace recovered",
+  "Use folder for this thread": "Use folder for this thread",
+  "Replace project folder": "Replace project folder",
   "Only conversation content is moved. Code and uncommitted changes stay in the original project; future work uses the target project.":
     "Only conversation content is moved. Code and uncommitted changes stay in the original project; future work uses the target project.",
   "No other projects are available.": "No other projects are available.",

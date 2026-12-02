@@ -302,6 +302,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    moveWorkspace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:move-workspace",
+      tag: WS_METHODS.threadsMoveWorkspace,
+      scheduler,
+      concurrency,
+    }),
     updateMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:update-metadata",
       execute: updateThreadMetadata,

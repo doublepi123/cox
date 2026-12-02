@@ -24,6 +24,7 @@ export function ChatBannerLane(props: {
   threadErrorClass: OrchestrationV2ProviderFailureClass | null;
   threadErrorCode: string | null;
   threadErrorBannerKey: string | null;
+  onRecoverWorkspace?: () => void;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
 }) {
@@ -52,6 +53,7 @@ export function ChatBannerLane(props: {
         error={threadError}
         errorClass={threadErrorClass}
         errorCode={threadErrorCode}
+        {...(props.onRecoverWorkspace ? { onRecoverWorkspace: props.onRecoverWorkspace } : {})}
         onDismiss={() => {
           setThreadError(threadId, null);
           dismissThreadErrorBannerForSession(threadErrorBannerKey);

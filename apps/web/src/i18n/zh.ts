@@ -3173,6 +3173,14 @@ export const zh = {
   "Turn into project": "转换为项目",
   "Move to project…": "移动到项目…",
   "Move thread to project": "移动对话到项目",
+  "Recover workspace…": "恢复工作区…",
+  "Recover thread workspace": "恢复对话工作区",
+  "The workspace folder is missing. Choose where this thread should work next.":
+    "原工作区目录已丢失。请选择此对话接下来使用的目录。",
+  "Workspace folder": "工作区目录",
+  "Workspace recovered": "工作区已恢复",
+  "Use folder for this thread": "仅为此对话使用该目录",
+  "Replace project folder": "替换项目目录",
   "Only conversation content is moved. Code and uncommitted changes stay in the original project; future work uses the target project.":
     "仅移动对话内容。代码和未提交变更保留在原项目中；后续工作将在目标项目中进行。",
   "No other projects are available.": "没有可移动到的其他项目。",

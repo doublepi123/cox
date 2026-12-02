@@ -75,11 +75,13 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss,
   errorClass,
   errorCode,
+  onRecoverWorkspace,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
   onDismiss?: () => void;
+  onRecoverWorkspace?: () => void;
 }) {
   const { t: translateUi } = useTranslation();
   if (!error) return null;
@@ -110,8 +112,13 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
           )}
         </AlertDescription>
-        {(chatGptLimit || onDismiss) && (
+        {(chatGptLimit || onRecoverWorkspace || onDismiss) && (
           <AlertAction>
+            {onRecoverWorkspace ? (
+              <Button variant="default" size="sm" onClick={onRecoverWorkspace}>
+                {translateUi("Recover workspace…")}
+              </Button>
+            ) : null}
             {workspaceLimit ? (
               <Button variant="default" size="sm" onClick={copyAdminRequest}>
                 {translateUi("Copy request for admin")}

@@ -84,6 +84,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -8937,6 +8938,66 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         "Only a No project thread with its own folder can become a project.",
       );
     }),
+  );
+});
+
+const layerWorkspaceRecoveryTest = ThreadWorkspaceService.layer.pipe(
+  Layer.provide(
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      isScratchProject: () => Effect.succeed(false),
+      namedProjectsRoot: "/unused",
+    }),
+  ),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(layerProjectDeletionTest),
+);
+
+it.layer(layerWorkspaceRecoveryTest)("thread workspace recovery", (it) => {
+  it.effect("repairs the root of a project after its folder is moved", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const original = path.join(base, "original");
+      const replacement = path.join(base, "replacement");
+      yield* fs.makeDirectory(original);
+      const projectId = ProjectId.make("workspace-recovery-project");
+      const threadId = ThreadId.make("workspace-recovery-thread");
+      yield* projects.create({
+        commandId: CommandId.make("workspace-recovery-project-create"),
+        projectId,
+        title: "Workspace recovery",
+        workspaceRoot: original,
+      });
+      yield* threads.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("workspace-recovery-thread-create"),
+        threadId,
+        projectId,
+        title: "Keep this conversation",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* fs.rename(original, replacement);
+      const moved = yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "project-directory", path: replacement },
+      });
+      assert.deepEqual(moved, { projectId, cwd: replacement });
+      assert.equal(
+        Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot,
+        replacement,
+      );
+      assert.equal((yield* threads.getThreadShell(threadId))?.title, "Keep this conversation");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

@@ -4,7 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({ move: vi.fn() }));
+const state = vi.hoisted(() => ({ move: vi.fn(), recover: vi.fn() }));
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
@@ -40,14 +40,15 @@ vi.mock(
   "~/state/threads",
   () =>
     ({
-      threadEnvironment: { moveToProject: "move-to-project" },
+      threadEnvironment: { moveToProject: "move-to-project", moveWorkspace: "move-workspace" },
     }) as never,
 );
 vi.mock(
   "~/state/use-orchestration-command",
   () =>
     ({
-      useOrchestrationCommand: () => state.move,
+      useOrchestrationCommand: (command: string) =>
+        command === "move-workspace" ? state.recover : state.move,
     }) as never,
 );
 
@@ -80,5 +81,40 @@ it("searches for a target project and moves only the conversation", async () => 
       expectedProjectId: ProjectId.make("project-a"),
     },
   });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("lets a missing workspace be replaced without moving the project", async () => {
+  let settle!: (value: ReturnType<typeof AsyncResult.success>) => void;
+  state.recover.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+  );
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadProjectMoveDialogHost />
+    </RegistryContext.Provider>,
+  );
+  await act(() =>
+    openThreadProjectMoveDialog(threadRef, {
+      missingPath: "/work/source",
+      canReplaceProjectFolder: true,
+    }),
+  );
+  const folder = page.getByRole("textbox", { name: "Workspace folder" });
+  await folder.fill("/work/recovered");
+  const useFolder = page.getByRole("button", { name: "Use folder for this thread" });
+  await useFolder.click();
+  await expect.element(useFolder).toBeDisabled();
+  expect(state.recover).toHaveBeenCalledOnce();
+  expect(state.recover).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, target: { type: "directory", path: "/work/recovered" } },
+  });
+  await act(() =>
+    settle(AsyncResult.success({ projectId: ProjectId.make("project-a"), cwd: "/work/recovered" })),
+  );
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
