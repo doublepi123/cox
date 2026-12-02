@@ -3730,8 +3730,12 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe("Fix the flaky login test");
   });
 
-  it("does not split an emoji when shortening a long first message into a title", () => {
-    const prompt = `${"a".repeat(99)}🚀 then deploy`;
+  it.each([
+    ["🚀", 99],
+    ["🇺🇸", 98],
+    ["👨‍👩‍👧", 98],
+  ])("does not split %s when shortening the first message into a title", (emoji, length) => {
+    const prompt = `${"a".repeat(length)}${emoji} then deploy`;
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -3746,7 +3750,7 @@ describe("parseAgentSessionTranscript", () => {
       lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
     });
 
-    expect(thread?.title).toBe("a".repeat(99));
+    expect(thread?.title).toBe("a".repeat(length));
   });
 
   it.each([

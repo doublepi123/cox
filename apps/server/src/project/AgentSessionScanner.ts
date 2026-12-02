@@ -455,18 +455,17 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
   };
 }
 
+const importedTitleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
   const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).replace(
     WAKE_ENVELOPE,
     "$1",
   );
   const line = request.trim().split("\n")[0] ?? "";
-  return (
-    line
-      .slice(0, 100)
-      .replace(/[\uD800-\uDBFF]$/u, "")
-      .trim() || undefined
-  );
+  if (line.length <= 100) return line.trim() || undefined;
+  const boundary = importedTitleGraphemes.segment(line).containing(100)?.index ?? 100;
+  return line.slice(0, boundary).trim() || undefined;
 }
 
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
