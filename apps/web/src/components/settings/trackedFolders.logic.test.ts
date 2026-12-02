@@ -61,9 +61,23 @@ describe("resolveTrackedFolderInput", () => {
     expect(resolveTrackedFolderInput(input)).toEqual(expected);
   });
 
+  it("resolves dot segments of a typed path so the folder is not named ..", () => {
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/repos/tools/..",
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+      }),
+    ).toEqual({ path: "/srv/repos", name: "repos" });
+  });
+
   it.each(["", "   ", "~/code/too", "relative/path"])("rejects %j without a listing", (query) => {
     expect(
-      resolveTrackedFolderInput({ query, listedDirectoryPath: null, exactEntryPath: null }),
+      resolveTrackedFolderInput({
+        query,
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+      }),
     ).toBeNull();
   });
 });
