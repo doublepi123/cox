@@ -77,6 +77,52 @@ it("closes the add menu and releases Mod+T when no surface can be added", async 
   expect(await press()).toBe(false);
 });
 
+it("cancels a tab drag when the thread changes before pointer release", async () => {
+  const surfaces: RightPanelSurface[] = [
+    { id: "diff", kind: "diff" },
+    { id: "files", kind: "files" },
+    { id: "pull-requests", kind: "pull-requests" },
+  ];
+  const firstMove = vi.fn();
+  const nextMove = vi.fn();
+  await using screen = await render(
+    tabs(false, {
+      surfaces,
+      activeSurfaceId: "diff",
+      selectionScope: "first",
+      onMoveSurfaces: firstMove,
+    }),
+  );
+  const diff = screen.getByRole("button", { name: "Diff", exact: true });
+  const files = screen.getByRole("button", { name: "Files", exact: true });
+  const requests = screen.getByRole("button", { name: "Pull requests", exact: true });
+  await userEvent.click(files, { modifiers: ["Shift"] });
+  await expect.element(diff).toHaveAttribute("aria-pressed", "true");
+  await userEvent.hover(files);
+  await commands.pointerDown();
+  try {
+    await userEvent.hover(files, { position: { x: 1, y: 5 } });
+    await userEvent.hover(requests, { force: true });
+    await vi.waitFor(() => {
+      expect(getComputedStyle(files.element().closest("[data-selected-tab]")!).transform).not.toBe(
+        "none",
+      );
+    });
+    await screen.rerender(
+      tabs(false, {
+        surfaces,
+        activeSurfaceId: "diff",
+        selectionScope: "next",
+        onMoveSurfaces: nextMove,
+      }),
+    );
+  } finally {
+    await commands.pointerUp();
+  }
+  expect(firstMove).not.toHaveBeenCalled();
+  expect(nextMove).not.toHaveBeenCalled();
+});
+
 it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {
   const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
   const files: RightPanelSurface = { id: "files", kind: "files" };
