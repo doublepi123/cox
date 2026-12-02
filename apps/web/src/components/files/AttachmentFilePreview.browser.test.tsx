@@ -4243,6 +4243,63 @@ it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () =
   expect(selection).not.toContain("notes.md");
 });
 
+it("copies ODS rows outside the viewport and escapes formula-like text", async () => {
+  const values = [
+    ...Array.from({ length: 147 }, (_, index) => "Shipment " + (index + 1)),
+    "-12.50",
+    "+3",
+    "Final shipment",
+  ];
+  const rows = values
+    .map(
+      (value, index) =>
+        "<table:table-row><table:table-cell " +
+        (index === 147
+          ? 'office:value-type="float" office:value="-12.50"'
+          : 'office:value-type="string"') +
+        "><text:p>" +
+        value +
+        "</text:p></table:table-cell></table:table-row>",
+    )
+    .join("");
+  const file = await new JSZip()
+    .file(
+      "content.xml",
+      '<office:document><table:table table:name="Shipments">' +
+        rows +
+        "</table:table></office:document>",
+    )
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", flexDirection: "column", height: 200 }}>
+      <AttachmentFilePreview
+        name="shipments.ods"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  const first = screen.getByText("Shipment 1", { exact: true });
+  await expect.element(first).toBeVisible();
+  expect(screen.getByText("Final shipment", { exact: true }).query()).toBeNull();
+  await userEvent.click(first);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await vi.waitFor(() => {
+    const clipboardData = new DataTransfer();
+    first
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+      );
+    expect(clipboardData.getData("text/plain").split(/\r?\n/)).toEqual([
+      ...values.slice(0, 148),
+      "'+3",
+      "Final shipment",
+    ]);
+  });
+});
+
 it("copies CSV rows outside the viewport after Select All", async () => {
   const csv =
     "name,city\n" +

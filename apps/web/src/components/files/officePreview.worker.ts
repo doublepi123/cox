@@ -1,3 +1,5 @@
+import { toTsv } from "@betteroffice/xlsx/headless";
+import type { ParsedOdsWorkbook } from "./extendedDocumentPreview";
 import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
 import { boundedArchive, prepareOffice } from "./officeArchive";
@@ -11,7 +13,7 @@ let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
 let pendingEpubPage: number | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
-let workbook: string[][][] = [];
+let workbook: ParsedOdsWorkbook["sheets"] = [];
 function reply(result: OfficeWorkerResult) {
   self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
 }
@@ -49,14 +51,29 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     }
     return;
   }
-  if (input.type === "sheet-page") {
-    const rows = workbook[input.sheet];
-    if (!rows) throw new Error("This sheet is unavailable.");
+  if (input.type === "sheet-page" || input.type === "sheet-copy") {
+    const sheet = workbook[input.sheet];
+    if (!sheet) throw new Error("This sheet is unavailable.");
+    if (input.type === "sheet-copy") {
+      const text = toTsv(
+        sheet.rows.map((row, index) =>
+          row.map((input, column) => ({
+            input,
+            isFormula: sheet.signedNumberColumns[index]?.includes(column) ?? false,
+          })),
+        ),
+      );
+      reply({ type: "sheet-copy", sheet: input.sheet, text });
+      return;
+    }
     reply({
       type: "sheet-page",
       sheet: input.sheet,
       index: input.index,
-      rows: rows.slice(input.index * PREVIEW_PAGE_ROWS, (input.index + 1) * PREVIEW_PAGE_ROWS),
+      rows: sheet.rows.slice(
+        input.index * PREVIEW_PAGE_ROWS,
+        (input.index + 1) * PREVIEW_PAGE_ROWS,
+      ),
     });
     return;
   }
@@ -85,10 +102,10 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
   await unlockOpenDocument(archive, password);
   const result = await openDocument(archive, input.kind);
   if (result.type === "ods") {
-    workbook = result.sheets.map((sheet) => sheet.rows);
+    workbook = result.sheets;
     reply({
       ...result,
-      sheets: result.sheets.map((sheet) => ({
+      sheets: result.sheets.map(({ signedNumberColumns: _signedNumberColumns, ...sheet }) => ({
         ...sheet,
         rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
       })),

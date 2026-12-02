@@ -9,6 +9,7 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { decodeHTMLAttribute, decodeHTMLStrict as decodeEntities } from "entities";
 import type JSZip from "jszip";
 import { officeXmlDecoder } from "./officeArchive";
+import { isSignedNumberDisplay } from "./office/sheet-cells";
 
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 
@@ -516,10 +517,19 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
     throw new Error("This document contains invalid repeated content.");
   return end;
 }
+export interface ParsedOdsWorkbook {
+  readonly type: "ods";
+  readonly sheets: Array<
+    Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
+      readonly signedNumberColumns: Partial<Record<number, number[]>>;
+    }
+  >;
+}
+
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<OfficeWorkerResult> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
   markupBytes = 0;
   const content = await archive.file("content.xml")?.async("uint8array");
   if (!content?.length) throw new Error("This OpenDocument file has no readable content.");
@@ -540,6 +550,7 @@ export async function openDocument(
       type: "ods",
       sheets: visible.map((table, index) => {
         const rows: string[][] = [];
+        const signedNumberColumns: Record<number, number[]> = {};
         const rowIndexes: number[] = [];
         let truncated = false;
         const pendingEmptyRows: number[] = [];
@@ -574,6 +585,7 @@ export async function openDocument(
             continue;
           }
           const cells: string[] = [];
+          const signedColumns: number[] = [];
           let column = 0;
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
@@ -594,7 +606,14 @@ export async function openDocument(
             const end = odsColumnRunEnd(cell, column);
             if ((columnIndexes[cells.length] ?? Infinity) < end && value.length > 10_000)
               throw new Error("A spreadsheet cell is too large to preview.");
-            while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
+            const type = cell.attrs["office:value-type"];
+            const signedNumber =
+              (type === "float" || type === "percentage" || type === "currency") &&
+              isSignedNumberDisplay(value);
+            while ((columnIndexes[cells.length] ?? Infinity) < end) {
+              if (signedNumber) signedColumns.push(cells.length);
+              cells.push(value);
+            }
             if (value && !truncated) {
               // Find the first omitted range whose exclusive end is after this run starts.
               let lower = 0;
@@ -627,6 +646,7 @@ export async function openDocument(
             cellBytes += cells.reduce((size, cell) => size + cell.length, 0);
             if (cellBytes > 8 * 1024 * 1024)
               throw new Error("This spreadsheet has too much text to preview.");
+            if (signedColumns.length) signedNumberColumns[rows.length] = signedColumns;
             rows.push(cells);
             rowIndexes.push(firstRow + i);
           }
@@ -636,6 +656,7 @@ export async function openDocument(
             ? table.attrs["table:name"]
             : `Sheet ${index + 1}`,
           rows,
+          signedNumberColumns,
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
