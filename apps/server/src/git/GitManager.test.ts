@@ -840,6 +840,26 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("keeps emoji and dependent vowel signs together when shortening a commit subject", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const { manager } = yield* makeManager();
+      for (const [prefix, cluster] of [
+        [67, "👩‍💻"],
+        [68, "ကါ"],
+      ] as const) {
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), cluster);
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(prefix)}${cluster}bbbb`,
+        });
+        expect(result.toast.description).toBe(`${"a".repeat(prefix)}...`);
+      }
+    }),
+  );
+
   it.effect(
     "publishes local Git changes during a held PR lookup without caching its old branch",
     () =>

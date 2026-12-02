@@ -491,8 +491,12 @@ function shortenSha(sha: string | undefined): string | null {
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function cutText(value: string, end: number): string {
-  const segment = graphemeSegmenter.segment(value).containing(end);
-  return value.slice(0, segment?.index ?? end);
+  const segments = graphemeSegmenter.segment(value);
+  let boundary = segments.containing(end)?.index ?? Math.min(end, value.length);
+  while (boundary > 0 && /^\p{M}/u.test(value.slice(boundary, boundary + 2))) {
+    boundary = segments.containing(boundary - 1)?.index ?? 0;
+  }
+  return value.slice(0, boundary);
 }
 
 function truncateText(
