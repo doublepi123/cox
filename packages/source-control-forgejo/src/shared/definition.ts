@@ -87,7 +87,14 @@ export const definition = defineSourceControl({
   changeRequestUrlFromReferenceAutolink: () => null,
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
-  changeRequestActions: new Set(["merge", "close", "reopen", "update-branch"] as const),
+  changeRequestActions: new Set([
+    "merge",
+    "close",
+    "reopen",
+    "update-branch",
+    "enable-auto-merge",
+    "disable-auto-merge",
+  ] as const),
   // `fj` does not check out by number, so the command is one any clone can run.
   checkoutCommand: ({ number, repositoryUrl }) =>
     repositoryUrl
