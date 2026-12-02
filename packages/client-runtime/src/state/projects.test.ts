@@ -18,6 +18,14 @@ describe("isScratchProject", () => {
 });
 
 describe("resolveProjectPathForDispatch", () => {
+  it("collapses dot segments in a typed home path so the project is not named ..", () => {
+    const path = resolveProjectPathForDispatch("~/code/app/..", null);
+    expect(path).toBe("~/code");
+    expect(inferProjectTitleFromPath(path)).toBe("code");
+    expect(resolveProjectPathForDispatch("~/code/./app/../lib/", null)).toBe("~/code/lib");
+    expect(resolveProjectPathForDispatch("~/../shared", null)).toBe("~/../shared");
+  });
+
   it("keeps literal backslashes in relative POSIX project paths", () => {
     expect(resolveProjectPathForDispatch("./docs\\archive", "/workspace/app")).toBe(
       "/workspace/app/docs\\archive",
