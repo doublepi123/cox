@@ -260,6 +260,18 @@ describe("pull request body segmentation", () => {
     expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
   });
 
+  it("keeps a video after indented examples in long descriptions", () => {
+    for (const example of [
+      "Release notes.\n\n".repeat(1100) + "\t~~~",
+      "a".repeat(17_000) + "\n===\n\t~~~",
+      "<!--\n" + "a".repeat(17_000) + "\n-->\n\t~~~",
+    ]) {
+      const segments = splitPullRequestBody(`${example}\n\nhttps://example.com/demo.mp4`);
+      expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+      expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+    }
+  });
+
   it("only lets a list starting at 1 open a fence inside prose", () => {
     const splitSegments = (body: string) => splitPullRequestBody(body);
     const body = "Intro\n2. ~~~\n   https://example.com/demo.mp4";
