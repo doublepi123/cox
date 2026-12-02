@@ -17,7 +17,7 @@ it("copies a data URL image without fetching it", async () => {
 
 it("decodes percent-escaped bytes in a non-base64 data URL", async () => {
   const escaped = PNG_BYTES.map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
-  const png = await readMediaPng(`data:image/png,${escaped}`);
+  const png = await readMediaPng(`data:image/png;name="scan;base64;copy",${escaped}`);
 
   expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
 });
@@ -26,6 +26,14 @@ it("accepts case-insensitive data URL markers and escapes in base64", async () =
   const base64 = btoa(String.fromCharCode(...PNG_BYTES)).replaceAll("=", "%3D");
   const png = await readMediaPng(`DATA:image/png;BASE64,${base64}`);
 
+  expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
+});
+
+it("preserves PNG bytes when the media type ends in whitespace", async () => {
+  const base64 = btoa(String.fromCharCode(...PNG_BYTES));
+  const png = await readMediaPng(`data:image/png ;base64,${base64}`);
+
+  expect(png.type).toBe("image/png");
   expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
 });
 
