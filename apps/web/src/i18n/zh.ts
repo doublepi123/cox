@@ -106,6 +106,8 @@ export const zh = {
   "+{count} more in Pull requests": "拉取请求中还有 {count} 项",
   "+{count} more": "还有 {count} 项",
   "Stash is full": "暂存已满",
+  "Could not move the queued message to the stash": "无法将排队消息移至暂存",
+  "The message is still queued.": "该消息仍在队列中。",
   "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.":
     "暂存最多保留 {max} 条提示。请恢复或删除一条以腾出空间。输入框中的内容仍然保留。",
   "{environment}: {count} more result.": "{environment}：另有 {count} 个结果。",

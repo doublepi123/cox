@@ -68,6 +68,8 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import type { QueuedMessageStashMove } from "./useComposerStash";
+import { translateCurrent } from "../../i18n";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -219,7 +221,9 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -389,11 +393,39 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  const removeEditedRun = useStableCallback(async (move: QueuedMessageStashMove) => {
+    const finishRemoval = editing === null ? null : queuedRunEdits.startSave(editKey);
+    if (editing === null || finishRemoval === null) {
+      move.unstash();
+      return false;
+    }
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const before = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag !== "Success") {
+      move.unstash();
+      finishRemoval(false);
+      toastManager.add({
+        type: "error",
+        title: translateCurrent("Could not move the queued message to the stash"),
+        description: translateCurrent("The message is still queued."),
+      });
+      return false;
+    }
+    const store = useComposerDraftStore.getState();
+    const after = store.getComposerDraft(draftTarget);
+    const changed = before !== after;
+    if (changed && queuedRunEdits.get(editKey) === editing) {
+      for (const file of before?.files ?? []) {
+        if (after?.files.includes(file)) store.removeFile(draftTarget, file.id);
+      }
+    }
+    if (finishRemoval(!changed) && !changed) {
+      move.clearComposer();
+      clearEditDraft(runId);
+      focusComposerSoon();
+    }
+    return true;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

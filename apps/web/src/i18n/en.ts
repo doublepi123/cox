@@ -148,6 +148,9 @@ export const en = {
   "+{count} more in Pull requests": "+{count} more in Pull requests",
   "+{count} more": "+{count} more",
   "Stash is full": "Stash is full",
+  "Could not move the queued message to the stash":
+    "Could not move the queued message to the stash",
+  "The message is still queued.": "The message is still queued.",
   "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.":
     "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.",
   "{environment}: {count} more result.": "{environment}: {count} more result.",

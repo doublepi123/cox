@@ -66,6 +66,11 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
+export interface QueuedMessageStashMove {
+  readonly unstash: () => void;
+  readonly clearComposer: () => void;
+}
+
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
@@ -103,8 +108,7 @@ export function useComposerStash(input: {
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
-    /** Ends the edit and removes the queued message once its text is stashed. */
-    readonly onMovedToStash: () => void;
+    readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
 }) {
   const {
@@ -593,26 +597,38 @@ export function useComposerStash(input: {
         });
       }
 
-      promptRef.current = "";
-      clearComposerDraftPromptAndImages(stashTarget);
-      clearComposerDraftTerminalContexts(stashTarget);
-      setComposerDraftThreadContexts(stashTarget, []);
-      for (const comment of composerReviewComments) {
-        removeComposerDraftReviewComment(stashTarget, comment.id);
+      const clearComposer = () => {
+        const targetOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
+        clearComposerDraftPromptAndImages(stashTarget);
+        clearComposerDraftTerminalContexts(stashTarget);
+        setComposerDraftThreadContexts(stashTarget, []);
+        for (const comment of composerReviewComments) {
+          removeComposerDraftReviewComment(stashTarget, comment.id);
+        }
+        for (const annotation of composerPreviewAnnotations) {
+          releaseAttachmentUpload(annotation.id);
+          removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
+        }
+        setComposerDraftPrompt(stashTarget, "");
+        for (const image of images) {
+          releaseAttachmentUpload(image.id);
+        }
+        if (targetOpen) {
+          promptRef.current = "";
+          setComposerCursor(0);
+          setComposerTrigger(null);
+        }
+      };
+      if (movedQueuedMessage) {
+        const moved = await movedQueuedMessage.onMovedToStash({
+          unstash: () => takeStashEntry(entryId),
+          clearComposer,
+        });
+        if (!moved) return;
+      } else {
+        clearComposer();
       }
-      for (const annotation of composerPreviewAnnotations) {
-        releaseAttachmentUpload(annotation.id);
-        removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
-      }
-      setComposerDraftPrompt(stashTarget, "");
-      for (const image of images) {
-        releaseAttachmentUpload(image.id);
-      }
-      setComposerCursor(0);
-      setComposerTrigger(null);
       pulseStashBadge();
-      // The stash now holds the edited text; leaving the message queued would still send it.
-      movedQueuedMessage?.onMovedToStash();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole

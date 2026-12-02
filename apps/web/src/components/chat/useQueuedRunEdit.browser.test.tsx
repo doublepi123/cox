@@ -45,7 +45,7 @@ const mocks = await vi.hoisted(async () => {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -552,7 +552,12 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    await act(() => requireHook(hook).removeEditedRun());
+    const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+    await act(async () => {
+      expect(await requireHook(hook).removeEditedRun(move)).toBe(true);
+    });
+    expect(move.unstash).not.toHaveBeenCalled();
+    expect(move.clearComposer).toHaveBeenCalledOnce();
 
     expect(requireHook(hook).isEditing).toBe(false);
     expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
@@ -560,6 +565,33 @@ describe("useQueuedRunEdit", () => {
       environmentId: THREAD_A.environmentId,
       input: { threadId: THREAD_A.threadId, runId: RUN },
     });
+  });
+
+  it("keeps the edit open and rolls back the stash when cancellation is refused", async () => {
+    const { hook } = setup();
+    let rejectCancel: (() => void) | undefined;
+    mocks.cancelQueuedRun.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          rejectCancel = () => resolve({ _tag: "Failure" });
+        }),
+    );
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const target = requireHook(hook).draftTarget;
+    const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+    let removal: Promise<boolean> | undefined;
+    await act(() => {
+      removal = requireHook(hook).removeEditedRun(move);
+    });
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(rejectCancel).toBeDefined();
+    await act(() => rejectCancel?.());
+    expect(await removal).toBe(false);
+    expect(move.unstash).toHaveBeenCalledOnce();
+    expect(move.clearComposer).not.toHaveBeenCalled();
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe("changed");
   });
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
