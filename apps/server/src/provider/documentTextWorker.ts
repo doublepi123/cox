@@ -68,9 +68,9 @@ type TextPart =
   | { columnGap: number }
   | { imageDescription: string }
   | { fallback: string }
-  | { notebookOutput: Iterable<string> };
+  | { notebookCell: string; source: Iterable<string>; outputs: Iterable<string> };
 
-const NOTEBOOK_OUTPUT_HEADING = "\nOutput:\n";
+const NOTEBOOK_OUTPUT_HEADING = "Output:\n";
 const NOTEBOOK_OUTPUT_TEXT = /[^\s\0]/u;
 
 const TRUNCATED = "\n\n[Extracted text truncated at document extraction limits.]";
@@ -883,6 +883,20 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
+function hasXhtmlHeadingText(node: XmlNode): boolean {
+  const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+  for (const part of text(node)) {
+    if (typeof part === "string" && visible.test(part)) return true;
+    if (
+      typeof part === "object" &&
+      "imageDescription" in part &&
+      visible.test(part.imageDescription)
+    )
+      return true;
+  }
+  return false;
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN_XML_NODES.has(node.name)) return;
   if (node.imageDescription !== undefined) {
@@ -901,15 +915,17 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
     } else if (["p", "h"].includes(child.name) || /^h[1-6]$/.test(child.name)) {
       yield THEMATIC_BREAK;
       const style = all(child, "pStyle", ["pPrChange", "txbxContent"]).next().value;
+      const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
           ? Number(child.attrs["outline-level"]) || 1
-          : /^h[1-6]$/.test(child.name)
+          : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level) yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && (!xhtmlHeading || hasXhtmlHeadingText(child)))
+        yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
@@ -1279,16 +1295,25 @@ function* notebook(source: string): Generator<TextPart, void> {
       : NodeUtil.stripVTControlCharacters(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
+    let needsLineBreak = false;
+    function* line(text: string, keepEmpty = false) {
+      if (keepEmpty || /[^\0]/u.test(text)) {
+        if (needsLineBreak) yield "\n";
+        needsLineBreak = !/\n\0*$/u.test(text);
+      }
+      yield text;
+    }
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
       if (group.kind === "stream") {
-        yield outputText(group.text, true);
-        yield "\n";
+        yield* line(outputText(group.text, true));
         continue;
       }
       const output = group.output;
       if (!output || typeof output !== "object") continue;
       if ("text" in output)
-        yield outputText(output.text, "output_type" in output && output.output_type === "stream");
+        yield* line(
+          outputText(output.text, "output_type" in output && output.output_type === "stream"),
+        );
       else if (
         "data" in output &&
         output.data &&
@@ -1298,36 +1323,35 @@ function* notebook(source: string): Generator<TextPart, void> {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
-        yield "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
-          ? outputText(output.data["text/markdown"])
-          : plain;
+        yield* line(
+          "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
+            ? outputText(output.data["text/markdown"])
+            : plain,
+        );
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
-        if (NOTEBOOK_OUTPUT_TEXT.test(name + value)) {
-          yield name;
-          if ("evalue" in output) yield ": " + value;
-        } else yield name + value;
-        yield "\n";
+        yield* line(
+          "evalue" in output && NOTEBOOK_OUTPUT_TEXT.test(name + value)
+            ? `${name}: ${value}`
+            : name + value,
+        );
         if ("traceback" in output)
-          for (const line of lines(output.traceback)) {
-            yield NodeUtil.stripVTControlCharacters(line);
-            yield "\n";
+          for (const frame of lines(output.traceback)) {
+            yield* line(NodeUtil.stripVTControlCharacters(frame), true);
           }
       }
-      yield "\n";
     }
   }
   for (const [index, cell] of book.cells.entries()) {
     if (index >= 10_000) throw new Truncation("Notebook cell limit");
     if (!cell || typeof cell !== "object") continue;
     const kind = "cell_type" in cell && cell.cell_type === "code" ? "code" : "markdown";
-    yield `## Cell ${index + 1} (${kind})\n`;
-    if ("source" in cell) yield* lines(cell.source);
-    if ("outputs" in cell && Array.isArray(cell.outputs)) {
-      yield { notebookOutput: cellOutputParts(cell.outputs) };
-    }
-    yield "\n\n";
+    yield {
+      notebookCell: `## Cell ${index + 1} (${kind})`,
+      source: lines(cell.source),
+      outputs: cellOutputParts(Array.isArray(cell.outputs) ? cell.outputs : []),
+    };
   }
 }
 
@@ -2008,6 +2032,18 @@ export async function extractDocumentText(path: string, extension: string): Prom
     remaining -= Math.min(raw.length, remaining);
     return value;
   };
+  let notebookTail = "\n\n";
+  const notebookPadding = (gap: "\n" | "\n\n") =>
+    gap.slice(/\n\r?\n$/u.test(notebookTail) ? 2 : notebookTail.endsWith("\n") ? 1 : 0);
+  const appendNotebook = (value: string) => {
+    if (!value) return;
+    result += value;
+    notebookTail = (notebookTail + value.slice(-3)).slice(-3);
+  };
+  const writeNotebook = (raw: string) => {
+    appendNotebook(takeRaw(raw));
+    if (remaining === 0) throw new Truncation("Output budget");
+  };
   try {
     // Charge raw text before normalization so repeated whitespace also exhausts the budget.
     for await (let part of document(path, extension)) {
@@ -2055,29 +2091,35 @@ export async function extractDocumentText(path: string, extension: string): Prom
       } else if ("imageDescription" in part) {
         raw = part.imageDescription;
         isImageDescription = true;
-      } else if ("notebookOutput" in part) {
+      } else if ("notebookCell" in part) {
+        writeNotebook(notebookPadding("\n\n") + part.notebookCell);
+        let firstSource = true;
+        for (const source of part.source) {
+          if (!source) continue;
+          if (firstSource && /[^\0]/u.test(source)) {
+            writeNotebook("\n");
+            firstSource = false;
+          }
+          writeNotebook(source);
+        }
+        const heading = notebookPadding("\n") + NOTEBOOK_OUTPUT_HEADING;
         // Charge leading whitespace as it arrives, but render it only with readable output.
         let pending: string | undefined = "";
-        for (const output of part.notebookOutput) {
-          if (pending !== undefined) {
-            if (NOTEBOOK_OUTPUT_TEXT.test(output.slice(0, remaining))) {
-              const roomAfterHeading = Math.max(0, remaining - NOTEBOOK_OUTPUT_HEADING.length);
-              const fittingOutput =
-                output.length < roomAfterHeading
-                  ? output
-                  : output.slice(0, roomAfterHeading).replace(TRAILING_HIGH_SURROGATE, "");
-              if (!NOTEBOOK_OUTPUT_TEXT.test(fittingOutput)) throw new Truncation("Output budget");
-              result += takeRaw(NOTEBOOK_OUTPUT_HEADING) + pending;
-              pending = undefined;
-              midLine = false;
-            }
+        for (const output of part.outputs) {
+          if (pending !== undefined && NOTEBOOK_OUTPUT_TEXT.test(output.slice(0, remaining))) {
+            const roomAfterHeading = Math.max(0, remaining - heading.length);
+            const fittingOutput =
+              output.length < roomAfterHeading
+                ? output
+                : output.slice(0, roomAfterHeading).replace(TRAILING_HIGH_SURROGATE, "");
+            if (!NOTEBOOK_OUTPUT_TEXT.test(fittingOutput)) throw new Truncation("Output budget");
+            writeNotebook(heading);
+            appendNotebook(pending);
+            pending = undefined;
           }
           const value = takeRaw(output);
           if (pending !== undefined) pending += value;
-          else {
-            result += value;
-            midLine = endsMidLine(value) ?? midLine;
-          }
+          else appendNotebook(value);
           if (remaining === 0) throw new Truncation("Output budget");
         }
         continue;
@@ -2145,7 +2187,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
     truncated = true;
   }
   if (rtfNote !== undefined) result += rtfNote;
-  result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
+  if (extension !== ".ipynb") result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
   if (!result && !truncated) throw new Error("No text extracted");
-  return truncated ? result.replace(TRAILING_HIGH_SURROGATE, "").trimEnd() + TRUNCATED : result;
+  if (!truncated) return result;
+  const prefix = result.replace(TRAILING_HIGH_SURROGATE, "");
+  return (extension === ".ipynb" ? prefix : prefix.trimEnd()) + TRUNCATED;
 }
