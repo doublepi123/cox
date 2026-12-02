@@ -516,7 +516,9 @@ const decodeServerSettingsJsonExit = (raw: string) => {
   const parsed = parseSettingsJsonExit(raw);
   return parsed._tag === "Failure"
     ? parsed
-    : decodeNormalizedSettingsExit(JSON.stringify(readMcpServerSnippets(parsed.value)));
+    : decodeNormalizedSettingsExit(
+        JSON.stringify(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+      );
 };
 const LegacySettingsJson = fromLenientJson(
   Schema.Struct({
@@ -591,6 +593,24 @@ function readMcpServerSnippets(file: unknown): unknown {
         )
       : projects,
   });
+}
+
+function readInstanceBinaryPaths(file: unknown): unknown {
+  if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
+  const providerInstances = Object.fromEntries(
+    Object.entries(file.providerInstances).map(([id, instance]) => {
+      if (!Predicate.isObject(instance) || typeof instance.binaryPath !== "string") {
+        return [id, instance];
+      }
+      const { binaryPath, ...rest } = instance;
+      const config = rest.config ?? {};
+      if (!Predicate.isObject(config) || Array.isArray(config) || config.binaryPath !== undefined) {
+        return [id, instance];
+      }
+      return [id, { ...rest, config: { ...config, binaryPath } }];
+    }),
+  );
+  return { ...file, providerInstances };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
