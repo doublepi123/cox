@@ -673,6 +673,38 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("repairs a project root only while the expected directory is missing", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped();
+      const original = path.join(base, "original");
+      const replacement = path.join(base, "replacement");
+      const projectId = ProjectId.make("project:root-repair");
+      yield* fs.makeDirectory(original);
+      yield* fs.makeDirectory(replacement);
+      yield* service.create({
+        commandId: CommandId.make("command:root-repair:create"),
+        projectId,
+        title: "Root repair",
+        workspaceRoot: original,
+      });
+      const repair = (suffix: string) =>
+        service.update({
+          commandId: CommandId.make(`command:root-repair:${suffix}`),
+          projectId,
+          workspaceRoot: replacement,
+          expectedMissingWorkspaceRoot: original,
+        });
+      assert.equal((yield* repair("present").pipe(Effect.flip))._tag, "ProjectInvalidError");
+      assert.equal(Option.getOrThrow(yield* service.getById(projectId)).workspaceRoot, original);
+      yield* fs.rename(original, path.join(base, "moved-original"));
+      assert.equal((yield* repair("missing")).workspaceRoot, replacement);
+      assert.equal((yield* repair("stale").pipe(Effect.flip))._tag, "ProjectInvalidError");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects a workspace another active project holds", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
