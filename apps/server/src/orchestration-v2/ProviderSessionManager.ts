@@ -301,6 +301,8 @@ interface LiveSessionEntry {
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   readonly credentialGeneration: number | undefined;
+  readonly configuredModelContextWindow: ProviderAdapter.ProviderAdapterV2["Service"]["configuredModelContextWindow"];
+  readonly contextWindowByThread: ReadonlyMap<ThreadId, number | undefined>;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
@@ -3189,11 +3191,37 @@ export const layerWithOptions = (
                   : yield* registry.getCredentialGeneration(input.modelSelection.instanceId);
               const key = sessionKey(input.providerSessionId);
               const existing = (yield* Ref.get(sessions)).get(key);
+              const lookupAdapter = registry.get(input.modelSelection.instanceId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
+              const configuredAdapter =
+                existing?.runtime.driver === "codex" &&
+                existing.runtime.instanceId === input.modelSelection.instanceId
+                  ? yield* lookupAdapter
+                  : undefined;
+              const desiredWindow = configuredAdapter?.configuredModelContextWindow?.(
+                input.modelSelection.model,
+              );
+              const settingsChanged =
+                existing !== undefined &&
+                configuredAdapter !== undefined &&
+                (desiredWindow !==
+                  existing.configuredModelContextWindow?.(input.modelSelection.model) ||
+                  (existing.contextWindowByThread.has(input.threadId) &&
+                    desiredWindow !== existing.contextWindowByThread.get(input.threadId)));
               let hadPendingWake = false;
               if (existing !== undefined) {
                 const reusable =
                   existing.runtime.instanceId === input.modelSelection.instanceId &&
-                  existing.credentialGeneration === currentCredentialGeneration;
+                  existing.credentialGeneration === currentCredentialGeneration &&
+                  !settingsChanged;
                 if (reusable) {
                   const attached = existing.attachedThreadIds.has(input.threadId);
                   if (!attached && !existing.supportsMultipleProviderThreads) {
@@ -3209,6 +3237,22 @@ export const layerWithOptions = (
                     threadId: input.threadId,
                     providerInstanceId: existing.runtime.instanceId,
                   });
+                  if (
+                    configuredAdapter !== undefined &&
+                    !existing.contextWindowByThread.has(input.threadId)
+                  ) {
+                    yield* Ref.update(sessions, (current) => {
+                      const entry = current.get(key);
+                      if (entry?.scope !== existing.scope) return current;
+                      return new Map(current).set(key, {
+                        ...entry,
+                        contextWindowByThread: new Map(entry.contextWindowByThread).set(
+                          input.threadId,
+                          desiredWindow,
+                        ),
+                      });
+                    });
+                  }
                   yield* touchActivity(input.providerSessionId);
                   return existing.exposedRuntime;
                 }
@@ -3218,24 +3262,31 @@ export const layerWithOptions = (
                     : yield* existing.runtime.hasPendingBackgroundWork.pipe(
                         Effect.catchCause(() => Effect.succeed(false)),
                       );
+                const deferConfigurationChange = () =>
+                  new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause:
+                      "Codex context settings changed. Wait for work in this session to finish, then retry.",
+                  });
+                if (settingsChanged && (hadPendingWake || existing.busyTurns.size > 0)) {
+                  return yield* deferConfigurationChange();
+                }
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
-                  detail: "Provider credentials changed.",
+                  detail: settingsChanged
+                    ? "Codex context settings changed."
+                    : "Provider credentials changed.",
+                  ...(settingsChanged ? { onlyIfIdleGeneration: existing.idleGeneration } : {}),
                   gracefulSubscribers: existing.busyTurns.size === 0,
                 });
+                if (settingsChanged && (yield* Ref.get(sessions)).has(key)) {
+                  return yield* deferConfigurationChange();
+                }
               }
 
-              const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
+              const adapter = configuredAdapter ?? (yield* lookupAdapter);
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3328,6 +3379,17 @@ export const layerWithOptions = (
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 credentialGeneration: currentCredentialGeneration,
+                configuredModelContextWindow: adapter.configuredModelContextWindow,
+                contextWindowByThread: new Map(
+                  adapter.configuredModelContextWindow === undefined
+                    ? []
+                    : [
+                        [
+                          input.threadId,
+                          adapter.configuredModelContextWindow(input.modelSelection.model),
+                        ],
+                      ],
+                ),
                 idleGeneration: 0,
                 busyTurns: new Set(),
                 idleFiber: null,

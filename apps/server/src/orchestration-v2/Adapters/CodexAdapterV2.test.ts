@@ -689,6 +689,7 @@ function codexReplayPreamble(input: {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
+  readonly modelContextWindow?: number;
   readonly sentPrompt?: string;
   readonly effort?: string;
   readonly interactionMode?: "default" | "plan";
@@ -732,7 +733,14 @@ function codexReplayPreamble(input: {
       frame: {
         id: 2,
         method: "thread/start",
-        params: { config: CodexAdapterV2.CODEX_THREAD_CONFIG },
+        params: {
+          config: {
+            ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+            ...(input.modelContextWindow === undefined
+              ? {}
+              : { model_context_window: input.modelContextWindow }),
+          },
+        },
       },
     },
     {
@@ -2004,6 +2012,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
     onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"],
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
+    settings = DEFAULT_CODEX_SETTINGS,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2058,7 +2067,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
+        settings,
         environment: {},
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
@@ -2125,6 +2134,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           > => event.type === "subagent.updated",
         );
       return {
+        adapter,
         runtime,
         providerThread,
         threadId,
@@ -2139,6 +2149,107 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  it.effect.each([undefined, 872_000])(
+    "passes the raw configured window to Codex on start and resume (window: %s)",
+    (contextWindow) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "configured-window-native-thread";
+        const nativeTurnId = "configured-window-native-turn";
+        const prompt = "Work in the configured context.";
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId,
+          prompt,
+          ...(contextWindow === undefined ? {} : { modelContextWindow: contextWindow }),
+        });
+        const requests: unknown[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "configured-window",
+            entries: [
+              ...preamble.slice(0, 5),
+              {
+                type: "expect_outbound",
+                label: "thread/resume",
+                frame: {
+                  id: 3,
+                  method: "thread/resume",
+                  params: {
+                    threadId: nativeThreadId,
+                    excludeTurns: true,
+                    config: {
+                      ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                      ...(contextWindow === undefined
+                        ? {}
+                        : { model_context_window: contextWindow }),
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "thread/resume",
+                frame: { id: 3, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
+              },
+            ],
+          }),
+          undefined,
+          (method, params) =>
+            Effect.sync(() => {
+              if (
+                (method === "thread/start" || method === "thread/resume") &&
+                Predicate.isObject(params) &&
+                Predicate.isObject(params.config)
+              ) {
+                requests.push(params.config.model_context_window);
+              }
+            }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            ...DEFAULT_CODEX_SETTINGS,
+            customModels:
+              contextWindow === undefined
+                ? [CODEX_TEST_MODEL_SELECTION.model]
+                : [{ slug: CODEX_TEST_MODEL_SELECTION.model, capabilities: { contextWindow } }],
+          },
+        );
+        yield* harness.runtime.resumeThread({
+          providerThread: harness.providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        assert.deepEqual(requests, [contextWindow, contextWindow]);
+        const transition = yield* harness.adapter.planSelectionTransition({
+          current: CODEX_TEST_MODEL_SELECTION,
+          target: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-6.2-sol" },
+          sessionCapabilities: harness.runtime.providerSession.capabilities,
+        });
+        assert.equal(
+          transition.type,
+          contextWindow === undefined ? "apply_on_next_turn" : "restart_session",
+        );
+        const sameModel = yield* harness.adapter.planSelectionTransition({
+          current: CODEX_TEST_MODEL_SELECTION,
+          target: CODEX_TEST_MODEL_SELECTION,
+          sessionCapabilities: harness.runtime.providerSession.capabilities,
+        });
+        assert.equal(sameModel.type, "apply_on_next_turn");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            McpProviderSessions.layer,
+            IdAllocator.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect("does not suggest a sample that imitates a delegated task wake", () =>
     Effect.gen(function* () {

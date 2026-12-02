@@ -1608,7 +1608,7 @@ const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
-  readonly customModels?: CodexSettings["customModels"];
+  readonly configuredContextWindows: ReadonlyMap<string, number>;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -1618,9 +1618,8 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
-  const contextWindow = readCustomModelEntries(input.customModels).find(
-    (entry) => entry.slug === input.modelSelection?.model,
-  )?.capabilities?.contextWindow;
+  const contextWindow =
+    input.modelSelection && input.configuredContextWindows.get(input.modelSelection.model);
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -2002,6 +2001,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.succeed(undefined) : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  const configuredContextWindows = new Map(
+    readCustomModelEntries(adapterOptions.settings.customModels).flatMap((entry) =>
+      entry.capabilities?.contextWindow === undefined
+        ? []
+        : [[entry.slug, entry.capabilities.contextWindow] as const],
+    ),
+  );
   const capabilities = adapterOptions.environment.COX_MODEL_SERVICE_KEY
     ? {
         ...CodexProviderCapabilitiesV2,
@@ -2018,12 +2024,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
+    configuredModelContextWindow: (model) => configuredContextWindows.get(model),
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
       return Effect.succeed(capabilities);
     }),
-    planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
-      return Effect.succeed(turnScopedSelectionTransition());
-    }),
+    planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(
+      ({ current, target }) =>
+        Effect.succeed(
+          configuredContextWindows.get(current.model) !== configuredContextWindows.get(target.model)
+            ? { type: "restart_session" as const }
+            : turnScopedSelectionTransition(),
+        ),
+    ),
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
@@ -8053,7 +8065,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 client.request("thread/start", {
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.threadId,
-                    customModels: adapterOptions.settings.customModels,
+                    configuredContextWindows,
                     mcpSession,
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
@@ -8097,7 +8109,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: appThreadId,
-                  customModels: adapterOptions.settings.customModels,
+                  configuredContextWindows,
                   mcpSession: yield* readMcpSession(appThreadId),
                   ...(threadInput.modelSelection === undefined
                     ? {}
@@ -9012,7 +9024,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
-                    customModels: adapterOptions.settings.customModels,
+                    configuredContextWindows,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
@@ -9069,7 +9081,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       : { lastTurnId: boundary.lastTurnId }),
                     ...codexThreadRuntimeParams({
                       threadId: threadInput.targetThreadId,
-                      customModels: adapterOptions.settings.customModels,
+                      configuredContextWindows,
                       mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                       ...(threadInput.modelSelection === undefined
                         ? {}

@@ -599,6 +599,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly configuredContextWindows?: Ref.Ref<ReadonlyMap<string, number>>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -671,7 +672,29 @@ function layerTest(input: {
       ...(input.scopeCloseReached === undefined
         ? {}
         : { scopeCloseReached: input.scopeCloseReached }),
-    }).pipe(Effect.map(ProviderAdapterRegistry.layerSingle)),
+    }).pipe(
+      Effect.map((adapter) => {
+        const config = input.configuredContextWindows;
+        const layer = ProviderAdapterRegistry.layerSingle(adapter);
+        if (config === undefined) return layer;
+        return Layer.effect(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          Effect.gen(function* () {
+            const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+            return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+              ...registry,
+              get: (instanceId) =>
+                registry.get(instanceId).pipe(
+                  Effect.zipWith(Ref.get(config), (current, windows) => ({
+                    ...current,
+                    configuredModelContextWindow: (model: string) => windows.get(model),
+                  })),
+                ),
+            });
+          }),
+        ).pipe(Layer.provide(layer));
+      }),
+    ),
   );
   const layerConfiguredMcpRegistry =
     input.pauseResolve === undefined
@@ -1310,6 +1333,63 @@ it.effect(
         Effect.provideService(AgentScope, agentScope),
       );
     }),
+);
+
+it.effect("applies saved Codex context changes without interrupting background work", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const configuredContextWindows = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+    const pendingWork = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-codex-context-settings");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const first = yield* open;
+      assert.strictEqual(yield* open, first);
+      yield* Ref.set(pendingWork, true);
+      yield* Ref.set(configuredContextWindows, new Map([[modelSelection.model, 872_000]]));
+      const busy = yield* Effect.result(open);
+      assert.equal(busy._tag, "Failure");
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      yield* Ref.set(pendingWork, false);
+      const second = yield* open;
+      assert.notStrictEqual(second, first);
+      assert.strictEqual(yield* open, second);
+      const openDefault = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection: { ...modelSelection, model: "gpt-6.2-sol" },
+        runtimePolicy,
+      });
+      const switched = yield* openDefault;
+      assert.notStrictEqual(switched, second);
+      assert.strictEqual(yield* openDefault, switched);
+      yield* Ref.set(configuredContextWindows, new Map());
+      assert.notStrictEqual(yield* open, switched);
+      const counts = yield* Ref.get(state);
+      assert.equal(counts.openCount, 4);
+      assert.equal(counts.closeCount, 3);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          configuredContextWindows,
+          hasPendingBackgroundWork: Ref.get(pendingWork),
+          idleTimeoutMs: 60_000,
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake", () =>
