@@ -36,14 +36,14 @@ function createColumn(maximizedAway: boolean, scrollRef: RefObject<HTMLDivElemen
   );
 }
 
-function dispatchFindShortcut() {
+function dispatchFindShortcut(target: EventTarget = window) {
   const event = new KeyboardEvent("keydown", {
     key: "f",
     ctrlKey: true,
     bubbles: true,
     cancelable: true,
   });
-  window.dispatchEvent(event);
+  target.dispatchEvent(event);
   return event;
 }
 
@@ -60,6 +60,23 @@ describe("PullRequestsColumn find shortcut", () => {
     await expect
       .poll(() => screen.container.querySelector('input[aria-label="Search pull requests"]:focus'))
       .not.toBeNull();
+  });
+
+  it("keeps Cmd/Ctrl+F with the focused dialog", async () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    await using screen = await render(
+      <>
+        {createColumn(false, scrollRef)}
+        <div role="dialog">
+          <input aria-label="View name" />
+        </div>
+      </>,
+    );
+    const input = screen.getByRole("textbox", { name: "View name" });
+    await userEvent.click(input);
+
+    expect(dispatchFindShortcut(input.element()).defaultPrevented).toBe(false);
+    await expect.element(input).toHaveFocus();
   });
 });
 
