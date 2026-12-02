@@ -34,6 +34,7 @@ import {
   rememberPullRequestAuthors,
   rememberPullRequestLabels,
   rankPullRequestMatches,
+  scorePullRequestMatch,
   rankPullRequestsBlockedOnAuthor,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
@@ -234,6 +235,9 @@ describe("ranking what a search found", () => {
     const decomposed = row({ number: 2, title: "Fix cafe\u0301" });
     expect(matchesPullRequestQuery(precomposed, "cafe\u0301")).toBe(true);
     expect(matchesPullRequestQuery(decomposed, "caf\u00e9")).toBe(true);
+    const greek = row({ number: 3, title: "Έλεγχος σύνδεσης" });
+    expect(matchesPullRequestQuery(greek, "έλεγχοσ")).toBe(true);
+    expect(scorePullRequestMatch(greek, "έλεγχοσ")).toBe(80);
   });
 
   it("puts the pull request whose title says it above one that merely mentions it", () => {
