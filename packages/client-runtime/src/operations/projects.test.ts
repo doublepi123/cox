@@ -121,6 +121,8 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("../firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("C:\\src\\firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("github.com:owner/repo.git?ref=main")).toBe("repo");
+    expect(getCloneDirectoryName("file:///repo.git")).toBe("repo");
+    expect(getCloneDirectoryName("https://github.com")).toBe("");
   });
 
   it("uses safe ghq folders only when enabled and preserves Windows separators", () => {
