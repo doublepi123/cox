@@ -460,12 +460,21 @@ describe("ProcessRunner.layer", () => {
         });
         launcher.disconnect();
         yield* exited.pipe(Effect.timeout("5 seconds"));
-        const state = yield* fs.readFileString(`/proc/${descendant}/stat`).pipe(
-          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
-          Effect.orElseSucceed(() => "gone"),
+        const killed = yield* Effect.gen(function* () {
+          const status = yield* fs.readFileString(`/proc/${descendant}/status`);
+          const stat = yield* fs.readFileString(`/proc/${descendant}/stat`);
+          const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+          const mask = /^ShdPnd:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "0";
+          return (
+            state === "Z" || (Number(flags) & 0x4) !== 0 || (BigInt(`0x${mask}`) & 0x100n) !== 0n
+          );
+        }).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(true),
+          ),
         );
-
-        expect(["gone", "Z"]).toContain(state);
+        expect(killed).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -534,12 +543,17 @@ describe("ProcessRunner.layer", () => {
         });
         yield* Scope.close(scope, Exit.void);
         yield* exited;
-        const state = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
-          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
-          Effect.orElseSucceed(() => "gone"),
-        );
-
-        expect(["R", "S"]).toContain(state);
+        const status = yield* fs.readFileString(`/proc/${pid}/status`);
+        const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+        const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        const pending = ["SigPnd", "ShdPnd"].map((name) => {
+          const mask = new RegExp(String.raw`^${name}:\s*([0-9a-f]+)$`, "m").exec(status)?.[1];
+          expect(mask).toBeDefined();
+          return BigInt(`0x${mask}`);
+        });
+        expect(state).not.toMatch(/^[ZX]$/);
+        expect(Number(flags) & 0x4).toBe(0);
+        expect(pending.map((mask) => mask & 0x100n)).toEqual([0n, 0n]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
