@@ -423,6 +423,11 @@ describe("question answer paths", () => {
       "ããã",
     ],
     [
+      "text box shapes after blank source lines",
+      String.raw`{\rtf1 A{\shp{\*${"\r\n".repeat(40)}\shpinst{\shptxt Visible}}}B}`,
+      "AVisibleB",
+    ],
+    [
       "text box shapes",
       String.raw`{\rtf1\ansi Shipping update.\par {\shp{\*\shpinst\shpleft4724\shptop0{\sp{\sn shapeType}{\sv 202}}{\sp{\sn wzName}{\sv Text Box 1}}{\shptxt \pard\plain Call the dock manager\par before noon\par}}{\shprslt{\*\do\dobxcolumn{\*\dptxbxtext\pard Call the dock manager\par before noon\par}}}}Trucks leave at six.\par}`,
       "Shipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.",
@@ -893,6 +898,7 @@ describe("question answer paths", () => {
         "chapter.xhtml": [
           '<html xmlns="http://www.w3.org/1999/xhtml"><body>',
           "<div>Deposit: $100<div>Balance: $500</div></div>",
+          '<p>Fare: <img alt="$"/>10.</p>',
           "<div>Purchased in June<section>Delivered in July</section></div>",
           "<div>Keep <div></div>walking</div>",
           "<div>Order <span>number</span> 42</div>",
@@ -912,6 +918,7 @@ describe("question answer paths", () => {
       },
       expected: [
         "Deposit: $100\nBalance: $500\n",
+        "Fare: $10.",
         "Purchased in June\nDelivered in July\n",
         "Keep \nwalking\n",
         "Order number 42",
@@ -1911,6 +1918,11 @@ describe("question answer paths", () => {
           '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:title>Arrow</svg:title><svg:desc>Points left</svg:desc></draw:custom-shape>here.</text:p></office:text>',
           "Turn left Arrow Points left here.",
         ],
+        [
+          "odt",
+          '<office:text><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow.</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+          "Turn left. Arrow. here.",
+        ],
       ] as const
     ).map(([ext, body, exact]) => ({
       ext,
@@ -2234,6 +2246,14 @@ describe("question answer paths", () => {
       expected: [
         "Inspection route\nNorth loading dock\nSouth loading dock\nMeeting point: Gate 4 at noon\nEnd of route.",
       ],
+    },
+    {
+      ext: "ods",
+      parts: {
+        "content.xml":
+          '<office:document><table:table table:name="   "><table:table-row><table:table-cell><text:p>North</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table></office:document>',
+      },
+      expected: ["## Sheet: Untitled\nNorth", "## Sheet: Second\nSouth"],
     },
     {
       ext: "ods",

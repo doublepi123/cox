@@ -170,6 +170,15 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps RTF footnotes after blank source lines", () => {
+    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<sup>1</sup>B</p><hr><p data-rtf-whitespace><sup>1</sup> Comment.</p>",
+    );
+  });
+
   it.each(["?", String.raw`\'3f`, String.raw`\\`])(
     "consumes skipped rich text Unicode fallback %s",
     (fallback) => {
@@ -899,6 +908,30 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows).toHaveLength(500);
     expect(result.sheets[0]!.rows[0]).toHaveLength(50);
     expect(result.sheets[0]!.rows[0]![0]).toBe("Research & design");
+  });
+
+  it("numbers OpenDocument sheets and slides whose names are blank", async () => {
+    const sheet = (name: string) =>
+      `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>Data</text:p></table:table-cell></table:table-row></table:table>`;
+    const page = (name: string) =>
+      `<draw:page draw:name="${name}"><text:p>Data</text:p></draw:page>`;
+    const sheets = await openDocument(
+      new JSZip().file(
+        "content.xml",
+        `<office:document>${sheet("   ")}${sheet("Second")}</office:document>`,
+      ),
+      "ods",
+    );
+    const slides = await openDocument(
+      new JSZip().file(
+        "content.xml",
+        `<office:document>${page("   ")}${page("Second")}</office:document>`,
+      ),
+      "odp",
+    );
+    if (sheets.type !== "ods" || slides.type !== "document") throw new Error("Expected previews");
+    expect(sheets.sheets.map(({ name }) => name)).toEqual(["Sheet 1", "Second"]);
+    expect(slides.pages.map(({ title }) => title)).toEqual(["Page 1", "Second"]);
   });
 
   it("reports zero columns for an empty ODS sheet", async () => {
