@@ -12,6 +12,11 @@ describe("reading qualifiers out of a typed query", () => {
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(parsePullRequestQuery("is:pr is:open is:draft fix")).toEqual({
+      text: "fix",
+      filters: { draft: "only" },
+    });
+    expect(parsePullRequestQuery("-IS:DRAFT")).toEqual({ text: "", filters: { draft: "hide" } });
   });
 
   it("keeps inherited qualifier names as search text", () => {
@@ -48,8 +53,8 @@ describe("reading qualifiers out of a typed query", () => {
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
-    const parsed = parsePullRequestQuery("milestone:v2 draft:maybe status: parser");
-    expect(parsed.filters).toEqual({ labels: [["milestone:v2"]] });
+    const parsed = parsePullRequestQuery("scope:v2 draft:maybe status: parser");
+    expect(parsed.filters).toEqual({ labels: [["scope:v2"]] });
     expect(parsed.text).toBe("draft:maybe status: parser");
   });
 
@@ -96,6 +101,18 @@ describe("reading qualifiers out of a typed query", () => {
       parsePullRequestQuery("is:pr is:open bug"),
     );
     expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({ text: "bug", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        'assignee:@me -base:main milestone:"v1.0" author:octocat area:web -area:mobile label:milestone:v1 fix',
+      ),
+    ).toEqual({
+      text: "fix",
+      filters: {
+        author: "octocat",
+        labels: [["area:web"], ["milestone:v1"]],
+        excludedLabels: ["area:mobile"],
+      },
+    });
     expect(parsePullRequestQuery("type:bug -type:pr label:type:pr").filters).toEqual({
       labels: [["type:bug"], ["type:pr"]],
       excludedLabels: ["type:pr"],
