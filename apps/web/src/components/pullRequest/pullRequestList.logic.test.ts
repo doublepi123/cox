@@ -229,6 +229,13 @@ describe("ranking what a search found", () => {
   const row = (overrides: Partial<PullRequestListEntry> & { number?: number }) =>
     entry({ number: 1, ...overrides });
 
+  it("matches pull requests across NFC and NFD Unicode forms", () => {
+    const precomposed = row({ number: 1, title: "Fix caf\u00e9" });
+    const decomposed = row({ number: 2, title: "Fix cafe\u0301" });
+    expect(matchesPullRequestQuery(precomposed, "cafe\u0301")).toBe(true);
+    expect(matchesPullRequestQuery(decomposed, "caf\u00e9")).toBe(true);
+  });
+
   it("puts the pull request whose title says it above one that merely mentions it", () => {
     const titled = row({
       number: 1,
