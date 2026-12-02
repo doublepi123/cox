@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { vi } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import { ProjectListEntriesInput, ProjectListEntriesResult } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -877,6 +879,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         });
 
         expect(result.entries.map((entry) => entry.name)).toEqual(["app1", "app2", "app10"]);
+      }),
+    );
+
+    it.effect("keeps trailing spaces in listed paths on the wire", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-list-padded-" });
+        yield* writeTextFile(cwd, "dir /notes ", "x");
+
+        const input = yield* Schema.decodeEffect(ProjectListEntriesInput)({
+          cwd,
+          directoryPath: "dir ",
+        });
+        const listed = yield* workspaceEntries.list(input);
+        const encoded = yield* Schema.encodeEffect(ProjectListEntriesResult)(listed);
+
+        expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
       }),
     );
 
