@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
@@ -7053,6 +7054,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each(["team\u00a0remote", "\u00a0"])(
+      "ensureRemote reuses a remote whose name contains Unicode whitespace (%j)",
+      (remoteName) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const url = "https://github.com/example/repository.git";
+          yield* git(cwd, ["init"]);
+          yield* git(cwd, ["remote", "add", remoteName, url]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          assert.equal(yield* driver.ensureRemote({ cwd, preferredName: "fork", url }), remoteName);
+          assert.equal(
+            yield* git(cwd, ["config", "--get-regexp", "^remote\\..*\\.url$"]),
+            `remote.${remoteName}.url ${url}`,
+          );
+          assert.isTrue((yield* driver.statusDetailsRemote(cwd)).hasPrimaryRemote);
+        }),
+    );
+
     it.effect.each(["\n", "\r\n"])(
       "ensureRemote preserves spaces in fetch URLs and reserves their names (%j)",
       (lineEnding) =>
@@ -8682,6 +8702,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(originMain.exitCode, 0);
       }),
     );
+
+    it.effect("pushes to a reused remote whose name ends in Unicode whitespace", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const trimmedRemote = yield* makeTmpDir("git-trimmed-remote-");
+        const publishRemote = yield* makeTmpDir("git-publish-remote-");
+        const remoteName = "team\u00a0";
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(trimmedRemote, ["init", "--bare"]);
+        yield* git(publishRemote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "team", trimmedRemote]);
+        yield* git(cwd, ["remote", "add", remoteName, publishRemote]);
+
+        const reused = yield* driver.ensureRemote({
+          cwd,
+          preferredName: "origin",
+          url: publishRemote,
+        });
+        assert.equal(reused, remoteName);
+        const pushed = yield* driver.pushCurrentBranch(cwd, null, { remoteName: reused });
+
+        assert.deepInclude(pushed, { status: "pushed", upstreamBranch: `${remoteName}/main` });
+        assert.equal(
+          yield* git(publishRemote, ["--git-dir=.", "log", "-1", "--pretty=%s", "main"]),
+          "initial commit",
+        );
+        assert.equal(yield* git(trimmedRemote, ["--git-dir=.", "for-each-ref"]), "");
+      }),
+    );
   });
 });
 
@@ -8779,4 +8830,50 @@ describe("Windows long path configuration", () => {
       );
     }
   });
+});
+
+it.layer(layerTest)("resolveBranchName", (it) => {
+  it.effect("skips the remote lookup for refs a remote branch cannot satisfy", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const nonGitDir = yield* makeTmpDir("git-resolve-branch-non-git-");
+      const sourceDir = yield* makeTmpDir("git-resolve-branch-source-");
+      const cloneParent = yield* makeTmpDir("git-resolve-branch-clone-");
+      const cloneDir = path.join(cloneParent, "work");
+      yield* initRepoWithCommit(sourceDir);
+      yield* git(sourceDir, ["branch", "-M", "main"]);
+      yield* git(sourceDir, ["branch", "remote-only"]);
+      yield* git(cloneParent, ["clone", sourceDir, cloneDir]);
+      yield* git(cloneDir, ["checkout", "--orphan", "unborn"]);
+
+      const observedSpans: Array<string> = [];
+      const failedSpans: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            observedSpans.push(options.name);
+            if (Exit.isFailure(exit)) failedSpans.push(options.name);
+            end(endTime, exit);
+          };
+          return span;
+        },
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(Effect.provide(layerServerConfig));
+      const resolve = (cwd: string, refName: string) =>
+        driver.resolveBranchName(cwd, refName).pipe(Effect.withTracer(tracer));
+
+      assert.isNull(yield* resolve(nonGitDir, "main"));
+      // The clone has refs/remotes/origin/HEAD, which must not resolve an unborn HEAD.
+      assert.isNull(yield* resolve(cloneDir, "HEAD"));
+      assert.isNull(yield* resolve(cloneDir, "refs/heads/missing"));
+      assert.notInclude(observedSpans, "findPrimaryRemoteName");
+
+      assert.isNull(yield* resolve(sourceDir, "missing"));
+      assert.strictEqual(yield* resolve(cloneDir, "remote-only"), "remote-only");
+      assert.include(observedSpans, "findPrimaryRemoteName");
+      assert.deepStrictEqual(failedSpans, []);
+    }),
+  );
 });

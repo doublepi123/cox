@@ -54,7 +54,7 @@ function isLocalRemoteUrl(url: string): boolean {
 function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
-    const match = /^remote\.(\S+)\.url (.+)$/u.exec(line);
+    const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
     // Git fetches from the first of several configured URLs.
     if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
   }
@@ -68,7 +68,7 @@ function parseRemoteFetchUrls(
   const remotes = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/u)) {
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
-    const match = /^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/u.exec(line);
+    const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/u.exec(line);
     if (!match) continue;
     const [, remoteName = "", fetchUrl = "", direction = ""] = match;
     const configured = configuredUrls.get(remoteName);
