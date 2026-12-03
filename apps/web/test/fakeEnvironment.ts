@@ -114,6 +114,10 @@ const serverConfig: ServerConfig = {
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 };
 
+let additionalProjects: ReadonlyArray<
+  Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">
+> = [];
+
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
   title: "render",
@@ -536,7 +540,7 @@ const handlers: Record<string, (input: never) => unknown> = {
           snapshot: {
             schemaVersion: 1,
             snapshotSequence: sequence,
-            projects: [project],
+            projects: [project, ...additionalProjects.map((extra) => ({ ...project, ...extra }))],
             threads: threads.map(shellOf),
             archivedThreads: [],
           },
@@ -666,8 +670,12 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 );
 
 /** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
+export function installFakeEnvironment(
+  fixtures: ReadonlyArray<FakeThread>,
+  projects: typeof additionalProjects = [],
+): Disposable {
   threads = fixtures;
+  additionalProjects = projects;
   commands.length = 0;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
@@ -691,6 +699,7 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      additionalProjects = [];
     },
   };
 }

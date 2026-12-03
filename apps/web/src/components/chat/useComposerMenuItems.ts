@@ -2,7 +2,10 @@ import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { matchComposerThreadItems } from "@t3tools/client-runtime/composerThreadItems";
+import {
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t3tools/client-runtime/composerThreadItems";
 import { translateCurrent } from "../../i18n";
 
 import { useState } from "react";
@@ -30,7 +33,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useThreadShells } from "~/state/entities";
+import { useProjects, useThreadShells } from "~/state/entities";
 
 import {
   pullRequestEnvironment,
@@ -112,6 +115,7 @@ export function useComposerMenuItems({
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useThreadShells(isPathTrigger);
+  const projects = useProjects();
   // Mounts older settled threads matching the mention, which shells may leave out.
   useThreadSearch(isPathTrigger ? [environmentId] : [], pathTriggerQuery, { titlesOnly: true });
   const workspaceEntries = useComposerPathSearch({
@@ -190,6 +194,13 @@ export function useComposerMenuItems({
           query: composerTrigger.query,
           now,
         }),
+        ...matchComposerProjectItems({ projects, environmentId, query: composerTrigger.query }).map(
+          (item) => ({
+            ...item,
+            pathKind: "directory" as const,
+            searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
+          }),
+        ),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,

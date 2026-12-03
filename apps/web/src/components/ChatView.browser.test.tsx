@@ -5,7 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
-import { ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -971,6 +971,30 @@ it.each([
     await expect.element(preview).toBeEnabled();
   },
 );
+
+it("inserts another project's folder from the composer mention menu", async () => {
+  const thread = threadWithHistory("project-folder-mention", 1);
+  using _environment = installFakeEnvironment(
+    [thread],
+    [
+      {
+        id: ProjectId.make("shared-library"),
+        title: "Shared library",
+        workspaceRoot: "/workspace/shared library",
+      },
+    ],
+  );
+  returningUserSettings();
+  await using _app = await mountThread(thread.id);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("@shared");
+  await expect.element(page.getByText("Shared library", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByRole("button", { name: "Preview /workspace/shared library" }))
+    .toBeVisible();
+});
 
 it("a folder dropped with the caret inside the prompt keeps its path", async () => {
   const thread = threadWithHistory("folder-drop", 1);
