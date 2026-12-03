@@ -768,11 +768,15 @@ function pathSearchCwd(pathValue: string, platform: NodeJS.Platform): string | n
   }
 }
 
+interface CommandPathOptions extends CommandAvailabilityOptions {
+  readonly accept?: (candidate: string) => Effect.Effect<boolean>;
+}
+
 const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlatform", {
   attributes: routineSpan,
 })(function* (
   command: string,
-  options: CommandAvailabilityOptions & { readonly platform: NodeJS.Platform },
+  options: CommandPathOptions & { readonly platform: NodeJS.Platform },
 ): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
   const platform = options.platform;
@@ -785,9 +789,14 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
     path.extname,
   );
 
+  const eligible = Effect.fnUntraced(function* (candidate: string) {
+    if (!(yield* isExecutableFile(candidate, platform, windowsPathExtensions))) return false;
+    return options.accept === undefined ? true : yield* options.accept(candidate);
+  });
+
   if (isExplicitCommandPath(command, platform)) {
     for (const candidate of commandCandidates) {
-      if (yield* isExecutableFile(candidate, platform, windowsPathExtensions)) {
+      if (yield* eligible(candidate)) {
         return candidate;
       }
     }
@@ -809,7 +818,8 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
   ].join(COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR);
   const cache = yield* CommandResolutionCache;
   const nowNanos = yield* Clock.monotonicTimeNanos;
-  const cached = cwd === null ? undefined : cache.get(cacheKey);
+  const cacheable = cwd !== null && options.accept === undefined;
+  const cached = cacheable ? cache.get(cacheKey) : undefined;
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     return cached.resolvedPath;
   }
@@ -835,20 +845,21 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
         anchorsCwd && pathEntry === "."
           ? path.join(cwd, candidate)
           : path.join(pathEntry, candidate);
-      if (yield* isExecutableFile(candidatePath, platform, windowsPathExtensions)) {
-        if (cwd !== null) cacheCommandResolution(cache, cacheKey, candidatePath, nowNanos);
+      if (yield* eligible(candidatePath)) {
+        if (cacheable) cacheCommandResolution(cache, cacheKey, candidatePath, nowNanos);
         return candidatePath;
       }
     }
   }
-  if (cwd !== null) cacheCommandResolution(cache, cacheKey, null, nowNanos);
+  if (cacheable) cacheCommandResolution(cache, cacheKey, null, nowNanos);
   return null;
 });
 
 export const resolveCommandPath = Effect.fn("shell.resolveCommandPath", {
   attributes: routineSpan,
-})(function* (command: string, options: CommandAvailabilityOptions = {}) {
+})(function* (command: string, options: CommandPathOptions = {}) {
   return yield* resolveCommandPathForPlatform(command, {
+    ...options,
     env: options.env ?? (yield* HostProcess.Environment),
     platform: yield* HostProcess.Platform,
   });
