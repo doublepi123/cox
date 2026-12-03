@@ -34,6 +34,7 @@ import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
   claudeModelLedger,
+  claudeReportedContextWindow,
   claudeReportedContextWindows,
   normalizeClaudeTurnTokenUsage,
   type ClaudeLedgerUsage,
@@ -5448,7 +5449,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const reportedContextWindows = new Map<string, number>();
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(subagentModelCatalog, modelSelection) ??
-    reportedContextWindows.get(
+    claudeReportedContextWindow(
+      reportedContextWindows,
       compileClaudeModelSelection(modelSelection, subagentModelCatalog).apiModelId,
     ) ??
     null;

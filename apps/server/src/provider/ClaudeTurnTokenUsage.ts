@@ -90,6 +90,15 @@ export function claudeReportedContextWindows(modelUsage: unknown): ReadonlyMap<s
   return windows;
 }
 
+export function claudeReportedContextWindow(
+  windows: ReadonlyMap<string, number>,
+  apiModelId: string,
+): number | undefined {
+  const exact = windows.get(apiModelId);
+  if (exact !== undefined || !/\[1m\]$/i.test(apiModelId)) return exact;
+  return windows.get(apiModelId.replace(/\[1m\]$/i, ""));
+}
+
 /** Ledger growth since `previous`. Unknown without a baseline or when a counter goes backwards. */
 export function claudeLedgerDelta(
   previous: ClaudeModelLedger | undefined,
