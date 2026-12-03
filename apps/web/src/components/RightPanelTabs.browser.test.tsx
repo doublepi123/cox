@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
+import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
 const noop = () => {};
@@ -75,6 +76,32 @@ it("closes the add menu and releases Mod+T when no surface can be added", async 
   await expect.element(addButton).not.toBeInTheDocument();
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   expect(await press()).toBe(false);
+});
+
+it("keeps launcher shortcuts inactive behind a fallback context menu", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const onAddFiles = vi.fn();
+  await using _screen = await render(tabs(false, { filesAvailable: true, onAddFiles }));
+  const menu = showContextMenuFallback([{ id: "pin", label: "Pin thread" }]);
+  try {
+    await expect.element(page.getByRole("menuitem", { name: "Pin thread" })).toBeVisible();
+    await userEvent.keyboard("f");
+    const shortcut = new KeyboardEvent("keydown", {
+      key: "t",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => document.body.dispatchEvent(shortcut));
+    expect(shortcut.defaultPrevented).toBe(false);
+    expect(onAddFiles).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await expect(menu).resolves.toBeNull();
+    await userEvent.keyboard("f");
+    expect(onAddFiles).toHaveBeenCalledOnce();
+  } finally {
+    dismissContextMenu();
+  }
 });
 
 it("cancels a tab drag when the thread changes before pointer release", async () => {
