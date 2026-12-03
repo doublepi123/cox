@@ -81,7 +81,6 @@ import {
 } from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "../timestampFormat";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
@@ -251,7 +250,6 @@ export default function DiffPanel({
   visible,
 }: DiffPanelProps) {
   const { t, language } = useTranslation();
-  const nowMs = Date.parse(useNowMinute());
   const resolvedTheme = useRenderedAppearance();
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
@@ -484,6 +482,25 @@ export default function DiffPanel({
         }
       : undefined;
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
+  const readsWorkingTree = branchDiffPreviewInput?.sourceKind === "working-tree";
+  const selectedRepositoryStatus = useEnvironmentQuery(
+    readsWorkingTree && activeThread && gitCwd && gitCwd !== activeCwd
+      ? vcsEnvironment.status({ environmentId: activeThread.environmentId, input: { cwd: gitCwd } })
+      : null,
+  );
+  const workingTreeStatus = readsWorkingTree
+    ? (gitCwd === activeCwd ? gitStatusQuery : selectedRepositoryStatus).data
+    : undefined;
+  const workingTreeRevision = workingTreeStatus
+    ? JSON.stringify([
+        workingTreeStatus.refName,
+        workingTreeStatus.workingTree.files.map(({ path, insertions, deletions }) => [
+          path,
+          insertions,
+          deletions,
+        ]),
+      ])
+    : undefined;
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
   const branchDiffPreviewAtom =
@@ -494,6 +511,7 @@ export default function DiffPanel({
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
+          workingTreeRevision === undefined ? {} : { detail: workingTreeRevision },
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom);

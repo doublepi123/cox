@@ -584,6 +584,58 @@ it("moves between resizable inline and full-width sheet layouts across resizes",
     .toHaveAttribute("aria-pressed", "true");
 });
 
+it("refreshes Uncommitted when Git status replaces a file at the same totals", async () => {
+  using context = setup(null);
+  const initial = AsyncResult.getOrThrow(context.registry.get(state.status));
+  const statusFor = (path: string) =>
+    AsyncResult.success({
+      ...initial,
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        rootPath: cwd,
+        files: [{ path, insertions: 1, deletions: 1 }],
+        insertions: 1,
+        deletions: 1,
+      },
+    });
+  const status = Atom.make<AsyncResult.AsyncResult<VcsStatusResult, Error>>(statusFor("first.ts"));
+  state.status = status;
+  let changedPath = "first.ts";
+  const metadata = preview();
+  state.previews.set(
+    null,
+    Atom.make(() =>
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...metadata.sources[0]!,
+            kind: "working-tree" as const,
+            diffHash: changedPath,
+            files: [{ path: changedPath, previousPath: null, additions: 1, deletions: 1 }],
+          },
+        ],
+      }),
+    ),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: /^(Expand|Collapse) first[.]ts$/ }))
+    .toBeVisible();
+  changedPath = "second.ts";
+  await act(() => context.registry.set(status, statusFor(changedPath)));
+  await expect
+    .element(screen.getByRole("button", { name: /^(Expand|Collapse) second[.]ts$/ }))
+    .toBeVisible();
+});
+
 it("loads deferred patches in batches when the footer is reached", async () => {
   const paths = Array.from({ length: 9 }, (_, index) => `file-${index + 1}.txt`);
   using context = setupFiles(paths);
