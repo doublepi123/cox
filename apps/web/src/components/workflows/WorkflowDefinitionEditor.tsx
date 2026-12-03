@@ -144,7 +144,9 @@ function Surface({
   const surface = useRef<HTMLDivElement>(null);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
-  const dirty = edited !== null && edited !== baseline;
+  const normalizedBaseline = baseline.replace(/\r\n?/g, "\n");
+  const matchesBaseline = (text: string) => text.replace(/\r\n?/g, "\n") === normalizedBaseline;
+  const dirty = edited !== null && !matchesBaseline(edited);
   const adopt = () => {
     setBaseline(source);
     setShown(fileOf(path, source, revision));
@@ -313,9 +315,7 @@ function Surface({
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
             onEditChange={({ file }) => {
-              const undone =
-                file.contents.replace(/\r\n?/g, "\n") === baseline.replace(/\r\n?/g, "\n");
-              if (stale && !saving && undone) adopt();
+              if (stale && !saving && matchesBaseline(file.contents)) adopt();
               else setEdited(file.contents);
             }}
             options={{

@@ -95,6 +95,32 @@ it("keeps the newly opened definition on screen when a previous deletion finishe
   await expect.element(screen.getByRole("heading", { name: "release.ts" })).toBeVisible();
 });
 
+it("clears unsaved changes after undoing the only edit in a mixed-ending file", async () => {
+  setFiles({ "notes.ts": "// original notes\r\n// another line\n// final line\r\n" }, 1);
+  await using screen = await render(<Screen initialFile="notes.ts" />);
+  const findEditor = () => {
+    for (const host of screen.container.querySelectorAll("*")) {
+      const editor = host.shadowRoot?.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (editor) return editor;
+    }
+    return undefined;
+  };
+  await expect.poll(() => findEditor()?.innerText).toContain("original notes");
+  const editor = findEditor()!;
+  editor.focus();
+  const range = document.createRange();
+  range.selectNodeContents(editor.querySelector("[data-line]") ?? editor);
+  range.collapse(true);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  await userEvent.keyboard(" ");
+  await expect.element(screen.getByText("Unsaved changes", { exact: true })).toBeVisible();
+
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.poll(() => findEditor()?.innerText.startsWith("// original notes")).toBe(true);
+  await expect.element(screen.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
 it("loads the current disk contents after undoing the last local edit", async () => {
   setFiles({ "notes.ts": "// original notes\r\n" }, 1);
   await using screen = await render(<Screen initialFile="notes.ts" />);
