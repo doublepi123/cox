@@ -48,6 +48,11 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
 export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 }
+
+export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+}
+
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   const { commands, options } = scope;
   if (options.when && !options.when(event)) return false;
@@ -74,7 +79,7 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
   return false;
 }
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-  if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) return;
+  if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
 function dispatchKeyDown(event: KeyboardEvent): void {
