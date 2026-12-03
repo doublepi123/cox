@@ -1,4 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { retainThreadOverlaysForThread } from "../chat/threadOverlayRetention";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -122,4 +125,73 @@ it("shows the number error in the UI language when the thread has no repository"
     .element(page.getByText("请粘贴完整的拉取请求 URL，当前线程没有可用于解析编号的仓库。"))
     .toBeVisible();
   expect(linking.changeLink).not.toHaveBeenCalled();
+});
+
+function deferredLink() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+it("closes when leaving its thread, drops unsaved input, and ignores a left thread's settling submit", async () => {
+  await using dialog = await openDialog();
+  const dialogPopup = page.getByRole("dialog", { name: "Link pull request" });
+  const threadA = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+  };
+  const threadB = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("other-thread"),
+  };
+
+  await expect.element(dialogPopup).toBeVisible();
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadA)));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await dialog.input.fill(PR_URL);
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadB)));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialog.input).toHaveValue("");
+  await act(() => retainThreadOverlaysForThread(null));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  const pending = deferredLink();
+  linking.changeLink.mockReturnValueOnce(pending.promise);
+  await act(() => openLinkPullRequestDialog(threadA));
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(linking.changeLink).toHaveBeenCalledOnce());
+
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadB)));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadA)));
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await act(async () => {
+    pending.resolve();
+    await settlePromise(() => Promise.resolve());
+  });
+  await expect.element(dialogPopup).toBeVisible();
+
+  const sameThreadPending = deferredLink();
+  linking.changeLink.mockReturnValueOnce(sameThreadPending.promise);
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(linking.changeLink).toHaveBeenCalledTimes(2));
+
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await act(async () => {
+    sameThreadPending.resolve();
+    await settlePromise(() => Promise.resolve());
+  });
+  await expect.element(dialogPopup).not.toBeInTheDocument();
 });
