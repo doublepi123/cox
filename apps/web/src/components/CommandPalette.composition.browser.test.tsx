@@ -228,6 +228,16 @@ describe.each(["repository", "folder", "destination"] as const)("add-project %s"
   });
 });
 
+it("resolves a pasted shell-quoted folder from the add-project path field", async () => {
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  const input = page.getByRole("combobox");
+  await expect.element(input).toHaveValue("/workspace/");
+  await input.fill('/workspace/"/tmp/say \\"hi\\""');
+  await expect.element(input).toHaveValue('/tmp/say "hi"');
+});
+
 it("keeps the caret in place when an edit briefly makes the folder path not a path", async () => {
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));

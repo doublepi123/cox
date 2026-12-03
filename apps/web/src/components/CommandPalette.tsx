@@ -4,6 +4,7 @@ import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useTranslation } from "../i18n";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { resolvePastedPath } from "@t3tools/shared/path";
 
 import {
   scopedThreadKey,
@@ -928,7 +929,8 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   });
 
-  function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
+  function handleQueryChange(input: string, source: EventTarget | null): void {
+    const nextQuery = canBrowsePaths ? resolvePastedPath(query, input) : input;
     browseNavigation.invalidate();
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
@@ -942,8 +944,8 @@ function OpenCommandPaletteDialog(props: {
     ) {
       remountSelectionRef.current = {
         value: nextQuery,
-        start: source.selectionStart,
-        end: source.selectionEnd,
+        start: nextQuery === input ? source.selectionStart : nextQuery.length,
+        end: nextQuery === input ? source.selectionEnd : nextQuery.length,
         direction: source.selectionDirection,
       };
     }

@@ -184,6 +184,33 @@ export function isHostPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/");
 }
 
+const QUOTED_PATH_AT_END =
+  /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
+const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
+
+export function resolvePastedPath(previous: string, next: string): string {
+  const ordinaryEdit = next.startsWith(previous)
+    ? next.length === previous.length + 1
+    : previous.startsWith(next);
+  if (ordinaryEdit) return next;
+
+  const match = QUOTED_PATH_AT_END.exec(next);
+  if (match && previous.startsWith(next.slice(0, match.index).trimEnd())) {
+    const quoted =
+      match[1]?.replaceAll("'\\''", "'") ??
+      match[2] ??
+      match[3]?.replace(DOUBLE_QUOTED_ESCAPE, "$1") ??
+      "";
+    if (isHostPath(quoted)) return quoted;
+  }
+
+  const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
+  const path = afterFolder ? next.slice(previous.length) : next;
+  if (!isHostPath(path)) return next;
+  return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+}
+
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {
   if (isAbsolutePath(path) || path.startsWith("~/") || path.startsWith("~\\")) return path;
   const isWindows = isWindowsAbsolutePath(workspaceRoot);

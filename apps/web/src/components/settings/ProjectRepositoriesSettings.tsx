@@ -16,6 +16,7 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceFolderState,
 } from "@t3tools/contracts";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import { FolderIcon, PlusIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -317,7 +318,7 @@ function AddTrackedFolderDialog(props: {
                 spellCheck={false}
                 placeholder="/path/to/repository"
                 value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
+                onChange={(event) => setQuery(resolvePastedPath(query, event.currentTarget.value))}
               />
             </div>
           </DialogHeader>

@@ -6,6 +6,7 @@ import {
   newProjectFolderName,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  resolvePastedPath,
   resolveWorkspaceFilePath,
 } from "./path.ts";
 
@@ -65,6 +66,22 @@ describe("path helpers", () => {
     expect(newProjectFolderName("Con")).toBe("con-project");
     expect(newProjectFolderName("LPT1")).toBe("lpt1-project");
     expect(newProjectFolderName("console")).toBe("console");
+  });
+});
+
+describe("resolvePastedPath", () => {
+  it.each([
+    ["~/", '~/"/tmp/say \\"hi\\""', '/tmp/say "hi"'],
+    ["", '"/tmp/\\$cash"', "/tmp/$cash"],
+    ["", '"/tmp/a\\q"', "/tmp/a\\q"],
+    ["", '"C:\\"', "C:\\"],
+    ["", '"\\\\host\\share\\My Code"', "\\\\host\\share\\My Code"],
+    ["/workspace/", "/workspace/'/tmp/Other Folder'", "/tmp/Other Folder"],
+    ["", "/tmp/my\\ folder", "/tmp/my folder"],
+    ["/tmp", "/tmp/", "/tmp/"],
+    ["", "repo '/tmp/a'", "repo '/tmp/a'"],
+  ])("resolves the folder value %j to %j using the previous input", (previous, next, expected) => {
+    expect(resolvePastedPath(previous, next)).toBe(expected);
   });
 });
 
