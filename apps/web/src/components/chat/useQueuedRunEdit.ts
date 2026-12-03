@@ -480,8 +480,17 @@ export function useQueuedRunEdit(input: {
       );
       return;
     }
+    const replyContextIds = new Set(
+      (editing.context?.records ?? [])
+        .filter((record) => record.kind === "response")
+        .map((record) => record.contextId),
+    );
+    const promptWithoutReply = [...replyContextIds].reduce(
+      (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
+      content.prompt,
+    );
     if (
-      content.prompt.trim().length === 0 &&
+      promptWithoutReply.trim().length === 0 &&
       editing.existingAttachments.length === 0 &&
       newAttachments.length === 0
     ) {

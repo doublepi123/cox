@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ChatAttachmentId,
   ComposerContextId,
+  type ComposerContextRecord,
   type ThreadContextRecord,
   MessageId,
   ProviderInstanceId,
@@ -675,6 +676,94 @@ describe("useQueuedRunEdit", () => {
         }),
       }),
     );
+  });
+
+  it("does not save a queued edit whose only prompt content is its response reference", async () => {
+    const { hook } = setup();
+    const response = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("response-original-reply"),
+      kind: "response",
+      label: "Done.",
+      payload: { messageId: "answer", text: "Done." },
+    } satisfies ComposerContextRecord;
+    const reply = formatInlineContextReference({
+      kind: "response",
+      contextId: response.contextId,
+      label: response.label,
+    });
+    const messageId = MessageId.make("message-reply-only");
+    const messages = [
+      {
+        id: messageId,
+        text: `${reply} Fix the login form`,
+        context: { version: 1 as const, records: [response] },
+      },
+    ];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId,
+        text: `${reply} Fix the login form`,
+        attachments: [],
+      }),
+    );
+
+    await requireHook(hook).saveEdit(savedContent(`${reply}   `), () => {});
+
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    expect(requireHook(hook).isEditing).toBe(true);
+  });
+
+  it("allows only a referenced response record to move with a queued edit to stash", async () => {
+    const { hook } = setup();
+    const response = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("response-original-reply"),
+      kind: "response",
+      label: "Done.",
+      payload: { messageId: "answer", text: "Done." },
+    } satisfies ComposerContextRecord;
+    const reply = formatInlineContextReference({
+      kind: "response",
+      contextId: response.contextId,
+      label: response.label,
+    });
+    const referencedId = MessageId.make("message-referenced-reply");
+    const unreferencedId = MessageId.make("message-unreferenced-reply");
+    const messages = [
+      {
+        id: referencedId,
+        text: `${reply} Check the tests`,
+        context: { version: 1 as const, records: [response] },
+      },
+      {
+        id: unreferencedId,
+        text: "Check the tests",
+        context: { version: 1 as const, records: [response] },
+      },
+    ];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    const edit = requireHook(hook);
+    await act(() =>
+      edit.beginEdit({
+        runId: RUN,
+        messageId: referencedId,
+        text: `${reply} Check the tests`,
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+    await act(() =>
+      edit.beginEdit({
+        runId: RUN,
+        messageId: unreferencedId,
+        text: "Check the tests",
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(false);
   });
 
   it("opens an edit with only the thread and machine records its text still mentions", async () => {
