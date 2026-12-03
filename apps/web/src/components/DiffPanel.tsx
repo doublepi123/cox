@@ -763,9 +763,11 @@ export default function DiffPanel({
   useLiveRefresh(
     branchDiffPreview.data !== null && !branchDiffPreview.isPending
       ? () => {
-          if (diffReadIsPending()) return;
-          if (Date.now() - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS) return;
+          if (diffReadIsPending()) return false;
+          if (Date.now() - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS)
+            return false;
           refreshBranchDiffPreview();
+          return true;
         }
       : null,
     {
