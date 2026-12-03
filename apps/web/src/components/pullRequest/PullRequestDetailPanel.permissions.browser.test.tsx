@@ -6,7 +6,8 @@ import {
   SourceControlProviderKind,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { expect, it, vi } from "vite-plus/test";
 import appCss from "~/index.css?inline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -277,4 +278,44 @@ it("keeps a screen reader's place when scrolling the description condenses the h
   await act(() => vi.advanceTimersToNextFrame());
   // A programmatic focus() pulls the screen reader's browse cursor back to the header.
   expect(moves).not.toHaveBeenCalled();
+});
+
+it("closes the pull request composer when a command dialog opens and keeps the draft", async () => {
+  setup();
+  shown.detail = {
+    ...detail,
+    capabilities: { ...detail.capabilities, comment: true },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const view = (dialogOpen: boolean) => (
+    <>
+      {panel()}
+      <CommandDialog open={dialogOpen}>
+        <CommandDialogPopup aria-label="Command palette" />
+      </CommandDialog>
+    </>
+  );
+  await using screen = await render(view(false));
+
+  const trigger = page.getByRole("button", { name: "Comment on pull request" });
+  await userEvent.click(trigger);
+  const commentField = page.getByLabelText("Comment on this pull request");
+  await expect.element(commentField).toBeVisible();
+  await userEvent.type(commentField, "Draft comment check");
+  await expect.element(commentField).toHaveValue("Draft comment check");
+
+  await screen.rerender(view(true));
+  await vi.waitFor(() => {
+    const composer = document.querySelector('[aria-label="Pull request composer"]');
+    expect(composer).not.toBeNull();
+    expect(composer).not.toHaveAttribute("data-open");
+  });
+
+  await screen.rerender(view(false));
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-slot="command-dialog-popup"]')).toBeNull();
+  });
+  await userEvent.click(trigger);
+  await expect.element(commentField).toBeVisible();
+  await expect.element(commentField).toHaveValue("Draft comment check");
 });
