@@ -199,32 +199,34 @@ export function WorkflowsPage() {
             </WorkspaceBreadcrumb>
             {(connected.length > 1 && environmentId !== null) ||
             ((away !== null || turnedOff) && connected.length > 0) ? (
-              <Select
-                value={environmentId ?? asked}
-                onValueChange={(value) => {
-                  if (value !== null) select({ env: value });
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={gt("Environment")}>
-                  <SelectValue>
-                    {away ??
-                      (turnedOff
-                        ? environments.find((environment) => environment.environmentId === asked)
-                            ?.label
-                        : undefined) ??
-                      connected.find((environment) => environment.environmentId === environmentId)
-                        ?.label ??
-                      environmentId}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {connected.map((environment) => (
-                    <SelectItem key={environment.environmentId} value={environment.environmentId}>
-                      {environment.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <div className="min-w-0 max-w-72">
+                <Select
+                  value={environmentId ?? asked}
+                  onValueChange={(value) => {
+                    if (value !== null) select({ env: value });
+                  }}
+                >
+                  <SelectTrigger size="sm" fill aria-label={gt("Environment")}>
+                    <SelectValue>
+                      {away ??
+                        (turnedOff
+                          ? environments.find((environment) => environment.environmentId === asked)
+                              ?.label
+                          : undefined) ??
+                        connected.find((environment) => environment.environmentId === environmentId)
+                          ?.label ??
+                        environmentId}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {connected.map((environment) => (
+                      <SelectItem key={environment.environmentId} value={environment.environmentId}>
+                        {environment.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
             ) : null}
             {search.file === undefined ? null : (
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
