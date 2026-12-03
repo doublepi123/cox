@@ -28,6 +28,8 @@ interface PreviewPanelShellProps {
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
+  /** Resolve the return target after unmount, when controls hidden by the panel are visible again. */
+  restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
   defaultWidth?: number;
@@ -70,6 +72,7 @@ function PreviewPanelShellFrame(
   const resolvedMode = forceSheet && props.mode === "inline" ? "sheet" : props.mode;
   const isInline = resolvedMode === "inline";
   const collapsible = props.mode === "inline" && props.open !== undefined;
+  const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
   const open = props.open ?? true;
   const maximized = props.maximized ?? false;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -115,18 +118,21 @@ function PreviewPanelShellFrame(
   };
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!host || !collapsible) return;
+    if (!host || !restoreFocusOnUnmount) return;
     return () => {
       if (!host.contains(host.ownerDocument.activeElement) && !returnedFocus.current) return;
       const origin = focusOrigin.current;
       // Unmount moves the toggle; restore focus at its committed location if removal sent focus to body.
       queueMicrotask(() => {
         if (host.ownerDocument.activeElement === host.ownerDocument.body) {
-          returnFocus(host, origin);
+          returnFocus(
+            host,
+            typeof restoreFocusOnUnmount === "function" ? restoreFocusOnUnmount(origin) : origin,
+          );
         }
       });
     };
-  }, [collapsible, hostRef]);
+  }, [restoreFocusOnUnmount, hostRef]);
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;

@@ -7,15 +7,26 @@ import {
   type WorkflowRunsSnapshot,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import { getLanguage, setLanguagePreference } from "~/i18n";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { useRightPanelStore } from "../../rightPanelStore";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
+import { readWorkflowPane } from "./workflowPane.logic";
 import { WorkflowRunsView } from "./WorkflowRunsView";
+import { WorkflowsPage, type WorkflowsSearch } from "./WorkflowsPage";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
@@ -105,18 +116,20 @@ vi.mock(import("../../state/server"), async (original) => {
 // Stands in for the live list and for one run's detail, which the mocked atoms above name.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: { readonly runId?: string }) => ({
+  useEnvironmentQuery: ((request: { readonly runId?: string } | null) => ({
     data:
-      request === state.live
-        ? state.snapshot
-        : state.detailError !== null
-          ? null
-          : {
-              run: null,
-              steps: state.steps[request.runId ?? ""] ?? [],
-              references: state.references[request.runId ?? ""] ?? [],
-            },
-    error: request === state.live ? null : state.detailError,
+      request === null
+        ? null
+        : request === state.live
+          ? state.snapshot
+          : state.detailError !== null
+            ? null
+            : {
+                run: null,
+                steps: state.steps[request.runId ?? ""] ?? [],
+                references: state.references[request.runId ?? ""] ?? [],
+              },
+    error: request !== null && request !== state.live ? state.detailError : null,
     isPending: false,
     refresh: vi.fn(),
   })) as never,
@@ -137,6 +150,14 @@ vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? environment : null) as never,
+  useConnectedEnvironmentIds: () => [environmentId],
+  usePrimaryEnvironmentId: () => environmentId,
+  useEnvironments: (() => ({
+    environments: [environment],
+  })) as typeof import("../../state/environments").useEnvironments,
+}));
+vi.mock(import("./useWorkflowEnvironmentIds"), () => ({
+  useWorkflowEnvironmentIds: () => [environmentId],
 }));
 // The chat's renderer loads its highlighter; a question's body only has to reach the page.
 vi.mock("../ChatMarkdown", () => ({
@@ -167,11 +188,32 @@ const pullRequest101: WorkflowRunReference = {
 };
 
 /** Wide enough for the list and the run side by side; put back when the test ends. */
-async function desktop() {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  await browserPage.viewport(1280, 800);
-  return { [Symbol.asyncDispose]: () => browserPage.viewport(width, height) };
+async function viewport(width: number, height: number) {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await browserPage.viewport(width, height);
+  return { [Symbol.asyncDispose]: () => browserPage.viewport(previousWidth, previousHeight) };
+}
+const desktop = () => viewport(1280, 800);
+
+/** The page in its route, with the address as its search. */
+function workflowsRouter(entry: string) {
+  const root = createRootRoute({ component: Outlet });
+  const chat = createRoute({ getParentRoute: () => root, id: "_chat", component: Outlet });
+  const workflows = createRoute({
+    getParentRoute: () => chat,
+    path: "workflows",
+    validateSearch: (raw: Record<string, unknown>): WorkflowsSearch => ({
+      env: typeof raw.env === "string" ? raw.env : undefined,
+      run: typeof raw.run === "string" ? raw.run : undefined,
+      ...readWorkflowPane(raw.pane, raw.tab),
+    }),
+    component: WorkflowsPage,
+  });
+  return createRouter({
+    routeTree: root.addChildren([chat.addChildren([workflows])]),
+    history: createMemoryHistory({ initialEntries: [entry] }),
+  });
 }
 
 const page = (
@@ -227,7 +269,7 @@ describe("WorkflowRunsView", () => {
     await screen.getByRole("button", { name: "All", exact: true }).click();
     await expect.element(screen.getByRole("button", { name: "Show 2 skipped" })).toBeVisible();
     await screen.getByRole("combobox", { name: "Workflow" }).click();
-    await screen.getByRole("option", { name: "release" }).click();
+    await browserPage.getByRole("option", { name: "release" }).click();
     await expect
       .element(screen.getByRole("navigation", { name: "Workflow runs" }))
       .not.toMatchTextContent(/skipped/);
@@ -389,6 +431,60 @@ describe("WorkflowRunsView", () => {
     expect(select).toHaveBeenCalledWith(null);
   });
 
+  it("shows a run its link names after the panel was closed", async () => {
+    setup({
+      runs: [
+        run({ runId: "busy", title: "Nightly sync" }),
+        run({ runId: "ship", title: "Release 1.2", status: "waiting" }),
+      ],
+      questions: [],
+    });
+    await using _desktop = await desktop();
+    {
+      await using screen = await render(page(null));
+      await expect.element(screen.getByRole("article", { name: "Nightly sync" })).toBeVisible();
+      await screen.getByRole("button", { name: "Close Nightly sync" }).click();
+      await expect
+        .element(screen.getByRole("article", { name: "Nightly sync" }))
+        .not.toBeInTheDocument();
+    }
+    // Another page's link to the run, as a thread's "Open run" or an issue's run list makes.
+    await using screen = await render(page("ship"));
+    await expect.element(screen.getByRole("article", { name: "Release 1.2" })).toBeVisible();
+  });
+
+  it("keeps the run picked before the panel was hidden until it disappears", async () => {
+    const fallback = run({ runId: "fallback", title: "Fallback report", status: "completed" });
+    const picked = run({
+      runId: "picked",
+      title: "Picked report",
+      status: "completed",
+      updatedAt: at(6),
+    });
+    setup({ runs: [fallback, picked], questions: [] });
+    await using _desktop = await desktop();
+    // The panel is left hidden, which the tests after this one do not expect.
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
+    await using screen = await render(page(picked.runId));
+    await screen.getByRole("button", { name: "Close Picked report" }).click();
+    await screen.rerender(page());
+
+    const runs = screen.getByRole("navigation", { name: "Workflow runs" });
+    await expect
+      .element(runs.getByRole("button", { name: /Picked report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect
+      .element(runs.getByRole("button", { name: /Fallback report/ }))
+      .not.toHaveAttribute("aria-current");
+
+    setup({ runs: [fallback], questions: [] });
+    await screen.rerender(page());
+    await expect
+      .element(runs.getByRole("button", { name: /Fallback report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  });
+
   it("turns the answers off for a session that may not operate", async () => {
     setup({
       runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting" })],
@@ -414,7 +510,7 @@ describe("WorkflowRunsView", () => {
       .getByRole("button", { name: "#101 Wrong minutes" });
     await row.click();
 
-    expect(reference).toHaveBeenCalledWith("fix", subject);
+    expect(reference).toHaveBeenCalledWith("fix", subject, row.element());
   });
 
   it("marks a thread subject as open beside its run, and a subject's state as unknown", async () => {
@@ -573,7 +669,7 @@ describe("WorkflowRunsView", () => {
     const onRun = touched.getByRole("button", { name: "#101 Wrong minutes" });
     await expect.element(onRun).toMatchTextContent(/^#101$/);
     await onRun.click();
-    expect(reference).toHaveBeenCalledWith("fix", pullRequest101);
+    expect(reference).toHaveBeenCalledWith("fix", pullRequest101, onRun.element());
     // This client is not connected to the linked environment, so there is nothing to open.
     await flow.getByRole("button", { name: /implement/ }).click();
     await expect
@@ -725,7 +821,7 @@ describe("WorkflowRunsView", () => {
 
     // A workflow that has not run is still there to be picked, with what starts it.
     await screen.getByRole("combobox", { name: "Workflow" }).click();
-    await screen.getByRole("option", { name: "report" }).click();
+    await browserPage.getByRole("option", { name: "report" }).click();
     await expect.element(screen.getByText("Starts on daily at 09:00")).toBeVisible();
     await expect.element(runs).toMatchTextContent("Has not run yet.");
   });
@@ -748,7 +844,7 @@ describe("WorkflowRunsView", () => {
     await expect.element(screen.getByRole("article", { name: "Nightly report" })).toBeVisible();
     await screen.getByRole("button", { name: "All", exact: true }).click();
     await screen.getByRole("combobox", { name: "Workflow" }).click();
-    await screen.getByRole("option", { name: "release" }).click();
+    await browserPage.getByRole("option", { name: "release" }).click();
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
     await expect.element(runs.getByRole("button", { name: /Release 1\.3/ })).toBeVisible();
     await expect
@@ -808,9 +904,11 @@ describe("WorkflowRunsView", () => {
     await expect.element(runs.getByRole("button", { name: /Sticky header/ })).toBeVisible();
 
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await expect.element(screen.getByRole("option", { name: "Bug or intended? 1" })).toBeVisible();
-    await expect.element(screen.getByRole("option", { name: "Other 1" })).toBeVisible();
-    await screen.getByRole("option", { name: "Feature wanted? 1" }).click();
+    await expect
+      .element(browserPage.getByRole("option", { name: "Bug or intended? 1" }))
+      .toBeVisible();
+    await expect.element(browserPage.getByRole("option", { name: "Other 1" })).toBeVisible();
+    await browserPage.getByRole("option", { name: "Feature wanted? 1" }).click();
     await expect.element(runs.getByRole("button", { name: /Dark mode/ })).toBeVisible();
     await expect
       .element(runs.getByRole("button", { name: /Sticky header/ }))
@@ -847,9 +945,13 @@ describe("WorkflowRunsView", () => {
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
     await expect.element(screen.getByText("Bug or intended? 1 · Other 2")).not.toBeInTheDocument();
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await expect.element(screen.getByRole("option", { name: "Bug or intended? 1" })).toBeVisible();
-    await expect.element(screen.getByRole("option", { name: /feture/ })).not.toBeInTheDocument();
-    await screen.getByRole("option", { name: "Other 2" }).click();
+    await expect
+      .element(browserPage.getByRole("option", { name: "Bug or intended? 1" }))
+      .toBeVisible();
+    await expect
+      .element(browserPage.getByRole("option", { name: /feture/ }))
+      .not.toBeInTheDocument();
+    await browserPage.getByRole("option", { name: "Other 2" }).click();
     await expect.element(runs.getByRole("button", { name: /Typo fix/ })).toBeVisible();
     await expect.element(runs.getByRole("button", { name: /Release 1\.4/ })).toBeVisible();
     await expect
@@ -867,7 +969,7 @@ describe("WorkflowRunsView", () => {
     // With no kind picked, the first run that waits is shown: one of another kind.
     await expect.element(screen.getByRole("heading", { name: "Sticky header" })).toBeVisible();
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await screen.getByRole("option", { name: "Feature wanted? 1" }).click();
+    await browserPage.getByRole("option", { name: "Feature wanted? 1" }).click();
     await expect.element(screen.getByRole("heading", { name: "Dark mode" })).toBeVisible();
 
     await screen.getByRole("button", { name: "Ship", exact: true }).click();
@@ -896,7 +998,7 @@ describe("WorkflowRunsView", () => {
     await using screen = await render(page("sticky", { select }));
 
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await screen.getByRole("option", { name: "Feature wanted? 1" }).click();
+    await browserPage.getByRole("option", { name: "Feature wanted? 1" }).click();
     await vi.waitFor(() => expect(select).toHaveBeenCalledWith("dark"));
     // Until the address follows, the open run is still in the list, so nothing shown is unlisted.
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
@@ -980,7 +1082,8 @@ describe("WorkflowRunsView", () => {
   it("lets workflow run details use a wide window", async () => {
     setup({ runs: [run({ runId: "wide", title: "Wide report" })], questions: [] });
     await using _desktop = await desktop();
-    await browserPage.viewport(1920, 800);
+    // The run sits in a resizable panel that starts at half the window, past the old 5xl cap.
+    await browserPage.viewport(2560, 800);
     await using screen = await render(page("wide"));
 
     const article = screen.getByRole("article", { name: "Wide report" }).element();
@@ -1006,5 +1109,127 @@ describe("WorkflowRunsView", () => {
     await expect
       .element(screen.getByRole("region", { name: "What happened" }))
       .toMatchTextContent("prepare");
+  });
+});
+
+describe("WorkflowsPage", () => {
+  it("returns focus to the run's row when its panel closes from the keyboard", async () => {
+    setup({ runs: [run({ runId: "busy", title: "Nightly sync" })], questions: [] });
+    const router = workflowsRouter("/workflows?env=laptop");
+    await using _desktop = await desktop();
+    // The panel is left hidden, which the tests after this one do not expect.
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const row = screen
+      .getByRole("navigation", { name: "Workflow runs" })
+      .getByRole("button", { name: /Nightly sync/ });
+    await expect.element(screen.getByRole("article", { name: "Nightly sync" })).toBeVisible();
+
+    await (row.element() as HTMLElement).focus();
+    await (
+      screen.getByRole("button", { name: "Close Nightly sync" }).element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("article", { name: "Nightly sync" }))
+      .not.toBeInTheDocument();
+    await expect.element(row).toHaveFocus();
+  });
+
+  it("hides the run panel from the header toggle and shows the run again on the next press", async () => {
+    setup({ runs: [run({ runId: "one", title: "Weekly report" })], questions: [] });
+    const router = workflowsRouter("/workflows?env=laptop");
+    await using _desktop = await desktop();
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    const report = screen.getByRole("article", { name: "Weekly report" });
+    await expect.element(report).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+
+    await toggle.click();
+    await expect.element(report).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(router.state.location.search).toEqual({ env: "laptop" });
+
+    await toggle.click();
+    await expect.element(report).toBeVisible();
+    expect(router.state.location.search).toEqual({ env: "laptop", run: "one" });
+  });
+
+  it("reopens the last run on the first toggle of a narrow window", async () => {
+    setup({ runs: [run({ runId: "one", title: "Weekly report" })], questions: [] });
+    const router = workflowsRouter("/workflows?env=laptop");
+    await using _narrow = await viewport(640, 800);
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    const report = screen.getByRole("article", { name: "Weekly report" });
+    // Below md there is room for one of the two: the list, until a run is picked from it.
+    await expect.element(screen.getByRole("navigation", { name: "Workflow runs" })).toBeVisible();
+    await expect.element(report).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /Weekly report/ }).click();
+    await expect.element(report).toBeVisible();
+
+    // The address stops naming the run while the panel still holds it, as picking the
+    // environment again does; the list is back, so the first toggle shows the run.
+    await act(() =>
+      router.navigate({ to: "/workflows", search: { env: "laptop" }, replace: true }),
+    );
+    await expect.element(report).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect.element(report).toBeVisible();
+  });
+
+  it("leaves focus on the header toggle after a narrow window's run panel closes", async () => {
+    setup({ runs: [run({ runId: "one", title: "Weekly report" })], questions: [] });
+    const router = workflowsRouter("/workflows?env=laptop");
+    await using _narrow = await viewport(640, 800);
+    // The panel is left hidden, which the tests after this one do not expect.
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    const report = screen.getByRole("article", { name: "Weekly report" });
+    await expect.element(report).toBeVisible();
+
+    const close = screen.getByRole("button", { name: "Close Weekly report" });
+    await (close.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(report).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+  });
+
+  it("returns focus to the chip that opened a pane when the pane closes", async () => {
+    const report: WorkflowRunReference = {
+      kind: "url",
+      key: "report",
+      address: { url: "https://example.com/report" },
+      title: "",
+      url: "https://example.com/report",
+      state: null,
+      steps: ["triage"],
+      origin: "trigger",
+    };
+    setup(
+      { runs: [run({ runId: "one", title: "Nightly report", subject: report })], questions: [] },
+      {},
+      { one: [report] },
+    );
+    const router = workflowsRouter("/workflows?env=laptop");
+    await using _desktop = await desktop();
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    // The list's chip, as the feed shows the subject too.
+    const chip = screen
+      .getByRole("navigation", { name: "Workflow runs" })
+      .getByRole("button", { name: "example.com", exact: true });
+    await chip.click();
+    const closePane = screen.getByRole("button", { name: "Close the pane" });
+    await expect.element(closePane).toBeVisible();
+
+    await (closePane.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(closePane).not.toBeInTheDocument();
+    await expect.element(chip).toHaveFocus();
   });
 });

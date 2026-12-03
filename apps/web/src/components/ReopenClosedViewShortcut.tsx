@@ -10,8 +10,10 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useClosedViewStore } from "../closedViewStore";
@@ -19,6 +21,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -37,7 +40,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { useAtomCommand } from "../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -48,8 +51,24 @@ import {
 } from "../threadRoutes";
 import { toastManager } from "./ui/toast";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
+import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+
 const isGlobalPullRequests = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(PULL_REQUESTS_PANEL_REF);
+
+/** The runs the Workflows page can open, or null when the list does not arrive. */
+const readWorkflowRunIds = (environmentId: EnvironmentId) =>
+  Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      serverEnvironment.workflowsLive({ environmentId, input: {} }),
+    ).pipe(
+      Effect.map((snapshot) => new Set(snapshot.runs.map((run) => run.runId))),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+
 export function ReopenClosedViewShortcut() {
   const navigate = useNavigate();
   const router = useRouter();
@@ -76,13 +95,36 @@ export function ReopenClosedViewShortcut() {
   const pending = useRef(Promise.resolve());
   type ReopenNavigation = { location: typeof router.history.location };
   const reopenNavigation = useRef<ReopenNavigation | null>(null);
-  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
+
+  /** Plans from live state, limited to the history this press started with. */
+  const planReopen = (
+    requested: ReadonlySet<string>,
+    workflowRunIds: ReadonlyMap<EnvironmentId, ReadonlySet<string> | null>,
+  ) => {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
-    const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
+    const entries = useClosedViewStore
+      .getState()
+      .entries.filter((entry) => requested.has(entry.id));
+    return planNextReopen(entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
+      if (entry.kind === "panel-tab" && entry.surface.kind === "workflow-run") {
+        const id = EnvironmentId.make(entry.surface.environmentId);
+        return {
+          environmentKnown: !catalog.isReady || catalog.entries.has(id),
+          catalogReady: catalog.isReady,
+          ownerExists: readWorkflowEnvironmentIds().includes(id),
+          // History retention removes runs, and the page could only say this one is not here.
+          // A run list that failed to load leaves the run unverified, so it is skipped but kept.
+          sideChatExists: workflowRunIds.has(id)
+            ? (workflowRunIds.get(id)?.has(entry.surface.runId) ?? false)
+            : true,
+          shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
+          panel,
+        };
+      }
       if (isGlobalPullRequests(ref)) {
         return {
           environmentKnown: true,
@@ -106,22 +148,61 @@ export function ReopenClosedViewShortcut() {
         panel,
       };
     });
+  };
+
+  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
+    const requested = new Set(useClosedViewStore.getState().entries.map((entry) => entry.id));
+    const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
+    let plan = planReopen(requested, workflowRunIds);
+    // Only a workflow run about to be restored needs its environment's run list.
+    while (plan.restore?.kind === "panel-tab" && plan.restore.surface.kind === "workflow-run") {
+      const id = EnvironmentId.make(plan.restore.surface.environmentId);
+      if (workflowRunIds.has(id)) break;
+      if (appAtomRegistry.get(environmentShell.stateValueAtom(id)).status !== "live") break;
+      workflowRunIds.set(id, await readWorkflowRunIds(id));
+      plan = planReopen(requested, workflowRunIds);
+    }
+    const { drop, restore } = plan;
     for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
-    if (!restore) return;
-    const ref = restore.threadRef;
-    const globalPullRequests = isGlobalPullRequests(ref);
-    const thread = globalPullRequests ? null : readThreadShell(ref);
-    const owner = thread ?? drafts.getDraftThreadByRef(ref);
-    const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
-    if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
-      useClosedViewStore.getState().defer(restore.id);
+    if (!restore) {
+      if ([...workflowRunIds.values()].includes(null)) {
+        toastManager.add({ type: "error", title: "Could not reopen view" });
+      }
       return;
     }
-    useClosedViewStore.getState().remove(restore.id);
+    const drafts = useComposerDraftStore.getState();
+    const ref = restore.threadRef;
+    const globalPullRequests = isGlobalPullRequests(ref);
+    const workflowRun =
+      restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
+        ? restore.surface
+        : null;
+    const thread = globalPullRequests || workflowRun ? null : readThreadShell(ref);
+    if (!workflowRun) {
+      const owner = thread ?? drafts.getDraftThreadByRef(ref);
+      const project = owner
+        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+        : null;
+      if (
+        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
+      ) {
+        useClosedViewStore.getState().defer(restore.id);
+        return;
+      }
+      useClosedViewStore.getState().remove(restore.id);
+    }
+    // Workflows need a navigation to restore. Leave the entry for the next press
+    // if the user has already moved elsewhere.
     if (router.history.location !== request.location) return;
 
     let destination;
-    if (globalPullRequests) {
+    if (workflowRun) {
+      // The Workflows route opens the panel for the run it names.
+      destination = linkOptions({
+        to: "/workflows",
+        search: { env: workflowRun.environmentId, run: workflowRun.runId },
+      });
+    } else if (globalPullRequests) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,
@@ -139,9 +220,18 @@ export function ReopenClosedViewShortcut() {
     }
 
     const { history } = router;
+    const consumeWorkflowRun = () => {
+      if (
+        workflowRun &&
+        readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
+      ) {
+        useClosedViewStore.getState().remove(restore.id);
+      }
+    };
     if (router.buildLocation(destination).publicHref === history.location.href) {
       const { reopenedViewId } = history.location.state;
       await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+      consumeWorkflowRun();
       return;
     }
 
@@ -151,15 +241,31 @@ export function ReopenClosedViewShortcut() {
       unsubscribe();
       if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
         request.location = location;
+        // The workflow run is reopened by navigation, which an unsaved draft can block.
+        consumeWorkflowRun();
       }
     });
-    try {
-      await navigate({ ...destination, state: { reopenedViewId: restore.id } });
-    } catch (error) {
+    // TanStack leaves navigate pending when a history blocker declines the push.
+    let unsubscribeBlocked = () => {};
+    const canceled = new Promise<void>((resolve) => {
+      unsubscribeBlocked = onNavigationBlocked(history, (state) => {
+        if (state.reopenedViewId === restore.id) resolve();
+      });
+    });
+    const stopWatching = () => {
+      unsubscribeBlocked();
       unsubscribe();
+    };
+    try {
+      await Promise.race([
+        navigate({ ...destination, state: { reopenedViewId: restore.id } }),
+        canceled,
+      ]);
+    } catch (error) {
+      stopWatching();
       throw error;
     }
-    unsubscribe();
+    stopWatching();
   });
   const enqueueReopen = useEffectEvent(() => {
     const location = router.history.location;
