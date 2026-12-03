@@ -67,6 +67,11 @@ export function RightPanelSurfaceContent(props: {
   readonly configuredPreviewUrls: ReadonlyArray<string>;
   readonly workspaceMutationId: string | null;
   readonly getShortcutContext: () => ShortcutMatchContext;
+  readonly onAttachCapture?:
+    | ((
+        download: import("@t3tools/client-runtime/preview/server-browser-stream").PreviewStreamDownload,
+      ) => Promise<void>)
+    | undefined;
   readonly onSendAnnotation: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -91,6 +96,7 @@ export function RightPanelSurfaceContent(props: {
             configuredUrls={props.configuredPreviewUrls}
             visible={visible}
             onSendAnnotation={props.onSendAnnotation}
+            onAttachCapture={props.onAttachCapture}
           />
         </Suspense>
       );

@@ -52,6 +52,7 @@ export interface ServerBrowserHandle {
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+  readonly capture: (action: "screenshot" | "recordingStart" | "recordingStop") => void;
 }
 
 const RESIZE_THROTTLE_MS = 150;
@@ -157,6 +158,7 @@ export function ServerBrowserSurface(props: {
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPopup?: (tabId: string) => void;
+  readonly onAttachCapture?: ((download: PreviewStreamDownload) => Promise<void>) | undefined;
   readonly className?: string;
   readonly pdfUrl?: string | null;
   readonly ref?: Ref<ServerBrowserHandle>;
@@ -178,6 +180,55 @@ export function ServerBrowserSurface(props: {
     pdfUrl = null,
     ref,
   } = props;
+  const captureStatus = useEffectEvent((status: "recording" | "failed") => {
+    toastManager.add({
+      type: status === "failed" ? "error" : "info",
+      title: status === "failed" ? t("Preview capture failed") : t("Recording started"),
+    });
+  });
+  const captureDownloaded = useEffectEvent((download: PreviewStreamDownload) => {
+    const attach = props.onAttachCapture;
+    if (!attach || !download.captureMimeType) {
+      offerDownload(download);
+      return;
+    }
+    let attaching = false;
+    const id = toastManager.add({
+      type: "info",
+      title: t("Preview capture saved"),
+      description: download.fileName,
+      actionProps: {
+        children: t("Attach to chat"),
+        onClick: () => {
+          if (attaching) return;
+          attaching = true;
+          void attach(download)
+            .then(() => toastManager.close(id))
+            .catch((error: unknown) => {
+              toastManager.add({
+                type: "error",
+                title: t("Could not attach capture"),
+                description: error instanceof Error ? error.message : undefined,
+              });
+            })
+            .finally(() => {
+              attaching = false;
+            });
+        },
+      },
+      data: {
+        secondaryActionProps: {
+          children: t("Save"),
+          onClick: () => {
+            const anchor = document.createElement("a");
+            anchor.href = download.url;
+            anchor.download = download.fileName;
+            anchor.click();
+          },
+        },
+      },
+    });
+  });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -337,6 +388,7 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+      capture: (action) => send({ type: "capture", action }),
     }),
     [pdfUrl, send],
   );
@@ -428,7 +480,8 @@ export function ServerBrowserSurface(props: {
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
-        onDownload: offerDownload,
+        onDownload: captureDownloaded,
+        onCaptureStatus: captureStatus,
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,

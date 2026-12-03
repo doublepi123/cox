@@ -39,6 +39,7 @@ import { resolveDraftHeroState } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import type { PreviewStreamDownload } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -3168,6 +3169,42 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  const attachPreviewCapture = async (thread: ScopedThreadRef, download: PreviewStreamDownload) => {
+    const name = download.fileName;
+    const type = download.captureMimeType ?? "";
+    const limit = composerRef.current?.captureAttachmentLimit?.(thread, { name, type });
+    if (limit == null) throw new Error(t("Open the chat this capture came from and try again."));
+    if (download.sizeBytes <= 0 || download.sizeBytes > limit) {
+      throw new Error(t("This capture exceeds the attachment limit."));
+    }
+    const response = await fetch(download.url, {
+      credentials: "include",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok || !response.body) throw new Error(t("Could not download the capture."));
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(download.sizeBytes);
+    let offset = 0;
+    try {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (offset + part.value.byteLength > bytes.byteLength) {
+          throw new Error(t("Could not download the capture."));
+        }
+        bytes.set(part.value, offset);
+        offset += part.value.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+    if (offset !== bytes.byteLength) throw new Error(t("Could not download the capture."));
+    const staged = composerRef.current?.attachCapture?.(thread, new File([bytes], name, { type }));
+    if (!staged) throw new Error(t("Open the chat this capture came from and try again."));
+    if (!(await staged)) throw new Error(t("The capture could not be added to this draft."));
+  };
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
@@ -3348,6 +3385,7 @@ export default function ChatView(props: ChatViewProps) {
       workspaceMutationId={workspaceRevision.revision}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
+      onAttachCapture={(download) => attachPreviewCapture(activeThreadRef, download)}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       terminal={{

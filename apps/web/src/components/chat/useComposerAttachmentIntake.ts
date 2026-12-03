@@ -118,15 +118,16 @@ export function useComposerAttachmentIntake(input: {
     names: new Set(),
   });
 
-  const addComposerAttachments = async (
+  const stageComposerAttachments = async (
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
     },
-  ): Promise<boolean> => {
-    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
+  ): Promise<{ inserted: boolean; staged: number }> => {
+    const notStaged = { inserted: false, staged: 0 };
+    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
@@ -137,7 +138,7 @@ export function useComposerAttachmentIntake(input: {
         type: "error",
         title: "This question cannot accept attachments.",
       });
-      return false;
+      return notStaged;
     }
     // Captured before the awaits below: the user may switch threads while a
     // large image is being compressed, and the attachments and errors belong
@@ -224,8 +225,10 @@ export function useComposerAttachmentIntake(input: {
     }
     setThreadError(threadId, error);
     let insertedAny = false;
+    let staged = 0;
     if (acceptedFiles.length > 0) {
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles).committedIds);
+      staged += storedIds.size;
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       if (storedFiles.length > 0) {
         insertedAny = insertAttachmentReferences(
@@ -245,7 +248,7 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
-    if (acceptedImages.length === 0) return insertedAny;
+    if (acceptedImages.length === 0) return { inserted: insertedAny, staged };
 
     // The draft image reuses its placeholder's id and thumbnail so the strip tile stays exactly
     // as it is when the compressed file replaces it.
@@ -367,8 +370,13 @@ export function useComposerAttachmentIntake(input: {
       const serialized = await serializeComposerImages(storedImages, []);
       await store.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
-    return insertedAny;
+    return { inserted: insertedAny, staged: staged + storedImages.length };
   };
+
+  const addComposerAttachments = async (
+    files: File[],
+    options?: Parameters<typeof stageComposerAttachments>[1],
+  ): Promise<boolean> => (await stageComposerAttachments(files, options)).inserted;
 
   const removeComposerImage = (imageId: string) => {
     if (
@@ -484,6 +492,7 @@ export function useComposerAttachmentIntake(input: {
 
   return {
     addComposerAttachments,
+    stageComposerAttachments,
     removeComposerImage,
     foldPastedText,
   };

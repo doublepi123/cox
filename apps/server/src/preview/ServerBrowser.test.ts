@@ -415,6 +415,39 @@ const dependencies = (fixture?: { readonly executable: string; readonly baseDir:
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies()));
+
+it.live("offers a saved screenshot only to the controlling preview viewer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      const fs = yield* FileSystem.FileSystem;
+      const { threadId } = scope.thread;
+      const { tabId } = yield* manager.open({ threadId, runtime: "server" });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const reader = yield* browser.attachViewer(viewerInput(tabId, false));
+      yield* viewer.input({ type: "takeControl" });
+      const capture = { type: "capture", action: "screenshot" };
+      const cdp = contexts[0]!.sessions[0]!;
+      cdp.send.mockClear();
+      yield* reader.input(capture);
+      expect(cdp.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
+      yield* viewer.input(capture);
+      expect(cdp.send).toHaveBeenCalledWith("Page.captureScreenshot", { format: "png" });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      expect(offered).toMatchObject({ fileName: "preview.png", captureMimeType: "image/png" });
+      const saved = yield* browser.openDownload({ threadId, tabId, downloadId: offered.id });
+      expect(saved._tag).toBe("Some");
+      if (Option.isSome(saved)) {
+        expect((yield* fs.readFile(saved.value.path)).byteLength).toBe(offered.sizeBytes);
+      }
+      expect(
+        yield* browser.openDownload({ threadId: "other-thread", tabId, downloadId: offered.id }),
+      ).toEqual(Option.none());
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 const ready = Effect.gen(function* () {
   const browser = yield* ServerBrowser.ServerBrowser;
   const broker = yield* Broker.PreviewAutomationBroker;

@@ -51,6 +51,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
+  | { readonly type: "capture"; readonly action: "screenshot" | "recordingStart" | "recordingStop" }
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
   | { readonly type: "dialog"; readonly accept: boolean; readonly promptText?: string }
@@ -96,6 +97,7 @@ export type PreviewStreamInput =
 export interface PreviewStreamDownload {
   readonly fileName: string;
   readonly sizeBytes: number;
+  readonly captureMimeType?: string;
   /** Authenticated with the stream's own access; cookie sessions must send credentials. */
   readonly url: string;
 }
@@ -212,6 +214,7 @@ export interface PreviewStreamEvents {
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
+  readonly onCaptureStatus?: (status: "recording" | "failed") => void;
   readonly onPopup?: (tabId: string) => void;
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
@@ -302,6 +305,8 @@ export function createPreviewStreamClient(
         id,
         fileName,
         sizeBytes,
+        captureMimeType,
+        status,
         multiple,
         accept,
         phase,
@@ -365,7 +370,10 @@ export function createPreviewStreamClient(
           fileName,
           sizeBytes,
           url: previewStreamDownloadUrl(target, id),
+          ...(typeof captureMimeType === "string" ? { captureMimeType } : {}),
         });
+      } else if (type === "captureStatus" && (status === "recording" || status === "failed")) {
+        events.onCaptureStatus?.(status);
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });

@@ -55,6 +55,7 @@ vi.mock(import("~/browser/ServerBrowserSurface"), () => ({
       history: vi.fn(),
       viewport: vi.fn(),
       canvas: () => null,
+      capture: vi.fn(),
     }));
     return <div className={className} data-testid={visible ? "Server browser" : "Disconnected"} />;
   },

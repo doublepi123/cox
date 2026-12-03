@@ -31,6 +31,7 @@ vi.mock(import("~/state/previewStream"), async (original) => ({
 }));
 
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
+import { ToastProvider } from "~/components/ui/toast";
 
 function setup() {
   mocks.sent.length = 0;
@@ -97,6 +98,34 @@ describe("ServerBrowserSurface clipboard commands", () => {
       paste(input, text);
       expect(mocks.sent).toEqual([]);
     }
+  });
+
+  it("offers a saved capture to the chat without attaching automatically", async () => {
+    setup();
+    const attach = vi.fn(async () => {});
+    await using screen = await render(
+      <ToastProvider>
+        <ServerBrowserSurface
+          environmentId={EnvironmentId.make("environment-capture")}
+          threadId="thread-capture"
+          tabId="tab-capture"
+          visible
+          followSize={false}
+          onAttachCapture={attach}
+        />
+      </ToastProvider>,
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const capture = {
+      fileName: "preview.png",
+      sizeBytes: 42,
+      captureMimeType: "image/png",
+      url: "https://example.test/capture",
+    };
+    await act(() => mocks.createClient.mock.calls.at(-1)![1].onDownload?.(capture));
+    expect(attach).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Attach to chat" }));
+    expect(attach).toHaveBeenCalledExactlyOnceWith(capture);
   });
 
   it("sends a native Copy or Cut menu command to the page once", async () => {

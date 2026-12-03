@@ -50,6 +50,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
@@ -132,6 +133,7 @@ import { ComposerSurface } from "./ComposerSurface";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
+  classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
@@ -316,6 +318,11 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
+  captureAttachmentLimit?: (
+    thread: ScopedThreadRef,
+    file: Pick<File, "name" | "type">,
+  ) => number | null;
+  attachCapture?: (thread: ScopedThreadRef, file: File) => Promise<boolean> | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -2618,7 +2625,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
   };
-  const { addComposerAttachments, removeComposerImage, foldPastedText } =
+  const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
       activeThreadId,
       activePendingProgress,
@@ -3016,6 +3023,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
+      captureAttachmentLimit: (thread, file) => {
+        if (thread.environmentId !== environmentId || thread.threadId !== activeThreadId)
+          return null;
+        return classifyComposerAttachmentFile(file) === "file"
+          ? fileStagingLimit
+          : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      },
+      attachCapture: (thread, file) => {
+        if (thread.environmentId !== environmentId || thread.threadId !== activeThreadId)
+          return null;
+        return stageComposerAttachments([file]).then(({ staged }) => staged > 0);
+      },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||

@@ -46,6 +46,7 @@ interface Props {
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
   profileName: string | undefined;
+  capture?: ((action: "screenshot" | "recordingStart" | "recordingStop") => void) | undefined;
   move?: { readonly label: string; readonly onMove: () => void };
 }
 
@@ -70,6 +71,7 @@ export function PreviewMoreMenu({
   deviceToolbarVisible,
   onToggleDeviceToolbar,
   profileName,
+  capture,
   move,
 }: Props) {
   const { t } = useTranslation();
@@ -83,6 +85,16 @@ export function PreviewMoreMenu({
           {t("Hard reload")}
         </MenuItem>
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
+        {capture ? (
+          <MenuSub>
+            <MenuSubTrigger>{t("Capture")}</MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuItem onClick={() => capture("screenshot")}>{t("Take screenshot")}</MenuItem>
+              <MenuItem onClick={() => capture("recordingStart")}>{t("Start recording")}</MenuItem>
+              <MenuItem onClick={() => capture("recordingStop")}>{t("Stop recording")}</MenuItem>
+            </MenuSubPopup>
+          </MenuSub>
+        ) : null}
         <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
           {deviceToolbarVisible ? t("Hide device toolbar") : t("Show device toolbar")}
         </MenuItem>

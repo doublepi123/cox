@@ -1,3 +1,4 @@
+import type { PreviewStreamDownload } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   AuthPreviewOperateScope,
   type PreviewAnnotationPayload,
@@ -17,6 +18,7 @@ interface Props {
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
+  onAttachCapture?: ((download: PreviewStreamDownload) => Promise<void>) | undefined;
   onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -30,6 +32,7 @@ export function PreviewPanel({
   configuredUrls,
   visible,
   onSendAnnotation,
+  onAttachCapture,
 }: Props) {
   const available = usePreviewAvailable(threadRef.environmentId);
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
@@ -54,6 +57,7 @@ export function PreviewPanel({
         {...(tabId !== undefined ? { tabId } : {})}
         configuredUrls={configuredUrls}
         visible={visible}
+        onAttachCapture={onAttachCapture}
         {...(onSendAnnotation ? { onSendAnnotation } : {})}
       />
     </PreviewPanelShell>

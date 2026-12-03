@@ -1,3 +1,4 @@
+import type { PreviewStreamDownload } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -77,6 +78,7 @@ interface Props {
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
+  onAttachCapture?: ((download: PreviewStreamDownload) => Promise<void>) | undefined;
   onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -118,7 +120,13 @@ function ServerTabFileNotShown(props: {
     />
   );
 }
-export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, visible }: Props) {
+export function PreviewView({
+  threadRef,
+  tabId: requestedTabId,
+  configuredUrls,
+  visible,
+  onAttachCapture,
+}: Props) {
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(
     () =>
@@ -365,6 +373,11 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
               colorScheme={snapshot?.colorScheme ?? "system"}
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
+              capture={
+                onAttachCapture && !serverInputDisabled && navStatus._tag === "Success"
+                  ? (action) => serverSurfaceRef.current?.capture(action)
+                  : undefined
+              }
             />
           ) : null
         }
@@ -399,6 +412,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
+                onAttachCapture={onAttachCapture}
                 pdfUrl={
                   navStatus._tag === "Success"
                     ? previewPdfAssetUrl(url, environmentHttpBaseUrl)

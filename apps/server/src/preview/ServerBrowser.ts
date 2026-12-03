@@ -302,7 +302,9 @@ export type ServerBrowserViewerOutput =
       readonly id: string;
       readonly fileName: string;
       readonly sizeBytes: number;
+      readonly captureMimeType?: string;
     }
+  | { readonly _tag: "captureStatus"; readonly status: "recording" | "failed" }
   | { readonly _tag: "gone" }
   | { readonly _tag: "reconnect" };
 
@@ -383,6 +385,7 @@ interface EncoderWindow {
 }
 
 interface Recording {
+  readonly viewerId: string | null;
   readonly encoder: Page;
   readonly session: CDPSession;
   readonly startedAt: string;
@@ -1137,6 +1140,56 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const offerSavedCapture = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    capture: {
+      readonly fileName: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+      readonly save: (path: string) => Promise<void>;
+    },
+  ) => {
+    if (
+      tab.closing ||
+      capture.sizeBytes === 0 ||
+      capture.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+    ) {
+      throw new Error("The capture is empty or exceeds the attachment limit.");
+    }
+    const id = NodeCrypto.randomUUID();
+    const directory = downloadDir(tab);
+    const path = NodePath.join(directory, id);
+    await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
+    await NodeFSP.chmod(directory, 0o700);
+    try {
+      await capture.save(path);
+      await NodeFSP.chmod(path, 0o600);
+      if (tab.closing) throw new Error("The browser tab closed during capture.");
+      tab.downloads.push({
+        id,
+        path,
+        fileName: capture.fileName,
+        sizeBytes: capture.sizeBytes,
+        url: "",
+        completedAt: new Date().toISOString(),
+      });
+      for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
+        await NodeFSP.rm(evicted.path, { force: true }).catch(constVoid);
+      }
+      viewer.push({
+        _tag: "download",
+        id,
+        fileName: capture.fileName,
+        sizeBytes: capture.sizeBytes,
+        captureMimeType: capture.mimeType,
+      });
+    } catch (error) {
+      await NodeFSP.rm(path, { force: true }).catch(constVoid);
+      throw error;
+    }
+  };
+
   const fileChooserMessage = (tab: ServerTab): ServerBrowserViewerOutput | null =>
     tab.fileChooser
       ? {
@@ -1700,9 +1753,13 @@ const make = Effect.gen(function* () {
     return run;
   };
 
-  const startRecording = (tab: ServerTab): Promise<Recording> => {
+  const startRecording = (tab: ServerTab, viewerId: string | null = null): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
-      if (tab.recording) return tab.recording;
+      if (tab.recording) {
+        if (tab.recording.viewerId !== viewerId)
+          throw new Error("Another viewer is recording this tab.");
+        return tab.recording;
+      }
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
       try {
@@ -1756,6 +1813,7 @@ const make = Effect.gen(function* () {
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
         const recording: Recording = {
+          viewerId,
           encoder,
           session: opened,
           startedAt: new Date().toISOString(),
@@ -1825,10 +1883,10 @@ const make = Effect.gen(function* () {
       }
     });
 
-  const stopRecording = (tab: ServerTab) =>
+  const stopRecording = (tab: ServerTab, viewerId: string | null = null) =>
     withCaptureLock(tab, async () => {
       const recording = tab.recording;
-      if (!recording) {
+      if (!recording || recording.viewerId !== viewerId) {
         throw new ServerBrowserPage.ServerBrowserOperationError(
           "PreviewAutomationRecordingNotActiveError",
           "No recording is active for this tab.",
@@ -2646,6 +2704,46 @@ const make = Effect.gen(function* () {
           })
           .catch(constVoid);
         releaseSelectHandle(viewer, session, offer.objectId);
+        return;
+      }
+      case "capture": {
+        try {
+          switch (message.action) {
+            case "screenshot": {
+              const data = Buffer.from(
+                await ServerBrowserPage.captureViewport(tab.cdp, { format: "png" }),
+                "base64",
+              );
+              await offerSavedCapture(tab, viewer, {
+                fileName: "preview.png",
+                mimeType: "image/png",
+                sizeBytes: data.byteLength,
+                save: (path) => NodeFSP.writeFile(path, data, { mode: 0o600 }),
+              });
+              return;
+            }
+            case "recordingStart":
+              await startRecording(tab, viewer.id);
+              viewer.push({ _tag: "captureStatus", status: "recording" });
+              return;
+            case "recordingStop": {
+              const artifact = await stopRecording(tab, viewer.id);
+              try {
+                await offerSavedCapture(tab, viewer, {
+                  fileName: artifact.mimeType === "video/mp4" ? "preview.mp4" : "preview.webm",
+                  mimeType: artifact.mimeType,
+                  sizeBytes: artifact.sizeBytes,
+                  save: (path) => NodeFSP.copyFile(artifact.path, path),
+                });
+              } finally {
+                await NodeFSP.rm(artifact.path, { force: true }).catch(constVoid);
+              }
+              return;
+            }
+          }
+        } catch {
+          viewer.push({ _tag: "captureStatus", status: "failed" });
+        }
         return;
       }
       case "probe": {
