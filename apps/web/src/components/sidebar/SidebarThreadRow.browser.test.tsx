@@ -167,6 +167,19 @@ it("offers snooze on an active thread in a folder row", async () => {
   expect(settle.getBoundingClientRect().height).toBe(24);
 });
 
+it("keeps the card rename field within its title row", async () => {
+  const f = fixture("card");
+  await using screen = await render(f.element({ isRenaming: true, renamingTitle: "Updated" }));
+  const rename = screen.getByRole("textbox", { name: "Thread title" });
+  await expect.element(rename).toBeVisible();
+  const input = rename.element();
+  expect(input.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    input.parentElement!.getBoundingClientRect().left,
+  );
+  await userEvent.keyboard("{Enter}");
+  expect(f.props.onCommitRename).toHaveBeenCalledTimes(1);
+});
+
 it("can pin an unpinned card from the keyboard", async () => {
   const f = fixture("card");
   await using screen = await render(f.element({ isPinned: false }));
