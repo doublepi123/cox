@@ -24,6 +24,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { classifyScope, make, ownedAgentSlice, type ScopeState } from "./agentScope.ts";
 
 const running: ScopeState = {
+  oomPolicy: "stop",
   loadState: "loaded",
   activeState: "active",
   result: "success",
@@ -54,6 +55,7 @@ interface FakeUnit {
   activeState: string;
   result: string;
   controlGroup?: string;
+  oomPolicy?: string;
 }
 
 const withFakeSystemd = <A, E>(
@@ -117,7 +119,7 @@ const withFakeSystemd = <A, E>(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
               : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
-                  `ControlGroup=${state.controlGroup ?? ""}\n`,
+                  `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
         }),
     });
@@ -198,7 +200,7 @@ const launchCodex = (
   makeCodexAppServerSpawnCommand({ command: "agent", args: ["app-server"], threadId, env }).pipe(
     Effect.provideService(AgentScope, scope),
     Effect.provideService(HostProcess.Platform, "linux"),
-    Effect.map((command) => {
+    Effect.map(({ command }) => {
       assert(ChildProcess.isStandardCommand(command));
       return command;
     }),
@@ -471,6 +473,20 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("stops a continuing Codex scope after a tool in it was OOM-killed", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(yield* launchCodex(scope, "a"));
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 1 });
+        const state = units.get(unit);
+        assert(state);
+        state.oomPolicy = "continue";
+        yield* scope.stop(unit);
+        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
       }),
     ),
   );

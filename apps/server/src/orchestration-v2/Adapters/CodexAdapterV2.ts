@@ -1759,12 +1759,13 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
     ...(input.env === undefined ? {} : { env: input.env }),
     ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
   });
-  return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+  const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(input.env === undefined ? {} : { env: input.env }),
     ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
     shell: spawnCommand.shell,
   });
+  return { command, unit: launch.unit };
 });
 
 export function makeCodexAppServerProtocolLogger(input: {
@@ -1892,7 +1893,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               environment,
             }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
           : undefined;
-        const command = yield* makeCodexAppServerSpawnCommand({
+        const { command, unit } = yield* makeCodexAppServerSpawnCommand({
           command: binaryPath,
           args: yield* codexSessionAppServerArgs(launchArgs, environment, strictConfigVersion).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1901,6 +1902,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           env: environment,
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
+        if (unit !== undefined) yield* Scope.addFinalizer(scope, agentScope.stop(unit));
         const handle = yield* spawner.spawn(command).pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.mapError(
