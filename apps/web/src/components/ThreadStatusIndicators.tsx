@@ -1,7 +1,6 @@
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useTranslation } from "../i18n";
 import { Button } from "./ui/button";
-import { pipe } from "effect/Function";
 import {
   scopeProjectRef,
   scopedThreadKey,
@@ -31,7 +30,6 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
-  visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
 import { type ReactNode, type AnimationEvent, type MouseEvent, type ReactElement } from "react";
@@ -337,7 +335,7 @@ function PullRequestBadge({
             className="-mx-1 max-h-[calc(var(--available-height)-0.5rem-2px)] overflow-y-auto overscroll-contain"
             onContextMenu={(event) => event.stopPropagation()}
           >
-            {visibleThreadPullRequests(pullRequests).length > 0 ? (
+            {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
               <ThreadPullRequestsMiniList
                 environmentId={environmentId}
                 projectId={projectId}
@@ -384,11 +382,7 @@ export function ThreadPullRequestsMiniList({
   onShowAll?: () => void;
 }) {
   const { t } = useTranslation();
-  const lines = pipe(
-    visibleThreadPullRequests(pullRequests),
-    resolveThreadPullRequestChains,
-    pullRequestListLines,
-  );
+  const lines = pullRequestListLines(resolveThreadPullRequestChains(pullRequests));
   if (lines.length === 0) return null;
   return (
     <>

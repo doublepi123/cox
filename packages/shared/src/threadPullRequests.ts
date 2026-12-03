@@ -4,7 +4,8 @@ import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/co
 export function visibleThreadPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  return links.filter((link) => link.source !== "stack-dismissed");
+  const isVisible = (link: ThreadPullRequestLink) => link.source !== "stack-dismissed";
+  return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
 function latestUpdatedAt(link: ThreadPullRequestLink): number {
@@ -48,9 +49,9 @@ export function threadSearchPullRequests(thread: {
   if (thread.pullRequests !== undefined && thread.pullRequests.length > 0) {
     // Every pull request matches by number and link, but only the newest few
     // by title: a triage thread linked to dozens would match almost any word.
-    const newestFirst = [...visibleThreadPullRequests(thread.pullRequests)].sort(
-      (left, right) => latestUpdatedAt(right) - latestUpdatedAt(left),
-    );
+    const newestFirst = visibleThreadPullRequests(thread.pullRequests)
+      .map((link, index) => ({ link, index, updatedAt: latestUpdatedAt(link) }))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     const branchPullRequest = thread.branchPullRequest;
     const branchHost = branchPullRequest ? urlHost(branchPullRequest.url) : undefined;
     const branchLink = branchPullRequest
@@ -64,7 +65,7 @@ export function threadSearchPullRequests(thread: {
         )
       : undefined;
     return (branchLink ? [] : branch).concat(
-      newestFirst.map((link, index) => {
+      newestFirst.map(({ link }, index) => {
         const result = entry(
           link,
           index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null,
