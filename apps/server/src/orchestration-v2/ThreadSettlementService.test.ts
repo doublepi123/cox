@@ -170,37 +170,34 @@ describe("isAutoSettlementCandidate", () => {
       snoozedUntil: at(60 * 60 * 1_000),
       snoozedAt: at(-60 * 60 * 1_000),
     });
-    expect(ThreadSettlementService.isAutoSettlementCandidate(snoozed, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(true);
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
+      ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
         NOW_MS,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
+      ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-2 * 60 * 60 * 1_000) }),
         NOW_MS,
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
+      ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: snoozed.snoozedAt }),
         NOW_MS,
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
+      ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: null }),
         NOW_MS,
       ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, snoozedUntil: at(-1) }),
-        NOW_MS,
-      ),
     ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
+    ).toBe(false);
   });
 });
 
@@ -1997,7 +1994,7 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
-  it("keeps a run requested and completed after snoozing parked until the timer", () => {
+  it("settles a snoozed completed run on merge while deferring inactivity", () => {
     const thread = shell({
       ...snoozed,
       status: "completed",
@@ -2006,16 +2003,20 @@ describe("isSnoozed", () => {
       latestRunCompletedAt: at(-DAY_MS),
     });
 
+    const input = {
+      thread,
+      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-1)) },
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 0,
+      autoSettleOnMerge: true,
+    };
     expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
-    expect(ThreadSettlementService.isAutoSettlementCandidate(thread, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
     expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        thread,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
-        nowMs: NOW_MS,
-        autoSettleAfterDays: null,
-        autoSettleOnMerge: true,
-      }),
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, autoSettleOnMerge: false }),
     ).toBeNull();
   });
 });
