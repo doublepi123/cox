@@ -519,117 +519,124 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
 
 it.effect.each([
   { status: "completed", expectedStatus: "succeeded", error: null },
+  { status: "completed", expectedStatus: "succeeded", error: null, held: true },
+  { status: "cancelled", expectedStatus: "succeeded", error: null, held: true, joinedRun: "run:1" },
   { status: "failed", expectedStatus: "failed", error: "Weekly usage limit reached" },
   { status: "failed", expectedStatus: "failed", error: "Weekly usage limit reached", held: true },
   { status: "interrupted", expectedStatus: "failed", error: "The run was stopped." },
   { status: "cancelled", expectedStatus: "failed", error: "The run was cancelled." },
-] as const)(
-  "a run that ends $status after its message was accepted records its outcome",
-  (outcome) =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project:test");
-      const ended = yield* Deferred.make<void>();
-      const sent = yield* Ref.make("");
-      const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({
-              sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
-              getThreadShell: () => Effect.succeed(threadShell(projectId)),
-              getProjectThreadRecords: () =>
-                Effect.map(
-                  Ref.get(sent),
-                  (userMessageId) =>
-                    ({
-                      runs: [
-                        { id: "run:1", status: "completed", userMessageId: "message:earlier" },
-                        { ...run, userMessageId },
-                      ],
-                      messages: [{ id: userMessageId, runId: "run:2" }],
-                      turnItems: [
-                        {
-                          type: "error",
-                          status: "failed",
-                          runId: "run:2",
-                          nodeId: "node:root",
-                          failure: { message: "Weekly usage limit reached" },
-                        },
-                      ],
-                    }) as never,
-                ),
-              waitForThread: (input) =>
-                Deferred.await(ended).pipe(
-                  Effect.as({
-                    threadId: input.threadId,
-                    run: { ...run, id: input.runId, userMessageId: "" },
-                    timedOut: false,
-                  } as never),
-                ),
-            }),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/projects",
-              isScratchProject: () => Effect.succeed(false),
-            }),
-            NodeCrypto.layer,
-            Scheduler.layer,
-          ),
+] as const)("an accepted run that ends $status (held: $held) records its outcome", (outcome) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const ended = yield* Deferred.make<void>();
+    const sent = yield* Ref.make("");
+    const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getProjectThreadRecords: () =>
+              Effect.map(
+                Ref.get(sent),
+                (userMessageId) =>
+                  ({
+                    runs: [
+                      { id: "run:1", status: "completed", userMessageId: "message:earlier" },
+                      { ...run, userMessageId },
+                    ],
+                    messages: [
+                      {
+                        id: userMessageId,
+                        runId: "joinedRun" in outcome ? outcome.joinedRun : "run:2",
+                      },
+                    ],
+                    turnItems: [
+                      {
+                        type: "error",
+                        status: "failed",
+                        runId: "run:2",
+                        nodeId: "node:root",
+                        failure: { message: "Weekly usage limit reached" },
+                      },
+                    ],
+                  }) as never,
+              ),
+            waitForThread: (input) =>
+              Deferred.await(ended).pipe(
+                Effect.as({
+                  threadId: input.threadId,
+                  run: { ...run, id: input.runId, userMessageId: "" },
+                  timedOut: false,
+                } as never),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
         ),
-      );
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const { task } = yield* service.upsert({
-          id: ScheduledTaskId.make("task:quota"),
-          title: "Quota bookkeeping",
-          prompt: "Update the notes",
-          enabled: true,
-          schedule: { type: "interval", everyMs: 60_000 },
-          projectId,
-          threadId: ThreadId.make("thread:quota"),
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        });
-        yield* service.runNow({ id: task.id });
-        if ("held" in outcome) {
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:quota"),
+        title: "Quota bookkeeping",
+        prompt: "Update the notes",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: ThreadId.make("thread:quota"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id: task.id });
+      if ("held" in outcome) {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
             INSERT INTO orchestration_v2_projection_runs
               (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
             VALUES ('run:held', 'thread:quota', 1, 'codex', 'queued', ${task.createdAt}, '{"queueHeld":true}')
           `;
-          yield* sql`
+        yield* sql`
             INSERT INTO orchestration_v2_projection_messages
               (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
             VALUES ('message:held', 'thread:quota', 'run:held', 'user', 0,
               ${task.createdAt}, ${task.createdAt}, json_object('scheduledTaskId', ${task.id}))
           `;
-          yield* TestClock.adjust("65 seconds");
-          const [skipped] = (yield* service.list()).tasks;
-          assert.equal(skipped?.lastRunStatus, "failed");
-          assert.match(skipped?.lastRunError ?? "", /previous occurrence is held/);
-          assert.equal(skipped?.runCount, 1);
-        }
-        const recordedOutcome = yield* service.subscribeList().pipe(
-          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-          Stream.filter(
-            (current) =>
-              current?.lastRunStatus === outcome.expectedStatus &&
-              current.lastRunError === outcome.error,
-          ),
-          Stream.runHead,
-          Effect.forkChild,
-        );
-        yield* Deferred.succeed(ended, undefined);
-        const recorded = Option.getOrUndefined(yield* Fiber.join(recordedOutcome));
-        assert.equal(recorded?.lastRunStatus, outcome.expectedStatus);
-        assert.equal(recorded?.lastRunError, outcome.error);
-        assert.equal(recorded?.runCount, 1);
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        yield* TestClock.adjust("65 seconds");
+        const [skipped] = (yield* service.list()).tasks;
+        assert.equal(skipped?.lastRunStatus, "failed");
+        assert.match(skipped?.lastRunError ?? "", /previous occurrence is held/);
+        assert.equal(skipped?.runCount, 1);
+      }
+      const recordedOutcome = yield* service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter(
+          (current) =>
+            current?.lastRunStatus === outcome.expectedStatus &&
+            current.lastRunError === outcome.error,
+        ),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Deferred.succeed(ended, undefined);
+      const recorded = Option.getOrUndefined(
+        yield* TestClock.withLive(Fiber.join(recordedOutcome).pipe(Effect.timeout("2 seconds"))),
+      );
+      assert.equal(recorded?.lastRunStatus, outcome.expectedStatus);
+      assert.equal(recorded?.lastRunError, outcome.error);
+      assert.equal(recorded?.runCount, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a bound run follows its thread when promotion moves it mid-send", () =>

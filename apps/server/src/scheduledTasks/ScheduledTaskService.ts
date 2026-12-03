@@ -895,21 +895,27 @@ export const layer = Layer.effect(
         runId: dispatched.id,
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
-      if (
-        run === null ||
-        run.status === "completed" ||
-        !ThreadManagementService.isTerminalRunStatus(run.status)
-      )
-        return;
+      if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      const clearHeldWarning = Effect.gen(function* () {
+        const cleared = yield* sql`
+          UPDATE scheduled_tasks
+          SET last_run_status = 'succeeded', last_run_error = NULL
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+          RETURNING task_id
+        `;
+        if (cleared.length > 0) yield* notifyChanged;
+      });
+      if (run.status === "completed") return yield* clearHeldWarning;
       const { turnItems, messages } = yield* threadManagement.getProjectThreadRecords(thread, [
         "turnItems",
         "messages",
       ]);
-      if (
-        run.status === "cancelled" &&
-        messages.find((message) => message.id === messageId)?.runId !== run.id
-      )
+      const messageRunId = messages.find((message) => message.id === messageId)?.runId;
+      if (run.status === "cancelled" && messageRunId !== run.id) {
+        if (messageRunId != null) yield* clearHeldWarning;
         return;
+      }
       const error =
         latestRootProviderFailure(run, turnItems)?.message ?? RUN_FAILURE_ERRORS[run.status];
       const updated = yield* sql`
