@@ -278,6 +278,7 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
       Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
         cached: () => Effect.succeed(null),
         invalidate: () => Effect.void,
+        lastKnown: () => Effect.succeed(null),
         invalidateAll: Effect.void,
       }),
       Layer.succeed(ModelManifest.ModelManifest, {

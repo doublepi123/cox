@@ -207,6 +207,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
         cached: () => Effect.succeed(null),
         invalidate: () => Effect.void,
+        lastKnown: () => Effect.succeed(null),
         invalidateAll: Effect.void,
       }),
     ),

@@ -182,6 +182,76 @@ it.layer(
     }),
   );
 
+  it.effect("keeps the last known version advisory when a refreshed lookup fails transiently", () =>
+    Effect.gen(function* () {
+      let lookupCount = 0;
+      const capabilities = makeProviderMaintenanceCapabilities({
+        provider: driver("packageTool"),
+        packageName: "@example/package-tool",
+        updateExecutable: "/opt/homebrew/bin/brew",
+        updateArgs: ["upgrade", "package-tool"],
+        updateLockKey: "homebrew",
+        latestVersion: null,
+        lookupLatestVersion: Effect.sync(() => (++lookupCount === 1 ? "2.0.0" : null)),
+      });
+
+      const initial = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(initial.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      yield* invalidateLatestProviderVersion(capabilities);
+
+      // Enrichment keeps the last known version across a transient lookup failure.
+      const afterFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(afterFailure.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      // Direct resolution and explicit non-stale enrichment stay fresh so update verification
+      // cannot mistake a stale cache entry for live proof.
+      expect(yield* resolveLatestProviderVersion(capabilities)).toBeNull();
+      const withoutStale = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true, fallbackToStale: false },
+      );
+      expect(withoutStale.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+
+      // Disabling update checks still clears the advisory.
+      const disabled = yield* enrichProviderSnapshotWithVersionAdvisory(
+        afterFailure,
+        capabilities,
+        { enableProviderUpdateChecks: false },
+      );
+      expect(disabled.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+    }).pipe(
+      Effect.provide(ProviderLatestVersions.layer),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Homebrew's latest should not come from npm")),
+      ),
+    ),
+  );
+
   it.effect("does not fetch latest provider versions when update checks are disabled", () =>
     enrichProviderSnapshotWithVersionAdvisory(
       { ...installedPackageToolProvider, installedVersion: "1.1.0" },

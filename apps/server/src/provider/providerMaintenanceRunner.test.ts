@@ -275,6 +275,7 @@ function layerFailingLatestLookupAfterFirst() {
         return yield* lookup;
       }),
     invalidate: () => Effect.void,
+    lastKnown: () => Effect.succeed(null),
     invalidateAll: Effect.void,
   });
 }
