@@ -33,6 +33,14 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { draftSendState } from "./chat/chatViewSend";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextReference } from "~/lib/composerContextRecords";
+import { useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
+import {
+  encodeComposerContextFragment,
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+} from "@t3tools/shared/composerContextClipboard";
 
 const threadStreamFailure = vi.hoisted(() => ({
   threadId: null as string | null,
@@ -44,10 +52,24 @@ const stashAttachmentCheck = vi.hoisted(() => ({
   started: vi.fn(),
   pending: null as Promise<void> | null,
 }));
+const acceptAttachmentUploads = vi.hoisted(() => ({ enabled: false }));
 vi.mock(import("~/lib/attachmentUploadQueue"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    startAttachmentUpload: (input) => {
+      if (!acceptAttachmentUploads.enabled) return actual.startAttachmentUpload(input);
+      actual.useAttachmentUploadStore.setState((state) => ({
+        uploadsByImageId: {
+          ...state.uploadsByImageId,
+          [input.image.id]: {
+            status: "ready",
+            environmentId: input.environmentId,
+            attachmentId: `test-${input.image.id}`,
+          },
+        },
+      }));
+    },
     verifyStashedAttachmentUpload: async (input) => {
       if (!stashAttachmentCheck.pending) return actual.verifyStashedAttachmentUpload(input);
       stashAttachmentCheck.started();
@@ -218,6 +240,7 @@ installFakeEnvironment([
   threadWithHistory("thread-stream-cached", 1),
   threadWithHistory("thread-send-destination", 1),
   threadWithHistory("thread-rejected-send", 1),
+  threadWithHistory("thread-rejected-image-send", 1),
   threadWithHistory("thread-held-image-send", 1),
 ]);
 
@@ -463,6 +486,78 @@ it("removes a rejected optimistic message and keeps the new draft", async () => 
       .element(page.getByText("Rejected prompt", { exact: true }))
       .not.toBeInTheDocument();
     expect(editor.element().textContent).toContain("New draft");
+  } finally {
+    rejectSend.enabled = false;
+    rejectSend.pending = null;
+  }
+});
+
+it("copying a failed text-and-image message preserves its image", async () => {
+  using _drafts = isolateComposerDrafts();
+  rejectSend.enabled = true;
+  acceptAttachmentUploads.enabled = true;
+  useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+  using _uploads = {
+    [Symbol.dispose]: () => {
+      acceptAttachmentUploads.enabled = false;
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    },
+  };
+  try {
+    await using _app = await mountThread(ThreadId.make("thread-rejected-image-send"));
+    await expect.element(page.getByText("Answer 0 for thread-rejected-image-send.")).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.type(editor, "Describe this");
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      ),
+      (character) => character.charCodeAt(0),
+    );
+    const pasted = new DataTransfer();
+    pasted.items.add(new File([png], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }),
+      );
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(rejectSend.pending).not.toBeNull());
+    await userEvent.keyboard("New draft");
+    rejectSend.pending?.();
+    await expect.element(page.getByText("The server rejected this send.")).toBeVisible();
+
+    const copied = new DataTransfer();
+    using _copyText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (text) => {
+        copied.setData("text/plain", text);
+      });
+    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+      for (const item of items) {
+        for (const type of item.types) {
+          const blob = await item.getType(type);
+          copied.setData(type, await blob.text());
+        }
+      }
+    });
+    await page.getByRole("button", { name: "Copy message", exact: true }).last().click();
+    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    await editor.click();
+    await act(() =>
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
+        ),
+    );
+
+    expect(editor.element().textContent).toContain("Describe this");
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   } finally {
     rejectSend.enabled = false;
     rejectSend.pending = null;
@@ -818,3 +913,57 @@ it("sends /computer only to a new isolated side chat", async () => {
     ]);
   });
 });
+
+const pastedPictureHtml = '<img src="https://example.com/shot.png">';
+it.each([
+  { kind: "beside the picture", html: "thread-and-picture" },
+  { kind: "and only the picture in its HTML", html: "picture" },
+] as const)(
+  "pasting a chat message with a thread link $kind keeps the text, chip and picture",
+  async ({ html }) => {
+    const thread = threadWithHistory(`paste-${html}-target`, 1);
+    const linked = threadWithHistory(`paste-${html}-source`, 1);
+    using _environment = installFakeEnvironment([thread, linked]);
+    returningUserSettings();
+    await using _app = await mountThread(thread.id);
+
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    const record = threadContextRecord(scopeThreadRef(ENVIRONMENT_ID, linked.id), linked.title);
+    const text = `See ${formatInlineContextReference(threadContextReference(record))}`;
+    const fragment = encodeComposerContextFragment({
+      version: 1,
+      source: { environmentId: ENVIRONMENT_ID, threadId: linked.id },
+      records: [record],
+    });
+    if (!fragment) throw new Error("Could not encode the thread context fragment");
+    const clipboardData = new DataTransfer();
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      ),
+      (character) => character.charCodeAt(0),
+    );
+    clipboardData.setData("text/plain", text);
+    clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
+    clipboardData.setData(
+      "text/html",
+      html === "picture"
+        ? pastedPictureHtml
+        : `<p>See <a href="t3-context://v1/thread/${record.contextId}">${linked.title}</a></p>${pastedPictureHtml}`,
+    );
+    clipboardData.items.add(new File([png], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+
+    await vi.waitFor(() => expect(editor.element().textContent).toContain("See"));
+    expect(editor.element().textContent).toContain(linked.title);
+    const preview = page.getByRole("button", { name: "Preview shot.png", exact: true });
+    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1));
+    await expect.element(preview).toBeEnabled();
+  },
+);

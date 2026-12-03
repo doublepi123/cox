@@ -48,7 +48,7 @@ function ComposerRemovalHarness() {
     countReservedAttachments: () => imagesRef.current.length,
     addComposerImage: () => [],
     addComposerImagesToDraft: () => [],
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ committedIds: [] }),
     removeComposerImageFromDraft: () => {
       imagesRef.current = [];
       setAttached(false);

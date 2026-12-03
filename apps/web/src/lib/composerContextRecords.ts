@@ -324,6 +324,16 @@ export function uploadedAttachmentContextRecord(
     : attachmentContextRecord({ attachment, attachmentId, contextId });
 }
 
+export function copyableAttachmentContextRecord(
+  attachment: Extract<ComposerContextAttachment, { file: unknown }>,
+  upload: AttachmentUploadState | undefined,
+): ImageContextRecord | FileContextRecord | null {
+  return (
+    uploadedAttachmentContextRecord(attachment, upload) ??
+    (attachment.file ? attachmentContextRecord({ attachment, attachmentId: attachment.id }) : null)
+  );
+}
+
 export function attachmentContextRecord(
   bound: BoundComposerAttachment,
 ): ImageContextRecord | FileContextRecord {

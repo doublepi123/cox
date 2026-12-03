@@ -680,7 +680,7 @@ interface ComposerDraftStoreState {
   removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
   /** Swaps an image's bytes in place, keeping its id so references and position hold. */
   replaceImageFile: (threadRef: ComposerThreadTarget, imageId: string, file: File) => boolean;
-  /** Returns the ids of files appended; a re-pick that replaces a marker is not listed. */
+  /** `addedIds` lists appended files; `committedIds` also lists re-picks that replaced a marker. */
   addFiles: (
     threadRef: ComposerThreadTarget,
     files: ComposerFileAttachment[],
@@ -688,7 +688,7 @@ interface ComposerDraftStoreState {
       allowDuplicates?: boolean;
       appendReference?: boolean;
     },
-  ) => string[];
+  ) => { addedIds: string[]; committedIds: string[] };
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
   setFileUpload: (
     threadRef: ComposerThreadTarget,
@@ -3451,9 +3451,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         addFiles: (threadRef, files, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0 || files.length === 0) {
-            return [];
+            return { addedIds: [], committedIds: [] };
           }
           let acceptedIds: string[] = [];
+          let committedIds: string[] = [];
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const knownIds = new Set(existing.files.map((file) => file.id));
@@ -3498,6 +3499,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             acceptedIds = accepted.map((file) => file.id);
+            const committed = new Set([...accepted, ...replacements.values()]);
+            committedIds = files.filter((file) => committed.has(file)).map((file) => file.id);
             const retained = existing.files.map((file) => replacements.get(file.id) ?? file);
             const prompt =
               replacements.size === 0
@@ -3527,7 +3530,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
-          return acceptedIds;
+          return { addedIds: acceptedIds, committedIds };
         },
         removeFile: (threadRef, fileId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
@@ -21,6 +22,7 @@ function draftContentChanged(
   return (
     before.prompt !== after.prompt ||
     !sameIds(before.images, after.images) ||
+    before.images.some((image, index) => image.file !== after.images[index]?.file) ||
     !sameIds(before.files, after.files) ||
     before.terminalContexts !== after.terminalContexts ||
     before.previewAnnotations !== after.previewAnnotations ||
@@ -44,6 +46,19 @@ const sendEditCancellations = new Map<string, Set<() => void>>();
 /** Whether a send from the target's draft is waiting on its images to finish preparing. */
 export function useComposerSendHeld(targetKey: string): boolean {
   return useHeldSendStore((state) => state.targetKeys[targetKey] === true);
+}
+
+export function useCancelHeldComposerSendOnRevisionChange(
+  targetKey: string,
+  revision: string,
+): void {
+  const previous = useRef({ targetKey, revision });
+  useLayoutEffect(() => {
+    if (previous.current.targetKey === targetKey && previous.current.revision !== revision) {
+      cancelHeldComposerSend(targetKey);
+    }
+    previous.current = { targetKey, revision };
+  }, [targetKey, revision]);
 }
 
 export function cancelHeldComposerSend(targetKey: string): void {

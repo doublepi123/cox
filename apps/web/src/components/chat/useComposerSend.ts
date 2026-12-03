@@ -28,6 +28,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type PreviewAnnotationPayload,
+  type ComposerContextRecord,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -88,11 +89,22 @@ import {
   filterTerminalContextsWithText,
   type TerminalContextDraft,
 } from "../../lib/terminalContext";
-import { ensureInlineContextReferences } from "../../lib/composerContextReferences";
 import {
+  ensureInlineContextReferences,
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
+import {
+  asKnownContextRecord,
   buildMessageContext,
+  copyableAttachmentContextRecord,
   previewAnnotationContextReference,
 } from "../../lib/composerContextRecords";
+import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -138,6 +150,7 @@ import { composerTargetKey, type ComposerThreadTarget } from "../../composerDraf
 import {
   countPreparingComposerImages,
   holdComposerSend,
+  useCancelHeldComposerSendOnRevisionChange,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -347,6 +360,14 @@ export function useComposerSend(input: ComposerSendInput) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
   } = input;
+  const pendingAnswerRevision = JSON.stringify([
+    activePendingProgress?.customAnswer ?? "",
+    activePendingProgress?.selectedOptionValues ?? [],
+  ]);
+  useCancelHeldComposerSendOnRevisionChange(
+    composerTargetKey(composerDraftTarget),
+    pendingAnswerRevision,
+  );
 
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
@@ -1595,8 +1616,55 @@ export function useComposerSend(input: ComposerSendInput) {
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
         )
       ) {
-        const failedText = promptForSend;
-        if (failedText.trim()) {
+        const hasText = promptForSend.trim().length > 0;
+        const inlineContextIds = new Set(collectInlineContextIds(promptForSend));
+        const failedRecords: ComposerContextRecord[] = [];
+        const screenshotContextIds = new Set<string>();
+        for (const candidate of outgoingMessageContext?.records ?? []) {
+          const record = asKnownContextRecord(candidate);
+          if (record?.kind === "image" || record?.kind === "file") continue;
+          if (!inlineContextIds.has(candidate.contextId)) continue;
+          failedRecords.push(candidate);
+          if (record?.kind === "preview-annotation" && record.screenshotContextId) {
+            screenshotContextIds.add(record.screenshotContextId);
+          }
+        }
+        const failedFiles = new Map<string, File>();
+        const standaloneReferences: string[] = [];
+        for (const attachment of composerAttachmentsSnapshot) {
+          const record = copyableAttachmentContextRecord(
+            attachment,
+            readAttachmentUpload(attachment.id),
+          );
+          if (!record) continue;
+          failedRecords.push(record);
+          if (attachment.file) failedFiles.set(record.attachmentId, attachment.file);
+          if (
+            !inlineContextIds.has(record.contextId) &&
+            !screenshotContextIds.has(record.contextId)
+          ) {
+            standaloneReferences.push(
+              formatInlineContextReference({
+                kind: record.kind,
+                contextId: record.contextId,
+                label: record.label,
+              }),
+            );
+          }
+        }
+        const failedText =
+          standaloneReferences.length === 0
+            ? promptForSend
+            : `${promptForSend}\n${standaloneReferences.join(" ")}`;
+        const failedFragment =
+          failedRecords.length === 0
+            ? null
+            : encodeComposerContextFragment({
+                version: 1,
+                source: { environmentId, threadId: threadIdForSend },
+                records: failedRecords,
+              });
+        if (hasText) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
@@ -1609,7 +1677,17 @@ export function useComposerSend(input: ComposerSendInput) {
               actionProps: {
                 children: "Copy message",
                 onClick: () => {
-                  void writeTextToClipboard(failedText, "failed message").catch(() => undefined);
+                  if (failedFragment) {
+                    rememberCopiedComposerAttachments(environmentId, failedFiles);
+                  }
+                  void writeTextToClipboard(
+                    failedText,
+                    "failed message",
+                    failedFragment
+                      ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
+                      : undefined,
+                    { requireHtml: failedFragment !== null },
+                  ).catch(() => undefined);
                 },
               },
             }),

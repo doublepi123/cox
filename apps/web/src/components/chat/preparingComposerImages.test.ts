@@ -58,6 +58,43 @@ it("holds a message send until its images join the draft, and cancels on edit, c
   }
 });
 
+it("cancels a held send when an attached image's bytes change without changing its id", async () => {
+  const draftTarget = scopeThreadRef(
+    EnvironmentId.make("environment-image-edit"),
+    ThreadId.make("image-edit"),
+  );
+  const target = composerTargetKey(draftTarget);
+  const drafts = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => {
+      cancelPreparingComposerImages(target);
+      drafts.clearComposerContent(draftTarget);
+    },
+  };
+  drafts.addImages(draftTarget, [
+    {
+      type: "image",
+      id: "ready-image",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+      previewUrl: "blob:ready-image",
+      file: new File(["before"], "shot.png", { type: "image/png" }),
+    },
+  ]);
+  addPreparingComposerImages(target, [preparingImage("still-preparing")]);
+  const held = holdComposerSend(draftTarget);
+  expect(held).not.toBeNull();
+
+  drafts.replaceImageFile(
+    draftTarget,
+    "ready-image",
+    new File(["after"], "shot.png", { type: "image/png" }),
+  );
+
+  await expect(held).resolves.toEqual({ status: "cancelled" });
+});
+
 it("distinguishes draft edits from attachment progress while routing a send", () => {
   const environmentId = EnvironmentId.make("environment-routing");
   const draftTarget = scopeThreadRef(environmentId, ThreadId.make("routing"));

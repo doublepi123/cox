@@ -650,13 +650,11 @@ export function ComposerQueuedAttachmentRow({
 }
 
 export function ComposerAttachButton({
-  addComposerAttachments,
-  focusComposer,
+  onPickFiles,
   onPickFolder,
   onPickWindow,
 }: {
-  readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
-  readonly focusComposer: () => void;
+  readonly onPickFiles: (files: File[]) => void;
   readonly onPickFolder?: (() => void) | undefined;
   readonly onPickWindow?: (() => void) | undefined;
 }) {
@@ -672,12 +670,7 @@ export function ComposerAttachButton({
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
-          // Inserting a chip refocuses the editor after the draft renders;
-          // focusing synchronously here would report the editor's stale text
-          // over the prompt that was just written.
-          void addComposerAttachments(files).then((inserted) => {
-            if (!inserted) focusComposer();
-          });
+          onPickFiles(files);
         }}
       />
       {onPickFolder || onPickWindow ? (

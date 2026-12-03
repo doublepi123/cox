@@ -18,3 +18,16 @@ export function resolveComposerMenuActiveItemId(input: {
 
   return input.items[0]?.id ?? null;
 }
+
+export function shouldKeepComposerMenuHighlight(input: {
+  highlightedItemId: string | null;
+  currentSearchKey: string | null;
+  highlightedSearchKey: string | null;
+  activeItemId: string | null;
+}): boolean {
+  return (
+    input.highlightedItemId !== null &&
+    input.currentSearchKey === input.highlightedSearchKey &&
+    input.activeItemId === input.highlightedItemId
+  );
+}
