@@ -363,6 +363,7 @@ export interface ProjectionRecordFilter {
   readonly runIds?: ReadonlyArray<RunId>;
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
   readonly includeLatestRun?: true;
+  readonly includeLatestExecutedRun?: true;
   readonly providerTurnThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly latestProviderTurnUsageOnly?: true;
   readonly contextTransferStatuses?: ReadonlyArray<
@@ -3568,10 +3569,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${
                 filter?.runStatuses === undefined
                   ? sql`ORDER BY ordinal ASC`
-                  : filter.includeLatestRun !== true
-                    ? sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
+                  : filter.includeLatestExecutedRun === true
+                    ? sql`AND (status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
+                    OR run_id = (
+                      SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+                      WHERE latest.thread_id = ${threadId}
+                        AND latest.status <> 'queued'
+                        AND NOT (
+                          latest.status = 'cancelled'
+                          AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                        )
+                      ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+                        latest.ordinal DESC, latest.run_id DESC
+                      LIMIT 1
+                    )) ORDER BY ordinal ASC`
+                    : filter.includeLatestRun !== true
+                      ? sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
                     ORDER BY +ordinal ASC`
-                    : sql`AND (status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
+                      : sql`AND (status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
                     OR run_id = (
                       SELECT run_id FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId}
