@@ -48,6 +48,19 @@ describe("isMarkdownFileLinkLabel", () => {
 });
 
 describe("inlineCodeFilePathCandidate", () => {
+  it.each(["src/a.ts", String.raw`C:\My Files\a.ts`])(
+    "recognizes inline GitHub line ranges in %s like colon ranges",
+    (path) => {
+      const anchored = `${path}#L10-L20`;
+      expect(inlineCodeFilePathCandidate(anchored)).toBe(anchored);
+      expect(parseMarkdownFileLink(anchored)).toEqual(parseMarkdownFileLink(`${path}:10-20`));
+      expect(parseMarkdownFileLink(anchored)).toMatchObject({
+        line: 10,
+        endLine: 20,
+      });
+    },
+  );
+
   // regression: #13909 model ids in inline code do not become file chips
   it.each([
     ["src\\main.ts", "src/main.ts"],
