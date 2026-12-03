@@ -159,6 +159,23 @@ function PaletteOverOpenCombobox() {
 }
 
 describe("CommandPaletteContent", () => {
+  it("rounds command choices to match the dialog's inner corners", async () => {
+    await using _screen = await render(<LongPalette />);
+    const row = page.getByRole("option", { name: "Project 0", exact: true });
+    await expect.element(row).toBeVisible();
+    const element = row.element();
+    const probe = document.createElement("div");
+    probe.className = "rounded-lg";
+    element.parentElement!.append(probe);
+    try {
+      const expected = getComputedStyle(probe).borderTopLeftRadius;
+      expect(Number.parseFloat(expected)).toBeGreaterThan(0);
+      expect(getComputedStyle(element).borderTopLeftRadius).toBe(expected);
+    } finally {
+      probe.remove();
+    }
+  });
+
   it("closes a popup whose search field had focus when the palette opened from the keyboard", async () => {
     await using _screen = await render(<PaletteOverOpenCombobox />);
     await userEvent.click(page.getByText("Branch"));
