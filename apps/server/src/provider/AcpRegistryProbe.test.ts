@@ -377,9 +377,9 @@ describe("ACP Registry probe", () => {
             send({ id, result: { protocolVersion: 1, authMethods: [] } });
           } else if (method === "session/new") {
             send({ id, result: { sessionId } });
-            send({ method: "session/update", params: {
+            setTimeout(() => send({ method: "session/update", params: {
               sessionId, update: { sessionUpdate: "available_commands_update", availableCommands },
-            } });
+            } }), Number(process.argv[2]));
           } else if (id !== undefined) {
             send({ id, error: { code: -32601, message: "Method not found" } });
           }
@@ -391,7 +391,13 @@ describe("ACP Registry probe", () => {
             distribution: "local",
             spawn: {
               command: process.execPath,
-              args: ["--input-type=module", "-e", agent, JSON.stringify(advertised)],
+              args: [
+                "--input-type=module",
+                "-e",
+                agent,
+                JSON.stringify(advertised),
+                source === "configuration probe" ? "1500" : "0",
+              ],
               env: {},
             },
           }),
