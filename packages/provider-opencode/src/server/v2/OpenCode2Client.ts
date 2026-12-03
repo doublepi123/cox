@@ -205,6 +205,68 @@ const basicAuthorization = (password: string | Redacted.Redacted) => {
   return `Basic ${Buffer.from(`${OPENCODE_USERNAME}:${plain}`, "utf8").toString("base64")}`;
 };
 
+const MESSAGE_LIST_URL = /\/api\/session\/[^/?#]+\/message(?:[?#]|$)/;
+const MESSAGE_GET_URL = /\/api\/session\/[^/?#]+\/message\/[^/?#]+(?:[?#]|$)/;
+
+const MessagePage = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ data: Schema.Array(Schema.Unknown) }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+const decodePage = Schema.decodeUnknownOption(MessagePage);
+const encodePage = Schema.encodeSync(MessagePage);
+const MessageEnvelope = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ data: Schema.Unknown }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+const decodeMessage = Schema.decodeUnknownOption(MessageEnvelope);
+const encodeMessage = Schema.encodeSync(MessageEnvelope);
+
+const CompactionWithRecent = Schema.Struct({
+  type: Schema.Literal("compaction"),
+  status: Schema.Literals(["running", "completed"]),
+  metadata: Schema.optionalKey(Schema.Unknown),
+});
+const isCompactionWithRecent = Schema.is(CompactionWithRecent);
+const isLegacyMetadata = Schema.is(Schema.Struct({ recent: Schema.String }));
+
+const fillCompactionRecent = (message: unknown) =>
+  isCompactionWithRecent(message) && !("recent" in message)
+    ? { ...message, recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "" }
+    : message;
+
+const fillCompactionRecents = HttpClient.transformResponse(
+  Effect.fnUntraced(function* (
+    pending: Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>,
+  ) {
+    const response = yield* pending;
+    const { request } = response;
+    const list = MESSAGE_LIST_URL.test(request.url);
+    if (
+      request.method !== "GET" ||
+      response.status !== 200 ||
+      (!list && !MESSAGE_GET_URL.test(request.url))
+    ) {
+      return response;
+    }
+    const text = yield* response.text;
+    const filled = list
+      ? Option.map(decodePage(text), (page) =>
+          encodePage({ ...page, data: page.data.map(fillCompactionRecent) }),
+        )
+      : Option.map(decodeMessage(text), (envelope) =>
+          encodeMessage({ ...envelope, data: fillCompactionRecent(envelope.data) }),
+        );
+    if (Option.isNone(filled)) return response;
+    const { "content-length": _, ...headers } = response.headers;
+    return HttpClientResponse.fromWeb(
+      request,
+      new Response(filled.value, { status: response.status, headers }),
+    );
+  }),
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
@@ -216,7 +278,7 @@ export const make = Effect.gen(function* () {
         HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
       );
       return OpenCode.make({ baseUrl }).pipe(
-        Effect.provideService(HttpClient.HttpClient, authenticated),
+        Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
         Effect.map((client) => ({
           client,
           usageLimits: (directory?: string) =>

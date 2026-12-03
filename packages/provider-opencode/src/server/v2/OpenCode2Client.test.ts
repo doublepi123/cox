@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Session, SessionMessage } from "@opencode/client/effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,63 @@ describe("OpenCode2Client authorization", () => {
       assert.strictEqual(yield* authorizationFor("pässwörd"), utf8Basic("pässwörd"));
       assert.strictEqual(yield* authorizationFor("pass€word"), utf8Basic("pass€word"));
       assert.strictEqual(yield* authorizationFor(Redacted.make("pässwörd")), utf8Basic("pässwörd"));
+    }),
+  );
+});
+
+describe("OpenCode2Client message history", () => {
+  it.effect.each([false, true])("decodes compaction entries without recent (list: %s)", (list) =>
+    Effect.gen(function* () {
+      const message = {
+        type: "compaction",
+        id: "msg_repro089",
+        time: { created: 1089 },
+        reason: "manual",
+        status: "completed",
+        summary: "Fixture compaction",
+      };
+      const transport = HttpClient.make((request) =>
+        Effect.sync(() => {
+          assert.equal(
+            new URL(request.url).pathname,
+            list ? "/api/session/ses_repro/message" : "/api/session/ses_repro/message/msg_repro089",
+          );
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              list
+                ? {
+                    data: [message, { ...message, metadata: { recent: "msg_legacy" } }],
+                    cursor: {},
+                  }
+                : { data: message },
+            ),
+          );
+        }),
+      );
+      const service = yield* OpenCode2Client.make.pipe(
+        Effect.provideService(HttpClient.HttpClient, transport),
+      );
+      const { client } = yield* service.connect({
+        baseUrl: "http://remote.test",
+        password: "secret",
+      });
+      const sessionID = Session.ID.make("ses_repro");
+      if (list) {
+        const page = yield* client.message.list({ sessionID, limit: 2 });
+        assert.deepEqual(
+          page.data.map((value) =>
+            value.type === "compaction" && "recent" in value ? value.recent : null,
+          ),
+          ["", "msg_legacy"],
+        );
+      } else {
+        const native = yield* client.session.message.get({
+          sessionID,
+          messageID: SessionMessage.ID.make(message.id),
+        });
+        assert.deepInclude(native, { type: "compaction", status: "completed", recent: "" });
+      }
     }),
   );
 });
