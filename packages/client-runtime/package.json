@@ -163,6 +163,10 @@
       "types": "./src/queuedRunEdit.ts",
       "default": "./src/queuedRunEdit.ts"
     },
+    "./host-pressure-dismissals": {
+      "types": "./src/hostPressureDismissals.ts",
+      "default": "./src/hostPressureDismissals.ts"
+    },
     "./clock": {
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"

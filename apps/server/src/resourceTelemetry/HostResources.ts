@@ -4,9 +4,10 @@ import type {
   HostPressure,
   HostPressureAgent,
   HostPressureLevel,
+  HostPressureSevereSince,
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
-import { CALM_HOST_PRESSURE, ThreadId } from "@t3tools/contracts";
+import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
@@ -265,6 +266,7 @@ export function nextPressureLevels(
 }
 
 const PRESSURE_INTERVAL = "5 seconds";
+const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
@@ -319,6 +321,8 @@ export const make = Effect.fn("makeHostResources")(function* (
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const config = yield* Config.ServerConfig;
   const levels = yield* Ref.make(CALM);
+  const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
@@ -511,8 +515,20 @@ export const make = Effect.fn("makeHostResources")(function* (
     } satisfies PressureLevels;
     yield* Ref.set(levels, next);
 
-    // CPU use is a difference of two readings, so it is read every sample while the scopes exist.
     const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    const since = yield* Ref.updateAndGet(severeSince, (previous) =>
+      Object.fromEntries(
+        HOST_PRESSURE_KINDS.flatMap((kind) =>
+          next[kind] === "severe"
+            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
+            : [],
+        ),
+      ),
+    );
+
+    // CPU use is a difference of two readings, so it is read every sample while the scopes exist.
     const cpuUsage = new Map(
       agents === undefined
         ? []
@@ -569,6 +585,7 @@ export const make = Effect.fn("makeHostResources")(function* (
       ...next,
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+      severeSince: since,
     } satisfies HostPressure;
   });
 

@@ -553,6 +553,34 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("keeps an episode timestamp until pressure clears or sampling pauses", () =>
+    Effect.gen(function* () {
+      setup();
+      const roomy = host.disk;
+      const full = { ...roomy, bavail: 3 * 1024 * 1024 * 2 };
+      const service = yield* HostResources.HostResources;
+      host.disk = full;
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.readPressure).severeSince?.disk).toBe(5_000);
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.readPressure).severeSince?.disk).toBe(5_000);
+      host.disk = roomy;
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.readPressure).severeSince?.disk).toBeUndefined();
+      host.disk = full;
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.readPressure).severeSince?.disk).toBe(20_000);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* service.readPressure).severeSince?.disk).toBe(80_000);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       setup();

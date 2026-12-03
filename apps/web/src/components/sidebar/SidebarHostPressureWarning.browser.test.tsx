@@ -141,6 +141,21 @@ describe("SidebarHostPressureWarning", () => {
     expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
   });
 
+  it("dismisses the active warning without hiding a new episode", async () => {
+    using _dismissals = {
+      [Symbol.dispose]: () => localStorage.removeItem("cox:host-pressure-dismissals"),
+    };
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
+    await using screen = await render(<SidebarHostPressureWarning />);
+    const dismissal = screen.getByRole("button", { name: "Dismiss notice" });
+    await userEvent.click(dismissal);
+    expect(screen.container.querySelector("[data-host-pressure]")).toBeNull();
+
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
+    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
+    await expect.element(screen.getByRole("button", { name: "cups is overloaded" })).toBeVisible();
+  });
+
   it("leaves out a disconnected machine's last reading", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
     await using screen = await render(<SidebarHostPressureWarning />);

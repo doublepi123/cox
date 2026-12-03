@@ -1,18 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  canHideHostPressureUntilClear,
+  hideHostPressure,
+  HostPressureDismissals,
+  type HostPressureHide,
+  shownHostPressureKinds,
+} from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
   type EnvironmentId,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
+  HOST_PRESSURE_KINDS,
   hostPressureRanking,
-  severeHostPressureKinds,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
@@ -27,6 +36,7 @@ type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly pressure: HostPressure;
+  readonly kinds: ReadonlyArray<HostPressureKind>;
 };
 
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
@@ -34,28 +44,33 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const { t: gt } = useTranslation();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const [dismissals, setDismissals] = useLocalStorage(
+    "cox:host-pressure-dismissals",
+    [],
+    HostPressureDismissals,
+  );
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
     const pressure = config.hostPressure;
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
-    return connected && pressure !== undefined && severeHostPressureKinds(pressure).length > 0
-      ? [{ environmentId, label: config.environment.label, pressure }]
+    if (!connected || pressure === undefined) return [];
+    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
+    return kinds.length > 0
+      ? [{ environmentId, label: config.environment.label, pressure, kinds }]
       : [];
   });
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
   const pillTitle =
-    only === null
-      ? machinesTitle(gt, strained)
-      : kindTitle(
-          gt,
-          severeHostPressureKinds(only.pressure)[0]!,
-          configs.size > 1 ? only.label : null,
-        );
+    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
+  const hide = (choice: HostPressureHide) =>
+    setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <div className="relative mx-(--sidebar-row-content-inset) flex min-w-0 shrink-0">
+      <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) flex min-w-0 shrink-0">
         <SharedTooltipTrigger
           render={
             <PopoverTrigger
@@ -74,8 +89,18 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           align="start"
         >
           <TriangleAlertIcon />
-          <span className="min-w-0 truncate">{pillTitle}</span>
+          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
         </SharedTooltipTrigger>
+        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
+          <Button
+            variant="ghost"
+            size="icon-tiny"
+            aria-label={gt("Dismiss notice")}
+            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+          >
+            <XIcon />
+          </Button>
+        </span>
       </div>
       <PopoverPopup side="top" align="start" padding="compact">
         {only === null ? (
@@ -83,13 +108,21 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         ) : (
           <>
             <KindExplanations
-              kinds={severeHostPressureKinds(only.pressure)}
+              kinds={only.kinds}
               pressure={only.pressure}
-              machineName={configs.size > 1 ? only.label : null}
+              machineName={only.label}
             />
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
         )}
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
+          <span className="text-muted-foreground">{gt("Dismiss notice")}</span>
+          {canHideUntilClear ? (
+            <InlineButton onClick={() => hide("untilClear")}>{gt("Until it clears")}</InlineButton>
+          ) : null}
+          <InlineButton onClick={() => hide("hour")}>{gt("For 1 hour")}</InlineButton>
+          <InlineButton onClick={() => hide("tomorrow")}>{gt("Until tomorrow")}</InlineButton>
+        </div>
       </PopoverPopup>
     </Popover>
   );
@@ -100,9 +133,7 @@ const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
-  const groups = new Set(
-    strained.map((entry) => titleGroup(severeHostPressureKinds(entry.pressure)[0]!)),
-  );
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
   if (groups.size > 1) return gt("{count} machines need attention", { count });
   switch ([...groups][0]!) {
     case "memory":
@@ -172,8 +203,8 @@ function KindExplanations(props: {
 /** Each problem is explained once; each machine then lists its own problems and agents. */
 function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
   const { t: gt } = useTranslation();
-  const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
-    props.strained.some((entry) => entry.pressure[kind] === "severe"),
+  const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
+    props.strained.some((entry) => entry.kinds.includes(kind)),
   );
   return (
     <>
@@ -183,9 +214,8 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {Array.from(
-                new Set(severeHostPressureKinds(entry.pressure).map(titleGroup)),
-                (kind) => kindTitle(gt, kind, null),
+              {Array.from(new Set(entry.kinds.map(titleGroup)), (kind) =>
+                kindTitle(gt, kind, null),
               ).join(" · ")}
             </p>
           ) : null}
