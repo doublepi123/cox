@@ -6,6 +6,10 @@ import {
   type HighlighterTypes,
   type SupportedLanguages,
 } from "@pierre/diffs";
+import {
+  EXTENSION_TO_FILE_FORMAT,
+  getCustomExtensionsMap,
+} from "@pierre/diffs/utils/getFiletypeFromFileName";
 
 import { DIFF_THEME_NAMES } from "./diffRendering";
 
@@ -13,6 +17,14 @@ import { DIFF_THEME_NAMES } from "./diffRendering";
 setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
+
+const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
+for (const [extension, language] of Object.entries(knownExtensions)) {
+  const uppercase = extension.toUpperCase();
+  if (language && !Object.hasOwn(knownExtensions, uppercase)) {
+    setCustomExtension(uppercase, language);
+  }
+}
 
 /**
  * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than

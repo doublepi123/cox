@@ -9,6 +9,8 @@ describe("dialect file types", () => {
     ["src/init.luau", "lua"],
     ["styles/page.xsl", "xml"],
     ["styles/page.xslt", "xml"],
+    ["docs/MAIN.PY", "python"],
+    ["src/foo.D.TS", "typescript"],
   ])("%s highlights as %s", (path, language) => {
     expect(getFiletypeFromFileName(path)).toBe(language);
   });
@@ -33,7 +35,7 @@ const SAMPLES = [
   {
     name: "systemverilog",
     code: "module top(input logic clk);\n  always_ff @(posedge clk) q <= 8'd1; // count\nendmodule",
-    hints: ["systemverilog", "system-verilog", "src/top.sv", "src/defs.svh"],
+    hints: ["systemverilog", "system-verilog", "src/top.sv", "src/defs.svh", "src/TOP.SV"],
   },
   {
     name: "vhdl",
