@@ -153,6 +153,16 @@ describe.each([
 });
 
 describe("native Markdown adapters", () => {
+  it.each(["# Draft", "   ## Draft"])("preserves the leading hash in %s", (label) => {
+    const source = ":codex-followup[" + label + ']{prompt="Draft it"}';
+    const rendered = renderCodexInlineDirectivesAsMarkdown(source);
+    const tree = unified().use(remarkParse).parse(rendered);
+    expect(tree.children[0]).toMatchObject({
+      type: "paragraph",
+      children: [{ type: "text", value: label.trim() }],
+    });
+  });
+
   it("renders follow-up suggestions as their label Markdown", () => {
     expect(
       renderCodexInlineDirectivesAsMarkdown(
