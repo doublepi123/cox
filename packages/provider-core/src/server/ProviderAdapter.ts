@@ -791,6 +791,8 @@ export class ProviderAdapterV2 extends Context.Service<
   {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
+    /** Completes when the configured provider instance owning this adapter is torn down. */
+    readonly retired?: Effect.Effect<void>;
     readonly configuredModelContextWindow?: (model: string) => number | undefined;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,

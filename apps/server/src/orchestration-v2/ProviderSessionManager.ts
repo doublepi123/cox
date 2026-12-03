@@ -1455,6 +1455,7 @@ export const layerWithOptions = (
       const removeLiveEntry = Effect.fn("ProviderSessionManager.removeLiveEntry")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
+          readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
           readonly onlyIfIdleGeneration?: number;
           readonly keepIfBusyOtherThan?: Parameters<
             ProviderSessionManagerV2Shape["releaseUnlessBusy"]
@@ -1481,6 +1482,12 @@ export const layerWithOptions = (
                 const existing = current.get(key);
                 if (existing !== candidate) {
                   return [existing === undefined ? "gone" : "changed", current] as const;
+                }
+                if (
+                  input.expectedRuntime !== undefined &&
+                  existing.runtime !== input.expectedRuntime
+                ) {
+                  return ["kept", current] as const;
                 }
                 if (
                   input.onlyIfIdleGeneration !== undefined &&
@@ -1555,6 +1562,7 @@ export const layerWithOptions = (
         readonly detail?: string;
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
+        readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
         readonly onlyIfIdleGeneration?: number;
         readonly keepIfBusyOtherThan?: Parameters<
           ProviderSessionManagerV2Shape["releaseUnlessBusy"]
@@ -3448,6 +3456,25 @@ export const layerWithOptions = (
                 ),
               );
               yield* startEventPump(entry, sessionClosed);
+              if (adapter.retired !== undefined) {
+                const retired = adapter.retired;
+                yield* Effect.raceFirst(
+                  retired.pipe(Effect.as(true)),
+                  Deferred.await(sessionClosed).pipe(Effect.as(false)),
+                ).pipe(
+                  Effect.flatMap((isRetired) =>
+                    !isRetired || shutdownSignal.received
+                      ? Effect.void
+                      : releaseEntry({
+                          providerSessionId: input.providerSessionId,
+                          reason: "manual_shutdown",
+                          detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
+                          expectedRuntime: entry.runtime,
+                        }).pipe(logReleaseFailure(input.providerSessionId)),
+                  ),
+                  Effect.forkIn(layerScope),
+                );
+              }
               yield* scheduleIdleRelease(input.providerSessionId);
               return exposedRuntime;
             }),

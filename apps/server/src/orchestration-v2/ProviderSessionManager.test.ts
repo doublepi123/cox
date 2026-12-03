@@ -634,6 +634,7 @@ function layerTest(input: {
   readonly startTurn?: Effect.Effect<void>;
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
+  readonly retired?: Deferred.Deferred<void>;
   readonly spawnBeforeOpen?: boolean;
   readonly scopeCloseReached?: Deferred.Deferred<void>;
   readonly scopeCloseGate?: Deferred.Deferred<void>;
@@ -683,7 +684,11 @@ function layerTest(input: {
     }).pipe(
       Effect.map((adapter) => {
         const config = input.configuredContextWindows;
-        const layer = ProviderAdapterRegistry.layerSingle(adapter);
+        const configuredAdapter =
+          input.retired === undefined
+            ? adapter
+            : { ...adapter, retired: Deferred.await(input.retired) };
+        const layer = ProviderAdapterRegistry.layerSingle(configuredAdapter);
         if (config === undefined) return layer;
         return Layer.effect(
           ProviderAdapterRegistry.ProviderAdapterRegistryV2,
@@ -1232,6 +1237,39 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
         }),
       ),
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const retired = yield* Deferred.make<void>();
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-retired");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      yield* Deferred.succeed(retired, undefined);
+      const closed = yield* Effect.yieldNow.pipe(
+        Effect.andThen(Ref.get(state)),
+        Effect.repeat({ until: (runtime) => runtime.closeCount > 0, times: 100 }),
+      );
+      assert.equal(closed.closeCount, 1);
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+    });
+
+    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, retired })));
   }),
 );
 
