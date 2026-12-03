@@ -376,7 +376,7 @@ describe("ProviderSessionManager credential rotation", () => {
           modelSelection: main.selection,
           runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: worktree },
         });
-        yield* main.runTurn(runtimeB, 2, "provider");
+        yield* main.runTurn(runtimeB, 2, "server");
         yield* main.runTurn(runtimeB, 3, "provider");
 
         assert.equal(metrics.openCount, 2);

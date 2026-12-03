@@ -77,6 +77,7 @@ export function assertClaudeBackgroundTaskWakeOutput(
     )
     .find((task) => task.taskId === BACKGROUND_TASK_ID);
   assert.deepEqual(rosterTask, {
+    runId: rootRun?.id,
     taskId: BACKGROUND_TASK_ID,
     description: "Background sleep test",
     kind: "command",

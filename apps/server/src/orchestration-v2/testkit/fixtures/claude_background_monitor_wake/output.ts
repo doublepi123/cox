@@ -37,6 +37,7 @@ export function assertClaudeBackgroundMonitorWakeOutput(
   assert.isAbove(rosterTasks.length, 1);
   for (const task of rosterTasks.slice(1)) {
     assert.deepEqual(task, {
+      runId: projection.runs[0]?.id,
       taskId: MONITOR_TASK_ID,
       description: "Background monitor test",
       kind: "monitor",
