@@ -1449,7 +1449,6 @@ export const zh = {
     "自定义 ACP 可执行文件，留空自动选择。",
   "Enter a name.": "请输入名称。",
   "Enter the 1Password account.": "请输入 1Password 账户。",
-  "The name needs at least one letter or digit.": "名称至少需要一个字母或数字。",
   "A secret provider with this name exists.": "此名称的密钥提供商已存在。",
   Low: "低",
   Medium: "中",

@@ -1619,7 +1619,6 @@ export const en = {
     "Custom ACP executable. Leave empty to select automatically.",
   "Enter a name.": "Enter a name.",
   "Enter the 1Password account.": "Enter the 1Password account.",
-  "The name needs at least one letter or digit.": "The name needs at least one letter or digit.",
   "A secret provider with this name exists.": "A secret provider with this name exists.",
   Low: "Low",
   Medium: "Medium",
