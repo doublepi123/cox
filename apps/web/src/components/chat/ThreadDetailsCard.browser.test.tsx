@@ -2,8 +2,10 @@ import { StrictMode } from "react";
 import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX } from "../preview/previewMiniPlayerLayout";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
@@ -96,6 +98,19 @@ it("stays open once opened", async () => {
   await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   expect(popoverOpen(threadB)).toBe(true);
+});
+
+it("opens the details popover above the floating preview resize handles", async () => {
+  using fixture = setup();
+  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
+  const details = page.getByText("Details for thread-b");
+  await expect.element(details).toBeVisible();
+  const positioner = details.element().closest('[data-slot="popover-positioner"]');
+  if (!positioner) throw new Error("Expected the thread details popover positioner");
+  expect(Number(getComputedStyle(positioner).zIndex)).toBeGreaterThan(
+    PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX + 1,
+  );
 });
 
 it("closes a popup left open when the card switches inline, and reopens from the flag", async () => {
