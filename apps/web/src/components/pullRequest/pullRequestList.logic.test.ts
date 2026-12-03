@@ -971,6 +971,20 @@ describe("filter picker choices", () => {
     ]);
   });
 
+  it("keeps explicit colors for labels named constructor or __proto__", () => {
+    const names = ["constructor", "__proto__"];
+    expect(selectedPullRequestLabels([], [], names)).toEqual(
+      names.map((name) => ({ name, color: null, count: 0 })),
+    );
+    const labels = [
+      { name: "constructor", color: "ff0000" },
+      { name: "__proto__", color: "00ff00" },
+    ];
+    expect(selectedPullRequestLabels([], rememberPullRequestLabels([], labels), names)).toEqual(
+      labels.map((label) => ({ ...label, count: 0 })),
+    );
+  });
+
   it("keeps a host-only label's color after the host answers a new search without it", () => {
     const first = rememberPullRequestLabels([], [{ name: "release-blocker", color: "b60205" }]);
     const next = rememberPullRequestLabels(first, [{ name: "docs", color: "0075ca" }]);
