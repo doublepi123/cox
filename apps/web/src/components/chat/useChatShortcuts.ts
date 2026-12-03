@@ -110,7 +110,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       (command === "rightPanel.close" ||
         command === "rightPanel.toggle" ||
-        command === "terminal.toggle") &&
+        command === "terminal.toggle" ||
+        (command === "thread.stop" && event.key === "Escape")) &&
       document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER)
     )
       return;
