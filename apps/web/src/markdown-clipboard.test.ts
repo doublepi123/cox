@@ -270,6 +270,15 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
+  it.each([
+    "Literal <em>not emphasized</em> here",
+    "Keep <!-- note -->, <br/> and <?pi?> or a < b<c",
+  ])("copies literal tags that a pull request comment shows as text: %s", (value) => {
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+  });
+
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
     const el = (tag: string, ...children: Array<FakeElement | string>) =>
       new FakeElement(tag).append(
