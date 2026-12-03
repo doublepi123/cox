@@ -29,7 +29,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -46,6 +46,7 @@ import {
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { readLocalApi } from "../localApi";
@@ -59,6 +60,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -331,6 +333,60 @@ describe("sidebar project labels for older records", () => {
 });
 
 describe("sidebar render isolation", () => {
+  it("does not rerender unrelated rows when navigating to another thread", async () => {
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    const activeProject = project("active");
+    const rows = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey,
+    }));
+    const oldSettings = getClientSettings();
+    using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(oldSettings) };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(rows);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({
+        initialEntries: [`/${activeProject.environmentId}/${rows[0]!.id}`],
+      }),
+    });
+    const count = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId === rows[2]!.id || ref.threadId === rows[3]!.id)
+        .length;
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    try {
+      await using screen = await render(<RouterProvider router={router} />, { router: false });
+      await expect.element(screen.getByText("Thread 0", { exact: true }).last()).toBeVisible();
+      const before = count();
+      expect(before).toBeGreaterThan(0);
+      await userEvent.click(screen.getByText("Thread 1", { exact: true }).last());
+      await vi.waitFor(() =>
+        expect(router.state.location.pathname).toBe(
+          `/${activeProject.environmentId}/${rows[1]!.id}`,
+        ),
+      );
+      expect(count()).toBe(before);
+    } finally {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    }
+  });
+
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
     using stack = new DisposableStack();
     const activeProject = project("active");
