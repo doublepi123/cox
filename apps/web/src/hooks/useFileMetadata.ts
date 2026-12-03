@@ -3,10 +3,11 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolvePathLinkTarget, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { joinPath, resolvePathLinkTarget, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
+  isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
 import { useContext } from "react";
@@ -21,11 +22,18 @@ export function getFileMetadataQueryAtom(
   path: string,
   cwd?: string,
   threadRef?: ScopedThreadRef | null,
+  literal = false,
 ) {
-  const hostPath = splitFilePathPosition(path).path;
-  const targetPath = normalizeProjectPathForComparison(
-    hostPath.startsWith("~/") || !cwd ? hostPath : resolvePathLinkTarget(hostPath, cwd),
-  );
+  const hostPath = literal ? path : splitFilePathPosition(path).path;
+  let resolvedPath = hostPath;
+  if (cwd && !hostPath.startsWith("~/")) {
+    if (!literal || isWindowsAbsolutePath(cwd)) {
+      resolvedPath = resolvePathLinkTarget(hostPath, cwd);
+    } else if (!isAbsolutePath(hostPath)) {
+      resolvedPath = joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/");
+    }
+  }
+  const targetPath = normalizeProjectPathForComparison(resolvedPath);
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
   return (
     // Servers stat what they are asked about, and a network path leaks the
@@ -50,6 +58,8 @@ export function useFileMetadata(
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
   return useEnvironmentQuery(
-    environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef) : null,
+    environmentId && canRead
+      ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
+      : null,
   ).data;
 }
