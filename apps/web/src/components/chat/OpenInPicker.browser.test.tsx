@@ -158,6 +158,28 @@ async function setup() {
   };
 }
 
+it("offers Devin and opens the selected project with it", async () => {
+  await using fixture = await setup();
+  state.allowed.add(selected);
+  state.clientEditors = ["vscode", "devin"];
+  await fixture.renderPicker(["vscode", "devin"]);
+  await fixture.click(fixture.byLabel("Choose editor"));
+  const option = fixture.screen.getByRole("menuitem", { name: /Devin/ });
+  await expect.element(option).toBeVisible();
+  await option.click();
+  expect(state.setPreferred).toHaveBeenCalledWith("devin");
+  using _timers = fakeTimers();
+  await fixture.click(fixture.primaryButton());
+  await act(() => vi.runAllTimers());
+  for (const region of document.querySelectorAll('body > [aria-live="polite"]')) {
+    region.textContent = "";
+  }
+  expect(state.run).toHaveBeenCalledWith({
+    environmentId: selected,
+    input: expect.objectContaining({ cwd: "/work/project", editor: "devin" }),
+  });
+});
+
 describe("host editor access", () => {
   it("uses the selected grant for both the button and a retained shortcut", async () => {
     await using fixture = await setup();

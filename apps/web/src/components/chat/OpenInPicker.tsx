@@ -31,6 +31,7 @@ import {
 import {
   AntigravityIcon,
   CursorIcon,
+  DevinIcon,
   FileExplorerIcon,
   FinderIcon,
   Icon,
@@ -118,6 +119,7 @@ const resolveOpenInOptions = (platform: string, availableEditors: ReadonlyArray<
       value: "antigravity",
       kind: "brand",
     },
+    { Icon: DevinIcon, value: "devin", kind: "brand" },
     {
       Icon: IntelliJIdeaIcon,
       value: "idea",
