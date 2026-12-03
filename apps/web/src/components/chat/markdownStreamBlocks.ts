@@ -78,7 +78,12 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
       afterContentLine = opener === undefined;
-      if (afterBlankLine && lineStart > blockStart && !CONTINUATION_PATTERN.test(line)) {
+      if (
+        afterBlankLine &&
+        lineStart > blockStart &&
+        !CONTINUATION_PATTERN.test(line) &&
+        !line.startsWith("\ufeff")
+      ) {
         blocks.push(text.slice(blockStart, lineStart));
         blockStart = lineStart;
       }

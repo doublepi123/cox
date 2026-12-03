@@ -1003,7 +1003,9 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
         const inCode = code.some(([start, end]) => original >= start && original < end);
         let output = line;
         if (indent === undefined) {
-          const opening = inCode ? null : INSIGHT_OPENING.exec(value);
+          const opening = inCode
+            ? null
+            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
           if (opening && !skipped.has(lineIndex)) {
             indent = opening[1] ?? "";
             opened++;

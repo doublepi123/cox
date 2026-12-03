@@ -236,6 +236,26 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it("renders a leading-BOM insight like a plain insight", () => {
+    const text = "★ Insight ───\nSee [guide](./guide.md)\nsecond line\n───";
+    const withBom = `\uFEFF${text}`;
+    const options = { ...ASSISTANT, insights: true, breaks: true };
+    const rendered = wordsHtml(withBom, options);
+    expect(rendered).toContain('<blockquote data-alert="insight"');
+    expect(rendered).toBe(wordsHtml(text, options));
+    const quote = wordsHast(withBom, options).children[0] as Element;
+    const paragraph = quote.children.find((child) => child.type === "element");
+    const link = paragraph?.children.find(
+      (child) => child.type === "element" && child.tagName === "a",
+    );
+    expect(withBom.slice(link?.position?.start.offset, link?.position?.end.offset)).toBe(
+      "[guide](./guide.md)",
+    );
+    const segments = (value: string) =>
+      searchableMessageSegments({ role: "assistant", text: value, streaming: false });
+    expect(segments(withBom)).toEqual(segments(text));
+  });
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
