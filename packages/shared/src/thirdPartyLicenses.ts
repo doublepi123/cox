@@ -80,6 +80,7 @@ export function decodeThirdPartyLicenseManifest(value: unknown): ThirdPartyLicen
 export function filterThirdPartyLicenseEntries(
   entries: ReadonlyArray<ThirdPartyLicenseEntry>,
   query: string,
+  translate?: (label: string) => string,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
   const terms = query
     .trim()
@@ -88,7 +89,13 @@ export function filterThirdPartyLicenseEntries(
     .filter((term) => term.length > 0);
   if (terms.length === 0) return entries;
   return entries.filter((entry) => {
-    const searchable = [entry.name, entry.version, entry.license, ...entry.bundles]
+    const searchable = [
+      entry.name,
+      entry.version,
+      entry.license,
+      ...entry.bundles,
+      formatLicenseBundles(entry.bundles, translate),
+    ]
       .filter((value): value is string => value !== null)
       .join(" ")
       .toLowerCase();
@@ -107,10 +114,13 @@ const BUNDLE_LABELS: Readonly<Record<string, string>> = {
   web: "Web",
 };
 
-export function formatLicenseBundles(bundles: ReadonlyArray<string>): string {
+export function formatLicenseBundles(
+  bundles: ReadonlyArray<string>,
+  translate: (label: string) => string = (label) => label,
+): string {
   return bundles
     .map((bundle) =>
-      Object.prototype.hasOwnProperty.call(BUNDLE_LABELS, bundle) ? BUNDLE_LABELS[bundle] : bundle,
+      Object.hasOwn(BUNDLE_LABELS, bundle) ? translate(BUNDLE_LABELS[bundle]!) : bundle,
     )
     .join(", ");
 }

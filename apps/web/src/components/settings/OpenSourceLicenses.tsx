@@ -97,7 +97,7 @@ function LicenseNoticeRow({
               ) : null}
             </span>
             <span className="max-w-[42%] shrink-0 truncate text-xs text-muted-foreground">
-              {entry.license} · {formatLicenseBundles(entry.bundles)}
+              {entry.license} · {formatLicenseBundles(entry.bundles, translateUi)}
             </span>
           </CollapsibleTrigger>
           {entry.sourceUrl ? (
@@ -247,7 +247,7 @@ export function OpenSourceLicensesPanel() {
   const [openEntryKey, setOpenEntryKey] = useState<string | null>(null);
   const manifest = result._tag === "Success" ? result.value : null;
   const entries = manifest?.entries ?? [];
-  const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
+  const filteredEntries = filterThirdPartyLicenseEntries(entries, query, translateUi);
   const errorMessage =
     result._tag === "Failure" && !result.waiting
       ? Option.match(Cause.findErrorOption(result.cause), {
