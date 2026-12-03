@@ -303,6 +303,27 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it("joins every gzip member in the archive preview", async () => {
+    const gzip = (text: string) =>
+      new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+    const src = URL.createObjectURL(
+      new Blob(await Promise.all([gzip("first\n"), gzip("second\n")])),
+    );
+    try {
+      await using screen = await render(
+        <BinaryViewer src={src} name="joined.txt.gz" kind="archive" />,
+      );
+      const entry = screen.getByRole("button", { name: "joined.txt" });
+      await expect.element(entry).toBeVisible();
+      await entry.click();
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toContain("first\nsecond"),
+      );
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
   it("shows 0 bytes for empty archive entries and folders", async () => {
     const zip = new JSZip();
     zip.file("empty.txt", "");

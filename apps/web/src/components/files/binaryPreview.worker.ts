@@ -20,9 +20,17 @@ let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-async function gunzip(bytes: ArrayBuffer) {
-  const reader = new Blob([bytes])
-    .stream()
+const GZIP_MAX_FALSE_CUTS = 16;
+
+class GzipExpansionLimitError extends Error {}
+
+async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
+  const reader = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  })
     .pipeThrough(new DecompressionStream("gzip"))
     .getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -32,16 +40,52 @@ async function gunzip(bytes: ArrayBuffer) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > BINARY_PREVIEW_MAX_BYTES || length > bytes.byteLength * ARCHIVE_MAX_RATIO)
-        throw new Error(
+      if (length > limit)
+        throw new GzipExpansionLimitError(
           "The expanded archive exceeds the preview size or compression ratio limit.",
         );
       chunks.push(value);
     }
   } finally {
-    await reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+async function gunzip(bytes: ArrayBuffer) {
+  const data = new Uint8Array(bytes);
+  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
+  const members: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  let falseCuts = 0;
+  let start = 0;
+  do {
+    const decode = (end: number) => gunzipMember(data.subarray(start, end), limit - length);
+    let end = data.length;
+    let member: Uint8Array<ArrayBuffer> | undefined;
+    try {
+      member = await decode(end);
+    } catch (wholeError) {
+      if (wholeError instanceof GzipExpansionLimitError) throw wholeError;
+      for (let cut = start + 1; cut < data.length; cut++) {
+        if (!isHeader(cut)) continue;
+        try {
+          member = await decode(cut);
+          end = cut;
+          break;
+        } catch (error) {
+          if (error instanceof GzipExpansionLimitError) throw error;
+          if (++falseCuts > GZIP_MAX_FALSE_CUTS) throw wholeError;
+        }
+      }
+      if (member === undefined) throw wholeError;
+    }
+    members.push(member);
+    length += member.length;
+    start = end;
+  } while (start < data.length);
+  return members.length === 1 ? members[0]! : new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {

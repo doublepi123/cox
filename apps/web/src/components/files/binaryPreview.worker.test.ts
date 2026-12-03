@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import JSZip from "jszip";
 import { expect, it, vi } from "vite-plus/test";
 import { formatArchiveModifiedDate } from "./binaryPreviewProtocol";
@@ -456,6 +457,52 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
     expect(await open(blankChecksum)).toMatchObject({
       type: "error",
       message: "The TAR header is damaged.",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a gzip file made of several members, as `cat a.gz b.gz > c.gz` writes it", async () => {
+  const bytes = Buffer.concat([NodeZlib.gzipSync("first\n"), NodeZlib.gzipSync("second\n")]);
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "joined.gz",
+        bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "joined", size: 13, directory: false, modified: null }],
+    });
+    const entry = await request({ type: "entry", path: "joined" });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect(new TextDecoder().decode(entry.bytes)).toBe("first\nsecond\n");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens joined gzip members when the first one's data holds a gzip header byte run", async () => {
+  const bytes = Buffer.concat([
+    NodeZlib.gzipSync(Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x0a]), { level: 0 }),
+    NodeZlib.gzipSync("second\n"),
+  ]);
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "run.gz",
+        bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "run", size: 12, directory: false, modified: null }],
     });
   } finally {
     vi.unstubAllGlobals();
