@@ -493,6 +493,45 @@ describe("threadSearchPullRequests", () => {
     ]);
   });
 
+  it.each(["#issuecomment-100", "/files"])(
+    "keeps both URLs and the title when a PR is linked through %s",
+    (suffix) => {
+      const url = branchPullRequest.url + suffix;
+      expect(
+        threadSearchPullRequests({
+          branchPullRequest,
+          pullRequests: [link(42, { url, snapshot: snapshot({ title: "Fix login crash" }) })],
+        }),
+      ).toEqual([
+        {
+          number: 42,
+          title: "Fix login crash",
+          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+        },
+      ]);
+    },
+  );
+
+  it("hides a branch PR dismissed through a comment URL and keeps a different host", () => {
+    const dismissed = link(42, {
+      source: "stack-dismissed",
+      url: branchPullRequest.url + "#issuecomment-100",
+    });
+    expect(threadSearchPullRequests({ branchPullRequest, pullRequests: [dismissed] })).toEqual([]);
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [
+          {
+            ...dismissed,
+            host: "gitlab.com",
+            url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42#note_100",
+          },
+        ],
+      }),
+    ).toHaveLength(1);
+  });
+
   it("keeps a branch PR whose repository and number match a link on another host", () => {
     expect(
       threadSearchPullRequests({

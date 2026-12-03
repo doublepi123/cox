@@ -22,6 +22,14 @@ export interface ThreadSearchPullRequest {
 
 const SEARCHED_PULL_REQUEST_TITLES = 3;
 
+function urlHost(url: string): string | undefined {
+  try {
+    return new URL(url).host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Pull requests thread search matches by number, title, and reference. */
 export function threadSearchPullRequests(thread: {
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -43,14 +51,28 @@ export function threadSearchPullRequests(thread: {
     const newestFirst = [...visibleThreadPullRequests(thread.pullRequests)].sort(
       (left, right) => latestUpdatedAt(right) - latestUpdatedAt(left),
     );
-    // The synced link carries the title, so the same PR from the branch would only shadow it.
-    // Only the URL names the host; another forge can share the repository path and number.
-    const branchUrl = thread.branchPullRequest?.url.toLowerCase();
-    const branchIsLinked = newestFirst.some((link) => link.url.toLowerCase() === branchUrl);
-    return (branchIsLinked ? [] : branch).concat(
-      newestFirst.map((link, index) =>
-        entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
-      ),
+    const branchPullRequest = thread.branchPullRequest;
+    const branchHost = branchPullRequest ? urlHost(branchPullRequest.url) : undefined;
+    const branchLink = branchPullRequest
+      ? thread.pullRequests.find(
+          (link) =>
+            link.url.toLowerCase() === branchPullRequest.url.toLowerCase() ||
+            (branchHost !== undefined &&
+              link.number === branchPullRequest.number &&
+              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+              urlHost(link.url) === branchHost),
+        )
+      : undefined;
+    return (branchLink ? [] : branch).concat(
+      newestFirst.map((link, index) => {
+        const result = entry(
+          link,
+          index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null,
+        );
+        return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
+          ? { ...result, references: [...result.references, branchPullRequest.url] }
+          : result;
+      }),
     );
   }
   return thread.linkedPullRequest ? branch.concat(entry(thread.linkedPullRequest, null)) : branch;
