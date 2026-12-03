@@ -137,6 +137,7 @@ describe("runMigrations", () => {
         [101, "SubagentSettledIndex"],
         [102, "PullRequestThreadIndex"],
         [103, "WorkflowPrunedRunReceipts"],
+        [104, "WorkflowRunTagIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

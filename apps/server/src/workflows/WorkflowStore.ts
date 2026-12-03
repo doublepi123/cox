@@ -1552,8 +1552,16 @@ export const make = Effect.gen(function* () {
               )`,
             ]),
       ]);
+      const index =
+        filter.status !== undefined &&
+        filter.tag !== undefined &&
+        filter.workflow === undefined &&
+        filter.subject === undefined &&
+        filter.keyPrefix === undefined
+          ? sql`INDEXED BY workflow_runs_status_tags`
+          : sql``;
       return yield* sql<RunSummaryRow>`
-        SELECT ${summaryColumns} FROM workflow_runs r
+        SELECT ${summaryColumns} FROM workflow_runs r ${index}
         WHERE ${where}
         ORDER BY started_at DESC, rowid DESC LIMIT 500
       `.pipe(Effect.orDie);
