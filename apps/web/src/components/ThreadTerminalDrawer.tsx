@@ -410,14 +410,19 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+export function terminalSelectionLineRange(
+  startRow: number,
+  rowsText: string,
+): {
   lineStart: number;
   lineEnd: number;
 } {
-  const lineStart = position.start.y + 1;
+  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((line) => line.length > 0);
+  const last = lines.findLastIndex((line) => line.length > 0);
   return {
-    lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1),
+    lineStart: startRow + 1 + Math.max(0, first),
+    lineEnd: startRow + 1 + Math.max(0, last),
   };
 }
 
@@ -892,7 +897,10 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(
+          selectionPosition.start.y,
+          activeTerminal.getSelectionRows(),
+        );
         const bounds = mountElement.getBoundingClientRect();
         const position = resolveSelectionActionPosition({
           bounds,

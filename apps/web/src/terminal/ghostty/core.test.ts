@@ -11,6 +11,7 @@ import {
 
 import {
   terminalPromptNavigationData,
+  terminalSelectionLineRange,
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyCellText } from "./core";
@@ -183,6 +184,18 @@ describe("GhosttyTerminalCore snapshots", () => {
     } as unknown as KeyboardEvent;
 
     expect(core.encodeKey(event)).toBe(expected);
+  });
+
+  it("numbers only rows holding selected text, including soft-wrapped rows", async () => {
+    const core = await createCore();
+    core.resize(12, 8, 8, 16);
+    core.write("top\r\n\r\nalpha\r\nabcdefghijklmnopq\r\n\r\nend");
+    core.setSelection({ x: 0, y: 1, tag: 2 }, { x: 5, y: 5, tag: 2 });
+    const selection = core.selectionRange();
+    if (!selection) throw new Error("Expected a terminal selection");
+    expect(
+      terminalSelectionLineRange(selection.start.y, core.selectionText({ unwrap: false })),
+    ).toEqual({ lineStart: 3, lineEnd: 5 });
   });
 
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {

@@ -1078,6 +1078,10 @@ export class GhosttyTerminalSurface {
     return this.core.selectionText();
   }
 
+  getSelectionRows(): string {
+    return this.core.selectionText({ unwrap: false });
+  }
+
   /** An upper bound on the selection's size, read without formatting its text. */
   getSelectionCellCount(): number {
     const range = this.core.selectionRange();
