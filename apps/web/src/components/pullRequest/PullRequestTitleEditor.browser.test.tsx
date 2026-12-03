@@ -11,6 +11,10 @@ import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 
+const update = vi.hoisted(() => vi.fn());
+vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => update }));
+vi.mock("~/state/pullRequests", () => ({ pullRequestEnvironment: { update: {} } }));
+
 const detail: PullRequestDetail = {
   provider: SourceControlProviderKind.make("github"),
   projectId: ProjectId.make("project"),
@@ -72,16 +76,60 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
       />
     </RightPanelSheet>,
   );
-  await act(() =>
-    (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-  );
+  const edit = page.getByRole("button", { name: "Edit title" });
   const input = page.getByRole("textbox", { name: "Pull request title" });
+  await act(() => (edit.element() as HTMLElement).click());
   await expect.element(input).toHaveFocus();
+  const cancel = page.getByRole("button", { name: "Cancel" });
 
+  for (const [target, key] of [
+    [false, "Escape"],
+    [true, "Enter"],
+    [true, "Escape"],
+  ] as const) {
+    if (target) {
+      await userEvent.keyboard("{Tab}");
+      await expect.element(cancel).toHaveFocus();
+    }
+    await userEvent.keyboard(`{${key}}`);
+    await expect.element(input).not.toBeInTheDocument();
+    expect(onCloseSheet).not.toHaveBeenCalled();
+    await expect.element(edit).toHaveFocus();
+    if (!target || key === "Enter") {
+      await userEvent.keyboard("{Enter}");
+      await expect.element(input).toHaveFocus();
+    }
+  }
   await userEvent.keyboard("{Escape}");
-  await expect.element(input).not.toBeInTheDocument();
-  expect(onCloseSheet).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
+});
 
-  await userEvent.keyboard("{Escape}");
-  expect(onCloseSheet).toHaveBeenCalledTimes(1);
+it("returns focus to Edit title after blank, unchanged, and successful submissions", async () => {
+  update.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  const onSaved = vi.fn();
+  await using _screen = await render(
+    <PullRequestTitleEditor
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: detail.projectId, repository: "owner/repo", number: 1 }}
+      pullRequestKey="owner/repo#1"
+      detail={detail}
+      canWriteSourceControl
+      onSaved={onSaved}
+    />,
+  );
+  const edit = page.getByRole("button", { name: "Edit title" });
+  const input = page.getByRole("textbox", { name: "Pull request title" });
+  for (const title of [null, "", "Renamed pull request"]) {
+    await act(() => (edit.element() as HTMLElement).click());
+    await expect.element(input).toHaveFocus();
+    if (title !== null) {
+      await userEvent.clear(input);
+      if (title) await userEvent.type(input, title);
+    }
+    await userEvent.keyboard("{Enter}");
+    await expect.element(input).not.toBeInTheDocument();
+    await expect.element(edit).toHaveFocus();
+  }
+  expect(update).toHaveBeenCalledOnce();
+  expect(onSaved).toHaveBeenCalledOnce();
 });
