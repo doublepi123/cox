@@ -88,19 +88,24 @@ export function resolveTranscriptCommit(
 
   const isEmptySelection = captured.selection.start === captured.selection.end;
   const normalizedLocale = locale.replaceAll("_", "-").toLowerCase();
+  const auto = normalizedLocale === "auto";
   const usesEnglishSpacing = normalizedLocale === "en" || normalizedLocale.startsWith("en-");
   let insertion = replacement;
-  if (isEmptySelection && usesEnglishSpacing) {
-    const left = captured.text[captured.selection.start - 1];
-    const right = captured.text[captured.selection.start];
-    const leftNeedsBoundary =
-      left !== undefined &&
-      /[A-Za-z0-9.!?,:;)\]}'"]/.test(left) &&
-      (right === undefined || /\s/.test(right));
-    const rightNeedsBoundary =
-      right !== undefined &&
-      /[A-Za-z0-9([{'"]/.test(right) &&
-      (left === undefined || /\s/.test(left));
+  if (isEmptySelection && (auto || usesEnglishSpacing)) {
+    const { start } = captured.selection;
+    const { text } = captured;
+    const left = text[start - 1];
+    const right = text.slice(start, start + 2);
+    const leftMatches = auto
+      ? /^[\p{Script=Latin}\p{N}]/u.test(replacement) &&
+        /(?:[\p{Script=Latin}0-9]\p{M}*|[.!?,:;)\]}'"])$/u.test(text.slice(0, start))
+      : left !== undefined && /[A-Za-z0-9.!?,:;)\]}'"]/.test(left);
+    const rightMatches = auto
+      ? /[\p{Script=Latin}\p{N}]\p{M}*$/u.test(replacement) &&
+        /^[\p{Script=Latin}0-9([{'"]/u.test(right)
+      : /^[A-Za-z0-9([{'"]/.test(right);
+    const leftNeedsBoundary = leftMatches && (!right || /^\s/.test(right));
+    const rightNeedsBoundary = rightMatches && (left === undefined || /\s/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 

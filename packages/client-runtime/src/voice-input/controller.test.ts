@@ -76,6 +76,22 @@ function createHarness(
 }
 
 describe("resolveTranscriptCommit", () => {
+  it.each([
+    ["café", 4, "fermé", "auto", "café fermé"],
+    ["Nghe\u0323\u0302", 6, "An", "auto", "Nghe\u0323\u0302 An"],
+    ["école", 0, "une", "auto", "une école"],
+    ["ouvert", 0, "ferme\u0301", "auto", "ferme\u0301 ouvert"],
+    ["hello", 5, "世界", "auto", "hello世界"],
+    ["你好", 2, "世界", "auto", "你好世界"],
+    ["hello", 5, "world", "en-US", "hello world"],
+  ])("spaces %s at offset %i when inserting %s (%s)", (text, caret, spoken, locale, expected) => {
+    const captured = draft({ text, selection: { start: caret, end: caret } });
+    expect(resolveTranscriptCommit(captured, captured, spoken, locale)).toMatchObject({
+      kind: "commit",
+      text: expected,
+    });
+  });
+
   it("replaces the recorded UTF-16 selection around emoji and composer tokens", () => {
     const text = "Fix 🧪 then $review please";
     const tokenStart = text.indexOf("$review");
