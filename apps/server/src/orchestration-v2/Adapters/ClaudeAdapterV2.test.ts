@@ -3620,6 +3620,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
       const now = yield* DateTime.now;
+      let threadModelSelection = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
       yield* harness.runtime.startTurn(
         makeClaudeTestTurnInput({
           threadId: harness.threadId,
@@ -3628,12 +3632,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           attemptId: RunAttemptId.make("attempt-claude-model-before-wake"),
           text: "Start background work.",
           attachments: [],
-          modelSelection: {
-            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-            model: "claude-opus-5-5",
-          },
+          modelSelection: threadModelSelection,
         }),
       );
+      threadModelSelection = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-sonnet-4-6",
+      };
       yield* harness.offerAndWait(
         makeResultFrame({ uuid: "result-model-before-wake", result: "Waiting." }),
       );
@@ -3649,10 +3654,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           providerTurnOrdinal: 2,
           messageCreatedBy: "agent",
           messageCreationSource: "provider",
-          modelSelection: {
-            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-            model: "claude-sonnet-4-6",
-          },
+          modelSelection: threadModelSelection,
         }),
       );
       assert.deepInclude(harness.liveSelectionChanges[0], { model: "claude-sonnet-4-6" });
@@ -8757,6 +8759,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         status: "running" as const,
         completedAt: null,
       };
+      const laterRun = yield* Effect.forkChild(
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-running-after-compact"),
+            text: "Continue after compaction.",
+            attachments: [],
+            providerTurnOrdinal: laterTurn.ordinal,
+            nativeThreadHasTurns: true,
+          }),
+        ),
+      );
+      yield* harness.until(() => harness.offeredMessages.length === 2);
       yield* harness.runtime.forkThread({
         sourceProviderThread: {
           ...harness.providerThread,
@@ -8772,6 +8789,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         targetThreadId: ThreadId.make("thread-claude-fork-after-compact"),
       });
       assert.deepEqual(forkCursors, [firstTurn.nativeTurnRef?.nativeId]);
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "result-running-after-compact", result: "Still running." }),
+      );
+      yield* harness.awaitTerminal(2);
+      yield* Fiber.join(laterRun);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -13182,6 +13204,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           kind: "monitor",
           awaited: true,
           description: "Monitor 0",
+          runId: RunId.make("run-attempt-claude-many-monitors"),
         });
         assert.deepEqual(
           roster?.map((task) => task.taskId),
@@ -14105,7 +14128,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             (event) => event.providerThread.id === providerThreadA.id,
           )?.providerThread.pendingBackgroundTasks;
           assert.deepEqual(rosterAAfterSettle ?? [], [
-            { taskId: taskA, description: "work on A", kind: "command" },
+            {
+              taskId: taskA,
+              description: "work on A",
+              kind: "command",
+              runId: RunId.make("run-attempt-roster-iso-a"),
+            },
           ]);
           assert.isTrue(yield* hasPendingBackgroundWork);
           assert.isTrue(yield* hasPendingBackgroundWorkForThread(providerThreadA));

@@ -62,6 +62,7 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [adapter],
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -69,7 +70,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters(adapters),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -1851,6 +1852,169 @@ it.effect("a user message dispatched first stays run 1 when its lineage read is 
       [MessageId.make("message:user-first"), MessageId.make("message:agent-second")],
     );
   }).pipe(Effect.provide(layerGatedLineageRead));
+});
+
+it.effect("bounds the generic dispatch projection while retaining its message owner", () => {
+  const threadId = ThreadId.make("thread:bounded-generic-dispatch");
+  const messageId = MessageId.make("message:bounded-generic-dispatch");
+  const filters: Array<ProjectionStore.ProjectionRecordFilter["recentCommandRuns"]> = [];
+  const layer = makeTestLayer((store) => ({
+    ...store,
+    getThreadRecords: (id, fields, filter) =>
+      Effect.tap(store.getThreadRecords(id, fields, filter), () =>
+        id === threadId && fields.some((field) => String(field) === "runs")
+          ? Effect.sync(() => filters.push(filter?.recentCommandRuns))
+          : Effect.void,
+      ),
+  }));
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-bounded-generic-dispatch"),
+      threadId,
+      projectId: ProjectId.make("project:bounded-generic-dispatch"),
+      title: "Bounded dispatch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-bounded-generic-dispatch"),
+      threadId,
+      messageId,
+      text: "Deferred message",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.isTrue(
+      filters.some(
+        (filter) => filter?.keepMessageId === messageId && filter.keepRunIds.length === 0,
+      ),
+    );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("reloads full execution context for a provider-switch fallback", () => {
+  const threadId = ThreadId.make("thread:provider-switch-control-read");
+  const priorMessageId = MessageId.make("message:provider-switch-control-prior");
+  const switchMessageId = MessageId.make("message:provider-switch-control-next");
+  const alternateInstanceId = ProviderInstanceId.make("codex-secondary");
+  const alternateModelSelection = {
+    instanceId: alternateInstanceId,
+    model: "gpt-5.1-codex",
+  };
+  const alternateAdapter = { ...adapter, instanceId: alternateInstanceId };
+  const filters: Array<ProjectionStore.ProjectionRecordFilter["recentCommandRuns"]> = [];
+  let captureSwitchReads = false;
+  const layer = makeTestLayer(
+    (store) => ({
+      ...store,
+      getThreadRecords: (id, fields, filter) =>
+        Effect.tap(store.getThreadRecords(id, fields, filter), () =>
+          id === threadId &&
+          captureSwitchReads &&
+          fields.some((field) => String(field) === "attempts")
+            ? Effect.sync(() => filters.push(filter?.recentCommandRuns))
+            : Effect.void,
+        ),
+    }),
+    [adapter, alternateAdapter],
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-provider-switch-control-read"),
+      threadId,
+      projectId: ProjectId.make("project:provider-switch-control-read"),
+      title: "Provider switch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const now = yield* DateTime.now;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const dispatch = (input: {
+      readonly messageId: MessageId;
+      readonly commandId: string;
+      readonly selection: typeof modelSelection;
+      readonly dispatchMode: { readonly type: "start_immediately" | "queue_after_active" };
+    }) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(input.commandId),
+        threadId,
+        messageId: input.messageId,
+        text: input.commandId,
+        attachments: [],
+        dispatchMode: input.dispatchMode,
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: input.selection,
+      });
+    yield* dispatch({
+      messageId: priorMessageId,
+      commandId: "prior-provider-switch-control-read",
+      selection: modelSelection,
+      dispatchMode: { type: "start_immediately" },
+    });
+    const projectionAfterFirst = yield* orchestrator.getThreadProjection(threadId);
+    const activeRun = projectionAfterFirst.runs.find((run) => run.userMessageId === priorMessageId);
+    assert.isDefined(activeRun);
+    yield* dispatch({
+      messageId: switchMessageId,
+      commandId: "switch-provider-switch-control-read",
+      selection: alternateModelSelection,
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === switchMessageId,
+    );
+    assert.isDefined(queuedRun);
+    assert.equal(queuedRun.status, "queued");
+    filters.length = 0;
+    captureSwitchReads = true;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:provider-switch-control-first-completed"),
+          type: "run.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: now,
+          payload: { ...activeRun, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("resume-provider-switch-control-read"),
+      threadId,
+    });
+    captureSwitchReads = false;
+
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(
+      projection.runs.find((run) => run.userMessageId === switchMessageId)?.providerInstanceId,
+      alternateInstanceId,
+    );
+    assert.isTrue(projection.messages.some((message) => message.id === priorMessageId));
+    assert.isTrue(projection.messages.some((message) => message.id === switchMessageId));
+    assert.isTrue(filters.some((filter) => filter !== undefined));
+    assert.isTrue(filters.some((filter) => filter === undefined));
+  }).pipe(Effect.provide(layer));
 });
 
 it.effect("dispatch records the command outcome and its duration", () =>

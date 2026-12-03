@@ -22,6 +22,7 @@ import {
   RunId,
   ThreadId,
   WORKSPACE_MISSING_ERROR_CODE,
+  isCompactionCommandMessage,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1543,13 +1544,17 @@ export const layer: Layer.Layer<
             ["messages"],
             { messageIds: [sourceRun.userMessageId] },
           )).messages.find((message) => message.id === sourceRun.userMessageId);
-          // Providers refuse to fork a busy thread, so a source that started a turn after
-          // dispatch planned this fork gets the portable context dispatch gives a busy source.
           const sourceBusy = sourceProjection.runs.some(
             (candidate) => candidate.ordinal > sourceRun.ordinal && isActiveRun(candidate),
           );
+          const canForkBusyCompactTurn =
+            sourceProviderThread.driver === "claudeAgent" &&
+            sourceRun.status === "completed" &&
+            sourceProviderTurn !== undefined &&
+            sourceMessage !== undefined &&
+            isCompactionCommandMessage(sourceMessage);
           let nativeForkFailed = false;
-          if (!sourceBusy) {
+          if (!sourceBusy || canForkBusyCompactTurn) {
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
@@ -2295,6 +2300,12 @@ export const layer: Layer.Layer<
             .getThreadRecords(input.threadId, ["checkpoints"], { checkpointIds: [checkpointId] })
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
+      const turnModelSelection =
+        message.createdBy === "agent" &&
+        message.creationSource === "provider" &&
+        projection.thread.modelSelection.instanceId === run.modelSelection.instanceId
+          ? projection.thread.modelSelection
+          : run.modelSelection;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2351,7 +2362,7 @@ export const layer: Layer.Layer<
             ? {}
             : { senderThreadId: message.senderThreadId }),
         },
-        modelSelection: run.modelSelection,
+        modelSelection: turnModelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       });
     });

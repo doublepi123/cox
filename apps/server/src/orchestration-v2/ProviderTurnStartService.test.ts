@@ -1576,6 +1576,32 @@ effectIt.effect.each([
     }),
 );
 
+effectIt.effect("routes the current thread model to provider-created continuation turns", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Background task completed.",
+      sideChat: { contextRun: "current" },
+    });
+    const currentSelection = { instanceId: harness.newInstanceId, model: "gpt-5.5" };
+    const projection = harness.projection();
+    harness.setProjection({
+      ...projection,
+      thread: { ...projection.thread, modelSelection: currentSelection },
+      messages: projection.messages.map((message) => ({
+        ...message,
+        createdBy: "agent",
+        creationSource: "provider",
+      })),
+    });
+
+    yield* harness.start;
+
+    expect(harness.startRootRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: currentSelection }),
+    );
+  }),
+);
+
 effectIt.effect.each([
   { nativeForkFrom: "idle", forks: true, transferStatus: "consumed", handoffIds: [] },
   {

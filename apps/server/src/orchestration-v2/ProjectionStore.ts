@@ -386,6 +386,10 @@ export interface ProjectionRecordFilter {
    * run is active or `except` names them.
    */
   readonly omitSettledSubagents?: true | { readonly except: ReadonlyArray<NodeId> };
+  readonly recentCommandRuns?: {
+    readonly keepRunIds: ReadonlyArray<RunId>;
+    readonly keepMessageId?: MessageId;
+  };
 }
 
 // A fork inherits its source's history before it has messages of its own,
@@ -3315,6 +3319,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const threadColumn = (ids: ReadonlyArray<unknown> | undefined, column = "thread_id") =>
       sql.literal(ids === undefined ? column : `+${column}`);
 
+    /** The runs whose control records a command reads, regardless of compaction history. */
+    const recentCommandRunIds = Effect.fn("ProjectionStore.recentCommandRunIds")(function* (
+      threadId: ThreadId,
+      keep: NonNullable<ProjectionRecordFilter["recentCommandRuns"]>,
+    ) {
+      const recent = yield* sql<{ readonly run_id: RunId }>`
+        SELECT run_id FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        WHERE thread_id = ${threadId}
+          AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        UNION
+        SELECT run_id FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+        WHERE thread_id = ${threadId} AND (completed_at IS NULL) = 1
+          AND status <> 'queued'
+          AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+        UNION
+        SELECT run_id FROM (
+          SELECT run_id FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} ORDER BY ordinal DESC LIMIT 1
+        )
+        UNION
+        SELECT run_id FROM (
+          SELECT run_id FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND status <> 'queued'
+            AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+          ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC LIMIT 1
+        )
+        ${
+          keep.keepMessageId === undefined
+            ? sql``
+            : sql`
+        UNION
+        SELECT run_id FROM orchestration_v2_projection_messages
+        WHERE message_id = ${keep.keepMessageId} AND thread_id = ${threadId}
+          AND run_id IS NOT NULL`
+        }
+      `;
+      return [...new Set([...recent.map((row) => row.run_id), ...keep.keepRunIds])];
+    });
+
     const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
       function* (
         threadId: ThreadId,
@@ -3332,6 +3377,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (!threadRow) {
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
+
+        const recentRunIds =
+          window === undefined && filter?.recentCommandRuns !== undefined
+            ? encodeIdList(yield* recentCommandRunIds(threadId, filter.recentCommandRuns))
+            : null;
 
         type WindowPayloadRow = PayloadRow & {
           readonly work_last_id?: string | null;
@@ -3629,6 +3679,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_run_attempts
             WHERE thread_id = ${threadId}
+              ${recentRunIds === null ? sql`` : sql`AND (status IN ('pending','starting','running','waiting') OR run_id IN (SELECT value FROM json_each(${recentRunIds})))`}
             ORDER BY run_id ASC, attempt_ordinal ASC
           `
               : sql<PayloadRow>`
@@ -3647,6 +3698,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_nodes AS node
             WHERE ${threadColumn(filter?.nodeIds, "node.thread_id")} = ${threadId}
               ${filter?.nodeIds === undefined ? sql`` : sql`AND node.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`}
+              ${recentRunIds === null ? sql`` : sql`AND (node.run_id IS NULL OR node.run_id IN (SELECT value FROM json_each(${recentRunIds})))`}
               ${
                 filter?.omitSettledLeafNodes === true
                   ? sql`AND NOT (
@@ -3799,6 +3851,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId}
+              ${recentRunIds === null ? sql`` : sql`AND run_attempt_id IN (SELECT attempt_id FROM orchestration_v2_projection_run_attempts WHERE run_id IN (SELECT value FROM json_each(${recentRunIds})))`}
               ${filter?.providerTurnAttemptIds === undefined ? sql`` : sql`AND run_attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnAttemptIds)}))`}
               ${filter?.providerTurnThreadIds === undefined ? sql`` : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`}
               ${

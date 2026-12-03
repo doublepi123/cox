@@ -1308,6 +1308,7 @@ function kindUnionWithFallback<
 const PendingBackgroundTaskFields = {
   command: Schema.optional(Schema.String),
   itemId: Schema.optional(TurnItemId),
+  runId: Schema.optional(RunId),
   sourceThreadId: Schema.optional(ThreadId),
   taskId: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),

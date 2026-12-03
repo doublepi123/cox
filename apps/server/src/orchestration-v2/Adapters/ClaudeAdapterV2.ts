@@ -3789,13 +3789,25 @@ function isClaudeRootTurnFrame(message: SDKMessage): boolean {
   );
 }
 
-function claudePendingBackgroundTasksFromRoster(
-  roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
-  awaitedTaskIds: ReadonlySet<string>,
-): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
-  return Array.from(roster.values(), (task) =>
-    awaitedTaskIds.has(task.taskId) ? { ...task, awaited: true as const } : task,
+function claudePendingBackgroundTasksFromRoster(input: {
+  readonly roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>;
+  readonly awaitedTaskIds: ReadonlySet<string>;
+  readonly previousTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly runId?: OrchestrationV2PendingBackgroundTask["runId"];
+}): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
+  const previousRunIds = new Map(
+    input.previousTasks?.flatMap((task) =>
+      task.runId === undefined ? [] : [[task.taskId, task.runId] as const],
+    ) ?? [],
   );
+  return Array.from(input.roster.values(), (task) => {
+    const runId = task.runId ?? previousRunIds.get(task.taskId) ?? input.runId;
+    return {
+      ...task,
+      ...(runId === undefined ? {} : { runId }),
+      ...(input.awaitedTaskIds.has(task.taskId) ? { awaited: true as const } : {}),
+    };
+  });
 }
 
 function parseClaudeBackgroundTaskEntry(
@@ -6481,6 +6493,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* Ref.get(awaitedBackgroundTasksByNativeThread),
             input.nativeThreadId,
           );
+          const previous = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
+            input.nativeThreadId,
+          );
+          const active = yield* Ref.get(activeTurn);
           const owedWakeTasks = yield* owedWakeTasksForNativeThread(input.nativeThreadId);
           if (owedWakeTasks.length === 0) pendingWakeTaskSnapshots.delete(input.nativeThreadId);
           else pendingWakeTaskSnapshots.set(input.nativeThreadId, owedWakeTasks);
@@ -6489,7 +6505,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...input.providerThread,
             providerSessionId: session.id,
             ...(input.status === undefined ? {} : { status: input.status }),
-            pendingBackgroundTasks: claudePendingBackgroundTasksFromRoster(roster, awaitedTaskIds),
+            pendingBackgroundTasks: claudePendingBackgroundTasksFromRoster({
+              roster,
+              awaitedTaskIds,
+              ...(previous?.pendingBackgroundTasks === undefined
+                ? {}
+                : { previousTasks: previous.pendingBackgroundTasks }),
+              ...(active === null ? {} : { runId: active.input.runId }),
+            }),
             ...(goalsByNativeThread.has(input.nativeThreadId)
               ? { goal: goalsByNativeThread.get(input.nativeThreadId) ?? null }
               : {}),
@@ -6738,13 +6761,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const lostBackgroundTasks =
             options?.exitedUnexpectedly === true
               ? [
-                  ...claudePendingBackgroundTasksFromRoster(
+                  ...claudePendingBackgroundTasksFromRoster({
                     roster,
-                    taskIdSetForNativeThread(
+                    awaitedTaskIds: taskIdSetForNativeThread(
                       yield* Ref.get(awaitedBackgroundTasksByNativeThread),
                       nativeThreadId,
                     ),
-                  ),
+                    ...(remembered?.pendingBackgroundTasks === undefined
+                      ? {}
+                      : { previousTasks: remembered.pendingBackgroundTasks }),
+                  }),
                   ...(yield* owedWakeTasksForNativeThread(nativeThreadId)),
                 ].filter((task) => !(wakeRequested && bufferedTaskNotificationIds.has(task.taskId)))
               : [];
@@ -9312,7 +9338,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     input.context.input.runOrdinal,
                   lastRunOrdinal: input.context.input.runOrdinal,
                   pendingBackgroundTasks: [
-                    ...claudePendingBackgroundTasksFromRoster(roster, awaitedTaskIds),
+                    ...claudePendingBackgroundTasksFromRoster({
+                      roster,
+                      awaitedTaskIds,
+                      ...(input.context.input.providerThread.pendingBackgroundTasks === undefined
+                        ? {}
+                        : {
+                            previousTasks:
+                              input.context.input.providerThread.pendingBackgroundTasks,
+                          }),
+                      runId: input.context.input.runId,
+                    }),
                     ...(nativeThreadId === null
                       ? []
                       : [
@@ -13893,7 +13929,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           forkThread: Effect.fn("ClaudeAdapterV2.forkThread")(
             function* (forkInput) {
               const currentTurn = yield* Ref.get(activeTurn);
-              if (currentTurn !== null) {
+              const forksEarlierCompactTurn =
+                currentTurn !== null &&
+                forkInput.providerTurnId !== undefined &&
+                forkInput.providerTurnId !== currentTurn.providerTurnId &&
+                forkInput.message !== undefined &&
+                isCompactionCommandMessage(forkInput.message);
+              if (currentTurn !== null && !forksEarlierCompactTurn) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CLAUDE_PROVIDER,
                   detail: `Cannot fork Claude provider thread ${forkInput.sourceProviderThread.id} while provider turn ${currentTurn.providerTurnId} is active.`,
@@ -13901,7 +13943,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
 
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
-              yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
+              if (currentTurn === null) yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
               const upToMessageId = yield* resolveClaudeForkUpToMessageId(forkInput);
               const forkOptions: ForkSessionOptions = {
                 ...(input.runtimePolicy.cwd === null ? {} : { dir: input.runtimePolicy.cwd }),

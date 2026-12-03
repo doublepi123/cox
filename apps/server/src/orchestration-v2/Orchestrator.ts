@@ -1372,7 +1372,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
-  const readCommandProjection = (threadId: ThreadId) =>
+  const readCommandProjection = (
+    threadId: ThreadId,
+    recent?: ProjectionRecordFilter["recentCommandRuns"],
+  ) =>
     projectionStore
       .getThreadRecords(
         threadId,
@@ -1397,6 +1400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Commands here read only undelivered or active tasks; a dispatcher thread keeps
           // thousands of delivered ones, each carrying its full prompt.
           omitSettledSubagents: true,
+          ...(recent === undefined ? {} : { recentCommandRuns: recent }),
         },
       )
       .pipe(
@@ -1553,9 +1557,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.fnUntraced(function* (
       threadId: ThreadId,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      recent?: ProjectionRecordFilter["recentCommandRuns"],
     ) {
       const pending = (yield* Ref.get(events)).filter((event) => event.threadId === threadId);
-      const stored = yield* Effect.option(readCommandProjection(threadId));
+      const stored = yield* Effect.option(readCommandProjection(threadId, recent));
       let projection: OrchestrationV2ThreadProjection;
       if (Option.isSome(stored)) {
         projection = stored.value;
@@ -2037,7 +2042,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
-      const projection = yield* readCommandProjection(threadId);
+      const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
+        keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
+          (runId) => (runId === undefined ? [] : [runId]),
+        ),
+      };
+      let projection = yield* readCommandProjection(threadId, recentRuns);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -2231,6 +2241,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
+      if (
+        switchFromActiveProvider ||
+        (selectionChanged &&
+          projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
+      ) {
+        projection = yield* readCommandProjection(threadId);
+      }
       const switchPlan =
         selectionChanged || switchFromActiveProvider
           ? yield* providerSwitchService
@@ -6391,7 +6408,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes (it has ${length.toLocaleString("en-US")}). Shorten it and try again.`,
       });
     }
-    let projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const recentCommandRuns: NonNullable<ProjectionRecordFilter["recentCommandRuns"]> = {
+      keepRunIds: [
+        command.manualContinuationOfRunId,
+        command.restartContinuationOfRunId,
+        command.usageLimitContinuationOfRunId,
+        command.delegatedCompletion?.parentRunId,
+        ...(command.dispatchMode.type === "steer_active" ||
+        command.dispatchMode.type === "restart_active"
+          ? [command.dispatchMode.targetRunId]
+          : []),
+      ].flatMap((runId) => (runId === undefined ? [] : [runId])),
+      keepMessageId: command.messageId,
+    };
+    let projection = yield* getProjectionWithPendingEvents(
+      command.threadId,
+      events,
+      recentCommandRuns,
+    );
+    const selectedInstanceId =
+      command.modelSelection?.instanceId ?? projection.thread.modelSelection.instanceId;
+    const activeProviderAtStart = projection.providerThreads.find(
+      (providerThread) => providerThread.id === projection.thread.activeProviderThreadId,
+    );
+    if (
+      projection.thread.providerInstanceId !== selectedInstanceId ||
+      (activeProviderAtStart !== undefined &&
+        activeProviderAtStart.providerInstanceId !== selectedInstanceId)
+    ) {
+      projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
@@ -7993,6 +8039,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : sourceProjection.runs.filter(
             (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
           );
+    const sourceBusy = sourceRunsAfterFork.some(isActiveRun);
+    let canForkBusyCompactTurn = false;
+    if (
+      sourceBusy &&
+      sourceRun !== null &&
+      sourceProviderTurnId !== undefined &&
+      sourceRun.status === "completed" &&
+      sourceProviderThread?.driver === "claudeAgent" &&
+      pendingForkTransfer !== undefined &&
+      pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId
+    ) {
+      const sourceMessage = (yield* mapDispatchError(command)(
+        projectionStore.getThreadRecords(pendingForkTransfer.sourceThreadId, ["messages"], {
+          messageIds: [sourceRun.userMessageId],
+        }),
+      )).messages.find((message) => message.id === sourceRun.userMessageId);
+      canForkBusyCompactTurn =
+        sourceMessage !== undefined && isCompactionCommandMessage(sourceMessage);
+    }
     const forkExecution =
       pendingForkTransfer === undefined || sourceRun === null || isolatedSideChatFork
         ? null
@@ -8007,7 +8072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               hasStrongNativeSource: sourceProviderThread?.nativeThreadRef?.strength === "strong",
               sourceRunStatus: sourceRun.status,
               fromSpecificTurn: sourceRun !== null,
-              sourceBusy: sourceRunsAfterFork.some(isActiveRun),
+              sourceBusy: sourceBusy && !canForkBusyCompactTurn,
             }),
           );
     const canResolveForkNatively = forkExecution === "native_fork";
@@ -9242,6 +9307,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
+    if (command.notification !== undefined) {
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .pipe(mapDispatchError(command));
+      const workRunIds = new Set(
+        records.providerThreads.flatMap((thread) =>
+          (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+            task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
+          ),
+        ),
+      );
+      const followups = records.runs
+        .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
+        .toSorted((left, right) => right.ordinal - left.ordinal);
+      const delegatedTaskId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
+        ?.delegatedTaskId;
+      if (delegatedTaskId !== undefined) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          occurredAt: message.createdAt,
+          payload: { ...run, delegatedTaskId },
+        });
+        return;
+      }
+    }
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents", "providerTurns", "attempts"], {
         subagentIds: child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : [],

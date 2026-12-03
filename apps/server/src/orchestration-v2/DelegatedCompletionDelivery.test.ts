@@ -2806,6 +2806,155 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
+    it.effect("assigns a background wake to the follow-up that owns its run", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread:followup-wake-owner-parent");
+        const projectId = ProjectId.make("project:followup-wake-owner");
+        const parentRunId = RunId.make("run:followup-wake-owner-parent");
+        const rootNodeId = NodeId.make("node:followup-wake-owner-parent");
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make("node:followup-wake-owner-seed"),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: "followup-wake-owner-child",
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const providerThread = {
+          ...parent.providerThreads[0]!,
+          id: ProviderThreadId.make("provider-thread:followup-wake-owner-child"),
+          appThreadId: child.childThreadId,
+        };
+        const roster = (name: string, eventRunId: RunId, ownerRunId: RunId) => ({
+          id: EventId.make(`event:followup-wake-owner-roster-${name}`),
+          type: "provider-thread.updated" as const,
+          threadId: child.childThreadId,
+          runId: eventRunId,
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            ...providerThread,
+            pendingBackgroundTasks: [
+              {
+                taskId: "build",
+                kind: "command" as const,
+                awaited: true as const,
+                runId: ownerRunId,
+              },
+            ],
+          },
+        });
+        const send = (name: string) =>
+          Effect.gen(function* () {
+            const messageId = MessageId.make(`message:followup-wake-owner-${name}`);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make(`command:followup-wake-owner-${name}`),
+              threadId: child.childThreadId,
+              senderThreadId: parentThreadId,
+              messageId,
+              text: `Follow-up ${name}`,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+            });
+            const run = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+              (candidate) => candidate.userMessageId === messageId,
+            );
+            assert.isDefined(run);
+            assert.isDefined(run.delegatedTaskId);
+            return run;
+          });
+        const finish = (name: string, run: OrchestrationV2Run, answer: string) => [
+          {
+            id: EventId.make(`event:followup-wake-owner-answer-${name}`),
+            type: "message.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(`message:followup-wake-owner-answer-${name}`),
+              threadId: child.childThreadId,
+              runId: run.id,
+              nodeId: null,
+              role: "assistant" as const,
+              text: answer,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`event:followup-wake-owner-completed-${name}`),
+            type: "run.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed" as const, startedAt: now, completedAt: now },
+          },
+        ];
+
+        const runA = yield* send("a");
+        yield* eventSink.write({
+          commandId: reconcileCommandId("followup-wake-owner-a-ended"),
+          events: [roster("a", runA.id, runA.id), ...finish("a", runA, "STARTED")],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const runB = yield* send("b");
+        yield* eventSink.write({
+          commandId: reconcileCommandId("followup-wake-owner-b-ended"),
+          events: [roster("b", runB.id, runA.id), ...finish("b", runB, "NOTED")],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const wakeMessageId = MessageId.make("message:followup-wake-owner-wake");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make("command:followup-wake-owner-wake"),
+          threadId: child.childThreadId,
+          messageId: wakeMessageId,
+          text: "Background activity updated",
+          notification: {
+            source: { kind: "command" },
+            outcome: "completed",
+            summary: 'Command "build" finished',
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const wakeRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (run) => run.userMessageId === wakeMessageId,
+        );
+        assert.isDefined(wakeRun);
+        assert.equal(wakeRun.delegatedTaskId, runA.delegatedTaskId);
+      }),
+    );
+
     const outcomes = [
       "completed",
       "failed",
