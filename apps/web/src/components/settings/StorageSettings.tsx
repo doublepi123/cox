@@ -48,6 +48,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 
 export function WorktreesDirectoryRow() {
   const { t } = useTranslation();
@@ -150,6 +151,7 @@ function RetentionControl({
                 size={5}
                 fit
                 align="right"
+                onKeyDown={commitNumberFieldOnEnter}
               />
               <span aria-hidden="true" className="self-center pr-2 text-xs">
                 {t(draft === 1 ? "day" : "days")}

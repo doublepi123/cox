@@ -1,8 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
+
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 function SettingsProvidersRoute() {
   const target = Route.useSearch();
@@ -33,13 +38,14 @@ function SettingsProvidersRoute() {
 }
 
 export const Route = createFileRoute("/_chat/settings/providers")({
-  validateSearch: (raw: Record<string, unknown>) => ({
-    ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-      ? { environmentId: EnvironmentId.make(raw.environmentId) }
-      : {}),
-    ...(typeof raw.instanceId === "string" && raw.instanceId.trim()
-      ? { instanceId: ProviderInstanceId.make(raw.instanceId) }
-      : {}),
-  }),
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): { environmentId?: EnvironmentId; instanceId?: ProviderInstanceId | undefined } => {
+    const environmentId = Option.getOrUndefined(decodeEnvironmentId(raw.environmentId));
+    return {
+      ...(environmentId ? { environmentId } : {}),
+      instanceId: Option.getOrUndefined(decodeProviderInstanceId(raw.instanceId)),
+    };
+  },
   component: SettingsProvidersRoute,
 });

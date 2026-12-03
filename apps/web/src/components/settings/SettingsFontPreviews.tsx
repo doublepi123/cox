@@ -15,6 +15,8 @@ import { useRenderedAppearance, useTheme } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { resolveDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
+import { resolveShortcutCommand } from "~/keybindings";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { GhosttyTerminalSurface } from "~/terminal/ghostty/surface";
 import { Skeleton } from "../ui/skeleton";
 
@@ -166,6 +168,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);
   const [initialFont] = useState(() => previewTerminalFont(family, size));
   const { theme, resolvedTheme } = useTheme();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   // The box grows with the font so the whole transcript shows without scrolling.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the font to the Ghostty preview surface and resizes its DOM box to fit the rows
@@ -225,7 +228,12 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       onData: echo,
       onResize: noop,
       onSelectionChange: noop,
-      beforeKey: (event) => event.key !== "Tab",
+      beforeKey: (event) =>
+        event.key !== "Tab" &&
+        event.key !== "Escape" &&
+        resolveShortcutCommand(event, keybindings, {
+          context: { terminalFocus: true, terminalOpen: true },
+        }) === null,
       onLinkActivate: noop,
     }).then((next) => {
       if (cancelled) {
