@@ -138,6 +138,7 @@ describe("runMigrations", () => {
         [102, "PullRequestThreadIndex"],
         [103, "WorkflowPrunedRunReceipts"],
         [104, "WorkflowRunTagIndex"],
+        [105, "WorkflowRunReferenceLookup"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

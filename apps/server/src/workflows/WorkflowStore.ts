@@ -2,6 +2,7 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type WorkflowCounts,
+  WorkflowReferenceKind,
   WorkflowRun,
   type WorkflowRunReference,
   WorkflowRunStatus,
@@ -513,6 +514,16 @@ export const make = Effect.gen(function* () {
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
+  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+    typeof subject === "string"
+      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE kind = ${WorkflowReferenceKind.pullRequest} AND (url = ${subject} OR key = ${subject})
+        ))`
+      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE kind = ${WorkflowReferenceKind.pullRequest} AND kind = ${subject.kind} AND key = ${subject.key}
+        ))`;
   const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
 
   /**
@@ -1537,11 +1548,7 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined
-          ? []
-          : typeof filter.subject === "string"
-            ? [sql`(subject_url = ${filter.subject} OR subject_key = ${filter.subject})`]
-            : [sql`subject_kind = ${filter.subject.kind} AND subject_key = ${filter.subject.key}`]),
+        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined
           ? []
           : [

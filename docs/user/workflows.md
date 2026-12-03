@@ -120,7 +120,7 @@ const { workflow, subject, PullRequest } = Cox;
 workflow("triage", { version: 1, payload: PullRequest }, (pullRequest) => subject(pullRequest));
 ```
 
-The run lists, **Needs you** included, show the subject under the run and open it beside the run. A pull request's own view lists the runs about it. `cox workflow list --subject <url>` finds runs by their subject's web address, or by a thread id, and a step finds them with `runs({ subject })`. The subject is only a label with a link: nothing watches it.
+The run lists, **Needs you** included, show the subject under the run and open it beside the run. A pull request's own view also lists runs that opened or touched it. `cox workflow list --subject <url>` finds runs by their subject's web address, a thread id, or a pull request they touched. A step uses `runs({ subject })` for the same lookup. The subject is only a label with a link: nothing watches it.
 
 ## Limit how much runs at once
 

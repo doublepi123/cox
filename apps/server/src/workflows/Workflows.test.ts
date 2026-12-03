@@ -47,6 +47,7 @@ import WorkflowMailSenderMigration from "../persistence/Migrations/094_WorkflowM
 import WorkflowRunSubjectMigration from "../persistence/Migrations/096_WorkflowRunSubject.ts";
 import WorkflowPrunedRunReceiptsMigration from "../persistence/Migrations/103_WorkflowPrunedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/104_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_WorkflowRunReferenceLookup.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/095_WorkflowPools.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -1098,6 +1099,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowRunSubjectMigration),
       Effect.andThen(WorkflowPrunedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
+      Effect.andThen(WorkflowRunReferenceLookupMigration),
     ),
     database,
   );
@@ -3748,7 +3750,7 @@ it.effect("a run says what it is about, and is found by it", () =>
         );
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: pullRequest.url })).map((run) => run.runId),
-          [onPullRequest.runId],
+          [moved.runId, onPullRequest.runId],
         );
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: "thread-1" })).map((run) => run.runId),
@@ -3761,7 +3763,12 @@ it.effect("a run says what it is about, and is found by it", () =>
           { idempotencyKey: "f" },
         );
         const found = yield* workflows.waitFor(finder.runId, status("completed", "paused"));
-        assert.deepStrictEqual(found.result, ["started thread", "b thread", "a pullRequest"]);
+        assert.deepStrictEqual(found.result, [
+          "started thread",
+          "b thread",
+          "b thread",
+          "a pullRequest",
+        ]);
         assert.throws(() => subject("not an address"), /is not a web address/);
         assert.throws(() => subject({ project: "/x", url: "https://x" } as never), /subject takes/);
         // Nothing can open a bare project, so it is no subject.
