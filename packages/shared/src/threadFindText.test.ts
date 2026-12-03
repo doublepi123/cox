@@ -89,6 +89,15 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
   ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
+    "See index.ts · L42.",
+  ]);
+  expect(
+    assistantSegments(
+      "[See <code>./src/index.ts:42</code>](https://example.com)\n\n<pre><code>./src/index.ts:42</code></pre>",
+      "/work",
+    ),
+  ).toEqual(["See ./src/index.ts:42", "./src/index.ts:42"]);
   expect(assistantSegments("[label](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
     "label main.ts · L3:C2",
   ]);
