@@ -536,6 +536,26 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
+  it("keeps a pipe in an inline file path inside a Markdown table", async () => {
+    setup();
+    const input = ["| File | Status |", "| --- | --- |", "| \x60./a\\|b.ts\x60 | Ready |"].join(
+      "\n",
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+    await using screen = await renderText(input, { threadRef });
+    const cells = screen.container.querySelectorAll("tbody td");
+    expect(cells).toHaveLength(2);
+    const link = cells[0]?.querySelector("a");
+    expect(link?.textContent).toContain("a|b.ts");
+    expect(cells[1]).toHaveTextContent("Ready");
+    await act(async () => link?.click());
+    await vi.waitFor(() =>
+      expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a|b.ts", undefined),
+    );
+  });
+
   it("shows directory hints for same-name links ending in a literal space", async () => {
     setup();
     await using screen = await renderText(
