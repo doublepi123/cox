@@ -1261,7 +1261,7 @@ describe("surroundSelectionWithMark", () => {
     const formatted = state.apply(tr!);
     const typed = ProseMirrorNode.fromJSON(
       schema,
-      buildDocJson(`say ${marker}${selected}${marker} now`, (name) => ({
+      buildDocJson(expected, (name) => ({
         label: name,
         description: null,
       })),

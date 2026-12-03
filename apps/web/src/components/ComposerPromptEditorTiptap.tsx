@@ -1549,7 +1549,11 @@ function ComposerPromptEditorTiptapInner(
           }
           // Do not wrap chips, atoms, or styled text; default replacement preserves marks.
           let touchesSpecial = false;
+          let touchesSource = false;
           view.state.doc.nodesBetween(from, to, (node) => {
+            if (node.isText && node.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) {
+              touchesSource = true;
+            }
             if (
               (node.isAtom && node.isInline && !node.isText) ||
               (node.isText && node.marks.some((mark) => mark.type.name !== MARKDOWN_SOURCE_MARK))
@@ -1571,8 +1575,10 @@ function ComposerPromptEditorTiptapInner(
             view.dispatch(markTr);
             return true;
           }
-          const tr = view.state.tr.insertText(closer, to).insertText(text, from);
-          tr.setSelection(TextSelection.create(tr.doc, from + text.length, to + text.length));
+          const marker = text === "_" && touchesSource ? "*" : text;
+          const endMarker = marker === text ? closer : marker;
+          const tr = view.state.tr.insertText(endMarker, to).insertText(marker, from);
+          tr.setSelection(TextSelection.create(tr.doc, from + marker.length, to + marker.length));
           view.dispatch(tr);
           return true;
         },
