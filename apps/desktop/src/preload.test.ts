@@ -33,6 +33,7 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
         send: vi.fn(),
         removeListener: vi.fn(),
       },
+      webUtils: { getPathForFile: (file: File) => "/local/" + file.name },
     }),
     process: { platform: "darwin", argv: args },
     window: { location: { protocol } },
@@ -87,7 +88,18 @@ describe("desktop preload connection roles", () => {
     const { bridge } = loadBridge(["--cox-window-kind=main"]);
     expect(bridge.windowKind).toBe("main");
     expect(bridge.checkUpdates).toBeTypeOf("function");
+    expect(bridge.getPathForFile).toBeTypeOf("function");
     expect(loadBridge(["--cox-window-kind=settings"]).bridge.windowKind).toBe("settings");
+  });
+
+  it("exposes local file paths to local windows and withholds them from remote windows", () => {
+    const local = loadBridge(["--cox-window-kind=main"]).bridge;
+    if (typeof local.getPathForFile !== "function")
+      throw new Error("Local file path bridge is missing.");
+    expect(local.getPathForFile(new File([], "reports"))).toBe("/local/reports");
+    expect(
+      loadBridge(["--cox-window-kind=main", "--cox-remote=true"]).bridge.getPathForFile,
+    ).toBeUndefined();
   });
 
   it("saves each checkbox change immediately without connecting or disabling the page", async () => {

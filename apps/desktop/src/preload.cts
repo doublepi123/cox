@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import type { RemoteConnectionProfile } from "./connections.ts";
 
-const { contextBridge, ipcRenderer } = require("electron") as typeof import("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron") as typeof import("electron");
 const shellBridge: DesktopShellBridge = {
   platform: process.platform,
   windowKind: process.argv.includes("--cox-window-kind=settings")
@@ -55,6 +55,7 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
   ? shellBridge
   : {
       ...shellBridge,
+      getPathForFile: (file) => webUtils.getPathForFile(file),
       getSystemLanguage: () => {
         const prefix = "--cox-system-language=";
         return process.argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);

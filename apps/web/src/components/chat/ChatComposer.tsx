@@ -2673,8 +2673,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return;
     }
+    let insertedAny = false;
     for (const folder of folders) {
-      const path = resolveDroppedFolderPath(folder, undefined);
+      const path = resolveDroppedFolderPath(folder, window.coxDesktop?.getPathForFile);
       if (path === null) {
         toastManager.add({
           type: "error",
@@ -2684,8 +2685,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         continue;
       }
       if (!addComposerFolderPath(path)) break;
+      insertedAny = true;
     }
-    focusComposer();
+    if (!insertedAny) focusComposer();
   };
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
   const onComposerPaste = (event: React.ClipboardEvent<HTMLElement>, inCodeBlock: boolean) => {
