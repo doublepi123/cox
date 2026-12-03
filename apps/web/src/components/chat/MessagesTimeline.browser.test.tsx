@@ -254,6 +254,46 @@ const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
 describe("MessagesTimeline work rows", () => {
+  it("keeps the expanded tool group usable when scroll height rounds one pixel up", async () => {
+    setup();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    if (!original?.get) throw new Error("Missing browser scrollHeight getter");
+    const measure = original.get;
+    Object.defineProperty(Element.prototype, "scrollHeight", {
+      ...original,
+      get(this: Element) {
+        return Number(measure.call(this)) + (this.hasAttribute("data-tool-group-scroll") ? 1 : 0);
+      },
+    });
+    using _restore = {
+      [Symbol.dispose]: () => Object.defineProperty(Element.prototype, "scrollHeight", original),
+    };
+    await using screen = await renderTimeline(
+      Array.from({ length: 13 }, (_, index) =>
+        work(`tool-${index}`, {
+          tone: "tool",
+          itemType: "dynamic_tool",
+          label: `Tool ${index}`,
+          toolLifecycleStatus: "completed",
+        }),
+      ),
+    );
+    const toggle = () =>
+      screen.container.querySelector<HTMLElement>('[data-timeline-row-kind="work-toggle"] button');
+    await expect.poll(() => toggle()).not.toBeNull();
+    await click(toggle()!);
+    await expect.element(screen.getByRole("region", { name: "Tool calls" })).toBeVisible();
+    await expect
+      .poll(() => screen.getByRole("region", { name: "Tool calls" }).element().clientHeight)
+      .toBeGreaterThan(0);
+    await click(toggle()!);
+    await expect
+      .element(screen.getByRole("region", { name: "Tool calls" }))
+      .not.toBeInTheDocument();
+  });
+
   it("renders one localized expandable task list during active work", async () => {
     setup();
     setLanguagePreference("zh");
