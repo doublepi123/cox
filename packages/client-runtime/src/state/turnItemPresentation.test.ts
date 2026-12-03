@@ -1,4 +1,6 @@
 import {
+  ChatAttachmentId,
+  MessageId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   RunId,
   ThreadId,
@@ -10,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
   workspacePreparationRetryRunIds,
 } from "./turnItemPresentation.ts";
@@ -70,6 +73,50 @@ function run(
     ...(workspacePreparation === undefined ? {} : { workspacePreparation }),
   };
 }
+
+describe("turnItemIsWithdrawnReply", () => {
+  it("hides only cancelled empty assistant replies without attachments", () => {
+    const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
+    const item: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-withdrawn-reply"),
+      threadId: ThreadId.make("thread-1"),
+      runId: RunId.make("run-1"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "cancelled",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make("message-withdrawn-reply"),
+      text: "",
+      attachments: [],
+      streaming: false,
+    };
+    expect(turnItemIsWithdrawnReply(item)).toBe(true);
+    expect(turnItemIsWithdrawnReply({ ...item, text: "Visible answer" })).toBe(false);
+    expect(
+      turnItemIsWithdrawnReply({
+        ...item,
+        attachments: [
+          {
+            type: "file",
+            id: ChatAttachmentId.make("attachment-reply"),
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(turnItemIsWithdrawnReply({ ...item, status: "completed" })).toBe(false);
+  });
+});
 
 describe("turnItemIsWorkspacePreparation", () => {
   it("hides a preparation failure only once a retry cancelled it", () => {

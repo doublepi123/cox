@@ -19,6 +19,15 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
+export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "assistant_message" &&
+    item.status === "cancelled" &&
+    item.text.length === 0 &&
+    !item.attachments?.length
+  );
+}
+
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">

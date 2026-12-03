@@ -1219,6 +1219,40 @@ describe("native provider presentation in the v2 timeline", () => {
     ).toBe("message");
   });
 
+  it("removes a withdrawn streaming reply without leaving an empty message", () => {
+    const draft: OrchestrationV2TurnItem = {
+      ...base,
+      type: "assistant_message",
+      messageId: MessageId.make("draft"),
+      status: "running",
+      text: "Draft answer",
+      streaming: true,
+    };
+    const reply: OrchestrationV2TurnItem = {
+      ...draft,
+      id: TurnItemId.make("reply"),
+      messageId: MessageId.make("reply"),
+      status: "completed",
+      text: "Final answer",
+      streaming: false,
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [visible(draft)],
+      optimisticMessages: [],
+    });
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        visibleTurnItems: [
+          visible({ ...draft, status: "cancelled", text: "", streaming: false }),
+          visible(reply),
+        ],
+        optimisticMessages: [],
+      },
+      previous,
+    );
+    expect(next.entries).toMatchObject([{ kind: "message", message: { text: "Final answer" } }]);
+  });
+
   it("shows a late async answer that started a later run where that run begins", () => {
     const requestId = RuntimeRequestId.make("late-question");
     const inRun = (item: OrchestrationV2TurnItem, runId: string, ordinal: number) =>
