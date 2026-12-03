@@ -142,6 +142,31 @@ it("releases letter shortcuts as the empty panel closes", async () => {
   expect(screen.container.querySelector("[data-surface-launcher-keys]")).toBeNull();
 });
 
+it("activates a right-panel tab from its padding without activating its close button", async () => {
+  const diff: RightPanelSurface = { id: "diff", kind: "diff" };
+  const files: RightPanelSurface = { id: "files", kind: "files" };
+  const activate = vi.fn();
+  const close = vi.fn();
+  await using screen = await render(
+    tabs(false, {
+      surfaces: [diff, files],
+      activeSurfaceId: diff.id,
+      onActivate: activate,
+      onCloseSurface: close,
+    }),
+  );
+  const tab = screen
+    .getByRole("button", { name: "Files", exact: true })
+    .element()
+    .closest("[data-active-tab]");
+  if (!tab) throw new Error("Files tab is missing");
+  await userEvent.click(tab, { position: { x: tab.getBoundingClientRect().width - 2, y: 1 } });
+  expect(activate).toHaveBeenCalledExactlyOnceWith(files);
+  await screen.getByRole("button", { name: "Close Files" }).click();
+  expect(close).toHaveBeenCalledExactlyOnceWith(files);
+  expect(activate).toHaveBeenCalledOnce();
+});
+
 it("cancels a tab drag when the thread changes before pointer release", async () => {
   const surfaces: RightPanelSurface[] = [
     { id: "diff", kind: "diff" },

@@ -18,6 +18,7 @@ import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -300,6 +301,24 @@ function SplitDrawer(props: {
     />
   );
 }
+
+it("switches terminals from the padding of a sidebar tab", async () => {
+  const { other } = setup();
+  const activate = vi.fn();
+  const close = vi.fn();
+  await using screen = await render(
+    <SplitDrawer threadRef={other} onActiveTerminalChange={activate} onCloseTerminal={close} />,
+  );
+  const tab = screen
+    .getByRole("button", { name: "Terminal 1", exact: true })
+    .element().parentElement;
+  if (!tab) throw new Error("Terminal tab is missing");
+  const { width, height } = tab.getBoundingClientRect();
+  await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
+  await userEvent.click(tab, { position: { x: width / 2, y: 1 } });
+  expect(activate.mock.calls).toEqual([["term-1"], ["term-1"]]);
+  expect(close).not.toHaveBeenCalled();
+});
 
 it("activates a split pane whose running app stops pointer events for mouse reporting", async () => {
   const { original } = setup();
