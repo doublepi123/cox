@@ -1,4 +1,5 @@
-import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
+import type { ServerConfigStreamEvent } from "@t3tools/contracts";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerConfigAtom, primaryServerConfigEventAtom } from "../state/server";
 import { KeybindingsConfigWarning } from "./KeybindingsConfigWarning";
@@ -8,7 +9,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 /** Toasts each keybindings reload the primary server reports. */
 export function startKeybindingsUpdateToasts(): () => void {
   const controller = createKeybindingsUpdateToastController({});
-  return subscribeAtomChanges(primaryServerConfigEventAtom, (event) => {
+  const handle = (event: ServerConfigStreamEvent | null) => {
     const decision = controller.handle(event);
     if (!decision) return;
 
@@ -36,5 +37,14 @@ export function startKeybindingsUpdateToasts(): () => void {
         ),
       }),
     );
-  });
+  };
+  let initial = true;
+  return appAtomRegistry.subscribe(
+    primaryServerConfigEventAtom,
+    (event) => {
+      if (!initial || event?.type === "snapshot") handle(event);
+      initial = false;
+    },
+    { immediate: true },
+  );
 }

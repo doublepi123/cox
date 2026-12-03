@@ -15,14 +15,16 @@ export function createKeybindingsUpdateToastController(input: {
 }): KeybindingsUpdateToastController {
   const now = input.now ?? Date.now;
   let lastSuccessToastAt: number | null = null;
+  let lastInvalidMessage: string | null = null;
 
   return {
     handle: (event) => {
-      if (event?.type !== "keybindingsUpdated") {
-        return null;
-      }
-
-      const issue = event.payload.issues.find((entry) => entry.kind.startsWith("keybindings."));
+      if (event?.type !== "keybindingsUpdated" && event?.type !== "snapshot") return null;
+      const issues = event.type === "snapshot" ? event.config.issues : event.payload.issues;
+      const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
+      const alreadyWarned = issue !== undefined && issue.message === lastInvalidMessage;
+      lastInvalidMessage = issue?.message ?? null;
+      if (event.type === "snapshot" && (!issue || alreadyWarned)) return null;
       if (issue) {
         return {
           _tag: "InvalidConfiguration",

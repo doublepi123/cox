@@ -43,7 +43,36 @@ function keybindingsUpdated(issues: ReadonlyArray<unknown>): ServerConfigStreamE
   return { type: "keybindingsUpdated", payload: { keybindings: [], issues } } as never;
 }
 
+function snapshot(message?: string): ServerConfigStreamEvent {
+  return {
+    version: 1,
+    type: "snapshot",
+    config: { issues: message ? [{ kind: "keybindings.malformed-config", message }] : [] },
+  } as never;
+}
+
 describe("startKeybindingsUpdateToasts", () => {
+  it("warns for an already received invalid snapshot and ignores identical reconnects", () => {
+    mocks.addToast.mockClear();
+    appAtomRegistry.set(mocks.state, { latestEvent: snapshot("Unexpected token") });
+    const stop = startKeybindingsUpdateToasts();
+    try {
+      expect(mocks.addToast).toHaveBeenCalledTimes(1);
+      appAtomRegistry.set(mocks.state, { latestEvent: snapshot("Unexpected token") });
+      appAtomRegistry.set(mocks.state, { latestEvent: snapshot() });
+      expect(mocks.addToast).toHaveBeenCalledTimes(1);
+      appAtomRegistry.set(mocks.state, { latestEvent: snapshot("Unknown command") });
+      expect(mocks.addToast.mock.calls.map(([toast]) => toast.title)).toEqual([
+        "Invalid keybindings configuration",
+        "Invalid keybindings configuration",
+      ]);
+    } finally {
+      stop();
+      appAtomRegistry.set(mocks.state, { latestEvent: null });
+      mocks.addToast.mockClear();
+    }
+  });
+
   it("toasts reloads the server reports after start", () => {
     const stop = startKeybindingsUpdateToasts();
     try {
