@@ -100,6 +100,7 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -119,6 +120,7 @@ export default function BinaryViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
+    entryRepliesRef.current = { pending: 0, dismissed: 0 };
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
       setError(message);
@@ -137,8 +139,16 @@ export default function BinaryViewer(props: {
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
       const result = event.data;
+      const replies = entryRepliesRef.current;
+      if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
+        replies.pending -= 1;
+        if (replies.dismissed > 0) {
+          replies.dismissed -= 1;
+          return;
+        }
+      }
+      if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(result.message);
@@ -223,8 +233,15 @@ export default function BinaryViewer(props: {
             onPress={() => {
               setError(null);
               setEntry(null);
-              if (selectedPath) setSelectedPath(null);
-              else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
+              if (selectedPath) {
+                const replies = entryRepliesRef.current;
+                if (replies.pending > replies.dismissed) {
+                  replies.dismissed += 1;
+                  if (timerRef.current) clearTimeout(timerRef.current);
+                  setBusy(false);
+                }
+                setSelectedPath(null);
+              } else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
@@ -354,6 +371,7 @@ export default function BinaryViewer(props: {
                         else {
                           setSelectedPath(item.path);
                           setEntry(null);
+                          entryRepliesRef.current.pending += 1;
                           send({ type: "entry", path: item.entryPath });
                         }
                       }}
