@@ -193,6 +193,16 @@ export function useComposerStash(input: {
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
     if (refuseRestoreDuringQuestion()) return;
+    const savingImages = usePromptStashStore
+      .getState()
+      .entries.find((candidate) => candidate.id === menuEntry.id)?.pendingImageCount;
+    if (savingImages) {
+      toastManager.add({
+        type: "info",
+        title: translateCurrent("Restore this prompt once its images are saved."),
+      });
+      return;
+    }
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
@@ -344,7 +354,9 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        (draftNow?.images.length ?? 0) + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) +
+          composerFilesNow.length +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
@@ -401,16 +413,17 @@ export function useComposerStash(input: {
         imagesNow.map((image) => `${image.mimeType}\0${image.sizeBytes}\0${image.name}`),
       );
       const capacity = remainingComposerAttachmentSlots(
-        imagesNow.length + (draftNow?.files.length ?? 0),
+        imagesNow.length +
+          (draftNow?.files.length ?? 0) +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      const pending = entry.attachments.filter(
-        (attachment) =>
-          !existingIds.has(attachment.id) &&
-          !existingDedupKeys.has(
-            `${attachment.mimeType}\0${attachment.sizeBytes}\0${attachment.name}`,
-          ),
-      );
+      const pending = entry.attachments.filter((attachment) => {
+        const key = `${attachment.mimeType}\0${attachment.sizeBytes}\0${attachment.name}`;
+        if (existingIds.has(attachment.id) || existingDedupKeys.has(key)) return false;
+        existingDedupKeys.add(key);
+        return true;
+      });
       const skippedImages = pending.slice(capacity).map((attachment) => attachment.name);
       const restoredImages = hydrateImagesFromPersisted(pending.slice(0, capacity));
       if (restoredImages.length > 0) {

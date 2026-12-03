@@ -152,6 +152,8 @@ export const en = {
   "+{count} more in Pull requests": "+{count} more in Pull requests",
   "+{count} more": "+{count} more",
   "Stash is full": "Stash is full",
+  "Restore this prompt once its images are saved.":
+    "Restore this prompt once its images are saved.",
   "Could not move the queued message to the stash":
     "Could not move the queued message to the stash",
   "The message is still queued.": "The message is still queued.",

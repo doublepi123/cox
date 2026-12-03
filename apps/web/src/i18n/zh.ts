@@ -110,6 +110,7 @@ export const zh = {
   "+{count} more in Pull requests": "拉取请求中还有 {count} 项",
   "+{count} more": "还有 {count} 项",
   "Stash is full": "暂存已满",
+  "Restore this prompt once its images are saved.": "图片保存完成后再恢复此提示。",
   "Could not move the queued message to the stash": "无法将排队消息移至暂存",
   "The message is still queued.": "该消息仍在队列中。",
   "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.":

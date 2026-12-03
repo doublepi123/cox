@@ -783,3 +783,268 @@ it("restores the prompt without a broken image chip when the draft is at its att
   expect(collectInlineContextIds(draft.prompt)).toEqual([]);
   expect(draft.prompt).toBe("Review please");
 });
+
+it("keeps a preparing image's slot when restoring a stashed image", async () => {
+  const target = DraftId.make("stash-restore-preparing-image-slot");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  addPreparingComposerImages(target, [
+    { id: "preparing", name: "preparing.png", file: new File(["png"], "preparing.png") },
+  ]);
+  using _preparing = {
+    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["preparing"])),
+  };
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-preparing-image-slot",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${formatInlineContextReference({
+      kind: "image",
+      contextId: `image_${image.id}`,
+      label: image.name,
+    })} please`,
+    attachments: [image],
+    droppedImageNames: [],
+  });
+  const input = {
+    ...queuedEditInput(target, { current: "" }),
+    readAttachmentDraft: () => store.getComposerDraft(target)!,
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => screen.container.querySelector("button")!.click());
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+
+  expect(store.getComposerDraft(target)!.images).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+  );
+  expect(collectInlineContextIds(store.getComposerDraft(target)!.prompt)).toEqual([]);
+  expect(countPreparingComposerImages(target)).toBe(1);
+});
+
+it("keeps a preparing image's slot when restoring a stashed file", async () => {
+  const target = DraftId.make("stash-restore-preparing-file-slot");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "held-image",
+    name: "held-image.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  addPreparingComposerImages(target, [
+    { id: "preparing", name: "preparing.png", file: new File(["png"], "preparing.png") },
+  ]);
+  using _preparing = {
+    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["preparing"])),
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-preparing-file-slot",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${formatInlineContextReference({
+      kind: "file",
+      contextId: "file_stashed-report",
+      label: "report.pdf",
+    })} please`,
+    attachments: [],
+    files: [
+      {
+        id: "stashed-report",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+        attachmentId: "uploaded-report",
+        environmentId,
+      },
+    ],
+    droppedImageNames: [],
+  });
+  const input = {
+    ...queuedEditInput(target, { current: "" }),
+    readAttachmentDraft: () => store.getComposerDraft(target)!,
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => screen.container.querySelector("button")!.click());
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+
+  expect(store.getComposerDraft(target)!.files).toEqual([]);
+  expect(collectInlineContextIds(store.getComposerDraft(target)!.prompt)).toEqual([]);
+  expect(countPreparingComposerImages(target)).toBe(1);
+});
+
+it("restores unique stashed images after duplicate images at the attachment limit", async () => {
+  const target = DraftId.make("stash-restore-unique-image-at-limit");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  const heldCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2;
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: heldCount }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  const images = [
+    image,
+    { ...image, id: "duplicate-screenshot" },
+    { ...image, id: "another-screenshot", name: "another.png" },
+  ];
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-unique-image-at-limit",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${images
+      .map((attachment) =>
+        formatInlineContextReference({
+          kind: "image",
+          contextId: `image_${attachment.id}`,
+          label: attachment.name,
+        }),
+      )
+      .join(" ")} please`,
+    attachments: images,
+    droppedImageNames: [],
+  });
+  const input = {
+    ...queuedEditInput(target, { current: "" }),
+    readAttachmentDraft: () => store.getComposerDraft(target)!,
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => screen.container.querySelector("button")!.click());
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+
+  expect(
+    store
+      .getComposerDraft(target)!
+      .images.slice(heldCount)
+      .map(({ id }) => id),
+  ).toEqual(["stashed-screenshot", "another-screenshot"]);
+  expect(collectInlineContextIds(store.getComposerDraft(target)!.prompt)).toEqual([
+    "image_stashed-screenshot",
+    "image_another-screenshot",
+  ]);
+});
+
+it("leaves a stash entry in place until its pending images are saved", async () => {
+  const target = DraftId.make("stash-pending-image-restore");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  const entryId = "stash-image-still-saving";
+  usePromptStashStore.getState().stashEntry({
+    id: entryId,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Look at the screenshot",
+    attachments: [],
+    droppedImageNames: [],
+    pendingImageCount: 1,
+  });
+  const promptRef = { current: "" };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(target, promptRef)} />
+    </ToastProvider>,
+  );
+
+  await act(() => screen.container.querySelector("button")!.click());
+  expect(usePromptStashStore.getState().entries.map(({ id }) => id)).toEqual([entryId]);
+  expect(promptRef.current).toBe("");
+  await expect
+    .element(page.getByText("Restore this prompt once its images are saved."))
+    .toBeVisible();
+
+  usePromptStashStore.getState().finalizeEntryImages(entryId, {
+    attachments: [image],
+    droppedImageNames: [],
+    unreadableImageNames: [],
+  });
+  await act(() => screen.container.querySelector("button")!.click());
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+  expect(promptRef.current).toBe("Look at the screenshot");
+  expect(store.getComposerDraft(target)?.images.map(({ id }) => id)).toEqual([image.id]);
+});
