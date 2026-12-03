@@ -6636,6 +6636,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.isNull((yield* dispatcher.runFor("queued")).queueResumeAfterRunId);
       }
       if (reason === "pending request") {
+        const requestId = RuntimeRequestId.make(`${threadId}:request`);
+        const nodeId = continuation.rootNodeId!;
         yield* eventSink.write({
           events: [
             {
@@ -6645,8 +6647,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               runId: continuation.id,
               occurredAt: now,
               payload: {
-                id: RuntimeRequestId.make(`${threadId}:request`),
-                nodeId: continuation.rootNodeId!,
+                id: requestId,
+                nodeId,
                 providerTurnId: null,
                 nativeRequestRef: null,
                 kind: "user_input",
@@ -6654,6 +6656,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 responseCapability: { type: "message" },
                 createdAt: now,
                 resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:pending-question`),
+              type: "turn-item.updated",
+              threadId,
+              runId: continuation.id,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:question`),
+                type: "user_input_request",
+                threadId,
+                runId: continuation.id,
+                nodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 0,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                requestId,
+                responseMode: "message",
+                questions: [{ id: "choice", header: "Choice", question: "Continue?", options: [] }],
               },
             },
           ],
@@ -11170,6 +11200,69 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
             "a refused resume re-holds the queue instead of leaving it looking resumable",
           );
         }),
+    );
+
+    it.effect("takes the host's URL on sync and links that URL only once", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-pull-request-host-url");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("host-url-create"),
+          threadId,
+          projectId: ProjectId.make("host-url-project"),
+          title: "Subpath forge",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const key = { host: "forge.example", repository: "org/repo", number: 9 };
+        const htmlUrl = "https://forge.example/gitea/ORG/REPO/pulls/9";
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make("host-url-link"),
+          threadId,
+          ...key,
+          url: "https://forge.example/ORG/REPO/pulls/9",
+          source: "agent",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("host-url-sync"),
+          threadId,
+          ...key,
+          url: htmlUrl,
+          snapshot: {
+            state: "open",
+            title: "Subpath",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: "2026-10-02T12:30:00.000Z",
+          },
+          stack: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make("host-url-relink"),
+          threadId,
+          ...key,
+          repository: "gitea/org/repo",
+          url: htmlUrl,
+          source: "agent",
+        });
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(
+            ({ repository, url }) => ({ repository, url }),
+          ),
+          [{ repository: "org/repo", url: htmlUrl }],
+        );
+      }),
     );
 
     it.effect("rejects Send now on a queued run whose instance the project turned off", () =>
