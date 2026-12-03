@@ -131,7 +131,7 @@ function ModelDialogOnUsage({ input }: { readonly input: UsageSummaryInput }) {
 }
 
 describe("UsageModelDialog", () => {
-  it("exposes each stat as its own label and value to screen readers", async () => {
+  it.each([1, 2])("exposes each stat and describes %i unpriced tokens", async (unpricedTokens) => {
     await using _screen = await render(
       <UsageModelDialog
         model={{
@@ -148,7 +148,7 @@ describe("UsageModelDialog", () => {
           },
           records: 1,
           unpricedRecords: 0,
-          unpricedTokens: 0,
+          unpricedTokens,
           costShare: 1,
           tokenShare: 1,
         }}
@@ -168,6 +168,14 @@ describe("UsageModelDialog", () => {
     );
 
     const dialog = page.getByRole("dialog");
+    await expect
+      .element(
+        dialog.getByText(
+          unpricedTokens === 1 ? "1 token has no known price" : "2 tokens have no known price",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
     for (const [label, value] of [
       ["Cost", "$2.00"],
       ["Tokens", "1M"],

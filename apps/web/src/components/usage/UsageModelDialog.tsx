@@ -140,7 +140,12 @@ export function UsageModelDialog({
         {model.unpricedTokens > 0 ? (
           <DialogFooter variant="bare" layout="centered-between">
             <span className="text-xs text-muted-foreground sm:flex-1">
-              {formatTokens(model.unpricedTokens)} tokens have no known price
+              {t(
+                Math.round(model.unpricedTokens) === 1
+                  ? "{count} token has no known price"
+                  : "{count} tokens have no known price",
+                { count: formatTokens(model.unpricedTokens) },
+              )}
             </span>
             <Button onClick={onSetPrice}>{t("Set price")}</Button>
           </DialogFooter>

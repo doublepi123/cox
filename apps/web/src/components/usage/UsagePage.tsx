@@ -799,7 +799,15 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? `${formatPercent(share)} of cost · ${formatTokens(totals?.totalTokens ?? 0)} tokens`
+                    ? t(
+                        Math.round(totals?.totalTokens ?? 0) === 1
+                          ? "{share} of cost · {count} token"
+                          : "{share} of cost · {count} tokens",
+                        {
+                          share: formatPercent(share),
+                          count: formatTokens(totals?.totalTokens ?? 0),
+                        },
+                      )
                     : `${formatPercent(share)} of tokens · ${formatUsd(totals?.costUsd ?? 0)}`}
                 </p>
               </div>
