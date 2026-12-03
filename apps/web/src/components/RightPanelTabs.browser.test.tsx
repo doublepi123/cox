@@ -104,6 +104,44 @@ it("keeps launcher shortcuts inactive behind a fallback context menu", async () 
   }
 });
 
+it("keeps keyboard focus inside the Add menu on a second Mod+T", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const onAddFiles = vi.fn();
+  await using _screen = await render(tabs(false, { filesAvailable: true, onAddFiles }));
+  const press = async () => {
+    const event = new KeyboardEvent("keydown", {
+      key: "t",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => document.body.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  };
+  const menu = page.getByRole("menu");
+  await press();
+  await expect.element(menu).toBeVisible();
+  await vi.waitFor(() => expect(menu.element().contains(document.activeElement)).toBe(true));
+  await press();
+  expect(menu.element().contains(document.activeElement)).toBe(true);
+  await userEvent.keyboard("f");
+  expect(onAddFiles).toHaveBeenCalledOnce();
+  await expect.element(menu).not.toBeInTheDocument();
+});
+
+it("releases letter shortcuts as the empty panel closes", async () => {
+  const onAddFiles = vi.fn();
+  const panel = (open: boolean) =>
+    tabs(false, { mode: "inline", open, filesAvailable: true, onAddFiles });
+  await using screen = await render(panel(true));
+  await userEvent.keyboard("f");
+  expect(onAddFiles).toHaveBeenCalledOnce();
+  await screen.rerender(panel(false));
+  await userEvent.keyboard("f");
+  expect(onAddFiles).toHaveBeenCalledOnce();
+  expect(screen.container.querySelector("[data-surface-launcher-keys]")).toBeNull();
+});
+
 it("cancels a tab drag when the thread changes before pointer release", async () => {
   const surfaces: RightPanelSurface[] = [
     { id: "diff", kind: "diff" },
