@@ -1378,7 +1378,7 @@ type ReviewThreadsPullRequest = NonNullable<
 function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
   const threadNodes = nodesOf(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
-    const path = trimmed(thread.path);
+    const path = thread.path || null;
     const id = trimmed(thread.id);
     const loaded = nodesOf(thread.comments);
     const comments = loaded.filter((comment) => !comment.isMinimized);
