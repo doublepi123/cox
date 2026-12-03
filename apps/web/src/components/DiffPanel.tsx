@@ -724,7 +724,10 @@ export default function DiffPanel({
     selectedBaseRef && selectedBaseRef === choice.remote?.name
       ? selectedBaseRef
       : (choice.local?.name ?? choice.remote?.name ?? choice.id);
-  const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoices.map(valueForBaseRefChoice)];
+  const baseRefChoiceByItem = new Map(
+    baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
+  );
+  const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
   const filteredBaseRefItems = [
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
@@ -1353,6 +1356,7 @@ export default function DiffPanel({
             <Combobox
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
+              autoHighlight
               value={selectedBaseRef ?? AUTOMATIC_BASE_REF}
               onOpenChange={(open) => {
                 if (!open) setBaseRefQuery("");
@@ -1386,11 +1390,16 @@ export default function DiffPanel({
                 </div>
                 <ComboboxEmpty>No matching refs.</ComboboxEmpty>
                 <ComboboxList limit="compact">
-                  <ComboboxItem layout="branch" value={AUTOMATIC_BASE_REF}>
-                    <span className="block min-w-0 truncate">Automatic</span>
-                  </ComboboxItem>
-                  {baseRefChoices.map((choice) => {
-                    const item = valueForBaseRefChoice(choice);
+                  {(item: string) => {
+                    if (item === AUTOMATIC_BASE_REF) {
+                      return (
+                        <ComboboxItem key={item} layout="branch" value={item}>
+                          <span className="block min-w-0 truncate">Automatic</span>
+                        </ComboboxItem>
+                      );
+                    }
+                    const choice = baseRefChoiceByItem.get(item);
+                    if (!choice) return null;
                     const hasBoth = choice.local !== null && choice.remote !== null;
                     const useRemote = choice.remote?.name === item;
                     return (
@@ -1433,7 +1442,7 @@ export default function DiffPanel({
                         </div>
                       </ComboboxItem>
                     );
-                  })}
+                  }}
                 </ComboboxList>
               </ComboboxPopup>
             </Combobox>
