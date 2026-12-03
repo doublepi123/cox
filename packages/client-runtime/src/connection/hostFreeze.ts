@@ -19,7 +19,7 @@ export function hostFreezeNotice(
     title: `${hostLabel} froze for ${Math.round(stall.durationMs / 1000)}s`,
     description:
       loadAverage !== undefined && loadAverage > cpuCount
-        ? `Its CPU is overloaded (load ${Math.round(loadAverage)} on ${cpuCount} cores).`
+        ? `Its CPU is overloaded (load ${Math.round(loadAverage)} on ${cpuCount} ${cpuCount === 1 ? "core" : "cores"}).`
         : `Cox on ${hostLabel} was too busy to answer.`,
   };
 }
