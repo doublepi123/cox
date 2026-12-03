@@ -1,6 +1,7 @@
 import { AppRouteModal } from "../AppRouteModal";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeLibrary } from "./ThemeSettings";
+import { useThemeEditorStore } from "./themeEditorStore";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -499,4 +500,37 @@ it("closes an open theme variant radial picker on Escape before closing Settings
     await userEvent.keyboard("{Escape}");
   }
   await expect.element(settings).not.toBeInTheDocument();
+});
+
+it("seeds duplicated theme names in the current UI language", async () => {
+  const customThemes = [parseThemeFile(theme("Dawn"))];
+  setLanguagePreference("zh");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  using _editor = { [Symbol.dispose]: () => useThemeEditorStore.getState().closeThemeEditor() };
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <AppRouteModal label="Settings">
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={customThemes}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </AppRouteModal>
+    </SharedTooltipProvider>,
+    { router: "/settings/appearance" },
+  );
+
+  const duplicateButton = page.getByRole("button", { name: "复制 Dawn" });
+  (duplicateButton.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("Dawn 副本");
 });
