@@ -602,6 +602,19 @@ function PermissionsMenu(props: {
             setMenuOpen(false);
           }
         }}
+        onKeyDown={(event) => {
+          if (
+            event.key !== "Tab" ||
+            event.shiftKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
+          event.preventDefault();
+          setMenuOpen(false);
+          triggerRef.current?.focus();
+        }}
       >
         <ComposerPermissionsSection
           runtimeMode={props.runtimeMode}
