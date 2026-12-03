@@ -1,7 +1,9 @@
 import { githubHeadingSlug } from "./markdownFragments";
 
-// Definitions, footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
+// Footnotes, raw HTML, container directives and display math can tie blocks together.
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
+const REFERENCE_DEFINITION_PATTERN =
+  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
@@ -22,6 +24,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     text.startsWith("\ufeff") ||
     text.includes("\r") ||
     DOCUMENT_WIDE_SYNTAX.test(text) ||
+    REFERENCE_DEFINITION_PATTERN.test(text) ||
     /^ {0,3}`?★ Insight[ \t]+─{3,}/m.test(text)
   )
     return null;
