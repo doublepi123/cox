@@ -1010,6 +1010,31 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const ensurePullRequestHeadRemote = Effect.fn("GitManager.ensurePullRequestHeadRemote")(
+    function* (
+      cwd: string,
+      pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
+      repositoryNameWithOwner: string,
+    ) {
+      const cloneUrls = yield* (yield* sourceControlProvider(cwd)).getRepositoryCloneUrls({
+        cwd,
+        repository: repositoryNameWithOwner,
+        ...pullRequestHostOptions(pullRequest.url),
+      });
+      const originRemoteUrl = yield* gitCore.readConfigValue(cwd, "remote.origin.url");
+      const remoteUrl = shouldPreferSshRemote(originRemoteUrl) ? cloneUrls.sshUrl : cloneUrls.url;
+      const preferredRemoteName =
+        pullRequest.headRepositoryOwnerLogin?.trim() ||
+        repositoryNameWithOwner.split("/")[0]?.trim() ||
+        "fork";
+      return yield* gitCore.ensureRemote({
+        cwd,
+        preferredName: preferredRemoteName,
+        url: remoteUrl,
+      });
+    },
+  );
+
   const configurePullRequestHeadUpstreamBase = Effect.fn("configurePullRequestHeadUpstream")(
     function* (
       cwd: string,
@@ -1037,22 +1062,11 @@ export const make = Effect.gen(function* () {
         return;
       }
 
-      const cloneUrls = yield* (yield* sourceControlProvider(cwd)).getRepositoryCloneUrls({
+      const remoteName = yield* ensurePullRequestHeadRemote(
         cwd,
-        repository: repositoryNameWithOwner,
-        ...pullRequestHostOptions(pullRequest.url),
-      });
-      const originRemoteUrl = yield* gitCore.readConfigValue(cwd, "remote.origin.url");
-      const remoteUrl = shouldPreferSshRemote(originRemoteUrl) ? cloneUrls.sshUrl : cloneUrls.url;
-      const preferredRemoteName =
-        pullRequest.headRepositoryOwnerLogin?.trim() ||
-        repositoryNameWithOwner.split("/")[0]?.trim() ||
-        "fork";
-      const remoteName = yield* gitCore.ensureRemote({
-        cwd,
-        preferredName: preferredRemoteName,
-        url: remoteUrl,
-      });
+        pullRequest,
+        repositoryNameWithOwner,
+      );
 
       yield* gitCore.fetchRemoteTrackingBranch({
         cwd,
@@ -1151,22 +1165,11 @@ export const make = Effect.gen(function* () {
         return;
       }
 
-      const cloneUrls = yield* (yield* sourceControlProvider(cwd)).getRepositoryCloneUrls({
+      const remoteName = yield* ensurePullRequestHeadRemote(
         cwd,
-        repository: repositoryNameWithOwner,
-        ...pullRequestHostOptions(pullRequest.url),
-      });
-      const originRemoteUrl = yield* gitCore.readConfigValue(cwd, "remote.origin.url");
-      const remoteUrl = shouldPreferSshRemote(originRemoteUrl) ? cloneUrls.sshUrl : cloneUrls.url;
-      const preferredRemoteName =
-        pullRequest.headRepositoryOwnerLogin?.trim() ||
-        repositoryNameWithOwner.split("/")[0]?.trim() ||
-        "fork";
-      const remoteName = yield* gitCore.ensureRemote({
-        cwd,
-        preferredName: preferredRemoteName,
-        url: remoteUrl,
-      });
+        pullRequest,
+        repositoryNameWithOwner,
+      );
 
       yield* gitCore.fetchRemoteBranch({
         cwd,
@@ -1209,6 +1212,51 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+  const resolveSettledPullRequestHead = Effect.fn("GitManager.resolveSettledPullRequestHead")(
+    function* (
+      cwd: string,
+      pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
+      headSha: string,
+    ) {
+      const recorded = gitCore.resolveCommit({ cwd, revision: headSha }).pipe(Effect.option);
+      let head = yield* recorded;
+      if (Option.isSome(head)) return head.value;
+      const failures: unknown[] = [];
+      const noteFailure = (cause: unknown) =>
+        Effect.sync(() => {
+          failures.push(cause);
+        });
+      yield* changeRequestHeadRef(cwd, pullRequest.number).pipe(
+        Effect.flatMap((ref) => gitCore.fetchRefCommit({ cwd, ref })),
+        Effect.asVoid,
+        Effect.catch(noteFailure),
+      );
+      head = yield* recorded;
+      if (Option.isSome(head)) return head.value;
+      const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
+      yield* Effect.gen(function* () {
+        if (repository === null && pullRequest.isCrossRepository === true) return;
+        const remoteName =
+          repository === null
+            ? yield* gitCore.resolvePrimaryRemoteName(cwd)
+            : yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository);
+        yield* gitCore.fetchRemoteTrackingBranch({
+          cwd,
+          remoteName,
+          remoteBranch: pullRequest.headBranch,
+        });
+      }).pipe(Effect.catch(noteFailure));
+      head = yield* recorded;
+      if (Option.isSome(head)) return head.value;
+      return yield* new GitManagerError({
+        operation: "preparePullRequestThread",
+        cwd,
+        detail: `The recorded commit for pull request #${pullRequest.number} is unavailable.`,
+        cause: new AggregateError(failures),
+      });
+    },
+  );
+
   const tempDir = process.env.TMPDIR ?? process.env.TEMP ?? process.env.TMP ?? "/tmp";
   const canonicalizeExistingPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
@@ -3314,7 +3362,24 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      if (existingBranchBeforeFetch === null) {
+      const recordedHead = pullRequestSummary.headSha;
+      const settledHead =
+        pullRequest.state !== "open" &&
+        recordedHead !== undefined &&
+        /^[0-9a-f]{7,64}$/i.test(recordedHead)
+          ? recordedHead
+          : null;
+      const settledCheckout =
+        existingBranchBeforeFetch === null && settledHead !== null
+          ? yield* resolveSettledPullRequestHead(input.cwd, pullRequestWithRemoteInfo, settledHead)
+          : null;
+      if (settledCheckout !== null) {
+        yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.createSettledBranch",
+          cwd: input.cwd,
+          args: ["branch", "--", localPullRequestBranch, settledCheckout.commitSha],
+        });
+      } else if (existingBranchBeforeFetch === null) {
         yield* materializePullRequestHeadBranch(
           input.cwd,
           pullRequestWithRemoteInfo,
@@ -3377,7 +3442,19 @@ export const make = Effect.gen(function* () {
         pullRequest,
         branch: worktree.worktree.refName,
         worktreePath: worktree.worktree.path,
-        isOnPullRequestHead: yield* Ref.get(isOnPullRequestHead),
+        isOnPullRequestHead:
+          settledCheckout === null
+            ? yield* Ref.get(isOnPullRequestHead)
+            : yield* gitCore
+                .refreshCheckedOutBranch({
+                  cwd: worktree.worktree.path,
+                  branch: worktree.worktree.refName,
+                  targetCommit: settledCheckout.commitSha,
+                })
+                .pipe(
+                  Effect.map((result) => result.onTarget),
+                  Effect.orElseSucceed(() => false),
+                ),
       };
     }).pipe(Effect.ensuring(invalidateStatus(input.cwd)));
   }, asUserAction);
