@@ -1,6 +1,6 @@
 const SCP_SSH_REMOTE_PATTERN = /^[^-@/\\:\s][^/\\:\s]*@[^@:/\\\s]+:/;
 const USERLESS_SCP_SSH_REMOTE_PATTERN =
-  /^([^@:/\\\s]{2,}):(?!:)\/?(?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)*\/*$/u;
+  /^([^@:/\\\s-][^@:/\\\s]+):(?!:)\/?(?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)*\/*$/u;
 
 export function userlessScpRemoteHost(remoteUrl: string): string | null {
   return USERLESS_SCP_SSH_REMOTE_PATTERN.exec(remoteUrl.trim())?.[1] ?? null;

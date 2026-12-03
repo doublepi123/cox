@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isSshRemoteUrl } from "./sourceControl.ts";
+import { isSshRemoteUrl, userlessScpRemoteHost } from "./sourceControl.ts";
+
+describe("userlessScpRemoteHost", () => {
+  it("accepts an internal hyphen but rejects a leading hyphen", () => {
+    expect(userlessScpRemoteHost("build-box:team/repo.git")).toBe("build-box");
+    expect(userlessScpRemoteHost("-buildbox:team/repo.git")).toBeNull();
+    expect(isSshRemoteUrl("-buildbox:team/repo.git")).toBe(false);
+  });
+});
 
 describe("isSshRemoteUrl", () => {
   it.each([
