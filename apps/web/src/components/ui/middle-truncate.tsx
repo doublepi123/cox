@@ -58,6 +58,7 @@ export function MiddleTruncate({
 }
 
 const pendingFits = new Set<HTMLElement>();
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function scheduleFit(head: HTMLElement) {
   if (pendingFits.size === 0) queueMicrotask(fitPendingHeads);
@@ -100,8 +101,8 @@ function measureSlack(head: HTMLElement) {
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
-  return Math.max(0, width - widthTo(fits));
+  const boundary = graphemes.segment(text.data).containing(fits)?.index ?? fits;
+  return Math.max(0, width - widthTo(boundary));
 }
 
 const DEFAULT_TAIL = 10;
@@ -145,16 +146,7 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  // Never start the tail on a combining mark cut off its base letter.
-  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
-  // Regional indicators pair up from the start of their run, so an odd count
-  // before the cut means it would split a flag.
-  if (/\p{RI}/u.test(chars[cut] ?? "")) {
-    let pairedIndicators = 0;
-    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
-      pairedIndicators += 1;
-    }
-    cut -= pairedIndicators % 2;
-  }
-  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+  const offset = chars.slice(0, cut).join("").length;
+  const boundary = graphemes.segment(value).containing(offset)?.index ?? offset;
+  return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }

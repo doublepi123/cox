@@ -46,6 +46,15 @@ describe("splitForMiddleTruncate", () => {
     expect(splitForMiddleTruncate(value, 10)).toEqual(whole);
   });
 
+  it.each(["ก\u0e33", "👩‍💻"])("keeps the whole grapheme %s at the tail boundary", (grapheme) => {
+    const head = "feature/branch-";
+    const rest = "abcd";
+    expect(splitForMiddleTruncate(head + grapheme + rest, 5)).toEqual({
+      head,
+      tail: grapheme + rest,
+    });
+  });
+
   it("keeps a flag that already sits wholly in the head", () => {
     const flag = "\uD83C\uDDEF\uD83C\uDDF5";
     const split = splitForMiddleTruncate(`${"a".repeat(10)}${flag}${"b".repeat(10)}`, 10);
