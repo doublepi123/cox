@@ -367,6 +367,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         handleOpenInFilePreview();
       }}
+      onAuxClick={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
       onKeyDown={openContextMenuFromKeyboard}
       onContextMenu={handleContextMenu}
     >

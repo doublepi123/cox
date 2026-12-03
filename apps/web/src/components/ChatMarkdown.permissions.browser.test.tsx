@@ -319,6 +319,14 @@ it.each([
   expect(state.choose).toHaveBeenCalledOnce();
 });
 
+it("cancels middle-click navigation on a workspace file chip", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Readme](readme.md)");
+  const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+  await act(() => screen.anchor().dispatchEvent(middle));
+  expect(middle.defaultPrevented).toBe(true);
+});
+
 it("opens a remote environment's localhost link on the environment address", async () => {
   using _setup = setup();
   await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
