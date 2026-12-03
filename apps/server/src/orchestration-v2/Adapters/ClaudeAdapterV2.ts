@@ -11538,10 +11538,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = input.message;
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
-          if (context !== null) {
+          let echoedSteer = false;
+          if (context !== null && liveQuery?.query === input.query) {
             for (const uuid of claudeEchoedPromptUuids(message)) {
               const messageId = context.pendingSteers.get(uuid);
               if (messageId === undefined) continue;
+              echoedSteer = true;
               context.pendingSteers.delete(uuid);
               yield* emitProviderEvent({
                 type: "steer.updated",
@@ -11570,7 +11572,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* handleRoutedSdkMessage(input);
             return;
           }
-          if (claudeEchoedPromptUuids(message).includes(context.promptUuid)) {
+          if (echoedSteer || claudeEchoedPromptUuids(message).includes(context.promptUuid)) {
             if (
               liveQuery.promptEchoMode === "unknown" ||
               liveQuery.promptEchoMode === "acknowledged"
