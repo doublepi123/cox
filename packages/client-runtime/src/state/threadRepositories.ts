@@ -632,11 +632,11 @@ export interface WorktreeRepositoryChoice {
 
 /** A project's tracked Git folders, in the project's order. */
 export function worktreeRepositoryChoices(input: {
-  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">>;
+  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits">>;
   readonly projectRoot: string;
 }): ReadonlyArray<WorktreeRepositoryChoice> {
   return input.folders.flatMap((folder) => {
-    if (folder.state !== "git") return [];
+    if (folder.state !== "git" || folder.hasCommits === false) return [];
     const relativePath = relativeFolderPath(input.projectRoot, folder.path);
     return [
       {

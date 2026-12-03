@@ -18,6 +18,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -135,6 +136,7 @@ const layerTaskFolderPolicy = layerWithWorkspace(
     Layer.provide(
       Layer.mergeAll(
         layerTaskFolderStore,
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () =>
             Effect.succeedSome({

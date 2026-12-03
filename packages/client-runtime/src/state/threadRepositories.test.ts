@@ -473,6 +473,7 @@ describe("worktree repository selection", () => {
     { path: "/work/wrapper/services/api", name: "api", state: "git" },
     { path: "/work/wrapper/notes", name: "notes", state: "plain" },
     { path: "/work/shared", name: "shared", state: "git" },
+    { path: "/work/wrapper/scratch", name: "scratch", state: "git", hasCommits: false },
   ] as const;
   const choices = worktreeRepositoryChoices({ folders, projectRoot: "/work/wrapper" });
 
