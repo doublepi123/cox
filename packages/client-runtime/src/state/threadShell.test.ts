@@ -61,6 +61,23 @@ function makeHarness(
 }
 
 describe("v2 thread shell lists", () => {
+  it("drops an open thread's point reads once its environment is removed", () => {
+    const { registry, threads, catalogValueAtom } = makeHarness();
+    const ref = { environmentId, threadId: v2ThreadShell.id };
+    const reads = Atom.make((get) => ({
+      shell: get(threads.threadShellAtom(ref)),
+      quiet: get(threads.quietThreadShellAtom(ref)),
+      listed: get(threads.threadShellsAtom).some((thread) => thread.id === ref.threadId),
+    }));
+    const dispose = registry.mount(reads);
+    expect(registry.get(reads).quiet).not.toBeNull();
+
+    registry.set(catalogValueAtom, { isReady: true, entries: new Map() });
+
+    expect(registry.get(reads)).toEqual({ shell: null, quiet: null, listed: false });
+    dispose();
+    registry.dispose();
+  });
   it("builds no child index while no child asks for input", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     let parentIdReads = 0;
