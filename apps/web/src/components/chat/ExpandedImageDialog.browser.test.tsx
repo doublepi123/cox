@@ -285,6 +285,64 @@ describe("ExpandedImageDialog", () => {
     expect(pointerFraction().y).toBeCloseTo(anchor.y, 2);
   });
 
+  it("adds a positioned text label and an arrow to the saved image", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 200;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "annotate.png", { type: "image/png" });
+    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          images: [
+            {
+              src,
+              name: file.name,
+              mimeType: "image/png",
+              edit: { file, name: file.name, mimeType: "image/png", save },
+            },
+          ],
+          index: 0,
+        }}
+        onClose={vi.fn()}
+      />,
+      { router: false },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
+    const surface = screen.getByRole("img", { name: "Draw on annotate.png" });
+    await expect.element(surface).toBeVisible();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) => {
+      const box = surface.element().getBoundingClientRect();
+      return cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + box.left + x,
+        y: frame.top + box.top + y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    };
+    await userEvent.click(screen.getByRole("button", { name: "Draw an arrow (A)" }));
+    await mouse("mousePressed", 20, 30);
+    await mouse("mouseMoved", 100, 65);
+    await mouse("mouseReleased", 100, 65);
+    await vi.waitFor(() => expect(surface.element().querySelector(":scope > path")).not.toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
+    await mouse("mousePressed", 35, 100);
+    await mouse("mouseReleased", 35, 100);
+    await expect.element(screen.getByRole("textbox", { name: "Text label" })).toHaveFocus();
+    await userEvent.keyboard("Review here{Enter}");
+    await vi.waitFor(() =>
+      expect(surface.element().querySelector("text")?.textContent).toContain("Review here"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const [saved] = save.mock.calls[0]!;
+    expect(saved.size).toBeGreaterThan(file.size);
+  });
+
   it("draws in place: the image, its caption and the controls stay put", async () => {
     const file = new File([await (await fetch(PIXEL)).blob()], "shot.png", { type: "image/png" });
     const save = vi.fn(async () => null);
