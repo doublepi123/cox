@@ -1,4 +1,6 @@
 import { redirect, useLocation } from "@tanstack/react-router";
+import { Dialog } from "@base-ui/react/dialog";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -6,6 +8,7 @@ import "~/index.css";
 
 import { act, render } from "../../test/render";
 import { useCommitOnBlur } from "../hooks/useCommitOnBlur";
+import { startWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { AppRouteModal } from "./AppRouteModal";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 
@@ -80,6 +83,63 @@ describe("AppRouteModal", () => {
     await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
     await expect.poll(() => document.querySelector('[data-slot="menu-popup"]')).toBeNull();
   });
+
+  it.each([false, true])(
+    "restores focus when Usage closes (picker open: %s)",
+    async (pickerOpen) => {
+      function Fixture() {
+        const [modal, setModal] = useState(false);
+        const actionsRef = useRef<Dialog.Root.Actions>(null);
+        return (
+          <main {...workspaceAreaProps("composer", 0)}>
+            <button type="button">Compose</button>
+            <Menu>
+              <MenuTrigger>Branch picker</MenuTrigger>
+              <MenuPopup>
+                <MenuItem>main</MenuItem>
+              </MenuPopup>
+            </Menu>
+            <div
+              onKeyDown={(event) => {
+                if (!event.ctrlKey || event.key !== "u") return;
+                event.preventDefault();
+                if (modal) actionsRef.current?.close();
+                else setModal(true);
+              }}
+            >
+              <button type="button" onClick={() => setModal(true)}>
+                Open Usage
+              </button>
+              {modal ? (
+                <AppRouteModal label="Usage" actionsRef={actionsRef}>
+                  <p>Usage</p>
+                </AppRouteModal>
+              ) : null}
+            </div>
+          </main>
+        );
+      }
+      await using screen = await render(<Fixture />, { router: "/" });
+      using _workspaceFocus = { [Symbol.dispose]: startWorkspaceFocus(screen.router!) };
+      const opener = page.getByRole("button", { name: "Open Usage" });
+      if (pickerOpen) {
+        await page.getByRole("button", { name: "Branch picker" }).click();
+        await expect.element(page.getByRole("menu")).toBeVisible();
+        (page.getByRole("menuitem", { name: "main" }).element() as HTMLElement).focus();
+        const focus = document.activeElement;
+        await act(() => {
+          if (!(focus instanceof HTMLElement)) throw new Error("Expected a picker item");
+          (opener.element() as HTMLElement).click();
+        });
+      } else await opener.click();
+      await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+      await userEvent.keyboard("{Control>}u{/Control}");
+      await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
+      await expect
+        .element(pickerOpen ? page.getByRole("button", { name: "Compose" }) : opener)
+        .toHaveFocus();
+    },
+  );
 
   it("stays open when a held Esc repeats after closing a nested menu", async () => {
     await using _screen = await render(

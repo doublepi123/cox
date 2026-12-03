@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
+import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -37,8 +38,11 @@ export function AppRouteModal({
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
+  const [opener] = useState(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
+  const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, leave focus alone; returning it to the opener paints a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const router = useRouter();
@@ -72,6 +76,7 @@ export function AppRouteModal({
         }
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
+        closeReasonRef.current = eventDetails.reason;
         blurFocusedWithin(popupRef.current);
         setOpen(false);
       }}
@@ -105,7 +110,20 @@ export function AppRouteModal({
           <DialogPrimitive.Popup
             ref={popupRef}
             initialFocus={popupRef}
-            finalFocus={false}
+            finalFocus={(interaction) => {
+              if (interaction !== "keyboard" && closeReasonRef.current !== "imperative-action") {
+                return false;
+              }
+              if (
+                opener?.isConnected &&
+                opener !== document.body &&
+                !opener.closest("[inert], [hidden]")
+              ) {
+                return opener;
+              }
+              requestWorkspaceFocus({ area: "content", restore: false });
+              return false;
+            }}
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
