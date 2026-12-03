@@ -670,13 +670,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
+  const committedComposerDraftTargetRef = useRef(composerDraftTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target key to a ref read by async handlers
   useLayoutEffect(() => {
     composerDraftTargetKeyRef.current = composerDraftTargetKey;
+    committedComposerDraftTargetRef.current = composerDraftTarget;
     return () => {
       composerDraftTargetKeyRef.current = "";
     };
-  }, [composerDraftTargetKey]);
+  }, [composerDraftTarget, composerDraftTargetKey]);
   const questionAttachmentTarget =
     pendingUserInputs[0] && activePendingProgress?.activeQuestion
       ? questionAttachmentDraftId(
@@ -2268,10 +2270,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const submitCitationAndSendStable = useStableCallback(submitCitationAndSend);
   // A question took the editor while a citation comment was
   // unsaved. Keep the comment in the prompt that comes back afterward.
-  const saveCitationDraftToPrompt = (replacedValue: string, savedValue: string) => {
-    if (replacedValue !== prompt) return;
-    if (promptRef.current === replacedValue) promptRef.current = savedValue;
-    setPrompt(savedValue);
+  const saveCitationDraftToPrompt = (
+    replacedValue: string,
+    savedValue: string,
+    draftKey: string,
+  ) => {
+    if (draftKey === composerDraftTargetKey && replacedValue === prompt) {
+      if (promptRef.current === replacedValue) promptRef.current = savedValue;
+      setPrompt(savedValue);
+      return;
+    }
+    const previousTarget = committedComposerDraftTargetRef.current;
+    if (composerTargetKey(previousTarget) !== draftKey) return;
+    const store = useComposerDraftStore.getState();
+    if (store.getComposerDraft(previousTarget)?.prompt === replacedValue) {
+      store.setPrompt(previousTarget, savedValue);
+    }
   };
   const saveCitationDraftToPromptStable = useStableCallback(saveCitationDraftToPrompt);
   const compactThreadContext = () => {
