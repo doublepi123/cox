@@ -346,7 +346,7 @@ function ExcerptDiff({
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="tabular-nums">
               {excerpt.side === "old" ? "removed code, " : ""}showing {slice.shown} of {slice.total}{" "}
-              diff lines
+              diff {slice.total === 1 ? "line" : "lines"}
             </span>
             <Button
               size="icon-xs"
