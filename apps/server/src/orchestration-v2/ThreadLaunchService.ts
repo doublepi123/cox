@@ -1008,13 +1008,21 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
-      // Scratch has no Git repository. Normalize before folder allocation so
-      // durable preparation and retries use the thread's own Scratch folder.
-      const input: ThreadLaunchInput =
-        request.workspaceStrategy.type === "worktree" &&
-        (yield* managedFolders.isScratchProject(request.projectId))
-          ? { ...request, workspaceStrategy: { type: "root" } }
-          : request;
+      let input = request;
+      if (request.workspaceStrategy.type === "worktree") {
+        const scratch = yield* managedFolders.isScratchProject(request.projectId);
+        const userWorktree =
+          request.createdBy === "user" &&
+          (request.creationSource === "web" || request.creationSource === "mobile") &&
+          !request.workspaceStrategy.repositories?.length;
+        const plainFolder =
+          userWorktree &&
+          (yield* isNonGitProject(request.projectId)) &&
+          (yield* taskFolders
+            .plan({ projectId: request.projectId })
+            .pipe(Effect.orElseSucceed(() => undefined))) === null;
+        if (scratch || plainFolder) input = { ...request, workspaceStrategy: { type: "root" } };
+      }
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,
@@ -1216,16 +1224,23 @@ const make = Effect.gen(function* () {
           projection.runs.some((run) => run.id === runId && run.status === "preparing");
         const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : runIsPreparing;
         const boundWorktreePath = projection.thread.worktreePath;
+        const acceptedPreparation = projection.runs.find(
+          (run) => run.id === runId,
+        )?.workspacePreparation;
+        const retryStrategy =
+          Option.isSome(launchReceipt) && acceptedPreparation?.type === "root"
+            ? acceptedPreparation
+            : workspaceStrategy;
         const preparationStrategy: ThreadLaunchWorkspaceStrategy =
           Option.isSome(launchReceipt) &&
-          workspaceStrategy.type === "root" &&
+          retryStrategy.type === "root" &&
           boundWorktreePath !== null
             ? {
                 type: "existing_worktree",
                 worktreePath: boundWorktreePath,
-                branch: workspaceStrategy.branch,
+                branch: retryStrategy.branch,
               }
-            : workspaceStrategy;
+            : retryStrategy;
         if (shouldSchedule) {
           const ownsPreparation = yield* reservePreparation(input.commandId);
           if (ownsPreparation) {

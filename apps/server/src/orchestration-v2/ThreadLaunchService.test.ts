@@ -1294,6 +1294,26 @@ it.effect("launches a worktree request for Scratch at the root, in its own folde
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("launches a user's worktree request in its plain project folder", () => {
+  const harness = makeHarness({ git: { isRepository: () => Effect.succeed(false) } });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:plain-folder",
+        thread: "thread:launch:plain-folder",
+        message: "Update my notes",
+        workspace: worktreeStrategy,
+      }),
+    );
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.deepEqual(projection.runs[0]?.workspacePreparation, { type: "root" });
+    assert.equal(projection.thread.worktreePath, null);
+    assert.equal(projection.runs[0]?.status, "starting");
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("stores a Scratch scheduled task at the root and keeps worktrees elsewhere", () => {
   const harness = scratchHarness();
   return Effect.gen(function* () {
