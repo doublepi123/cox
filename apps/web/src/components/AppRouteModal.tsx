@@ -17,6 +17,7 @@ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
+import { closeOpenPopups } from "./ui/open-popups";
 
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
@@ -41,6 +42,7 @@ export function AppRouteModal({
   const popupRef = useRef<HTMLDivElement>(null);
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const router = useRouter();
+  useEffect(closeOpenPopups, []);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
   // typed. Blur text fields before the navigation renders; other controls keep their focus.

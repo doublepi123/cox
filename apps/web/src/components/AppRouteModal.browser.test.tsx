@@ -55,6 +55,32 @@ describe("AppRouteModal", () => {
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
 
+  it("closes a page menu when the route modal opens", async () => {
+    const pageMenu = (
+      <Menu>
+        <MenuTrigger>Branch</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>main</MenuItem>
+        </MenuPopup>
+      </Menu>
+    );
+    await using screen = await render(pageMenu, { router: "/" });
+    await userEvent.click(page.getByRole("button", { name: "Branch" }));
+    await expect.element(page.getByRole("menu")).toBeVisible();
+
+    await screen.rerender(
+      <>
+        {pageMenu}
+        <AppRouteModal label="Usage">
+          <p>Usage</p>
+        </AppRouteModal>
+      </>,
+    );
+
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+    await expect.poll(() => document.querySelector('[data-slot="menu-popup"]')).toBeNull();
+  });
+
   it("stays open when a held Esc repeats after closing a nested menu", async () => {
     await using _screen = await render(
       <AppRouteModal label="Usage">
