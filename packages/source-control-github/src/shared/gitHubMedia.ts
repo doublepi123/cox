@@ -32,7 +32,16 @@ function fileName(fetchUrl: string): string {
 }
 
 function media(fetchUrl: string, kind?: "video"): SourceControlMediaUrl {
-  return { fetchUrl, fileName: fileName(fetchUrl), ...(kind ? { kind } : {}) };
+  const url = new URL(fetchUrl);
+  const ref = url.pathname.split("/")[url.hostname === LFS_HOST ? 4 : 3] ?? "";
+  const immutable =
+    (url.hostname === RAW_HOST || url.hostname === LFS_HOST) && /^[0-9a-f]{40}$/iu.test(ref);
+  return {
+    fetchUrl,
+    fileName: fileName(fetchUrl),
+    ...(kind ? { kind } : {}),
+    ...(immutable ? { immutable: true } : {}),
+  };
 }
 
 export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {

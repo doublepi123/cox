@@ -64,6 +64,7 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toWslDrivePath } from "../workspace/wslDrivePath.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
 import {
@@ -926,7 +927,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
-      if (media === null) {
+      if (media === null) return yield* new AssetSourceControlMediaUrlValidationError({});
+      const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+      const entry = drivers.find(({ driver }) => driver.kind === media.definition.kind);
+      if (entry?.instance.fetchMedia === undefined) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

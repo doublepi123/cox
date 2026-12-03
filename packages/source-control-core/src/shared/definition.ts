@@ -104,6 +104,7 @@ export interface SourceControlMediaUrl {
   readonly fileName: string;
   /** Set when the URL alone says what the media is, as an extensionless upload can. */
   readonly kind?: "image" | "video";
+  readonly immutable?: true;
 }
 
 export interface ReferenceAutolink {
