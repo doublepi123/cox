@@ -1,9 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 
-function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
+function toolCallPatch(
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes">,
+  workspaceRoot: string | undefined,
+) {
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
@@ -45,8 +49,9 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
     const range = `1,${lines.length}`;
     patch = `@@ -${added ? "0,0" : range} +${added ? range : "0,0"} @@\n${lines.map((line) => `${added ? "+" : "-"}${line}`).join("\n")}\n${hasFinalNewline ? "" : "\\ No newline at end of file\n"}`;
   }
-  const oldPath = change?.oldPath ?? item.fileName;
-  const newPath = change?.path ?? item.fileName;
+  const relative = (path: string) => workspaceRelativeFilePath(path, workspaceRoot) ?? path;
+  const oldPath = relative(change?.oldPath ?? item.fileName);
+  const newPath = relative(change?.path ?? item.fileName);
   const before = change?.operation === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
   const after = change?.operation === "delete" ? "/dev/null" : JSON.stringify(`b/${newPath}`);
   return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
@@ -60,6 +65,7 @@ function recordedText(value: string | undefined) {
 
 export function toolCallDiff(
   item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr">,
+  workspaceRoot?: string,
 ) {
   const diff = recordedText(item.diffStr);
   const operation = item.changes?.[0]?.operation;
@@ -67,7 +73,10 @@ export function toolCallDiff(
   const before = recordedText(item.oldStr ?? (operation === "delete" ? emptyContent : undefined));
   const after = recordedText(item.newStr ?? (operation === "add" ? emptyContent : undefined));
   return {
-    patch: toolCallPatch({ ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) }),
+    patch: toolCallPatch(
+      { ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) },
+      workspaceRoot,
+    ),
     content: diff.text?.trim()
       ? []
       : [

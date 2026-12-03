@@ -819,43 +819,49 @@ it.each([
     .toHaveAttribute("aria-expanded", "true");
 });
 
-it("opens a tool-call diff file relative to its project workspace", async () => {
-  await using _viewport = await viewportScope(1280, 800);
-  using context = setup("origin/orphan");
-  state.thread = { ...state.thread!, worktreePath: null };
-  state.project = {
-    ...state.project,
-    workspaceRoot: "/repo/apps/web",
-    repositoryIdentity: { rootPath: "/repo" },
-  };
-  const status = AsyncResult.getOrThrow(context.registry.get(state.status));
-  state.status = Atom.make(
-    AsyncResult.success({ ...status, workingTree: { ...status.workingTree, rootPath: "/repo" } }),
-  );
-  state.toolCallItem = {
-    type: "file_change",
-    fileName: "src/a.ts",
-    diffStr: "--- src/a.ts\n+++ src/a.ts\n@@ -1 +1 @@\n-before\n+after\n",
-  };
-  useDiffPanelStore.getState().selectToolCall(context.threadRef, {
-    threadId: context.threadRef.threadId,
-    itemId: TurnItemId.make("edit"),
-    revision: "1",
-  });
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div className="flex h-[600px] flex-col">
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
-  await vi.waitFor(() =>
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
-    ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
-  );
-});
+it.each(["/repo/apps/web", "/repo/apps/we\tb", '/repo/apps/we"b'])(
+  "opens a tool-call diff file relative to workspace %s",
+  async (root) => {
+    await using _viewport = await viewportScope(1280, 800);
+    using context = setup("origin/orphan");
+    state.thread = { ...state.thread!, worktreePath: null };
+    state.project = {
+      ...state.project,
+      workspaceRoot: root,
+      repositoryIdentity: { rootPath: "/repo" },
+    };
+    const status = AsyncResult.getOrThrow(context.registry.get(state.status));
+    state.status = Atom.make(
+      AsyncResult.success({ ...status, workingTree: { ...status.workingTree, rootPath: "/repo" } }),
+    );
+    state.toolCallItem = {
+      type: "file_change",
+      fileName: root === "/repo/apps/web" ? "src/a.ts" : root + "/src/a.ts",
+      diffStr:
+        root === "/repo/apps/web"
+          ? "--- src/a.ts\n+++ src/a.ts\n@@ -1 +1 @@\n-before\n+after\n"
+          : "@@ -1 +1 @@\n-before\n+after\n",
+    };
+    useDiffPanelStore.getState().selectToolCall(context.threadRef, {
+      threadId: context.threadRef.threadId,
+      itemId: TurnItemId.make("edit"),
+      revision: "1",
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div className="flex h-[600px] flex-col">
+          <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
+    await vi.waitFor(() =>
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
+      ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
+    );
+  },
+);
 
 it("reuses the mounted code view when collapsing and expanding all files", async () => {
   using context = setupFiles(["mount.ts"]);
