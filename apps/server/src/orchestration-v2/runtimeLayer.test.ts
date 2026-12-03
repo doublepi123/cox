@@ -3353,6 +3353,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ...key,
         watching: false,
       });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-stale-start"),
+        threadId,
+        ...key,
+        watching: true,
+        expectedEndedWatch: null,
+        link: { url, source: "agent" },
+      });
+      assert.isUndefined(yield* watchOf);
+
       const late = yield* orchestrator
         .dispatch({
           type: "thread.pull-request-watch.sync",

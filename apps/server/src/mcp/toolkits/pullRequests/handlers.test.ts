@@ -13,7 +13,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -324,6 +326,42 @@ describe("pull request toolkit handlers", () => {
           watching: true,
           link: { url: "https://github.com/t3tools/t3code/pull/9", source: "agent" },
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps a watch stopped when its first host read completes after unwatching", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        summary: () =>
+          Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "summary",
+                  detail: "Unavailable in fixture",
+                }),
+              ),
+            ),
+          ),
+      });
+      const target = { repository: "t3tools/t3code", number: 9 };
+      const starting = yield* harness.call("watch_pull_request", target).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* harness.call("unwatch_pull_request", target);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(starting)).watching).toBe(false);
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.watch", watching: false },
+      ]);
+
+      yield* harness.call("watch_pull_request", target);
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.watch", watching: false },
+        { type: "thread.pull-request.watch", watching: true },
       ]);
     }),
   );

@@ -208,6 +208,10 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
 
+  let watchCall = 0;
+  const activeWatchCalls = new Set<number>();
+  const watchStops = new Map<string, { readonly call: number; readonly through: number }>();
+
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
       Effect.orDie,
@@ -269,6 +273,21 @@ const make = Effect.gen(function* () {
     input: PullRequestTargetInput,
     watching: boolean,
   ) {
+    const call = ++watchCall;
+    activeWatchCalls.add(call);
+    let stopping: string | undefined;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        activeWatchCalls.delete(call);
+        if (stopping !== undefined && watchStops.get(stopping)?.call === call) {
+          watchStops.set(stopping, { call, through: watchCall });
+        }
+        const oldest = activeWatchCalls.values().next().value ?? Infinity;
+        for (const [key, stop] of watchStops) {
+          if (stop.through < oldest) watchStops.delete(key);
+        }
+      }),
+    );
     const thread = yield* requireThread(PullRequestWatchFailedError, input.threadId);
     const project = yield* projectOf(thread, PullRequestWatchFailedError);
     const target = yield* resolveTarget(input, project);
@@ -304,16 +323,33 @@ const make = Effect.gen(function* () {
     if (summary?.state === "merged" || summary?.state === "closed") {
       return alreadyEnded(summary.state);
     }
+    const id = yield* commandId("mcp-pr-watch", thread.id);
+    const key = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    const stop = watchStops.get(key);
+    if (watching && stop !== undefined && stop.call > call) {
+      const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
+      return { ...target, watching: watchedLink(after)?.watch !== undefined, wasWatching };
+    }
+    const expectedEndedWatch =
+      before?.watch !== undefined && stop !== undefined && stop.call < call && stop.through >= call
+        ? before.watch.startedAt
+        : (before?.endedWatch?.startedAt ?? null);
+    if (!watching && (stop === undefined || call > stop.call)) {
+      stopping = key;
+      watchStops.set(key, { call, through: Infinity });
+    }
     yield* engine
       .dispatch({
         type: "thread.pull-request.watch",
-        commandId: yield* commandId("mcp-pr-watch", thread.id),
+        commandId: id,
         threadId: thread.id,
         host: target.host,
         repository: target.repository,
         number: target.number,
         watching,
-        ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+        ...(watching
+          ? { link: { url: target.url, source: "agent" as const }, expectedEndedWatch }
+          : {}),
       })
       .pipe(Effect.catchCause(dispatchFailure(PullRequestWatchFailedError)));
     const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
@@ -331,7 +367,7 @@ const make = Effect.gen(function* () {
           }
         : {}),
     };
-  });
+  }, Effect.scoped);
 
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
