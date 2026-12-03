@@ -38,4 +38,26 @@ describe("desktop download progress", () => {
     await screen.rerender(<DesktopUpdateProgress progress={{ ...progress, totalBytes: 1024 }} />);
     await expect.element(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   });
+
+  it("shows small transfers in bytes and omits missing totals, speed and ETA", async () => {
+    const progress = {
+      phase: "downloading" as const,
+      transferredBytes: 256,
+      totalBytes: 0,
+      bytesPerSecond: 128,
+      remainingSeconds: null,
+    };
+    await using screen = await render(<DesktopUpdateProgress progress={progress} />, {
+      router: false,
+    });
+    const status = screen.getByRole("status");
+    await expect.element(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(status.element().textContent).toContain("256 B");
+    expect(status.element().textContent).toContain("128 B/s");
+    expect(status.element().textContent).not.toContain(" / ");
+    await screen.rerender(
+      <DesktopUpdateProgress progress={{ ...progress, bytesPerSecond: null }} />,
+    );
+    expect(status.element().textContent).not.toContain("/s");
+  });
 });

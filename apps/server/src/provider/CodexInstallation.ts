@@ -70,6 +70,7 @@ export interface CodexReleaseAsset {
   readonly archiveBytes: number;
 }
 const CODEX_RELEASES_URL = "https://api.github.com/repos/openai/codex/releases?per_page=10";
+const GitHubErrorBody = Schema.Struct({ message: Schema.String });
 const RELEASE_DOWNLOADS = "https://github.com/openai/codex/releases/download";
 const RELEASE_TARGETS: Readonly<Record<string, string>> = {
   "darwin-arm64": "aarch64-apple-darwin",
@@ -269,46 +270,67 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   });
   const latestRelease = Effect.fn("CodexInstallation.latestRelease")(
     function* (packageTarget: string) {
-      const releases = yield* http
-        .execute(
-          HttpClientRequest.get(CODEX_RELEASES_URL).pipe(
-            HttpClientRequest.setHeaders({
-              accept: "application/vnd.github+json",
-              "user-agent": "cox",
-              "x-github-api-version": "2022-11-28",
-            }),
-          ),
-        )
-        .pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(GitHubReleases)),
-          Effect.timeout("30 seconds"),
-        );
       const name = `codex-package-${packageTarget}.tar.gz`;
-      let latest: CodexReleaseAsset | null = null;
-      for (const release of releases) {
-        const version = /^rust-v(\d+\.\d+\.\d+)$/u.exec(release.tag_name)?.[1];
-        if (!version || release.draft || release.prerelease) continue;
-        if (latest && compareSemverVersions(version, latest.version) <= 0) continue;
-        const asset = release.assets.find((entry) => entry.name === name);
-        const sha256 = /^sha256:([0-9a-f]{64})$/u.exec(asset?.digest ?? "")?.[1];
-        if (!asset || !sha256 || !Number.isSafeInteger(asset.size) || asset.size <= 0) continue;
-        if ((yield* compatibility(version))?.status !== "supported") continue;
-        latest = {
-          version,
-          target: packageTarget,
-          url: `${RELEASE_DOWNLOADS}/${release.tag_name}/${name}`,
-          sha256,
-          archiveBytes: asset.size,
-        };
+      for (let page = 1; ; page++) {
+        const { releases, hasNext } = yield* Effect.gen(function* () {
+          const response = yield* http.execute(
+            HttpClientRequest.get(`${CODEX_RELEASES_URL}&page=${page}`).pipe(
+              HttpClientRequest.setHeaders({
+                accept: "application/vnd.github+json",
+                "user-agent": "cox",
+                "x-github-api-version": "2022-11-28",
+              }),
+            ),
+          );
+          if (response.status === 403 || response.status === 429) {
+            const limited =
+              response.status === 429 ||
+              response.headers["x-ratelimit-remaining"] === "0" ||
+              response.headers["retry-after"] !== undefined ||
+              (yield* HttpClientResponse.schemaBodyJson(GitHubErrorBody)(response).pipe(
+                Effect.map(({ message }) => /rate limit/i.test(message)),
+                Effect.orElseSucceed(() => false),
+              ));
+            if (limited)
+              return yield* installationError(
+                "release",
+                "GitHub is rate-limiting Codex release checks. Wait a while, then retry installation.",
+              );
+          }
+          if (response.status < 200 || response.status >= 300)
+            return yield* installationError(
+              "release",
+              `GitHub returned HTTP ${response.status} while checking Codex releases. Try again later.`,
+            );
+          return {
+            releases: yield* HttpClientResponse.schemaBodyJson(GitHubReleases)(response),
+            hasNext: /(?:^|,)\s*<[^>]+>;\s*rel="next"/u.test(response.headers.link ?? ""),
+          };
+        }).pipe(Effect.timeout("30 seconds"));
+        let latest: CodexReleaseAsset | null = null;
+        for (const release of releases) {
+          const version = /^rust-v(\d+\.\d+\.\d+)$/u.exec(release.tag_name)?.[1];
+          if (!version || release.draft || release.prerelease) continue;
+          if (latest && compareSemverVersions(version, latest.version) <= 0) continue;
+          const asset = release.assets.find((entry) => entry.name === name);
+          const sha256 = /^sha256:([0-9a-f]{64})$/u.exec(asset?.digest ?? "")?.[1];
+          if (!asset || !sha256 || !Number.isSafeInteger(asset.size) || asset.size <= 0) continue;
+          if ((yield* compatibility(version))?.status !== "supported") continue;
+          latest = {
+            version,
+            target: packageTarget,
+            url: `${RELEASE_DOWNLOADS}/${release.tag_name}/${name}`,
+            sha256,
+            archiveBytes: asset.size,
+          };
+        }
+        if (latest || !hasNext) return latest;
       }
-      return latest;
     },
-    Effect.mapError((cause) =>
-      installationError(
+    Effect.mapError(
+      wrapFailure(
         "release",
         "Could not check the latest official Codex release. Check your internet connection, then try again.",
-        cause,
       ),
     ),
   );

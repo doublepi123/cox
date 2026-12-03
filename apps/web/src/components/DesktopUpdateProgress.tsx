@@ -12,7 +12,9 @@ const PHASE_LABELS = {
 function formatBytes(bytes: number) {
   return bytes >= 1024 * 1024
     ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-    : `${Math.round(bytes / 1024)} KB`;
+    : bytes >= 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${Math.round(bytes)} B`;
 }
 
 export function DesktopUpdateProgress({
@@ -23,12 +25,13 @@ export function DesktopUpdateProgress({
   const { t } = useTranslation();
   if (!progress) return null;
   const downloading = progress.phase === "downloading";
-  const percent =
+  const total =
     downloading && progress.totalBytes !== null && progress.totalBytes > 0
-      ? Math.min(
-          100,
-          Math.max(0, Math.floor((progress.transferredBytes / progress.totalBytes) * 100)),
-        )
+      ? progress.totalBytes
+      : null;
+  const percent =
+    total !== null
+      ? Math.min(100, Math.max(0, Math.floor((progress.transferredBytes / total) * 100)))
       : undefined;
   return (
     <div className="flex min-w-0 flex-col gap-2 text-xs text-muted-foreground" role="status">
@@ -53,7 +56,7 @@ export function DesktopUpdateProgress({
         <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 tabular-nums">
           <span>
             {formatBytes(progress.transferredBytes)}
-            {progress.totalBytes !== null && ` / ${formatBytes(progress.totalBytes)}`}
+            {total !== null && ` / ${formatBytes(total)}`}
           </span>
           <span>
             {progress.bytesPerSecond !== null && `${formatBytes(progress.bytesPerSecond)}/s`}

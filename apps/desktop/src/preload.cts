@@ -294,19 +294,26 @@ ipcRenderer.on("cox:startup-progress", (_event, state: DesktopBackendUpdateState
         : (progress?.phase ?? (state.status === "checking" ? "checking" : "preparing"))
     ] ?? "";
   const downloading = progress?.phase === "downloading";
-  const percent =
+  const total =
     downloading && progress.totalBytes !== null && progress.totalBytes > 0
-      ? Math.min(100, Math.floor((progress.transferredBytes / progress.totalBytes) * 100))
+      ? progress.totalBytes
+      : null;
+  const percent =
+    downloading && total !== null
+      ? Math.min(100, Math.max(0, Math.floor((progress.transferredBytes / total) * 100)))
       : null;
   bar.classList.toggle("indeterminate", percent === null);
   bar.style.width = percent === null ? "33%" : `${percent}%`;
   if (percent === null) progressbar.removeAttribute("aria-valuenow");
   else progressbar.setAttribute("aria-valuenow", String(percent));
   const bytes = (value: number) =>
-    value >= 1024 * 1024 ? `${(value / 1024).toFixed(1)} MB` : `${Math.round(value / 1024)} KB`;
+    value >= 1024 * 1024
+      ? `${(value / (1024 * 1024)).toFixed(1)} MB`
+      : value >= 1024
+        ? `${Math.round(value / 1024)} KB`
+        : `${Math.round(value)} B`;
   size.textContent = downloading
-    ? bytes(progress.transferredBytes) +
-      (progress.totalBytes === null ? "" : ` / ${bytes(progress.totalBytes)} · ${percent}%`)
+    ? bytes(progress.transferredBytes) + (total === null ? "" : ` / ${bytes(total)} · ${percent}%`)
     : "";
   speed.textContent = downloading
     ? [

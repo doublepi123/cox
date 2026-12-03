@@ -167,6 +167,67 @@ describe("desktop backend release verification", () => {
     expect(states.at(-1)?.phase).toBe("verifying");
   });
 
+  it("excludes the header wait and clears stale speed and ETA on a stalled transfer", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const response = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = response.writable.getWriter();
+    const received = Promise.withResolvers<void>();
+    const headers = Promise.withResolvers<void>();
+    const states: DesktopUpdateProgress[] = [];
+    try {
+      const downloading = downloadBackendRelease(
+        parseBackendRelease(metadata, "26.12.1"),
+        new AbortController().signal,
+        async () => {
+          now = 10_000;
+          return new Response(response.readable, {
+            headers: { "Content-Length": String(archive.length) },
+          });
+        },
+        (progress) => {
+          states.push(progress);
+          if (progress.totalBytes !== null && progress.transferredBytes === 0) headers.resolve();
+          if (progress.transferredBytes === 5) received.resolve();
+        },
+      );
+      await headers.promise;
+      now = 10_500;
+      await writer.write(archive.subarray(0, 5));
+      await received.promise;
+      expect(states.at(-1)).toMatchObject({
+        bytesPerSecond: 10,
+        remainingSeconds: Math.ceil((archive.length - 5) / 10),
+      });
+
+      now = 12_500;
+      vi.advanceTimersByTime(500);
+      expect(states.at(-1)).toMatchObject({
+        transferredBytes: 5,
+        totalBytes: archive.length,
+        bytesPerSecond: null,
+        remainingSeconds: null,
+      });
+
+      now = 12_750;
+      await writer.write(archive.subarray(5, 10));
+      now = 13_250;
+      await writer.write(archive.subarray(10));
+      await writer.close();
+      expect(await downloading).toEqual(archive);
+      expect(states.at(-2)).toMatchObject({
+        bytesPerSecond: (archive.length - 5) * 2,
+        totalBytes: archive.length,
+        remainingSeconds: 0,
+      });
+      expect(states.at(-1)?.phase).toBe("verifying");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an unknown download length indeterminate and always emits the final byte count", async () => {
     vi.spyOn(performance, "now").mockReturnValue(0);
     const states: DesktopUpdateProgress[] = [];

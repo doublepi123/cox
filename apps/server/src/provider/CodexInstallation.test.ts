@@ -47,7 +47,15 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     platform?: NodeJS.Platform;
     arch?: string;
     releases?: (sha256: string) => ReadonlyArray<unknown>;
-    releasesStatus?: number;
+    releasePage?: (
+      page: number,
+      sha256: string,
+    ) => {
+      releases?: ReadonlyArray<unknown>;
+      status?: number;
+      headers?: Record<string, string>;
+      message?: string;
+    } | null;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     runtimeRenameFailures?: number;
   } = {},
@@ -118,33 +126,47 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           requests.push(request.url);
-          if (request.url.startsWith("https://api.github.com/"))
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(
-                JSON.stringify(
-                  input.releases?.(sha256) ?? [
-                    githubRelease("0.156.1", [packageAsset("aarch64-apple-darwin", sha256)]),
-                  ],
+          if (request.url.startsWith("https://api.github.com/")) {
+            const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+            const reply = input.releasePage?.(page, sha256);
+            if (reply === null)
+              return Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request }),
+                }),
+              );
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify(
+                    (reply?.message === undefined ? reply?.releases : { message: reply.message }) ??
+                      input.releases?.(sha256) ?? [
+                        githubRelease("0.156.1", [packageAsset("aarch64-apple-darwin", sha256)]),
+                      ],
+                  ),
+                  {
+                    status: request.headers["user-agent"] ? (reply?.status ?? 200) : 403,
+                    headers: { "content-type": "application/json", ...reply?.headers },
+                  },
                 ),
-                {
-                  status: request.headers["user-agent"] ? (input.releasesStatus ?? 200) : 403,
-                  headers: { "content-type": "application/json" },
-                },
               ),
             );
+          }
           downloads++;
-          return Object.defineProperty(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(null, { status: input.downloadStatus ?? 200 }),
+          return Effect.succeed(
+            Object.defineProperty(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(null, { status: input.downloadStatus ?? 200 }),
+              ),
+              "stream",
+              {
+                value: input.body ?? Stream.succeed(archive),
+              },
             ),
-            "stream",
-            {
-              value: input.body ?? Stream.succeed(archive),
-            },
           );
         }),
       ),
@@ -202,6 +224,67 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+const nextReleasePage = (page: number) => ({
+  link: `<https://api.github.com/repositories/952966197/releases?per_page=10&page=${page}>; rel="next"`,
+});
+
+it.effect(
+  "finds and downloads the Windows x64 stable package beyond two pages of ineligible releases",
+  () =>
+    Effect.gen(function* () {
+      const target = "x86_64-pc-windows-msvc";
+      const h = yield* makeHarness({
+        platform: "win32",
+        arch: "x64",
+        downloadStatus: 503,
+        releasePage: (page, sha256) => {
+          if (page === 1)
+            return {
+              releases: Array.from({ length: 10 }, (_, i) =>
+                githubRelease(`0.175.0-alpha.${20 - i}`, [packageAsset(target, sha256)], {
+                  prerelease: true,
+                }),
+              ),
+              headers: nextReleasePage(2),
+            };
+          if (page === 2)
+            return {
+              releases: [
+                githubRelease("0.175.0-alpha.10", [packageAsset(target, sha256)], {
+                  prerelease: true,
+                }),
+                githubRelease("0.175.0", [packageAsset(target, sha256)], { draft: true }),
+                githubRelease("0.174.2", [packageAsset("aarch64-pc-windows-msvc", sha256)]),
+                githubRelease("0.174.1", [{ name: `codex-package-${target}.tar.gz`, size: 1 }]),
+                githubRelease("0.174.0", [packageAsset(target, sha256, 0)]),
+                githubRelease("0.155.0", [packageAsset(target, sha256)]),
+              ],
+              headers: nextReleasePage(3),
+            };
+          return {
+            releases: [githubRelease("0.173.0", [packageAsset(target, sha256)])],
+            headers: nextReleasePage(4),
+          };
+        },
+      });
+      yield* h.installation.start;
+      expect(yield* terminalState(h.installation)).toMatchObject({
+        version: "0.173.0",
+        message: "The Codex download server returned HTTP 503. Try again later.",
+      });
+      expect(h.requests()).toHaveLength(4);
+      expect(
+        h
+          .requests()
+          .slice(0, 3)
+          .map((url) => new URL(url).searchParams.get("page") ?? "1"),
+      ).toEqual(["1", "2", "3"]);
+      expect(h.requests()[3]).toBe(
+        `https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-package-${target}.tar.gz`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("skips stable releases outside the supported Codex range", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({
@@ -224,7 +307,7 @@ it.effect("skips stable releases outside the supported Codex range", () =>
 
 it.effect("reports a failed release lookup without downloading", () =>
   Effect.gen(function* () {
-    const h = yield* makeHarness({ releasesStatus: 403 });
+    const h = yield* makeHarness({ releasePage: () => null });
     expect(yield* h.installation.latestVersion).toBeNull();
     yield* h.installation.start;
     expect(yield* terminalState(h.installation)).toMatchObject({
@@ -232,6 +315,54 @@ it.effect("reports a failed release lookup without downloading", () =>
       message:
         "Could not check the latest official Codex release. Check your internet connection, then try again.",
     });
+    expect(h.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  { status: 429 },
+  { status: 403, headers: { "x-ratelimit-remaining": "0" } },
+  { status: 403, headers: { "retry-after": "60" } },
+  { status: 403, message: "You have exceeded a secondary rate limit." },
+])("reports GitHub rate limits on subsequent pages: %j", (limited) =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({
+      releasePage: (page) =>
+        page === 1
+          ? { releases: [], headers: nextReleasePage(2) }
+          : { ...limited, headers: { ...limited.headers, ...nextReleasePage(3) } },
+    });
+    yield* h.installation.start;
+    expect(yield* terminalState(h.installation)).toMatchObject({
+      phase: "failed",
+      message:
+        "GitHub is rate-limiting Codex release checks. Wait a while, then retry installation.",
+    });
+    expect(h.requests()).toHaveLength(2);
+    expect(h.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("stops at the final page and reports no supported release only after exhaustion", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({
+      releasePage: (page) => ({
+        releases: [],
+        headers:
+          page === 1
+            ? nextReleasePage(2)
+            : {
+                link: '<https://api.github.com/repositories/952966197/releases?page=1>; rel="prev"',
+              },
+      }),
+    });
+    yield* h.installation.start;
+    expect(yield* terminalState(h.installation)).toMatchObject({
+      phase: "failed",
+      message:
+        "No official Codex release for this computer is supported by this Cox version yet. Try again later.",
+    });
+    expect(h.requests()).toHaveLength(2);
     expect(h.downloads()).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

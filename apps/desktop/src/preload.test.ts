@@ -43,6 +43,69 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
 }
 
 describe("desktop preload connection roles", () => {
+  it("shows the archive size, speed and progress correctly during Windows startup", () => {
+    const status = { textContent: "" };
+    const size = { textContent: "" };
+    const speed = { textContent: "" };
+    const bar = { style: { width: "" }, classList: { toggle: vi.fn() } };
+    const progressbar = { setAttribute: vi.fn(), removeAttribute: vi.fn() };
+    const elements: Record<string, unknown> = {
+      "cox-startup": {
+        dataset: {
+          downloading: "正在下载 Cox…",
+          verifying: "正在校验下载文件…",
+          remaining: "预计还需 {seconds} 秒",
+        },
+      },
+      "cox-startup-status": status,
+      "cox-startup-progress": progressbar,
+      "cox-startup-bar": bar,
+      "cox-startup-size": size,
+      "cox-startup-speed": speed,
+    };
+    const { listeners } = loadBridge(
+      [],
+      {
+        process: { platform: "win32", argv: [] },
+        document: { getElementById: (id: string) => elements[id], addEventListener: vi.fn() },
+      },
+      "data:",
+    );
+    const update = listeners.get("cox:startup-progress")!;
+    const progress = {
+      phase: "downloading",
+      transferredBytes: 16 * 1024 * 1024,
+      totalBytes: 128 * 1024 * 1024,
+      bytesPerSecond: 2.5 * 1024 * 1024,
+      remainingSeconds: 45,
+    };
+    update(undefined, { status: "installing", progress });
+    expect(status.textContent).toBe("正在下载 Cox…");
+    expect(size.textContent).toBe("16.0 MB / 128.0 MB · 12%");
+    expect(speed.textContent).toBe("2.5 MB/s · 预计还需 45 秒");
+    expect(progressbar.setAttribute).toHaveBeenCalledWith("aria-valuenow", "12");
+    expect(bar.style.width).toBe("12%");
+
+    update(undefined, {
+      status: "installing",
+      progress: {
+        ...progress,
+        transferredBytes: 256,
+        totalBytes: null,
+        bytesPerSecond: null,
+        remainingSeconds: null,
+      },
+    });
+    expect(size.textContent).toBe("256 B");
+    expect(speed.textContent).toBe("");
+    expect(progressbar.removeAttribute).toHaveBeenCalledWith("aria-valuenow");
+
+    update(undefined, { status: "installing", progress: { ...progress, phase: "verifying" } });
+    expect(status.textContent).toBe("正在校验下载文件…");
+    expect(size.textContent).toBe("");
+    expect(speed.textContent).toBe("");
+  });
+
   it("gives remote satellites split-window roles without local update privileges", async () => {
     const { bridge, exposed, invoke } = loadBridge([
       "--cox-window-kind=main",

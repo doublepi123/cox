@@ -8,6 +8,8 @@ import { pruneBackendPayload } from "./package-payload.ts";
 const PACKAGE = "@doublepi123/cox";
 const REGISTRY = "https://registry.npmjs.org";
 const STABLE_VERSION = /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/;
+const SPEED_SAMPLE_MS = 500;
+const SPEED_STALE_MS = 1500;
 
 export function isBackendVersion(value: unknown): value is string {
   return (
@@ -89,18 +91,15 @@ async function download(
   onProgress?: ((progress: DesktopUpdateProgress) => void) | undefined,
 ): Promise<Buffer> {
   signal.throwIfAborted();
-  const started = performance.now();
   let lastUpdate = -Infinity;
   let size = 0;
   let totalBytes: number | null = null;
+  let bytesPerSecond: number | null = null;
   const report = (force = false) => {
     if (!onProgress) return;
     const now = performance.now();
     if (!force && now - lastUpdate < 100) return;
     lastUpdate = now;
-    const elapsed = (now - started) / 1000;
-    const speed = elapsed > 0 && size > 0 ? size / elapsed : null;
-    const bytesPerSecond = speed !== null && Number.isFinite(speed) ? speed : null;
     onProgress({
       phase: "downloading",
       transferredBytes: size,
@@ -132,8 +131,19 @@ async function download(
   )
     totalBytes = declared;
   if (totalBytes !== null) report(true);
+  let sampledAt = performance.now();
+  let sampledBytes = 0;
+  let lastChunkAt = sampledAt;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
+  const speedTimer = onProgress
+    ? setInterval(() => {
+        if (bytesPerSecond !== null && performance.now() - lastChunkAt >= SPEED_STALE_MS) {
+          bytesPerSecond = null;
+          report(true);
+        }
+      }, SPEED_SAMPLE_MS)
+    : undefined;
   const cancel = () => {
     void reader.cancel().catch(() => {});
   };
@@ -144,17 +154,31 @@ async function download(
       const result = await reader.read();
       signal.throwIfAborted();
       if (result.done) break;
+      const now = performance.now();
+      if (size > 0 && now - lastChunkAt >= SPEED_STALE_MS) {
+        sampledAt = now;
+        sampledBytes = size;
+        bytesPerSecond = null;
+      }
+      lastChunkAt = now;
       size += result.value.byteLength;
-      if (totalBytes !== null && size > totalBytes) totalBytes = null;
+      if (now - sampledAt >= SPEED_SAMPLE_MS && size > sampledBytes) {
+        bytesPerSecond = ((size - sampledBytes) * 1000) / (now - sampledAt);
+        sampledAt = now;
+        sampledBytes = size;
+      }
+      const invalidTotal = totalBytes !== null && size > totalBytes;
+      if (invalidTotal) totalBytes = null;
       if (size > maximum) throw new Error("The Cox update download exceeds its size limit.");
       chunks.push(result.value);
-      report();
+      report(invalidTotal);
     }
     if (totalBytes !== size) totalBytes = null;
   } catch (error) {
     await reader.cancel().catch(() => {});
     throw error;
   } finally {
+    if (speedTimer !== undefined) clearInterval(speedTimer);
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
     report(true);

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.60 — 2026-12-03
+
+- Find compatible official Codex packages beyond the first GitHub Releases page and report rate limits separately from network errors.
+- Show accurate backend download sizes and speeds during Windows setup and updates. The first-launch fix requires Cox Desktop 0.2.49.
+
 ## 0.2.59 — 2026-12-03
 
 - Port T3 improvements to chat history navigation, queued messages, tool details, Git and pull request workflows, themes, and keyboard interactions.
