@@ -177,6 +177,7 @@ interface RunGitActionWithToastInput {
   commitMessage?: string;
   onConfirmed?: () => void;
   skipDefaultBranchPrompt?: boolean;
+  expectedBranch?: string;
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
@@ -977,7 +978,6 @@ function CheckoutGitActionsControl({
   owner,
   branchFollower,
   quietUntilWork = false,
-  changesBaseRef = null,
   compact = false,
   showActions = true,
   showChanges = true,
@@ -1128,6 +1128,7 @@ function CheckoutGitActionsControl({
     commitMessage,
     onConfirmed,
     skipDefaultBranchPrompt = false,
+    expectedBranch,
     statusOverride,
     featureBranch = false,
     filePaths,
@@ -1177,6 +1178,7 @@ function CheckoutGitActionsControl({
       action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
+      ...(expectedBranch === undefined ? {} : { expectedBranch }),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -1245,6 +1247,7 @@ function CheckoutGitActionsControl({
       ...(filePaths ? { filePaths } : {}),
       featureBranch,
       skipDefaultBranchPrompt: true,
+      expectedBranch: livePendingAction.branchName,
     });
   };
 

@@ -68,6 +68,41 @@ function setup() {
   commit.run.mockReturnValue(new Promise(() => {}));
 }
 
+it("binds a confirmed push to the branch shown in the dialog", async () => {
+  setup();
+  commit.status = {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: true,
+    refName: "main",
+    hasWorkingTreeChanges: false,
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+    hasUpstream: true,
+    aheadCount: 1,
+    behindCount: 0,
+    pr: null,
+  };
+  await using screen = await render(
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+      showChanges={false}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Git action options" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: /^Push(?:…| to .*)?$/ }));
+  expect(commit.run).not.toHaveBeenCalled();
+  const confirm = screen.getByRole("button", { name: /Push to .*main/ });
+  await expect.element(confirm).toBeEnabled();
+  await act(() => confirm.element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(commit.run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      action: "push",
+      expectedBranch: "main",
+    }),
+  );
+});
+
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
   setup();
   const status: VcsStatusResult = {
