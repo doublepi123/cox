@@ -5745,14 +5745,14 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect(
-    "steers the running turn through the flavor and reports a turn it could not reach",
-    () =>
+  it.effect.each([false, true])(
+    "steers through the flavor without extending the inactivity timeout (watchdog=%s)",
+    (watchdog) =>
       Effect.gen(function* () {
         const steered: Array<{ readonly sessionId: string; readonly text: string }> = [];
         let injected = true;
         const harness = yield* makePromptInactivityHarness({
-          watchdog: false,
+          watchdog,
           environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
           steerActiveTurn: ({ sessionId, text }) =>
             Effect.sync(() => {
@@ -5784,6 +5784,7 @@ describe("AcpAdapterV2", () => {
               attachments: [],
             },
           });
+        if (watchdog) yield* TestClock.adjust("14 minutes");
         yield* steer("also cover the edge case");
         assert.deepEqual(steered, [
           { sessionId: "mock-session-1", text: "also cover the edge case" },
@@ -5791,6 +5792,12 @@ describe("AcpAdapterV2", () => {
         injected = false;
         const declined = yield* steer("too late").pipe(Effect.flip);
         assert.equal(declined._tag, "ProviderAdapterSteerRunError");
+        if (watchdog) {
+          yield* TestClock.adjust("1 minute");
+          const [silent] = yield* harness.terminals(1);
+          assert.equal(silent?.status, "failed");
+          assert.include(silent?.failure?.message, "15 minutes");
+        }
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
