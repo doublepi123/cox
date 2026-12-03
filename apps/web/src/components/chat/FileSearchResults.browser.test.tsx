@@ -8,6 +8,23 @@ function marks(container: Element) {
 }
 
 describe("FileSearchResults", () => {
+  it("shows path-only results as a list without dropping nested paths", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={undefined}
+        workspaceRoot="/work"
+        results={[{ fileName: "/work/src/alpha.ts" }, { fileName: "/work/src/beta.ts" }]}
+      />,
+      { router: false },
+    );
+    expect(
+      Array.from(
+        screen.getByRole("list").element().querySelectorAll("li"),
+        (item) => item.textContent,
+      ),
+    ).toEqual(["work/src/alpha.ts", "work/src/beta.ts"]);
+  });
+
   it("groups matches by file and highlights the pattern", async () => {
     await using screen = await render(
       <FileSearchResults
