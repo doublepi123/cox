@@ -300,6 +300,7 @@ interface LiveSessionEntry {
   >;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly openGeneration: number;
   readonly credentialGeneration: number | undefined;
   readonly configuredModelContextWindow: ProviderAdapter.ProviderAdapterV2["Service"]["configuredModelContextWindow"];
   readonly contextWindowByThread: ReadonlyMap<ThreadId, number | undefined>;
@@ -574,6 +575,8 @@ export const layerWithOptions = (
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
+      const openGenerations = yield* Ref.make(0);
+      const latestOpenGeneration = new Map<string, number>();
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -792,6 +795,7 @@ export const layerWithOptions = (
         readonly threadIds: Iterable<ThreadId>;
         readonly type: "provider-session.attached" | "provider-session.updated";
         readonly payload: OrchestrationV2ProviderSession;
+        readonly onlyIf?: Effect.Effect<boolean>;
       }) {
         const now = yield* DateTime.now;
         const events = yield* Effect.forEach(input.threadIds, (threadId) =>
@@ -811,7 +815,10 @@ export const layerWithOptions = (
           }),
         );
         if (events.length > 0) {
-          yield* eventSink.write({ events });
+          yield* eventSink.write({
+            events,
+            ...(input.onlyIf === undefined ? {} : { onlyIf: input.onlyIf }),
+          });
         }
       });
 
@@ -865,11 +872,21 @@ export const layerWithOptions = (
           lastError:
             input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,
         };
+        const key = sessionKey(input.entry.runtime.providerSessionId);
+        const isLatestOpen = Effect.sync(
+          () => latestOpenGeneration.get(key) === input.entry.openGeneration,
+        );
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
           threadIds: input.entry.attachedThreadIds,
           type: "provider-session.updated",
           payload,
+          onlyIf: isLatestOpen,
+        });
+        yield* Effect.sync(() => {
+          if (latestOpenGeneration.get(key) === input.entry.openGeneration) {
+            latestOpenGeneration.delete(key);
+          }
         });
       });
 
@@ -3378,6 +3395,7 @@ export const layerWithOptions = (
                 eventSubscribers,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
+                openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 credentialGeneration: currentCredentialGeneration,
                 configuredModelContextWindow: adapter.configuredModelContextWindow,
                 contextWindowByThread: new Map(
@@ -3399,6 +3417,7 @@ export const layerWithOptions = (
               yield* Ref.update(sessions, (current) => {
                 const updated = new Map(current);
                 updated.set(key, entry);
+                latestOpenGeneration.set(key, entry.openGeneration);
                 return updated;
               });
               yield* dropReservation;
