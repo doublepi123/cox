@@ -2408,9 +2408,40 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           string,
           { readonly context: ActiveCodexTurnContext; readonly retry: ActiveCodexProviderRetry }
         >();
-        const goalActivations = new Map<string, { stopped: boolean }>();
+        const goalActivations = new Map<
+          string,
+          { stopped: boolean; wakeObjective: string | undefined }
+        >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
+        const goalsPausedForWake = new Set<string>();
+        const recordNativeGoal = (
+          nativeThreadId: string,
+          goal: OrchestrationV2ProviderGoal | null,
+          previous = rootProviderThreads.get(nativeThreadId)?.goal,
+        ) => {
+          const activation = goalActivations.get(nativeThreadId);
+          if (
+            activation !== undefined &&
+            (goal === null ||
+              goal.objective !== activation.wakeObjective ||
+              goal.status === "active" ||
+              goal.status === "complete")
+          ) {
+            activation.wakeObjective = undefined;
+          }
+          if (goal?.status !== "paused") {
+            goalsPausedForWake.delete(nativeThreadId);
+          } else if (
+            !goalsByNativeThread.has(nativeThreadId) &&
+            previous?.status === "paused" &&
+            previous.resumeOnWake === true &&
+            previous.objective === goal.objective
+          ) {
+            goalsPausedForWake.add(nativeThreadId);
+          }
+          goalsByNativeThread.set(nativeThreadId, goal);
+        };
         const latestRunTurnId = (providerTurnId: ProviderTurnId) =>
           continuedRuns.get(providerTurnId)?.at(-1)?.providerTurnId ?? providerTurnId;
         const isContinuedRunDescendant = (
@@ -2565,7 +2596,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ) {
             return;
           }
-          const goal = goalsByNativeThread.get(nativeThreadId) ?? null;
+          const nativeGoal = goalsByNativeThread.get(nativeThreadId) ?? null;
+          const goal =
+            nativeGoal?.status === "paused" && goalsPausedForWake.has(nativeThreadId)
+              ? { ...nativeGoal, resumeOnWake: true as const }
+              : nativeGoal;
           if (providerGoalsEqual(providerThread.goal ?? null, goal)) return;
           const updated = { ...providerThread, goal, updatedAt: yield* DateTime.now };
           rootProviderThreads.set(nativeThreadId, updated);
@@ -5480,14 +5515,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("thread/goal/updated", (payload) =>
           Effect.gen(function* () {
-            goalsByNativeThread.set(payload.threadId, providerGoalFromCodex(payload.goal));
+            recordNativeGoal(payload.threadId, providerGoalFromCodex(payload.goal));
             yield* emitGoalUpdate(payload.threadId);
             if (payload.goal.status !== "active") yield* releaseGoalHold(payload.threadId);
           }).pipe(turnTerminalizationPermit.withPermits(1)),
         );
         yield* client.handleServerNotification("thread/goal/cleared", (payload) =>
           Effect.gen(function* () {
-            goalsByNativeThread.set(payload.threadId, null);
+            recordNativeGoal(payload.threadId, null);
             yield* emitGoalUpdate(payload.threadId);
             yield* releaseGoalHold(payload.threadId);
           }).pipe(turnTerminalizationPermit.withPermits(1)),
@@ -7926,13 +7961,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
             const current = yield* readGoal;
-            goalsByNativeThread.set(threadId, current);
+            recordNativeGoal(threadId, current);
             if (command.type === "show") {
               return yield* completeGoalCommandTurn(
                 turnInput,
                 current === null ? "No goal is set." : describeCodexGoal(current),
               );
             }
+            goalsPausedForWake.delete(threadId);
             if (command.type === "clear") {
               const { cleared } = yield* client.request("thread/goal/clear", { threadId });
               goalsByNativeThread.set(threadId, null);
@@ -7961,7 +7997,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
             }
             // Hold fast first turns until activation; Stop cancels activation.
-            const activation = { stopped: false };
+            const activation = { stopped: false, wakeObjective: undefined };
             goalActivations.set(threadId, activation);
             yield* Effect.gen(function* () {
               // A bare objective reads like a statement, so the model echoes it back.
@@ -8330,14 +8366,80 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ? parseGoalCommand(turnInput.message)
                 : null;
             if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
+            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
-              yield* startNativeTurn(
-                turnInput,
-                turnInput.restartContinuationOfRunId === undefined
-                  ? yield* toCodexInput(turnInput)
-                  : [],
-              );
+              const continuation = turnInput.restartContinuationOfRunId !== undefined;
+              const projectedGoal = turnInput.providerThread.goal;
+              if (nativeThreadId != null) {
+                rootProviderThreads.set(nativeThreadId, turnInput.providerThread);
+              }
+              if (
+                !continuation &&
+                nativeThreadId != null &&
+                projectedGoal?.status === "paused" &&
+                projectedGoal.resumeOnWake === true &&
+                !goalsByNativeThread.has(nativeThreadId)
+              ) {
+                const { goal } = yield* client
+                  .request("thread/goal/get", { threadId: nativeThreadId })
+                  .pipe(withAppServerDeadline("thread/goal/get"));
+                recordNativeGoal(
+                  nativeThreadId,
+                  goal == null ? null : providerGoalFromCodex(goal),
+                  projectedGoal,
+                );
+              }
+              if (
+                !continuation &&
+                nativeThreadId != null &&
+                goalsPausedForWake.has(nativeThreadId) &&
+                goalsByNativeThread.get(nativeThreadId)?.status === "paused"
+              ) {
+                const activation = {
+                  stopped: false,
+                  wakeObjective: goalsPausedForWake.delete(nativeThreadId)
+                    ? goalsByNativeThread.get(nativeThreadId)?.objective
+                    : undefined,
+                };
+                goalActivations.set(nativeThreadId, activation);
+                yield* Effect.gen(function* () {
+                  yield* startNativeTurn(turnInput, yield* toCodexInput(turnInput));
+                  if (activation.stopped) return;
+                  if (goalsByNativeThread.get(nativeThreadId)?.status === "blocked") return;
+                  const { goal } = yield* client.request("thread/goal/set", {
+                    threadId: nativeThreadId,
+                    status: "active",
+                  });
+                  recordNativeGoal(nativeThreadId, providerGoalFromCodex(goal));
+                }).pipe(
+                  Effect.onError(() =>
+                    Effect.gen(function* () {
+                      const goal = goalsByNativeThread.get(nativeThreadId);
+                      if (
+                        !activation.stopped &&
+                        goalActivations.get(nativeThreadId) === activation &&
+                        goal?.status === "paused" &&
+                        goal.objective === activation.wakeObjective
+                      ) {
+                        goalsPausedForWake.add(nativeThreadId);
+                        yield* emitGoalUpdate(nativeThreadId);
+                      }
+                    }),
+                  ),
+                  Effect.ensuring(
+                    turnTerminalizationPermit.withPermits(1)(
+                      Effect.sync(() => {
+                        if (goalActivations.get(nativeThreadId) === activation) {
+                          goalActivations.delete(nativeThreadId);
+                        }
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
+              yield* startNativeTurn(turnInput, continuation ? [] : yield* toCodexInput(turnInput));
             }).pipe(
               Effect.mapError(
                 (cause) =>
