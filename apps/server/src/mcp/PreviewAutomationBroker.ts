@@ -1,3 +1,4 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
@@ -215,6 +216,9 @@ const readRemoteReason = (detail: unknown): string | undefined =>
 const MAX_REASON_CHARS = 500;
 const MAX_SERVER_REASON_CHARS = 2048;
 
+const truncateReason = (reason: string, limit: number) =>
+  reason.slice(0, splitsSurrogatePair(reason, limit) ? limit - 1 : limit);
+
 const classifyResponseError = (
   context: PreviewAutomationRequestErrorContext,
   error: NonNullable<PreviewAutomationResponse["error"]>,
@@ -263,7 +267,7 @@ const classifyResponseError = (
         ...context,
         ...remoteDiagnostics,
         ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && remoteReason !== undefined
-          ? { reason: remoteReason.slice(0, MAX_REASON_CHARS) }
+          ? { reason: truncateReason(remoteReason, MAX_REASON_CHARS) }
           : {}),
         ...(remoteTimeoutMs === undefined
           ? {}
@@ -347,7 +351,7 @@ const classifyResponseError = (
         ...context,
         ...remoteDiagnostics,
         ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ? { reason: error.message.slice(0, MAX_SERVER_REASON_CHARS) }
+          ? { reason: truncateReason(error.message, MAX_SERVER_REASON_CHARS) }
           : {}),
       });
   }

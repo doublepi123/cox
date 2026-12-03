@@ -292,6 +292,9 @@ it.effect("announces a live replacement stream before delivering requests", () =
   ),
 );
 
+const timeoutReasonPrefix = "a".repeat(499);
+const executionReasonPrefix = "b".repeat(2047);
+
 it.effect.each([
   {
     clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -308,34 +311,46 @@ it.effect.each([
     shown: true,
     message: new PreviewBrowserRootError().message,
   },
-])("preserves server browser failure guidance ($clientId)", ({ clientId, shown, message }) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const broker = yield* makeBroker;
-      const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
-      yield* Stream.runForEach(requests, (request) =>
-        broker.respond({
-          clientId,
-          connectionId: request.connectionId,
-          requestId: request.requestId,
-          ok: false,
-          error: {
-            _tag: "PreviewAutomationExecutionError",
-            message,
-          },
-        }),
-      ).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
-      const error = yield* broker
-        .invoke<void>({ scope, operation: "open", input: {} })
-        .pipe(Effect.flip);
-      expect(error._tag).toBe("PreviewAutomationExecutionError");
-      expect(error.message.includes(message)).toBe(shown);
-    }),
-  ),
+  {
+    clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+    shown: true,
+    message: executionReasonPrefix + "😀",
+    displayed: executionReasonPrefix,
+  },
+])(
+  "preserves server browser failure guidance ($clientId)",
+  ({ clientId, shown, message, displayed }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* makeBroker;
+        const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
+        yield* Stream.runForEach(requests, (request) =>
+          broker.respond({
+            clientId,
+            connectionId: request.connectionId,
+            requestId: request.requestId,
+            ok: false,
+            error: {
+              _tag: "PreviewAutomationExecutionError",
+              message,
+            },
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Effect.yieldNow;
+        const error = yield* broker
+          .invoke<void>({ scope, operation: "open", input: {} })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewAutomationExecutionError");
+        expect(error.message.isWellFormed()).toBe(true);
+        expect(error.message.includes(displayed ?? message)).toBe(shown);
+      }),
+    ),
 );
 
-it.effect("names the click target that matched nothing when the server browser times out", () =>
+it.effect.each([
+  { reason: 'No element matches ".definitely-no-such-t3-target".' },
+  { reason: timeoutReasonPrefix + "😀", displayed: timeoutReasonPrefix },
+])("preserves server browser timeout reasons", ({ reason, displayed }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const broker = yield* makeBroker;
@@ -350,7 +365,7 @@ it.effect("names the click target that matched nothing when the server browser t
           error: {
             _tag: "PreviewAutomationTimeoutError",
             message: "No element matches the target.",
-            detail: { reason: 'No element matches ".definitely-no-such-t3-target".' },
+            detail: { reason },
           },
         }),
       ).pipe(Effect.forkScoped);
@@ -365,8 +380,9 @@ it.effect("names the click target that matched nothing when the server browser t
         .pipe(Effect.flip);
 
       expect(error._tag).toBe("PreviewAutomationTimeoutError");
+      expect(error.message.isWellFormed()).toBe(true);
       expect(error.message).toBe(
-        'Preview automation click timed out after 15000ms. No element matches ".definitely-no-such-t3-target".',
+        `Preview automation click timed out after 15000ms. ${displayed ?? reason}`,
       );
     }),
   ),
