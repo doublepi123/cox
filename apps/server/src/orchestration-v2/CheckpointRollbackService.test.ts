@@ -613,6 +613,7 @@ const seedRollbackHistory = Effect.gen(function* () {
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -626,9 +627,13 @@ const seedRollbackHistory = Effect.gen(function* () {
               );
             }),
           deleteStaleRefs: ({ checkpoints }) =>
-            Effect.sync(() => {
-              deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
+                }),
+              ),
+            ),
           discardRepositorySnapshots: ({ ordinals }) =>
             Effect.sync(() => {
               discardedRepositoryOrdinals.push(...ordinals);
@@ -690,6 +695,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
+    cleanupLock,
   };
 });
 
@@ -699,6 +705,26 @@ const layerProjections = ProjectionStore.layer.pipe(
 );
 
 it.layer(layerProjections)("rollback history reads", (it) => {
+  it.effect("commits a conversation rewind before waiting on checkpoint cleanup", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const cleanupStarted = yield* Deferred.make<void>();
+      const releaseCleanup = yield* Deferred.make<void>();
+      history.cleanupLock.wait = Deferred.succeed(cleanupStarted, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseCleanup)),
+      );
+      const rollback = yield* Effect.forkChild(history.rollback(2, false));
+      yield* Deferred.await(cleanupStarted);
+      const rewound = history.committed
+        .filter((event) => event.type === "run.updated")
+        .map((event) => event.payload.status === "rolled_back" && event.payload.id);
+      yield* Deferred.succeed(releaseCleanup, undefined);
+      yield* Fiber.join(rollback);
+      assert.sameMembers(rewound, [3, 4, 5, 6].map(history.runId));
+      assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(history.checkpointId));
+    }),
+  );
+
   it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;

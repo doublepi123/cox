@@ -368,6 +368,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND active.effect_type != 'thread-title.generate'
               )
             )
+            AND NOT (
+              candidate.effect_type = 'provider-thread.rollback'
+              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+              AND active.effect_type = 'checkpoint.capture'
+            )
         )
       `;
 
