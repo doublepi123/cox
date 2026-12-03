@@ -38,6 +38,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
@@ -204,6 +205,7 @@ export class HtmlRender extends Context.Service<
     >;
     readonly preview: (
       input: HtmlRenderSource & {
+        readonly threadId?: ThreadId | undefined;
         readonly width?: number | undefined;
         readonly appearance?: ThemeAppearance | undefined;
       },
@@ -455,6 +457,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
@@ -639,6 +642,7 @@ const make = Effect.gen(function* () {
 
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
+      readonly threadId?: ThreadId | undefined;
       readonly width?: number | undefined;
       readonly appearance?: ThemeAppearance | undefined;
     },
@@ -647,16 +651,32 @@ const make = Effect.gen(function* () {
       MAX_PREVIEW_WIDTH,
       Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
     );
-    const appearance = input.appearance ?? "dark";
+    const viewerTheme =
+      input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
+    const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source);
     const executable = yield* previewBrowser.executable;
-    const theme = htmlRenderTheme(
+    const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );
+    const theme =
+      viewerTheme?.appearance === appearance
+        ? {
+            appearance,
+            variables: Object.fromEntries(
+              Object.entries(baseTheme.variables).map(([key, value]) => [
+                key,
+                key === "--radius" || key.startsWith("--font-")
+                  ? value
+                  : (viewerTheme.colors[key] ?? value),
+              ]),
+            ),
+          }
+        : baseTheme;
     const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,

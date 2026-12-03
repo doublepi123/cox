@@ -14,12 +14,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
@@ -35,6 +37,7 @@ const layerHtmlRender = (
   baseDir: string | { readonly prefix: string } = { prefix: "t3-html-render-" },
 ) =>
   HtmlRender.layer.pipe(
+    Layer.provideMerge(ThreadViewers.layer),
     Layer.provide(
       Layer.succeed(
         PreviewBrowser.PreviewBrowser,
@@ -511,6 +514,7 @@ describe("HtmlRender", () => {
           });
           const executable = path.join(directory, "chrome-headless-shell");
           const exitRecord = path.join(directory, "exited");
+          const navigated = path.join(directory, "page-url");
           yield* fileSystem.writeFileString(
             executable,
             `#!${process.execPath}
@@ -529,7 +533,8 @@ let buffered = "";
 fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
   const messages = (buffered + chunk).split("\\0");
   buffered = messages.pop();
-  for (const { id, method, sessionId } of messages.map((raw) => JSON.parse(raw))) {
+  for (const { id, method, sessionId, params } of messages.map((raw) => JSON.parse(raw))) {
+    if (method === "Page.navigate") fs.writeFileSync(${JSON.stringify(navigated)}, params.url);
     if (method === "Browser.close") quit();
     reply({ id, sessionId, result: results[method] ?? {} });
     if (method === "Page.navigate") reply({ sessionId, method: "Page.loadEventFired", params: {} });
@@ -539,9 +544,36 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             { mode: 0o755 },
           );
 
-          yield* HtmlRender.HtmlRender.use((htmlRender) =>
-            htmlRender.preview({ html: "<p>x</p>" }),
-          ).pipe(Effect.provide(layerHtmlRender(executable)));
+          yield* Effect.gen(function* () {
+            const htmlRender = yield* HtmlRender.HtmlRender;
+            const viewers = yield* ThreadViewers.ThreadViewers;
+            const threadId = ThreadId.make("thread-themed");
+            const ready = yield* Deferred.make<void>();
+            const watch = yield* viewers
+              .watchPreviewTheme(threadId, {
+                appearance: "light",
+                colors: { "--background": "#f5e8fe" },
+              })
+              .pipe(
+                Stream.runForEach(() => Deferred.succeed(ready, undefined)),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(ready);
+            const source = { html: "<p>x</p>", threadId };
+            yield* htmlRender.preview(source);
+            expect(decodeURIComponent(yield* fileSystem.readFileString(navigated))).toContain(
+              "#f5e8fe",
+            );
+            yield* htmlRender.preview({ ...source, appearance: "dark" });
+            expect(decodeURIComponent(yield* fileSystem.readFileString(navigated))).not.toContain(
+              "#f5e8fe",
+            );
+            yield* Fiber.interrupt(watch);
+            yield* htmlRender.preview(source);
+            expect(decodeURIComponent(yield* fileSystem.readFileString(navigated))).not.toContain(
+              "#f5e8fe",
+            );
+          }).pipe(Effect.provide(layerHtmlRender(executable)));
 
           const exitedBy = yield* fileSystem.readFileString(exitRecord).pipe(Effect.option);
           expect(Option.getOrElse(exitedBy, () => "killed by a signal")).toBe("asked to close");
@@ -662,6 +694,46 @@ process.exit(1);
           text: "中文 report false",
         });
         expect(fromFile.png.length).toBeGreaterThan(100);
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
+  it.live("uses the viewing client's palette for a preview of its thread", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const viewers = yield* ThreadViewers.ThreadViewers;
+        const threadId = ThreadId.make("themed-thread");
+        const ready = yield* Deferred.make<void>();
+        const viewer = yield* viewers
+          .watchPreviewTheme(threadId, {
+            appearance: "light",
+            colors: { "--background": "#f5e8fe", "--chart-1": "#98329b" },
+          })
+          .pipe(
+            Stream.runForEach(() => Deferred.succeed(ready, undefined)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(ready);
+
+        const html = [
+          "<p>Palette preview</p>",
+          "<script>const root = getComputedStyle(document.documentElement);",
+          'console.log(root.getPropertyValue("--background").trim(),',
+          'root.getPropertyValue("--chart-1").trim(),',
+          'matchMedia("(prefers-color-scheme: light)").matches);</script>',
+        ].join("");
+        const matchesViewer = { level: "log", text: "#f5e8fe #98329b true" };
+        const preview = yield* htmlRender.preview({ threadId, html });
+        expect(preview.consoleMessages).toContainEqual(matchesViewer);
+        const override = yield* htmlRender.preview({ threadId, html, appearance: "dark" });
+        expect(override.consoleMessages).not.toContainEqual(matchesViewer);
+        expect(override.consoleMessages[0]?.text.endsWith(" false")).toBe(true);
+        expect(viewers.previewTheme(ThreadId.make("other-thread"))).toBeUndefined();
+        yield* Fiber.interrupt(viewer);
+        expect(viewers.previewTheme(threadId)).toBeUndefined();
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );
