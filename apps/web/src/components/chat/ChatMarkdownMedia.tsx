@@ -344,6 +344,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       readonly _tag:
         | "attachment"
         | "workspace-file"
+        | "draft-workspace-file"
         | "media-file"
         | typeof SOURCE_CONTROL_MEDIA_ASSET
         | "tool-output-image";
@@ -374,13 +375,15 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     props.pending ? null : resource,
     props.workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (resource._tag === "media-file" || resource._tag === "workspace-file")
+      (resource._tag === "media-file" ||
+        resource._tag === "workspace-file" ||
+        resource._tag === "draft-workspace-file")
       ? props.workspaceMutationId
       : undefined,
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const path =
-    resource._tag === "media-file"
+    resource._tag === "media-file" || resource._tag === "draft-workspace-file"
       ? resource.path
       : resource._tag === "workspace-file" && props.workspaceRoot
         ? `${props.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
