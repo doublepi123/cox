@@ -326,6 +326,20 @@ export function makeThreadPullRequests(
         ];
   }
 
+  function isThreadPullRequestDismissed(
+    links: ReadonlyArray<ThreadPullRequestLink>,
+    url: string,
+  ): boolean {
+    const dismissed = links.filter((link) => link.source === "stack-dismissed");
+    if (dismissed.length === 0) return false;
+    const target = parse(url);
+    return dismissed.some(
+      (link) =>
+        link.url.toLowerCase() === url.toLowerCase() ||
+        (target !== null && threadPullRequestKeysEqual(link, target)),
+    );
+  }
+
   function applyThreadPullRequestLinkUpdate(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
@@ -348,6 +362,7 @@ export function makeThreadPullRequests(
     resolveThreadPullRequestChains,
     resolveThreadPullRequestBadge,
     threadPullRequestsOf,
+    isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
   };
 }

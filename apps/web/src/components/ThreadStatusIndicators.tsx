@@ -24,6 +24,7 @@ import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
+  isThreadPullRequestDismissed,
   pullRequestListLines,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
@@ -96,7 +97,10 @@ export function useLinkedThreadPullRequest(
   const fallback =
     current === null ? ((!supportsLinks ? linkedPullRequest : null) ?? branchPullRequest) : null;
   // Preserve reference identity so sidebar renders do not touch the summary cache.
-  const reference = fallback == null ? null : linkedPullRequestReference(fallback);
+  const reference =
+    fallback == null || isThreadPullRequestDismissed(pullRequests ?? [], fallback.url)
+      ? null
+      : linkedPullRequestReference(fallback);
   // Mounted for its answers, which land in the shared summary read below.
   useEnvironmentQuery(
     !enabled || environmentId === null || reference === null
@@ -497,6 +501,7 @@ function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
 }
 
 export function resolveDisplayedThreadPr(input: {
+  pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   threadBranch: string | null;
   gitStatus: VcsStatusResult | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
@@ -510,7 +515,8 @@ export function resolveDisplayedThreadPr(input: {
     threadBranch !== null &&
     gitStatus !== null &&
     gitStatus.refName === threadBranch &&
-    gitStatus.pr != null
+    gitStatus.pr != null &&
+    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr.url)
   ) {
     return gitStatus.pr;
   }
@@ -701,6 +707,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     gitStatus: visibleGitStatus,
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
+    pullRequests: thread.pullRequests,
   };
   const pr = resolveDisplayedThreadPr(displayedPrInput);
   const prStatus = prStatusIndicator(pr, resolveDisplayedThreadPrProvider(displayedPrInput));

@@ -4626,7 +4626,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ];
           } else if (command.type === "thread.pull-request.unlink") {
             if (!existing) return thread;
-            const belongsToStack =
+            const branch = thread.branchPullRequest;
+            const keepsTombstone =
+              (branch != null &&
+                threadPullRequestKeysEqual(legacyThreadPullRequestKey(branch), key)) ||
               existing.source === "stack" ||
               existing.stack !== null ||
               links.some(
@@ -4635,7 +4638,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   link.repository.toLowerCase() === key.repository &&
                   link.stack?.layers.some((layer) => layer.number === key.number),
               );
-            pullRequests = belongsToStack
+            pullRequests = keepsTombstone
               ? links.map((link) =>
                   link === existing
                     ? {
