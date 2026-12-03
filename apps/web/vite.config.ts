@@ -278,7 +278,7 @@ function chunkCycleGuardPlugin(): Plugin {
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const allowedHosts = ["localhost", "127.0.0.1"];
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
   return {
     run: {
       tasks: {
@@ -347,7 +347,7 @@ export default defineConfig(() => {
       warmup: {
         clientFiles: ["./src/main.tsx"],
       },
-      ...(devProxyTarget
+      ...(mode !== "test"
         ? {
             // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
             proxy: Object.fromEntries(
