@@ -215,6 +215,42 @@ it("clears a superseded checkout without adding its task to the draft", async ()
   expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch).toBe("pr-2");
 });
 
+it("does not move the draft or insert its task after dismissing a checkout toast", async () => {
+  setup();
+  const draftId = DraftId.make("dismissed-checkout-draft");
+  const threadId = ThreadId.make("dismissed-checkout-thread");
+  const result = {
+    _tag: "Success" as const,
+    value: { branch: "pr-1", worktreePath: "/repo-worktrees/pr-1", isOnPullRequestHead: true },
+  };
+  const prepared = deferred<typeof result>();
+  state.newThread.mockImplementation(async (projectRef) => {
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+        threadId,
+      });
+    return { draftId, threadId };
+  });
+  state.prepareThread.mockReturnValueOnce(prepared.promise);
+  await using screen = await render(
+    <ToastProvider>
+      <CheckOutButton prompt="Review the pull request" />
+    </ToastProvider>,
+  );
+  const button = screen.getByRole("button", { name: "Check out" });
+  await userEvent.click(button);
+  await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
+  const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+  await userEvent.hover(toast);
+  await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
+  await expect.element(toast).not.toBeInTheDocument();
+  await act(async () => prepared.resolve(result));
+  await expect.element(button).toBeEnabled();
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)?.worktreePath).toBeNull();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
+});
+
 it("moves the draft the user typed into during a checkout onto the checkout", async () => {
   setup();
   const prepared = deferred<{

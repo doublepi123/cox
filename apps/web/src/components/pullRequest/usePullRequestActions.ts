@@ -282,9 +282,10 @@ export function prepareDraftCheckout(
   draftId: DraftId,
   projectRef: ScopedProjectRef,
   checkout: Promise<PreparedCheckout>,
+  isCancelled: () => boolean,
 ): Promise<DraftCheckoutResult> {
   const result = checkout.then((prepared): DraftCheckoutResult => {
-    if (!isCurrent()) return { _tag: "Cancelled" };
+    if (!isCurrent() || isCancelled()) return { _tag: "Cancelled" };
     if (prepared._tag === "Failure") return prepared;
     const { branch, worktreePath } = prepared.value;
     // A waiting send resumes right after this and must render the checkout first.
@@ -380,10 +381,14 @@ export function usePullRequestHandoffs({
   ) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);
+    let cancelled = false;
     // Explicit timeouts survive toast updates and would pin the result after loading.
     const toastId = toastManager.add({
       type: "loading",
       title: `Preparing the ${terminology.singular} checkout...`,
+      onClose: () => {
+        cancelled = true;
+      },
     });
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
     // Checkout setup requires the thread to exist first.
@@ -391,6 +396,10 @@ export function usePullRequestHandoffs({
       (session) => session,
       () => null,
     );
+    if (cancelled) {
+      setHandoff(null);
+      return;
+    }
     if (opened === null) {
       setHandoff(null);
       toastManager.update(toastId, {
@@ -408,10 +417,11 @@ export function usePullRequestHandoffs({
         mode,
         threadId: opened.threadId,
       }),
+      () => cancelled,
     );
     setHandoff(null);
-    if (prepared._tag === "Cancelled") {
-      toastManager.close(toastId);
+    if (cancelled || prepared._tag === "Cancelled") {
+      if (!cancelled) toastManager.close(toastId);
       return;
     }
     if (prepared._tag === "Failure") {
