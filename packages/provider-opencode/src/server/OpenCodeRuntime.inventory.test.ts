@@ -16,6 +16,40 @@ const layerTest = OpenCodeRuntime.layer.pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 
+it("keeps a large OpenCode SSE event intact across chunk and CRLF boundaries", async () => {
+  const first = { type: "server.connected", properties: { text: "文😀".repeat(32_768) } };
+  const second = { type: "server.heartbeat", properties: {} };
+  const encoder = new TextEncoder();
+  const payload = encoder.encode(`data: "properties": ${JSON.stringify(first.properties)}}`);
+  const chunks = [
+    encoder.encode(`event: message\r\ndata: {"type": ${JSON.stringify(first.type)},\r`),
+    encoder.encode("\n"),
+  ];
+  for (let offset = 0; offset < payload.length; offset += 257) {
+    chunks.push(payload.subarray(offset, offset + 257));
+  }
+  chunks.push(
+    ...["\r", "\n\r", "\n", "data: " + JSON.stringify(second) + "\r", "\r"].map((part) =>
+      encoder.encode(part),
+    ),
+  );
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  const client = createOpencodeClient({
+    baseUrl: "http://opencode.test",
+    fetch: Object.assign(
+      async () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
+      { preconnect: () => undefined },
+    ),
+  });
+  const result = await client.event.subscribe(undefined, { sseMaxRetryAttempts: 1 });
+  NodeAssert.deepEqual(await Array.fromAsync(result.stream), [first, second]);
+});
+
 it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
   it.effect("aborts pending SDK requests when inventory loading is interrupted", () =>
     Effect.gen(function* () {

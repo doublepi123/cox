@@ -166,6 +166,7 @@ patchedDependencies:
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
+  "@opencode-ai/sdk@1.19.5": patches/@opencode-ai__sdk@1.19.5.patch
   "@pierre/diffs@1.6.1": patches/@pierre%2Fdiffs@1.6.1.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
