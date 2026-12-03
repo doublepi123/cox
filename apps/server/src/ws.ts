@@ -1365,6 +1365,12 @@ export const layerWsRpc = (
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+      const checkoutGuardContext = yield* Effect.context<
+        | Path.Path
+        | GitWorkflowService.GitWorkflowService
+        | ProjectService.ProjectService
+        | ThreadManagementService.ThreadManagementService
+      >();
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
@@ -3186,6 +3192,10 @@ export const layerWsRpc = (
           Stream.callback<GitActionProgressEvent, GitManagerServiceError>((queue) =>
             gitWorkflow
               .runStackedAction(input, {
+                beforeCheckout: assertCheckoutIdle(
+                  "GitWorkflowService.runStackedAction",
+                  input.cwd,
+                ).pipe(Effect.provide(checkoutGuardContext)),
                 actionId: input.actionId,
                 progressReporter: {
                   publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),

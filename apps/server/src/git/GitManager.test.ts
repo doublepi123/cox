@@ -3738,6 +3738,55 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("checks the checkout guard after preparing a branch and before changing Git", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originalHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const newFile = NodePath.join(repoDir, "new.txt");
+      NodeFS.writeFileSync(newFile, "uncommitted changes");
+      let generatedBranchName = false;
+      const { manager } = yield* makeManager({
+        textGeneration: {
+          generateCommitMessage: () =>
+            Effect.sync(() => {
+              generatedBranchName = true;
+              return { subject: "Proposed change", body: "", branch: "feature/proposed-change" };
+            }),
+        },
+      });
+      const guard = {
+        actionId: "guard-feature-branch",
+        beforeCheckout: Effect.suspend(() => {
+          expect(generatedBranchName).toBe(true);
+          return Effect.fail(
+            new GitCommandError({
+              operation: "runStackedAction",
+              command: "git checkout",
+              cwd: repoDir,
+              detail: "A thread is still working in this checkout.",
+            }),
+          );
+        }),
+      };
+      const error = yield* runStackedAction(
+        manager,
+        { cwd: repoDir, action: "commit", featureBranch: true },
+        guard,
+      ).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "GitCommandError",
+        detail: expect.stringContaining("still working in this checkout"),
+      });
+      expect((yield* runGit(repoDir, ["branch", "--list", "feature/proposed-change"])).stdout).toBe(
+        "",
+      );
+      expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("main");
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(originalHead);
+      expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("?? new.txt");
+    }),
+  );
+
   it.effect("creates feature branch, commits, and pushes with featureBranch option", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
