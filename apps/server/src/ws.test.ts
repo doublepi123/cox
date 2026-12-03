@@ -39,6 +39,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers } from "effect/http";
@@ -325,6 +326,74 @@ it.live.each(["thread", "shell"] as const)(
         [after!.sequence, liveSequence],
       );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+// A cursor at the high-water missed nothing, so resuming must not read the log again; it gets
+// the project identities and the marker, then the live tail.
+it.effect("shell resume at its own high-water replays nothing and synchronizes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-01-05T00:00:00.000Z";
+    const projectId = ProjectId.make("project:idle");
+    const [last] = yield* sql<{ sequence: number }>`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        'idle:0', 'project', ${projectId}, 0, 'project.meta-updated',
+        ${now}, 'server', ${JSON.stringify({ projectId, updatedAt: now })}, '{}', 2
+      ) RETURNING sequence
+    `;
+    const project = {
+      id: projectId,
+      title: "Idle",
+      workspaceRoot: "/tmp/idle",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: now,
+      updatedAt: now,
+    } satisfies OrchestrationProjectShell;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const items = yield* subscribeOrchestrationV2Shell({
+      afterSequence: last!.sequence,
+      requestCompletionMarker: true,
+    }).pipe(
+      Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+        ...events,
+        readApplicationEvents: () =>
+          Stream.die(new Error("A cursor at the head has no events to replay")),
+      }),
+      Effect.flatMap((stream) =>
+        stream.pipe(
+          Stream.takeUntil((item) => item.kind === "synchronized"),
+          Stream.map((item) => item.kind),
+          Stream.runCollect,
+        ),
+      ),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
+        readShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
+        listActiveShellIndex: () => Effect.die("shell resume must not load a full snapshot"),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        listShells: () => Effect.succeed([project]),
+      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      Effect.provideService(
+        ProjectService.ProjectService,
+        {} as ProjectService.ProjectService["Service"],
+      ),
+      Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
+        subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
+        getAvailable: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: true,
+          }),
+      } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+    );
+    assert.deepEqual(Array.from(items), ["snapshot", "synchronized"]);
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("coalesces streaming replay before synchronization and the live tail", () =>
@@ -828,17 +897,18 @@ it.effect(
       const initialKeybindings = (yield* keybindings.getSnapshot).keybindings;
       const discoveryStarted = yield* Deferred.make<void>();
       const finishDiscovery = yield* Deferred.make<void>();
+      const editorDiscoveries = yield* Ref.make(0);
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
-            Deferred.succeed(discoveryStarted, undefined).pipe(
+            Ref.update(editorDiscoveries, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(discoveryStarted, undefined)),
               Effect.andThen(Deferred.await(finishDiscovery)),
-              Effect.as([]),
+              Effect.as(["file-manager"] as const),
             ),
-          // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
-          resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([]),
@@ -919,13 +989,14 @@ it.effect(
       });
       yield* Deferred.await(discoveryStarted);
 
-      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
-      yield* Deferred.succeed(finishDiscovery, undefined);
+      // The snapshot does not wait for editor discovery; the one discovery serves the late update.
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
       if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.deepEqual(snapshot.config.availableEditors, []);
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
+      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
       const duringAck = yield* keybindings.upsertKeybindingRule({
         key: "mod+alt+y",
         command: "terminal.toggle",
@@ -960,6 +1031,18 @@ it.effect(
       }
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
+      yield* Deferred.succeed(finishDiscovery, undefined);
+      // The late editor update carries everything already sent, not the stale initial snapshot.
+      const resolvedEditors = yield* Queue.take(responses);
+      assert.equal(resolvedEditors.type, "snapshot");
+      if (resolvedEditors.type !== "snapshot") return yield* Effect.die("Missing editors");
+      assert.deepEqual(resolvedEditors.config.availableEditors, ["file-manager"]);
+      assert.equal(resolvedEditors.config.shellRevealInFileManager, true);
+      assert.equal(resolvedEditors.config.shellRevealInFileManagerKind, "file-explorer");
+      assert.deepEqual(resolvedEditors.config.keybindings, latestKeybindings);
+      yield* acknowledge;
+      // The snapshot and the late update share one discovery.
+      assert.equal(yield* Ref.get(editorDiscoveries), 1);
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(
       Effect.provide(

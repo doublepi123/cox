@@ -204,7 +204,7 @@ describe("timelineVisibleTurnItemsAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
-        data: Option.some<OrchestrationV2ThreadProjection>(withItem(assistant)),
+        data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: " " })),
       }),
     );
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
@@ -221,7 +221,12 @@ describe("timelineVisibleTurnItemsAtom", () => {
           data: Option.some(withItem(item, later)),
         }),
       );
+    const blank = registry.get(timelineAtom);
+    // A blank streaming message can be absent from the feed, so its first visible text rebuilds it.
+    push({ ...assistant, text: "Hel", updatedAt: later });
     const first = registry.get(timelineAtom);
+    expect(first).not.toBe(blank);
+    expect(first[0]?.item).toMatchObject({ text: "Hel", streaming: true });
 
     push({ ...assistant, text: "Hello", updatedAt: later });
     expect(registry.get(timelineAtom)).toBe(first);

@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1222,11 +1223,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         });
       }
 
+      const projectMetadata = yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
+        startImmediately: true,
+      });
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
 
-      const loaded = yield* loadProjectMetadataSnapshot(highWater);
-      const replay = toShellStream(
-        applicationEvents
+      let tail = completionThenLive(highWater);
+      if (input.afterSequence < highWater) {
+        // Read before replying: the range is budgeted above.
+        const replayed = yield* applicationEvents
           .readApplicationEvents({
             afterSequence: input.afterSequence,
             throughSequence: highWater,
@@ -1235,11 +1240,16 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             // highWater, so a dropped row never hides later events.
             skipUnknownEventTypes: true,
           })
-          .pipe(Stream.filter(filterSubagentTranscript), Stream.map(toShellApplicationEvent)),
-      );
+          .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+        tail = Stream.concat(
+          toShellStream(Stream.fromIterable(replayed.map(toShellApplicationEvent))),
+          tail,
+        );
+      }
+      const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems(loaded),
-        tail: Stream.concat(Stream.concat(replay, completionMarker), liveFrom(highWater)),
+        tail,
         enrichment: enrichmentRefreshes,
       });
     }).pipe(
@@ -1826,10 +1836,29 @@ export const layerWsRpc = (
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
+        readonly deferOpenDiscovery: boolean;
         readonly catalogsPerCwd?: ReadonlySet<string>;
       }) {
-        const keybindingsConfig = yield* keybindings.loadConfigState;
-        const currentProviders = yield* providerRegistry.getProviders;
+        const {
+          keybindingsConfig,
+          currentProviders,
+          currentSettings,
+          environment,
+          auth,
+          scratchWorkspaceRoot,
+          lastEventLoopStall,
+        } = yield* Effect.all(
+          {
+            keybindingsConfig: keybindings.loadConfigState,
+            currentProviders: providerRegistry.getProviders,
+            currentSettings: serverSettings.getSettings,
+            environment: serverEnvironment.getDescriptor,
+            auth: serverAuth.getDescriptor(),
+            scratchWorkspaceRoot: managedFolders.scratchRoot,
+            lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+          },
+          { concurrency: "unbounded" },
+        );
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
@@ -1837,17 +1866,17 @@ export const layerWsRpc = (
           ? withoutWorkspaceSnapshots(commandProviders, options.catalogsPerCwd)
           : commandProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
-          yield* serverSettings.getSettings,
+          currentSettings,
           httpUsageLimitSources,
         );
-        const environment = yield* serverEnvironment.getDescriptor;
-        const auth = yield* serverAuth.getDescriptor();
-        const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
-        const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
-        const editorConfig = yield* resolveEditorConfig(
-          yield* resolveAvailableEditorsForConfig(externalLauncher.resolveAvailableEditors()),
-          resolveFileManagerRevealKindForConfig(externalLauncher.resolveFileManagerRevealKind()),
-        );
+        const editorConfig = options.deferOpenDiscovery
+          ? { availableEditors: [] }
+          : yield* resolveEditorConfig(
+              yield* resolveAvailableEditorsForConfig(externalLauncher.resolveAvailableEditors()),
+              resolveFileManagerRevealKindForConfig(
+                externalLauncher.resolveFileManagerRevealKind(),
+              ),
+            );
 
         return {
           environment,
@@ -2347,7 +2376,11 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverProbe]: (_input) => Effect.succeed({}),
         [WS_METHODS.serverGetConfig]: (_input) =>
-          loadServerConfig({ usageLimitsCommand: false, workspaceSnapshotsOnDemand: false }),
+          loadServerConfig({
+            usageLimitsCommand: false,
+            workspaceSnapshotsOnDemand: false,
+            deferOpenDiscovery: false,
+          }),
         [WS_METHODS.serverSearchAcpRegistry]: (input) =>
           acpRegistryCatalog
             .search(input)
@@ -3391,11 +3424,24 @@ export const layerWsRpc = (
               // Buffer changes through discovery and the initial snapshot's RPC ACK wait.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              // One discovery serves the snapshot when it has finished and the late update otherwise.
+              const editorResult = yield* externalLauncher.resolveAvailableEditors().pipe(
+                Effect.flatMap((editors) =>
+                  resolveEditorConfig(editors, externalLauncher.resolveFileManagerRevealKind()),
+                ),
+                Effect.forkScoped({ startImmediately: true }),
+              );
               const config = yield* loadServerConfig({
                 usageLimitsCommand,
                 workspaceSnapshotsOnDemand,
+                deferOpenDiscovery: true,
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
               });
+              const editors = editorResult.pollUnsafe();
+              const initialConfig = {
+                ...config,
+                ...(editors?._tag === "Success" ? editors.value : {}),
+              };
               const keybindingsUpdates = keybindingsChanges.pipe(
                 Stream.map((event) => ({
                   version: 1 as const,
@@ -3503,8 +3549,17 @@ export const layerWsRpc = (
               );
 
               return Stream.concat(
-                rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
-                withLateEditorConfig(config, liveUpdates, externalLauncher),
+                rpcInitialItems([
+                  { version: 1 as const, type: "snapshot" as const, config: initialConfig },
+                ]),
+                withLateEditorConfig(initialConfig, liveUpdates, {
+                  resolveAvailableEditors: () =>
+                    Fiber.join(editorResult).pipe(Effect.map((value) => value.availableEditors)),
+                  resolveFileManagerRevealKind: () =>
+                    Fiber.join(editorResult).pipe(
+                      Effect.map((value) => value.shellRevealInFileManagerKind),
+                    ),
+                }),
               );
             }),
           ),

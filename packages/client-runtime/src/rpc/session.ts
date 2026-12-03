@@ -309,6 +309,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
+          const isInitialConfig =
+            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -341,7 +343,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               Option.some(next),
             ] as const;
           });
-          if (Option.isSome(buffered)) {
+          // Config subscribers wait for readiness and replay the first snapshot from the ref.
+          if (!isInitialConfig && Option.isSome(buffered)) {
             yield* PubSub.publish(serverConfigUpdates, buffered.value);
           }
           if (event.type === "snapshot") {

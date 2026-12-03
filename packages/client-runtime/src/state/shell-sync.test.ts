@@ -31,6 +31,7 @@ import type { EnvironmentRpcStreamFailure } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import { decodeShellSnapshotDeferringPullRequests } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -73,6 +74,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
 
 const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(function* (
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
+  cachedShell?: OrchestrationV2ShellSnapshot,
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
   const client = {
@@ -88,7 +90,7 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     retryNow: Effect.void,
   });
   const cache = Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeedNone,
+    loadShell: () => Effect.succeed(Option.fromUndefinedOr(cachedShell)),
     saveShell,
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
@@ -124,7 +126,12 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       Effect.map(Option.getOrThrow),
     );
   });
-  yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
+  yield* send(
+    cachedShell === undefined
+      ? { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }
+      : { kind: "synchronized" },
+    () => true,
+  );
   return { state, send };
 });
 
@@ -376,6 +383,26 @@ describe("environment shell synchronization", () => {
         [4, v2Project.title],
         [4, "Changed at same sequence"],
       ]);
+    }),
+  );
+
+  it.effect("skips rewriting cached shell rows after an unchanged resume", () =>
+    Effect.gen(function* () {
+      const saves = yield* Ref.make(0);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* makePersistenceHarness(
+            () => Ref.update(saves, (count) => count + 1),
+            LIVE_SHELL_SNAPSHOT,
+          );
+          yield* h.send(
+            { kind: "thread.updated", sequence: 2, location: "active", thread: v2ThreadShell },
+            (snapshot) => snapshot.snapshotSequence === 2,
+          );
+          yield* TestClock.adjust("500 millis");
+        }),
+      );
+      expect(yield* Ref.get(saves)).toBe(0);
     }),
   );
 
@@ -1306,6 +1333,46 @@ describe("environment shell synchronization", () => {
         Effect.map(Option.getOrThrow),
       );
       expect(filled).toEqual([link(2)]);
+    }),
+  );
+
+  it.effect("attaches a deferred pull request loader only to a snapshot that has links", () =>
+    Effect.gen(function* () {
+      const link = (number: number): ThreadPullRequestLink => ({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+        source: "agent",
+        linkedAt: "2026-06-20T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      });
+      const jsonThread = {
+        ...v2ThreadShell,
+        createdAt: "2026-06-20T00:00:00.000Z",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+      };
+      const withoutLinks = yield* decodeShellSnapshotDeferringPullRequests({
+        ...v2ShellSnapshot,
+        threads: [jsonThread],
+      });
+      expect(withoutLinks).not.toHaveProperty("loadPullRequests");
+      const withLinks = yield* decodeShellSnapshotDeferringPullRequests({
+        ...v2ShellSnapshot,
+        threads: [{ ...jsonThread, pullRequests: [link(7)] }],
+      });
+      if (withLinks.loadPullRequests === undefined)
+        return expect.fail("expected a deferred loader");
+      expect(withoutLinks).not.toHaveProperty("loadPullRequests");
+      expect(withLinks.threads[0]?.pullRequests).toBeUndefined();
+      // The loader yields to the host before its first decode.
+      const loader = yield* withLinks.loadPullRequests.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("1 millis");
+      const links = yield* Fiber.join(loader);
+      expect(links.get(v2ThreadShell.id)).toEqual([link(7)]);
     }),
   );
 });
