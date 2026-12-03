@@ -317,8 +317,15 @@ describe("ProcessRunner.layer", () => {
         const runner = yield* ProcessRunner.ProcessRunner;
         const result = yield* runner.run({ command: "sh", args: ["-c", "echo $PPID"] });
 
-        expectHelperPid(result.stdout);
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
+        const helper = expectHelperPid(result.stdout);
+        const fs = yield* FileSystem.FileSystem;
+        for (const fd of [1, 2]) {
+          const own = yield* fs.readLink(`/proc/${process.pid}/fd/${fd}`);
+          if (own !== "/dev/null") {
+            expect(yield* fs.readLink(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
+          }
+        }
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
   // Node throws some spawn errnos, such as ENOMEM, instead of emitting "error".

@@ -105,6 +105,15 @@ index edd291c..5b14884 100644
    constructor(options) {
      this.options = options;
      try {
+@@ -186,7 +187,7 @@ class Proxy {
+       }
+       this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
+         env,
+-        stdio: ["inherit", "inherit", "inherit", "ipc"],
++        stdio: ["inherit", "ignore", "ignore", "ipc"],
+         windowsHide: true
+       });
+       this.pid = this.child.pid;
 @@ -295,21 +296,31 @@ class Proxy {
    }
    startTimer(key) {
