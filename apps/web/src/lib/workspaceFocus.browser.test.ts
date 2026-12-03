@@ -32,6 +32,33 @@ function setup() {
 }
 
 describe("workspace area focus", () => {
+  it("recovers focus from a removed list row to its neighbour without scrolling the list", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    const list = document.createElement("div");
+    list.style.cssText = "height: 100px; overflow-y: auto";
+    const rows = Array.from({ length: 20 }, (_, index) => {
+      const row = document.createElement("button");
+      row.textContent = `Row ${index}`;
+      row.style.cssText = "display: block; height: 30px";
+      list.append(row);
+      return row;
+    });
+    content.append(list);
+    panel.element.append(content);
+    list.scrollTop = list.scrollHeight;
+    const removed = rows[18]!;
+    removed.focus({ preventScroll: true });
+    removed.remove();
+    const scrolled = list.scrollTop;
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(list.scrollTop).toBe(scrolled);
+    expect([rows[17], rows[19]]).toContain(document.activeElement);
+  });
+
   it("cycles in workspace order in both directions, independent of DOM order", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);

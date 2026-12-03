@@ -116,13 +116,14 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   doc.addEventListener("focusin", remember);
 
-  const focusArea = (area: HTMLElement, restore = true) => {
+  const focusArea = (area: HTMLElement, restore = true, keepScroll = false) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
     const previous = restore ? lastFocused.get(key) : undefined;
     const belongs = (element: HTMLElement) =>
       workspaceArea(element) === area &&
       isWorkspaceElementVisible(element) &&
-      !element.matches(":disabled");
+      !element.matches(":disabled") &&
+      (!keepScroll || isInScrollView(element));
     const preferred = Array.from(
       area.querySelectorAll<HTMLElement>(
         '[data-workspace-focus-default], [data-sidebar-row][aria-current="page"], [data-settings-section][tabindex="0"], .xterm-helper-textarea, [contenteditable="true"]',
@@ -172,13 +173,13 @@ export function createWorkspaceFocusController(doc: Document) {
       const root = target.getRootNode();
       const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
       if (active === target || (active && target.contains(active))) {
-        if (target !== area && !isConversation) revealInScrollers(target);
+        if (target !== area && !isConversation && !keepScroll) revealInScrollers(target);
         return true;
       }
     }
     return false;
   };
-  const focus = (name: string, restore = true, selector?: string) => {
+  const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
       isWorkspaceElementVisible,
     );
@@ -203,7 +204,7 @@ export function createWorkspaceFocusController(doc: Document) {
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
-    return focusArea(area, restore);
+    return focusArea(area, restore, keepScroll);
   };
   const move = (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
     // HTML context menus close on blur, unlike modal dialogs and Base UI popups.
@@ -259,6 +260,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const areaName = workspaceArea(lost)?.dataset.workspaceArea;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     const label = lost.getAttribute("aria-label");
+    const list = scrollingAncestors(lost)[0];
+    const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -284,7 +287,29 @@ export function createWorkspaceFocusController(doc: Document) {
         dialog.focus({ preventScroll: true });
         if (doc.activeElement === dialog) return;
       }
-      if (!recoveryArea || !focus(recoveryArea)) focus("content");
+      if (!lost.isConnected && list?.isConnected && areaName === recoveryArea) {
+        let neighbour: HTMLElement | undefined;
+        let distance = Number.POSITIVE_INFINITY;
+        for (const element of list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) {
+          if (
+            element.tabIndex < 0 ||
+            element.matches(":disabled") ||
+            workspaceArea(element)?.dataset.workspaceArea !== areaName ||
+            !isWorkspaceElementVisible(element) ||
+            !isInScrollView(element)
+          )
+            continue;
+          const offset = Math.abs(element.getBoundingClientRect().top - lostTop);
+          if (offset < distance) {
+            neighbour = element;
+            distance = offset;
+          }
+        }
+        neighbour?.focus({ preventScroll: true });
+        if (neighbour && doc.activeElement === neighbour) return;
+      }
+      if (!recoveryArea || !focus(recoveryArea, true, undefined, true))
+        focus("content", true, undefined, true);
     });
   };
   doc.addEventListener("focusout", recover);
