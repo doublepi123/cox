@@ -707,20 +707,30 @@ describe("rankSearchGroups with keywords and picks", () => {
 });
 
 describe("recordThreadOpen", () => {
-  it("decays the open count, merges quick reopens, and keeps the latest picked queries", () => {
+  it("advances recency on quick reopens while keeping score decay anchored", () => {
     const first = recordThreadOpen(null, NOW, "  Upl ");
     expect(first).toEqual({ openedAt: NOW, score: 1, picks: [{ query: "upl", at: NOW }] });
     const reopened = recordThreadOpen(first, NOW + 60_000, "uploadthing");
     expect(reopened).toEqual({
-      openedAt: NOW,
+      openedAt: NOW + 60_000,
+      scoredAt: NOW,
       score: 1,
       picks: [
         { query: "uploadthing", at: NOW + 60_000 },
         { query: "upl", at: NOW },
       ],
     });
+    const uploadQuery = foldSearchQuery("upload");
+    expect(
+      scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: reopened }), NOW + DAY)?.score,
+    ).toBeCloseTo(
+      scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: first }), NOW + DAY)!.score,
+      9,
+    );
+
     const later = recordThreadOpen(reopened, NOW + SEARCH_RECENCY_HALF_LIFE_MS, "x".repeat(50));
     expect(later.score).toBe(1.5);
+    expect(later.scoredAt).toBeUndefined();
     expect(later.picks.map((pick) => pick.query)).toEqual(["x".repeat(32), "uploadthing", "upl"]);
     const repicked = recordThreadOpen(later, later.openedAt + DAY, "upl");
     expect(repicked.picks).toEqual([
@@ -728,6 +738,23 @@ describe("recordThreadOpen", () => {
       { query: "x".repeat(32), at: later.openedAt },
       { query: "uploadthing", at: NOW + 60_000 },
     ]);
+  });
+
+  it("uses openedAt for persisted entries predating scoredAt", () => {
+    const saved = {
+      openedAt: NOW,
+      score: 2,
+      picks: [{ query: "upl", at: NOW }],
+    };
+    expect(recordThreadOpen(saved, NOW + 60_000, "uploadthing")).toEqual({
+      openedAt: NOW + 60_000,
+      scoredAt: NOW,
+      score: 2,
+      picks: [
+        { query: "uploadthing", at: NOW + 60_000 },
+        { query: "upl", at: NOW },
+      ],
+    });
   });
 
   it("drops picks that no longer count when the thread is opened again", () => {

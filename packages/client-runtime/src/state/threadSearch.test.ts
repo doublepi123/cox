@@ -189,6 +189,7 @@ it("ranks recent threads by this client's own latest open", () => {
   };
   claimThreadOpen(envA, "thread-local", 5_000);
   expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(5_000);
+  expect(threadSearchSubject(thread, null).opens?.scoredAt).toBe(1_000);
   // Also when the server has no record of opens, as an older server would not.
   claimThreadOpen(envA, "thread-unrecorded", 6_000);
   expect(
@@ -250,4 +251,28 @@ it("sends one open per thread every ten minutes by this client's clock", () => {
   expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
   expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
   expect(claimThreadOpen(envA, "thread-open", 10 * minute)).toBe(true);
+});
+
+it("sends opens again after switching threads and keeps each local timestamp monotonic", () => {
+  expect(claimThreadOpen(envA, "thread-switch", 20_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-switch", 21_000)).toBe(false);
+  expect(claimThreadOpen(envA, "thread-switch-other", 22_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-switch", 23_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-switch-other", 18_000)).toBe(true);
+
+  expect(
+    threadSearchSubject(
+      {
+        environmentId: envA,
+        id: ThreadId.make("thread-switch-other"),
+        title: "Other",
+        branch: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+        updatedAt: "2026-10-01T00:00:00.000Z",
+        latestUserMessageAt: null,
+        opens: null,
+      },
+      null,
+    ).opens?.openedAt,
+  ).toBe(22_000);
 });

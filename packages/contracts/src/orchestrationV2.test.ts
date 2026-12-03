@@ -529,9 +529,13 @@ describe("thread open stats", () => {
       settledAt: null,
       deletedAt: null,
     };
-    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
+    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     expect(decode({ ...shell, opens }).opens).toEqual(opens);
+    expect(decode({ ...shell, opens: { ...opens, scoredAt: 0 } }).opens).toEqual({
+      ...opens,
+      scoredAt: 0,
+    });
     expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
   });
 });

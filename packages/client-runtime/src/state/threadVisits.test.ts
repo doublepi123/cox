@@ -329,3 +329,61 @@ it("retries rejected opens only once per connection generation", async () => {
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
 });
+
+it("retries a failed open when the already-read shell has not confirmed it", async () => {
+  using t = setup("open-retry-already-read", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  t.update({ opens: { openedAt: 500 } });
+  t.update({ opens: null });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("does not resend a lost-ack open or overwrite a later mark-unread", async () => {
+  using t = setup("open-confirmed-rewound-unread", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  t.update({
+    lastVisitedAt: "2026-01-01T00:00:05.999Z",
+    latestRun: { completedAt: at(6) },
+    opens: { openedAt: 2_000 },
+  });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("sends a fresh open when returning to a thread within the dedupe window", () => {
+  using t = setup("thread-reopen-after-leave", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: null,
+  });
+  const unmount = t.mount();
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+  unmount();
+
+  vi.advanceTimersByTime(1_000);
+  const remount = t.mount();
+  expect(t.visits).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+  ]);
+  remount();
+});
