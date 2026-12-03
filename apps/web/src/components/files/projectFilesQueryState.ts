@@ -226,7 +226,7 @@ export function useProjectFilePickerQuery(
   );
 
   return {
-    entries: search.isPending ? [] : search.entries,
+    entries: search.entries,
     error: search.error,
     isPending: search.isPending,
     matchedQuery: search.searchedQuery,

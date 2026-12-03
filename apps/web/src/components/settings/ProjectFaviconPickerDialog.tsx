@@ -80,6 +80,10 @@ export function ProjectFaviconPickerDialog(props: {
     run: async () => onSelect(match.path),
   }));
 
+  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
+    ? highlightedItemValue
+    : (items[0]?.value ?? null);
+
   return (
     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
       {props.open ? (
@@ -122,6 +126,7 @@ export function ProjectFaviconPickerDialog(props: {
             }
             inputProps={{ placeholder: t("Search image files…") }}
             mode="none"
+            items={items.map((item) => item.value)}
             onItemHighlighted={(value) => {
               setHighlightedItemValue(typeof value === "string" ? value : null);
             }}
@@ -139,11 +144,11 @@ export function ProjectFaviconPickerDialog(props: {
                   ? [{ value: "project-favicon-files", label: props.projectName, items }]
                   : []
               }
-              highlightedItemValue={highlightedItemValue}
+              highlightedItemValue={activeItemValue}
               isActionsOnly={false}
               keybindings={keybindings}
               onExecuteItem={(item) => {
-                if (item.kind !== "action") return;
+                if (item.kind !== "action" || result.isPending) return;
                 props.onOpenChange(false);
                 void item.run();
               }}

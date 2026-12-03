@@ -97,8 +97,13 @@ vi.mock("~/state/queries", () => ({
   useProjectPathSearch: vi.fn(),
 }));
 
+import { useProjectPathSearch } from "~/state/queries";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
-import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
+import {
+  useProjectEntriesQuery,
+  useProjectFilePickerQuery,
+  useProjectFileQuery,
+} from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -134,7 +139,24 @@ describe("project query refresh", () => {
     projectMocks.listEntries.mockReset();
     projectMocks.optimisticFile.mockReset();
     projectMocks.readFile.mockReset();
+    vi.mocked(useProjectPathSearch).mockReset();
     reactHooks.reset();
+  });
+
+  it("keeps prior picker entries visible while a refined search is pending", () => {
+    const entries = [{ path: "src/previous.ts", kind: "file" }] as never;
+    vi.mocked(useProjectPathSearch).mockReturnValue({
+      entries,
+      error: null,
+      isPending: true,
+      searchedQuery: "previous",
+    } as never);
+
+    const result = useProjectFilePickerQuery(environmentId, "/repo", "previously", 20);
+
+    expect(result.entries).toBe(entries);
+    expect(result.isPending).toBe(true);
+    expect(result.matchedQuery).toBe("previous");
   });
 
   it("does not query or expose optimistic file contents without read permission", () => {
