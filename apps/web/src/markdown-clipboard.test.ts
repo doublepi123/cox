@@ -164,6 +164,51 @@ function renderedCodeBlock(lines: ReadonlyArray<string>): FakeElement {
 }
 
 describe("serializeRenderedMarkdownFragment", () => {
+  it.each(["Type &copy; for the sign", "Use &#35; or &amp; here"])(
+    "copies a literal character reference that the chat shows as text: %s",
+    (value) => {
+      const container = new FakeElement("DIV").append(new FakeText(value));
+      const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
+      expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+    },
+  );
+
+  it("copies a bare web address as shown when its destination is the normalized spelling", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
+        new FakeText("https://de.wikipedia.org/wiki/Straße"),
+      ),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "https://de.wikipedia.org/wiki/Straße",
+    );
+  });
+
+  it("keeps both items when copying a list that starts at the nine-digit marker limit", () => {
+    const rendered = readBack("999999999. first\n1. second");
+    expect(rendered.properties.start).toBe("999999999");
+    expect(elementsOf(rendered).map(textOf)).toEqual(["first", "second"]);
+    const list = new FakeElement("OL", [], { start: "999999999" }).append(
+      new FakeElement("LI").append(new FakeText("first")),
+      new FakeElement("LI").append(new FakeText("second")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    const reread = readBack(copied);
+    expect(reread.tagName).toBe("ol");
+    expect(reread.properties.start).toBe("999999999");
+    expect(elementsOf(reread).map(textOf)).toEqual(["first", "second"]);
+  });
+
+  it("keeps the shown numbers when copying items past the nine-digit marker limit", () => {
+    const list = new FakeElement("OL", [], { start: "1000000000" }).append(
+      new FakeElement("LI").append(new FakeText("second")),
+      new FakeElement("LI").append(new FakeText("third")),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
+      "1000000000. second\n1000000001. third",
+    );
+  });
+
   it("leaves closing brackets in prose and escapes them in link labels", () => {
     const prose = new FakeElement("DIV").append(new FakeText("Tags [WIP] and [done]"));
     expect(serializeRenderedMarkdownFragment(asNode(prose))).toBe("Tags \\[WIP] and \\[done]");

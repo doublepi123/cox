@@ -185,9 +185,15 @@ function numberedListItems(list: Element): Array<{ item: Element; number: number
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  let cap = Infinity;
   return (
     items
-      .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
+      .map(({ item, number }, index) => {
+        if (index === 0 || item.hasAttribute("value")) {
+          cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        }
+        return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+      })
       .join("\n") + "\n\n"
   );
 }
@@ -225,7 +231,8 @@ function serializeDetails(details: Element): string {
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
 // backticks, opening brackets, tag or autolink starts, and emphasis or strikethrough runs (user
 // remark-gfm sets singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|\*+|_+|~{2,}/g;
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
@@ -252,6 +259,20 @@ function escapeProse(text: string): string {
       return match.replace(/[\s\S]/g, "\\$&");
     });
   });
+}
+
+function autolinksBare(label: string, href: string): boolean {
+  if (!/^https?:/i.test(href)) return label === href;
+  if (
+    !/^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) ||
+    /&#?[A-Za-z0-9]+;/.test(href)
+  )
+    return false;
+  try {
+    return new URL(label).href === new URL(href).href;
+  } catch {
+    return false;
+  }
 }
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
@@ -322,14 +343,11 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     const href = destinations.get(node);
     if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
-    if (label === href) continue;
+    if (autolinksBare(label, href)) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
-    const destination = href.replaceAll("&", "&amp;");
     parts.push(
       prefix,
-      label.replace(/\S(?:[^\n]*\S)?/g, (line) =>
-        markdownAnchor(escapeProse(line), destination, false),
-      ),
+      label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
     );
     resultEnd = end;
   }
@@ -338,7 +356,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+  const destination = escapeTablePipes(
+    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    inTableCell,
+  );
   // Prose leaves `]` bare, but inside a label it would end the label. Drive paths stay literal.
   const text = label
     .split(/((?<![\\`])(`+)(?!`)[\s\S]*?(?<!`)\2(?!`))/)
@@ -368,7 +389,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  if (shown === href) return escapeTablePipes(href, inTableCell);
+  if (autolinksBare(shown, href)) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;
