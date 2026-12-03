@@ -40,6 +40,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import type { PreviewStreamDownload } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { downloadPreviewCapture } from "../browser/previewCaptureDownload";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -3177,31 +3178,12 @@ export default function ChatView(props: ChatViewProps) {
     if (download.sizeBytes <= 0 || download.sizeBytes > limit) {
       throw new Error(t("This capture exceeds the attachment limit."));
     }
-    const response = await fetch(download.url, {
-      credentials: "include",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok || !response.body) throw new Error(t("Could not download the capture."));
-    const reader = response.body.getReader();
-    const bytes = new Uint8Array(download.sizeBytes);
-    let offset = 0;
-    try {
-      while (true) {
-        const part = await reader.read();
-        if (part.done) break;
-        if (offset + part.value.byteLength > bytes.byteLength) {
-          throw new Error(t("Could not download the capture."));
-        }
-        bytes.set(part.value, offset);
-        offset += part.value.byteLength;
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-    }
-    if (offset !== bytes.byteLength) throw new Error(t("Could not download the capture."));
-    const staged = composerRef.current?.attachCapture?.(thread, new File([bytes], name, { type }));
+    const file = await downloadPreviewCapture(
+      download,
+      { name, type },
+      t("Could not download the capture."),
+    );
+    const staged = composerRef.current?.attachCapture?.(thread, file);
     if (!staged) throw new Error(t("Open the chat this capture came from and try again."));
     if (!(await staged)) throw new Error(t("The capture could not be added to this draft."));
   };
