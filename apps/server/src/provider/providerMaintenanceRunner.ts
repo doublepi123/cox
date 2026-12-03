@@ -207,6 +207,13 @@ export function toProgressLine(line: string): string | null {
     : `${text.slice(0, UPDATE_PROGRESS_MAX_LENGTH - 1)}…`;
 }
 
+function installationTargetKey(
+  provider: ProviderDriverKind,
+  update: ProviderMaintenanceCommandAction,
+): string {
+  return ["installation", provider, update.lockKey, update.executable, ...update.args].join("\0");
+}
+
 function describeCommand(command: ProviderMaintenanceCommandAction): string {
   const executable = command.executable.split(/[\\/]/).pop() || command.executable;
   return [executable, ...command.args].join(" ");
@@ -367,7 +374,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
-    const targetKey = `instance:${instanceId}`;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -380,15 +386,48 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       });
     }
 
+    const targetKey = installationTargetKey(provider, update);
+    const stateRecipientsFor = Effect.fn("ProviderMaintenanceRunner.stateRecipientsFor")(function* (
+      installationKey: string,
+    ) {
+      const providers = yield* providerRegistry.getProviders;
+      const siblings = yield* Effect.forEach(
+        providers.filter(
+          (candidate) =>
+            candidate.instanceId !== instanceId &&
+            candidate.driver === provider &&
+            candidate.enabled,
+        ),
+        (candidate) =>
+          providerRegistry
+            .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
+            .pipe(
+              Effect.map((sibling) =>
+                sibling.update &&
+                installationTargetKey(provider, sibling.update) === installationKey
+                  ? [candidate.instanceId]
+                  : [],
+              ),
+            ),
+        { concurrency: "unbounded" },
+      );
+      return [instanceId, ...siblings.flat()];
+    });
+    const stateRecipientsRef = yield* Ref.make(yield* stateRecipientsFor(targetKey));
+
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
-      providerRegistry.setProviderMaintenanceActionState({
-        instanceId,
-        action: "update",
-        state,
-        targetVersion,
-      });
+      Ref.get(stateRecipientsRef).pipe(
+        Effect.flatMap((instanceIds) =>
+          providerRegistry.setProviderMaintenanceActionState({
+            instanceIds,
+            action: "update",
+            state,
+            targetVersion,
+          }),
+        ),
+      );
     const setQueuedState = setUpdateState(
       makeUpdateState({
         status: "queued",
@@ -438,6 +477,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   message: "Provider installation changed. Refresh and try again.",
                 }),
               );
+            }
+            const freshTargetKey = installationTargetKey(provider, fresh.update);
+            if (freshTargetKey !== targetKey) {
+              const previous = yield* Ref.get(stateRecipientsRef);
+              const next = yield* stateRecipientsFor(freshTargetKey);
+              yield* providerRegistry.setProviderMaintenanceActionState({
+                instanceIds: previous.filter((id) => !next.includes(id)),
+                action: "update",
+                state: null,
+              });
+              yield* Ref.set(stateRecipientsRef, next);
+              yield* setRunningMessage("Checking for the latest version");
             }
 
             const manifest = yield* manifestService.current;

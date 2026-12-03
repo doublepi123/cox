@@ -3253,7 +3253,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               yield* registry.setProviderMaintenanceActionState({
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update",
                 state,
               });
@@ -3276,7 +3276,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               const input = {
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update" as const,
                 state,
                 targetVersion: "0.9.0",

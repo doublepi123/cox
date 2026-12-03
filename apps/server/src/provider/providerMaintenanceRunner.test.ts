@@ -171,7 +171,7 @@ function makeRegistry(
     const setProviderMaintenanceActionState = Effect.fn(
       "providerMaintenanceRunner.test.setProviderMaintenanceActionState",
     )(function* (input: {
-      readonly instanceId: ProviderInstanceId;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly action: "update";
       readonly state: ServerProviderUpdateState | null;
     }) {
@@ -181,7 +181,7 @@ function makeRegistry(
       }
       return yield* Ref.updateAndGet(providersRef, (providers) =>
         providers.map((candidate) => {
-          if (candidate.instanceId !== input.instanceId) {
+          if (!input.instanceIds.includes(candidate.instanceId)) {
             return candidate;
           }
           if (!updateState) {
@@ -313,6 +313,123 @@ describe("providerMaintenanceRunner", () => {
             calls.push({ command, args });
             return { stdout: "updated" };
           }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("shares update progress with enabled siblings on the same installation", () => {
+    const sibling = {
+      ...baseNativeCliProvider,
+      instanceId: ProviderInstanceId.make("nativeCli-secondary"),
+    };
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry([baseNativeCliProvider, sibling]);
+      const updater = yield* makeTestRunner(registry);
+
+      const result = yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+
+      assert.deepStrictEqual(
+        result.providers.map((provider) => [provider.instanceId, provider.updateState?.status]),
+        [
+          [NATIVE_CLI_INSTANCE_ID, "succeeded"],
+          [sibling.instanceId, "succeeded"],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    );
+  });
+
+  it.effect("moves progress when fresh command identity changes under the same lock", () => {
+    const selected = NATIVE_CLI_INSTANCE_ID;
+    const oldSibling = ProviderInstanceId.make("nativeCli-old-command");
+    const newSibling = ProviderInstanceId.make("nativeCli-new-command");
+    const oldCapabilities = makeProviderMaintenanceCapabilities({
+      provider: NATIVE_CLI_DRIVER,
+      packageName: null,
+      updateExecutable: "native-agent",
+      updateArgs: ["update"],
+      updateLockKey: "shared-native-install",
+    });
+    const newCapabilities = makeProviderMaintenanceCapabilities({
+      provider: NATIVE_CLI_DRIVER,
+      packageName: null,
+      updateExecutable: "native-agent",
+      updateArgs: ["update", "--managed"],
+      updateLockKey: "shared-native-install",
+    });
+    const providers = [
+      baseNativeCliProvider,
+      { ...baseNativeCliProvider, instanceId: oldSibling },
+      { ...baseNativeCliProvider, instanceId: newSibling },
+    ];
+    const recipients: Array<{
+      readonly status: string | null;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+    }> = [];
+
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(providers);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, _provider, options) =>
+          Effect.succeed(
+            instanceId === selected
+              ? options?.fresh
+                ? newCapabilities
+                : oldCapabilities
+              : instanceId === oldSibling
+                ? oldCapabilities
+                : newCapabilities,
+          ),
+        setProviderMaintenanceActionState: (input) => {
+          recipients.push({
+            status: input.state?.status ?? null,
+            instanceIds: input.instanceIds,
+          });
+          return registry.setProviderMaintenanceActionState(input);
+        },
+      });
+
+      const result = yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+      const matchingIdentity = [selected, newSibling];
+
+      assert.deepStrictEqual(recipients.find((entry) => entry.status === "queued")?.instanceIds, [
+        selected,
+        oldSibling,
+      ]);
+      assert.deepStrictEqual(recipients.find((entry) => entry.status === null)?.instanceIds, [
+        oldSibling,
+      ]);
+      assert.ok(
+        recipients.some(
+          (entry) =>
+            entry.status === "running" &&
+            entry.instanceIds.length === matchingIdentity.length &&
+            matchingIdentity.every((id) => entry.instanceIds.includes(id)),
+        ),
+      );
+      assert.deepStrictEqual(
+        result.providers.map((provider) => [provider.instanceId, provider.updateState?.status]),
+        [
+          [selected, "succeeded"],
+          [oldSibling, undefined],
+          [newSibling, "succeeded"],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
         ),
       ),
     );
