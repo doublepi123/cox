@@ -270,6 +270,107 @@ it.effect("dispatch rejects a message when its managed worktree cannot be recrea
   }).pipe(Effect.provide(layer));
 });
 
+it.effect.each([
+  { label: "fails a send that starts a turn", running: false },
+  { label: "still steers a running turn", running: true },
+  { label: "fails a fresh send while a turn runs", running: true, extra: { freshContext: true } },
+  {
+    label: "fails an output-schema send while a turn runs",
+    running: true,
+    extra: { outputSchema: { type: "object" } },
+  },
+])("sendToThread with a missing worktree that cannot be recreated $label", ({ running, extra }) => {
+  const projectId = ProjectId.make("project:thread-management:worktree-gone");
+  const threadId = ThreadId.make("thread:thread-management:worktree-gone");
+  const dispatched: Array<string> = [];
+  const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(
+      Layer.succeed(ThreadWorktreeRestore, {
+        takeRecreated: () => Effect.undefined,
+        restore: () =>
+          Effect.fail(
+            new WorktreeRecreateNoBaseError({
+              worktreePath: "/worktrees/gone",
+              branch: "t3/gone",
+            }),
+          ),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+        ensureTranscript: () => Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+      }),
+    ),
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: {
+              id: threadId,
+              projectId,
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/worktrees/gone",
+              branch: "t3/gone",
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+            },
+            runs: running
+              ? [
+                  {
+                    id: RunId.make("run:thread-management:worktree-gone"),
+                    status: "running",
+                    activeAttemptId: "attempt:thread-management:worktree-gone",
+                  },
+                ]
+              : [],
+            providerTurns: running
+              ? [
+                  {
+                    runAttemptId: "attempt:thread-management:worktree-gone",
+                    status: "running",
+                  },
+                ]
+              : [],
+            messages: [],
+            turnItems: [],
+          } as unknown as OrchestrationV2ThreadProjection),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push(command.type);
+            return { sequence: 1, storedEvents: [] } as never;
+          }),
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provideMerge(layerReceiptsTest),
+  );
+
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const error = yield* Effect.flip(
+      threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("command:thread-management:worktree-gone"),
+        messageId: MessageId.make("message:thread-management:worktree-gone"),
+        text: "Reply with ok.",
+        attachments: [],
+        mode: "auto",
+        ...extra,
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+    );
+    const steers = running && extra === undefined;
+    // The mock records no message, so a dispatched send ends in the projection read.
+    expect(error._tag).toBe(
+      steers ? "ThreadManagementDurableRunProjectionError" : "OrchestratorCommandRejectedError",
+    );
+    expect(dispatched).toEqual(steers ? ["message.dispatch"] : []);
+  }).pipe(Effect.provide(layerTest));
+});
+
 for (const type of ["thread.project.move", "thread.project.move-agent"] as const) {
   it.effect(`${type} refuses a provider disabled by the target project before dispatch`, () => {
     const projectId = ProjectId.make("project:disabled-move-target");
