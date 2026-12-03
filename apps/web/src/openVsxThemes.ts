@@ -350,7 +350,9 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
     colors,
     ...(typeof value.tokenColors === "string" && value.tokenColors.trim()
       ? { tokenColors: value.tokenColors }
-      : {}),
+      : Array.isArray(value.tokenColors)
+        ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
+        : {}),
   };
 }
 
@@ -612,7 +614,7 @@ async function loadThemeObject(
       isRecord(defaultForeground) && isRecord(defaultForeground.settings)
         ? defaultForeground.settings.foreground
         : undefined;
-    delete value.tokenColors;
+    value.tokenColors = tokenColors;
     if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
       value.colors = {
         ...(isRecord(value.colors) ? value.colors : {}),
@@ -644,6 +646,10 @@ async function loadThemeObject(
       ...(isRecord(base.colors) ? base.colors : {}),
       ...(isRecord(value.colors) ? value.colors : {}),
     },
+    // Later rules win ties, so the including theme's rules follow its base's.
+    tokenColors: [base.tokenColors, value.tokenColors].flatMap((rules) =>
+      Array.isArray(rules) ? rules : [],
+    ),
   };
   cache.set(path, resolved);
   return resolved;

@@ -8,6 +8,9 @@ import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
+import { getRenderedAppearance, refreshTheme } from "../hooks/useTheme";
+import { applyThemePalette, installCustomTheme, removeCustomTheme } from "../themePalette";
+import { parseVsCodeThemeFile } from "../vscodeThemeImport";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
 import {
@@ -655,6 +658,38 @@ describe("ChatMarkdown skill chips", () => {
 });
 
 describe("ChatMarkdown markdown fences", () => {
+  it("updates the visible code tokens when applying an imported VS Code theme", async () => {
+    setup();
+    const appearance = getRenderedAppearance();
+    const theme = installCustomTheme(
+      parseVsCodeThemeFile({
+        name: "Fence preview test",
+        type: appearance,
+        colors: {
+          "editor.background": appearance === "light" ? "#ffffff" : "#101010",
+          "editor.foreground": appearance === "light" ? "#222222" : "#eeeeee",
+        },
+        tokenColors: [{ scope: "keyword.control", settings: { foreground: "#fa12de" } }],
+      }),
+    );
+    using _theme = {
+      [Symbol.dispose]() {
+        removeCustomTheme(theme.id);
+        refreshTheme();
+      },
+    };
+    await using screen = await renderText("```typescript\nif (true) run();\n```");
+    const keywordColor = () => {
+      const keyword = [
+        ...screen.container.querySelectorAll(".chat-markdown-shiki .line span"),
+      ].find((span) => span.textContent?.trim() === "if");
+      return keyword ? getComputedStyle(keyword).color : null;
+    };
+    await expect.poll(keywordColor).not.toBeNull();
+    await act(() => applyThemePalette(theme.id, appearance));
+    await expect.poll(keywordColor).toBe("rgb(250, 18, 222)");
+  });
+
   it("reads Arabic and Hebrew lines right to left while text fences stay left to right", async () => {
     setup();
     await using screen = await renderText(
