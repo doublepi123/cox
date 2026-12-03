@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { materializeClaudeGatewaySettings } from "../../provider/ClaudeGatewaySettings.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import { isReasoningPlaceholder } from "@t3tools/shared/orchestrationV2Timeline";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
@@ -9954,6 +9955,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               settled !== undefined &&
               !isClaudeProviderContinuationTurn(settled.input) &&
               text.length > 0 &&
+              !repeatsAttachmentPrompt(settled.input.message, text) &&
               (yield* Ref.get(activeTurn)) === null
             ) {
               yield* emitProviderEvent({
