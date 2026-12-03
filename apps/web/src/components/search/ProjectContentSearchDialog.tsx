@@ -68,6 +68,7 @@ function SearchOptionButton(props: {
           pressed={props.active}
           size="segmented"
           variant="segmented"
+          onMouseDown={(event) => event.preventDefault()}
           onClick={props.onClick}
         />
       }
