@@ -2328,6 +2328,35 @@ it.each([60, 100])("prepares all %i pages of a table-heavy Word report", async (
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
+describe("scaled text preview keyboard scrolling", () => {
+  it("scrolls one screen per Space and Shift+Space press on a scaled track", async () => {
+    await using screen = await render(
+      <div style={{ display: "flex", height: 580, width: 600 }}>
+        <VirtualTablePreview
+          name="big.txt"
+          count={1_000_000}
+          columns={1}
+          source
+          getRows={(page) => Array.from({ length: 32 }, (_, i) => [`line-${page * 32 + i + 1}`])}
+        />
+      </div>,
+    );
+    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+    const firstVisibleRow = () =>
+      [...screen.container.querySelectorAll<HTMLElement>("[data-preview-row]")].find(
+        (row) => row.getBoundingClientRect().bottom > viewport().getBoundingClientRect().top + 1,
+      );
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("0"));
+    viewport().focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("20"));
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("40"));
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("20"));
+  });
+});
+
 describe("standalone Mermaid previews", () => {
   it.each([
     'A@{ "img": "//attacker.invalid/pixel.png" }',
