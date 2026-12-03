@@ -5,6 +5,7 @@ import { classifyMarkdownImageSource } from "./markdownImages.js";
 describe("classifyMarkdownImageSource", () => {
   it.each([
     ["images/result.png", "/workspace/project", "/workspace/project/images/result.png"],
+    ["./a%5Cb.png", "/workspace/project", "/workspace/project/./a\\b.png"],
     [
       "images\\result.png",
       "C:\\Users\\dara\\project",
