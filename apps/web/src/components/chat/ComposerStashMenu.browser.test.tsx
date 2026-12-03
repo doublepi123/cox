@@ -252,6 +252,7 @@ it.each([false, true])(
     await expect.element(stash()).toBeInTheDocument();
     await press("{Escape}");
     await expect.element(stash()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(timeline);
 
     await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
     await userEvent.click(badge);
@@ -262,6 +263,16 @@ it.each([false, true])(
     expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
   },
 );
+
+it("keeps repeated Enter from changing a restored prompt", async () => {
+  await using _screen = await render(<Composer />);
+  await focus(editor().element());
+  await press("{Enter>3/}");
+  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(editor()).toHaveValue("first prompt");
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("first prompt\n");
+});
 
 it("leaves modified Enter in the composer alone while the stash is open", async () => {
   await using _screen = await render(<Composer />);
