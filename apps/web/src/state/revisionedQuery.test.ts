@@ -177,6 +177,16 @@ describe("revisionedQuery", () => {
     expect(fetches()).toBe(2);
   });
 
+  it("refetches when the first branch status arrives after the diff read", async () => {
+    const { mount, fetches } = setup();
+    (await mount("mutation-1"))();
+    expect(fetches()).toBe(1);
+    (await mount("mutation-1", { detail: "second-branch" }))();
+    expect(fetches()).toBe(2);
+    (await mount("mutation-1", { detail: "second-branch" }))();
+    expect(fetches()).toBe(2);
+  });
+
   it("leaves a fetch that began after the revision changed to finish", async () => {
     let fetches = 0;
     const registry = AtomRegistry.make();

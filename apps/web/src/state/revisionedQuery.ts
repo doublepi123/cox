@@ -55,6 +55,7 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
               revision !== null || detail !== undefined;
           revisions.set(query, revision);
           if (detail !== undefined) details.set(query, detail);
+          else if (!details.has(query)) details.set(query, null);
           const value = get(query);
           // Deferred: this builds while React renders, and a refresh would synchronously
           // re-render the query's other readers, which React rejects.

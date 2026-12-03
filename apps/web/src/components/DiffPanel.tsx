@@ -480,23 +480,30 @@ export default function DiffPanel({
         }
       : undefined;
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
-  const readsWorkingTree = branchDiffPreviewInput?.sourceKind === "working-tree";
+  const readsStatus = branchDiffPreviewInput !== undefined && selectedCommitSha === null;
   const selectedRepositoryStatus = useEnvironmentQuery(
-    readsWorkingTree && activeThread && gitCwd && gitCwd !== activeCwd
+    readsStatus && activeThread && gitCwd && gitCwd !== activeCwd
       ? vcsEnvironment.status({ environmentId: activeThread.environmentId, input: { cwd: gitCwd } })
       : null,
   );
-  const workingTreeStatus = readsWorkingTree
+  const previewStatus = readsStatus
     ? (gitCwd === activeCwd ? gitStatusQuery : selectedRepositoryStatus).data
     : undefined;
-  const workingTreeRevision = workingTreeStatus
+  const statusRevision = previewStatus
     ? JSON.stringify([
-        workingTreeStatus.refName,
-        workingTreeStatus.workingTree.files.map(({ path, insertions, deletions }) => [
+        previewStatus.refName,
+        previewStatus.workingTree.files.map(({ path, insertions, deletions }) => [
           path,
           insertions,
           deletions,
         ]),
+        ...(selectedGitScope === "unstaged"
+          ? []
+          : [
+              previewStatus.branchChanges?.baseRef,
+              previewStatus.branchChanges?.insertions,
+              previewStatus.branchChanges?.deletions,
+            ]),
       ])
     : undefined;
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
@@ -509,7 +516,7 @@ export default function DiffPanel({
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
-          workingTreeRevision === undefined ? {} : { detail: workingTreeRevision },
+          statusRevision === undefined ? {} : { detail: statusRevision },
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom);

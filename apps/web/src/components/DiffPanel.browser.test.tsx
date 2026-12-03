@@ -1228,3 +1228,61 @@ it("selects the first matching base ref on Enter after searching", async () => {
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
 });
+
+it("shows the checked-out branch changes when Changes becomes visible", async () => {
+  using context = setup("origin/orphan");
+  const base = preview();
+  let branch = "dev";
+  const status = (refName: string) =>
+    AsyncResult.success({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName,
+      hasWorkingTreeChanges: false,
+      workingTree: { rootPath: cwd, files: [], insertions: 0, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    });
+  const statusAtom = Atom.make(status(branch));
+  state.status = statusAtom;
+  state.previews.set(
+    "main",
+    Atom.readable(() =>
+      AsyncResult.success({
+        ...base,
+        sources: [
+          {
+            ...base.sources[0]!,
+            files: [{ path: branch + ".txt", previousPath: null, additions: 1, deletions: 0 }],
+          },
+        ],
+      }),
+    ),
+  );
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  const renderPanel = (visible: boolean) => (
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible={visible}
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(renderPanel(true));
+  await expect
+    .element(screen.getByRole("option", { name: "dev.txt", exact: true }))
+    .toBeInTheDocument();
+  await screen.rerender(renderPanel(false));
+  branch = "next";
+  await act(() => context.registry.set(statusAtom, status(branch)));
+  await screen.rerender(renderPanel(true));
+  await expect
+    .element(screen.getByRole("option", { name: "next.txt", exact: true }))
+    .toBeInTheDocument();
+});
