@@ -1,9 +1,4 @@
-import {
-  type CommandId,
-  type GitRunStackedActionResult,
-  type RepositoryIdentity,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type CommandId, type GitRunStackedActionResult, type ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,38 +6,7 @@ import * as Option from "effect/Option";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-
-export interface CreatedPullRequestKey {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly url: string;
-}
-
-export function createdPullRequestKey(
-  result: Pick<GitRunStackedActionResult, "pr">,
-  /** Of the repository the action ran in, which a tracked repository does not share with its project. */
-  identity: RepositoryIdentity | null | undefined,
-): CreatedPullRequestKey | null {
-  const { status, number, url } = result.pr;
-  if ((status !== "created" && status !== "opened_existing") || number === undefined || !url) {
-    return null;
-  }
-  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-  if (parsed !== undefined) {
-    return { host: parsed.host, repository: parsed.repository, number: parsed.number, url };
-  }
-  const kind = identity?.provider;
-  const repository = sourceControlDefinitions.repositorySelector(identity);
-  if (!identity || kind === undefined || repository === null) return null;
-  return {
-    host: sourceControlDefinitions.changeRequestHost(identity, kind),
-    repository: repository.toLowerCase(),
-    number,
-    url,
-  };
-}
+import { createdPullRequestKey } from "./createdPullRequestKey.ts";
 
 /**
  * Never fails: the git action already succeeded and its result is on its way to the client, so

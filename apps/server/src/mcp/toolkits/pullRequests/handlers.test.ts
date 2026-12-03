@@ -6,9 +6,11 @@ import {
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
   type OrchestrationProjectShell,
+  type PullRequestDetail,
   type PullRequestRef,
   type PullRequestReviewGuideResult,
   type ThreadPullRequestLink,
+  SourceControlProviderError,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -22,6 +24,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
@@ -141,6 +144,7 @@ interface HarnessOptions {
   readonly project?: OrchestrationProjectShell | null;
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
+  readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly generate?: (
     input: PullRequestRef,
   ) => Effect.Effect<
@@ -150,6 +154,29 @@ interface HarnessOptions {
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
+
+const OPEN_PR = {
+  url: "https://github.com/t3tools/t3code/pull/43",
+  baseBranch: "main",
+  headBranch: "tools",
+  number: 43,
+};
+
+const DETAIL = {
+  state: "open",
+  isDraft: false,
+  title: "Add tools",
+  body: "Adds tools.",
+  headBranch: "tools",
+  baseBranch: "main",
+  headSha: "abc123",
+  labels: [{ name: "skip", color: null }],
+  mergeability: "mergeable",
+  additions: 1,
+  deletions: 2,
+  changedFiles: 3,
+  updatedAt: "2026-11-30T00:00:00.000Z",
+} as unknown as PullRequestDetail;
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -217,6 +244,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
       dispatch,
     }),
+    Layer.mock(GitManager.GitManager)(options.git ?? {}),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     McpToolAccessTestkit.liveThreadsLayer,
   );
@@ -726,6 +754,321 @@ describe("pull request toolkit handlers", () => {
       ]);
     }),
   );
+
+  describe("pull_request_create", () => {
+    it.effect("pushes and opens the PR from this thread's checkout, then links it", () =>
+      Effect.gen(function* () {
+        const asked: Array<Parameters<GitManager.GitManager["Service"]["createPullRequest"]>[0]> =
+          [];
+        const harness = yield* makeHarness({
+          thread: { ...makeThread([]), branch: "tools", worktreePath: "/workspace/worktree" },
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                asked.push(input);
+                return {
+                  status: "created" as const,
+                  ...OPEN_PR,
+                  title: input.title,
+                };
+              }),
+          },
+        });
+        const result = yield* harness.call("pull_request_create", {
+          title: "Add tools",
+          body: "Adds tools.",
+          base: "main",
+          head: "tools",
+        });
+        expect(result).toEqual({
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 43,
+          url: OPEN_PR.url,
+          headBranch: "tools",
+          created: true,
+        });
+        expect(asked).toEqual([
+          {
+            cwd: "/workspace/worktree",
+            headBranch: "tools",
+            projectId: PROJECT_ID,
+            title: "Add tools",
+            body: "Adds tools.",
+            baseBranch: "main",
+          },
+        ]);
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", number: 43, source: "created" },
+        ]);
+      }),
+    );
+
+    it.effect("returns the branch's open PR without linking it twice", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(43, { headBranch: "tools", source: "created" })]),
+          git: {
+            createPullRequest: () =>
+              Effect.succeed({
+                status: "opened_existing" as const,
+                ...OPEN_PR,
+                title: "Add tools",
+              }),
+          },
+        });
+        expect(
+          yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
+        ).toMatchObject({ number: 43, created: false });
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("links the PR it opened and says when its labels were not added", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([]),
+          git: {
+            createPullRequest: (input) =>
+              Effect.succeed({
+                status: "created" as const,
+                ...OPEN_PR,
+                title: input.title,
+                labelsAdded: false,
+              }),
+          },
+        });
+        const result = yield* harness.call("pull_request_create", {
+          title: "Add tools",
+          body: "Adds tools.",
+          labels: ["skip"],
+        });
+        expect(result).toMatchObject({ number: 43, note: expect.stringContaining("labels") });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", number: 43, source: "created" },
+        ]);
+      }),
+    );
+
+    it.effect("links the PR it opened and says when it could not be made a draft", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([]),
+          git: {
+            createPullRequest: () =>
+              Effect.succeed({
+                status: "created" as const,
+                ...OPEN_PR,
+                title: "Add tools",
+                notDrafted: "This host cannot draft a change request.",
+              }),
+          },
+        });
+        const result = yield* harness.call("pull_request_create", {
+          title: "Add tools",
+          body: "Adds tools.",
+          draft: true,
+        });
+        expect(result).toMatchObject({
+          number: 43,
+          url: OPEN_PR.url,
+          created: true,
+          note: "It is open, and was not made a draft: This host cannot draft a change request. Say so, and leave it open.",
+        });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", number: 43, source: "created" },
+        ]);
+      }),
+    );
+
+    it.effect("says when the host accepted the PR but does not list it yet", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([]),
+          git: {
+            createPullRequest: () =>
+              Effect.succeed({
+                status: "created" as const,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: "Add tools",
+                notDrafted: "The host does not list it yet.",
+              }),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_create", { title: "Add tools", body: "Adds tools.", draft: true })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestCreateFailedError" });
+        expect(error.message).toBe(
+          "The host accepted the PR but does not list it yet. Find it on the host. It was not made a draft.",
+        );
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("says the branch was pushed and why the PR did not open", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([]),
+          git: {
+            createPullRequest: () =>
+              Effect.fail(
+                new GitManager.GitPullRequestNotOpenedError({
+                  cwd: "/repo",
+                  branch: "tools",
+                  push: "pushed",
+                  pushedTo: "origin/tools",
+                  cause: new SourceControlProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "listChangeRequests",
+                    cwd: "/repo",
+                    detail:
+                      "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
+                  }),
+                }),
+              ),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_create", { title: "Add tools", body: "Adds tools." })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestCreateFailedError" });
+        expect(error.message).toContain(
+          "Pushed tools to origin/tools, but could not open the pull request.",
+        );
+        expect(error.message).toContain("Requests resume at 2026-11-30 18:05:00 UTC.");
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("asks a subagent to end with its PR report", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: {
+            ...makeThread([]),
+            lineage: {
+              rootThreadId: ThreadId.make("parent"),
+              parentThreadId: ThreadId.make("parent"),
+              relationshipToParent: "subagent",
+            },
+          },
+          git: {
+            createPullRequest: () =>
+              Effect.succeed({ status: "created" as const, ...OPEN_PR, title: "Add tools" }),
+          },
+        });
+        expect(
+          yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
+        ).toMatchObject({ number: 43, next: CHILD_PULL_REQUEST_REPORT_NEXT });
+      }),
+    );
+  });
+
+  describe("pull_request_read", () => {
+    it.effect("reads the detail through the thread's checkout", () =>
+      Effect.gen(function* () {
+        const asked: Array<{ readonly cwd: string; readonly reference: PullRequestRef }> = [];
+        const harness = yield* makeHarness({
+          thread: { ...makeThread([]), branch: "tools", worktreePath: "/workspace/worktree" },
+          git: {
+            pullRequestDetail: (input) =>
+              Effect.sync(() => {
+                asked.push(input);
+                return {
+                  ...DETAIL,
+                  headSha: input.cwd === "/workspace/worktree" ? "def456" : "",
+                };
+              }),
+          },
+        });
+        const result = yield* harness.call("pull_request_read", {
+          url: OPEN_PR.url,
+        });
+        expect(result).toEqual({
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 43,
+          url: OPEN_PR.url,
+          state: "open",
+          isDraft: false,
+          title: "Add tools",
+          body: "Adds tools.",
+          headBranch: "tools",
+          baseBranch: "main",
+          headSha: "def456",
+          labels: ["skip"],
+          mergeability: "mergeable",
+          additions: 1,
+          deletions: 2,
+          changedFiles: 3,
+          updatedAt: "2026-11-30T00:00:00.000Z",
+        });
+        expect(asked).toEqual([
+          {
+            cwd: "/workspace/worktree",
+            reference: {
+              projectId: PROJECT_ID,
+              host: "github.com",
+              repository: "t3tools/t3code",
+              number: 43,
+            },
+          },
+        ]);
+      }),
+    );
+
+    it.effect(
+      "reads the thread's branch PR when no target is given, and says when it has none",
+      () =>
+        Effect.gen(function* () {
+          const asked: Array<PullRequestRef> = [];
+          const harness = yield* makeHarness({
+            thread: {
+              ...makeThread([
+                makeLink(7, { headBranch: "other", source: "created" }),
+                makeLink(43, { headBranch: "tools", source: "created" }),
+              ]),
+              branch: "tools",
+            },
+            git: {
+              pullRequestDetail: ({ reference }) =>
+                Effect.sync(() => {
+                  asked.push(reference);
+                  return DETAIL;
+                }),
+            },
+          });
+          expect((yield* harness.call("pull_request_read", {})).number).toBe(43);
+          expect(asked).toMatchObject([{ repository: "t3tools/t3code", number: 43 }]);
+          const none = yield* makeHarness({ thread: makeThread([]) });
+          expect(yield* none.call("pull_request_read", {}).pipe(Effect.flip)).toMatchObject({
+            _tag: "PullRequestBranchHasNoneError",
+          });
+        }),
+    );
+
+    it.effect("says why the host could not be read", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          git: {
+            pullRequestDetail: () =>
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "detail",
+                  detail: "GitHub API rate limit exceeded.",
+                }),
+              ),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_read", { url: OPEN_PR.url })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestReadFailedError" });
+        expect(error.message).toContain("GitHub API rate limit exceeded.");
+      }),
+    );
+  });
 
   it("reports an older Forgejo link's HTTP port when listing thread links", () => {
     const result = listThreadPullRequests(

@@ -11,7 +11,9 @@ import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
+import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -48,6 +50,9 @@ import {
   PullRequestThreadRequiredError,
   PullRequestGuideFailedError,
   PullRequestCiFailedError,
+  PullRequestCreateFailedError,
+  PullRequestReadFailedError,
+  PullRequestBranchHasNoneError,
   PullRequestProjectNotFoundError,
   PullRequestsToolkit,
   type ThreadPullRequestEntry,
@@ -60,6 +65,10 @@ interface ResolvedTarget {
   readonly number: number;
   readonly url: string;
 }
+
+const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
+
+const LABELS_NOT_ADDED = "Its labels could not be added. Add them on the host.";
 
 function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {
   readonly host: string | null;
@@ -205,6 +214,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+  const git = yield* GitManager.GitManager;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -224,7 +234,9 @@ const make = Effect.gen(function* () {
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
       | typeof PullRequestListFailedError
-      | typeof PullRequestWatchFailedError,
+      | typeof PullRequestWatchFailedError
+      | typeof PullRequestCreateFailedError
+      | typeof PullRequestReadFailedError,
     requested: ThreadId | undefined,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
@@ -247,7 +259,9 @@ const make = Effect.gen(function* () {
     Failure:
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
-      | typeof PullRequestWatchFailedError,
+      | typeof PullRequestWatchFailedError
+      | typeof PullRequestCreateFailedError
+      | typeof PullRequestReadFailedError,
   ) =>
     pullRequests
       .addressedProject(thread.projectId)
@@ -456,6 +470,58 @@ const make = Effect.gen(function* () {
     handle: (params: P) => Effect.Effect<A, E, R>,
   ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
+  /** Links the target unless the thread already holds it; answers whether it was linked before. */
+  const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
+    thread: OrchestrationV2ThreadShell,
+    target: ResolvedTarget,
+    source: "agent" | "created",
+  ) {
+    if (
+      threadPullRequestsOf(thread).some(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+      )
+    ) {
+      return true;
+    }
+    yield* engine
+      .dispatch({
+        type: "thread.pull-request.link",
+        commandId: yield* commandId("mcp-pr-link", thread.id),
+        threadId: thread.id,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+        url: target.url,
+        source,
+      })
+      .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
+    return false;
+  });
+
+  /** The PR the input names, or the thread's branch PR when it names none. */
+  const readTarget = Effect.fn("PullRequestsToolkit.readTarget")(function* (
+    input: PullRequestTargetInput,
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell | undefined,
+  ) {
+    if (input.url !== undefined || input.repository !== undefined || input.number !== undefined) {
+      return yield* resolveTarget(input, project);
+    }
+    // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
+    // unless it is another branch's.
+    const opened =
+      thread.branchPullRequest == null
+        ? threadPullRequestsOf(thread).findLast(
+            (link) =>
+              link.source === "created" &&
+              (link.snapshot === null || link.snapshot.headBranch === thread.branch),
+          )
+        : undefined;
+    const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
+    if (branchPullRequest === null) return yield* new PullRequestBranchHasNoneError();
+    return yield* resolveTarget({ url: branchPullRequest.url }, project);
+  });
+
   return {
     link_pull_request: writesThread((input) =>
       Effect.gen(function* () {
@@ -466,27 +532,7 @@ const make = Effect.gen(function* () {
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
         const target = yield* resolveTarget(input, project);
-        const existing = threadPullRequestsOf(thread).find((link) =>
-          threadPullRequestKeysEqual(link, target),
-        );
-        if (existing && existing.source !== "stack-dismissed")
-          return { ...target, alreadyLinked: true, ...next };
-        const alreadyLinked = yield* engine
-          .dispatch({
-            type: "thread.pull-request.link",
-            commandId: yield* commandId("mcp-pr-link", thread.id),
-            threadId: thread.id,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            url: target.url,
-            source: "agent",
-          })
-          .pipe(
-            Effect.as(false),
-
-            Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)),
-          );
+        const alreadyLinked = yield* linkToThread(thread, target, "agent");
         return { ...target, alreadyLinked, ...next };
       }),
     ),
@@ -617,6 +663,111 @@ const make = Effect.gen(function* () {
       requireThread(PullRequestListFailedError, input.threadId).pipe(
         Effect.map(listThreadPullRequests),
       ),
+    ),
+    pull_request_read: McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(PullRequestReadFailedError, input.threadId);
+        const project = yield* projectOf(thread, PullRequestReadFailedError);
+        const target = yield* readTarget(input, thread, project);
+        if (project === undefined) {
+          return yield* new PullRequestProjectNotFoundError({ repository: target.repository });
+        }
+        const detail = yield* git
+          .pullRequestDetail({
+            cwd: thread.worktreePath ?? project.workspaceRoot,
+            reference: {
+              projectId: project.id,
+              host: target.host,
+              repository: target.repository,
+              number: target.number,
+            },
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new PullRequestReadFailedError({ detail: cause.message, cause }),
+            ),
+          );
+        return {
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          title: detail.title,
+          body: detail.body,
+          headBranch: detail.headBranch,
+          baseBranch: detail.baseBranch,
+          headSha: detail.headSha ?? null,
+          labels: detail.labels.map((label) => label.name),
+          mergeability: detail.mergeability,
+          additions: detail.additions,
+          deletions: detail.deletions,
+          changedFiles: detail.changedFiles,
+          updatedAt: detail.updatedAt,
+        };
+      }),
+    ),
+    pull_request_create: writesThread((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(PullRequestCreateFailedError, input.threadId);
+        const project = yield* projectOf(thread, PullRequestCreateFailedError);
+        if (project === undefined) {
+          return yield* new PullRequestCreateFailedError({
+            detail:
+              "This thread's project has no recognised source-control host to open a pull request on.",
+          });
+        }
+        const created = yield* git
+          .createPullRequest({
+            cwd: thread.worktreePath ?? project.workspaceRoot,
+            headBranch: input.head,
+            projectId: project.id,
+            title: input.title,
+            body: input.body,
+            baseBranch: input.base,
+            draft: input.draft,
+            labels: input.labels,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              isPullRequestNotOpened(error)
+                ? new PullRequestCreateFailedError({
+                    detail: `${error.message} ${error.cause.message}`,
+                    cause: error,
+                  })
+                : new PullRequestCreateFailedError({ detail: error.message, cause: error }),
+            ),
+          );
+        if (created.url === undefined) {
+          return yield* new PullRequestCreateFailedError({
+            detail: `The host accepted the PR but does not list it yet. Find it on the host.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,
+          });
+        }
+        const target = yield* resolveTarget({ url: created.url }, project);
+        yield* linkToThread(thread, target, "created");
+        // The pull request is open by now, so what could not be done to it is only noted.
+        const notes = [
+          ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
+          ...(created.notDrafted === undefined
+            ? []
+            : [
+                `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
+              ]),
+        ];
+        return {
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
+          headBranch: created.headBranch,
+          created: created.status === "created",
+          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+          ...(thread.lineage.relationshipToParent === "subagent"
+            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
+            : {}),
+        };
+      }),
     ),
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),

@@ -15,6 +15,7 @@ import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { GitManager } from "../git/GitManager.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
@@ -55,6 +56,7 @@ const toolHandlerServices = Layer.mergeAll(
   }),
   Layer.mock(DocumentText)({}),
   Layer.mock(GitVcsDriver)({}),
+  Layer.mock(GitManager)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(TaskFolders)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),

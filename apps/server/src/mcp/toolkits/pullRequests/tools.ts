@@ -1,8 +1,10 @@
 import {
   McpCapabilityUnavailableError,
+  NonNegativeInt,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PositiveInt,
+  PullRequestMergeability,
   PullRequestReviewGuide,
   PullRequestReviewGuideRun,
   PullRequestChecksState,
@@ -17,6 +19,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -187,6 +190,33 @@ export class PullRequestCiFailedError extends Schema.TaggedError<PullRequestCiFa
   }
 }
 
+export class PullRequestCreateFailedError extends Schema.TaggedError<PullRequestCreateFailedError>()(
+  "PullRequestCreateFailedError",
+  { detail: Schema.optional(Schema.String), cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail ?? "Could not create the pull request.";
+  }
+}
+
+export class PullRequestReadFailedError extends Schema.TaggedError<PullRequestReadFailedError>()(
+  "PullRequestReadFailedError",
+  { detail: Schema.optional(Schema.String), cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail ?? "Could not read the pull request.";
+  }
+}
+
+export class PullRequestBranchHasNoneError extends Schema.TaggedError<PullRequestBranchHasNoneError>()(
+  "PullRequestBranchHasNoneError",
+  {},
+) {
+  override get message(): string {
+    return "This thread's branch has no pull request yet. Create one with pull_request_create, or pass url or repository and number.";
+  }
+}
+
 export const PullRequestToolError = Schema.Union([
   OrchestratorMcpFailure,
   McpCapabilityUnavailableError,
@@ -204,6 +234,9 @@ export const PullRequestToolError = Schema.Union([
   PullRequestProjectNotFoundError,
   PullRequestGuideFailedError,
   PullRequestCiFailedError,
+  PullRequestCreateFailedError,
+  PullRequestReadFailedError,
+  PullRequestBranchHasNoneError,
 ]);
 export type PullRequestToolError = typeof PullRequestToolError.Type;
 
@@ -539,6 +572,85 @@ const RerunChecksTool = Tool.make("ci_rerun", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
+const LabelNames = Schema.Array(TrimmedNonEmptyString).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(25),
+);
+
+export const CreatePullRequestResult = Schema.Struct({
+  ...PullRequestIdentity,
+  headBranch: Schema.String,
+  created: Schema.Boolean.annotate({
+    description: "False when the branch already had an open PR.",
+  }),
+  note: Schema.optional(Schema.String),
+  next: Schema.optional(Schema.String),
+});
+export type CreatePullRequestResult = typeof CreatePullRequestResult.Type;
+
+const CreatePullRequestTool = Tool.make("pull_request_create", {
+  description:
+    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
+    head: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description:
+          "A branch checked out in a worktree of this project's repository. Default: this thread's checkout.",
+      }),
+    ),
+    title: TrimmedNonEmptyString,
+    body: Schema.String,
+    base: Schema.optional(TrimmedNonEmptyString),
+    draft: Schema.optional(Schema.Boolean),
+    labels: Schema.optional(LabelNames),
+  }),
+  success: CreatePullRequestResult,
+  failure: PullRequestToolError,
+  dependencies: [...dependencies, GitManager.GitManager, PullRequestService.PullRequestService],
+})
+  .annotate(Tool.Title, "Create pull request")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+export const ReadPullRequestResult = Schema.Struct({
+  ...PullRequestIdentity,
+  state: PullRequestState,
+  isDraft: Schema.Boolean,
+  title: Schema.String,
+  body: Schema.String,
+  headBranch: Schema.String,
+  baseBranch: Schema.String,
+  headSha: Schema.NullOr(Schema.String).annotate({
+    description:
+      "The head the host listed on this read. Read again after a push to see its commit.",
+  }),
+  labels: Schema.Array(Schema.String),
+  mergeability: PullRequestMergeability,
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+  changedFiles: NonNegativeInt,
+  updatedAt: Schema.String,
+});
+export type ReadPullRequestResult = typeof ReadPullRequestResult.Type;
+
+const ReadPullRequestTool = Tool.make("pull_request_read", {
+  description:
+    "Read a pull request's current state, head commit, body and labels. Default target: this thread's branch PR. Reads it again after your own push.",
+  parameters: PullRequestTargetInput,
+  success: ReadPullRequestResult,
+  failure: PullRequestToolError,
+  dependencies: [...dependencies, GitManager.GitManager, PullRequestService.PullRequestService],
+})
+  .annotate(Tool.Title, "Read pull request")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 export const PullRequestsToolkit = Toolkit.make(
   LinkPullRequestTool,
   LinkPullRequestsTool,
@@ -549,6 +661,8 @@ export const PullRequestsToolkit = Toolkit.make(
   UnwatchPullRequestTool,
   WritePullRequestGuidesTool,
   ReadPullRequestGuideTool,
+  ReadPullRequestTool,
+  CreatePullRequestTool,
   CheckLogsTool,
   RerunChecksTool,
 );
