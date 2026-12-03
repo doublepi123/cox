@@ -16,7 +16,7 @@ import {
   paceOf,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -164,6 +164,7 @@ function InstanceRows({
         fill={null}
         tone={null}
         value={gt("Unavailable")}
+        description={[notice]}
         tooltip={<span className="text-foreground">{notice}</span>}
       />
     );
@@ -237,30 +238,39 @@ function LimitRow({
   readonly now: number;
   readonly accountLabel?: string;
 }) {
+  const { t } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
   const pace = paceOf(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+  const description = [
+    window.resetsAt && resetsAt > now
+      ? t("Resets in {duration} · {time}", {
+          duration: formatDuration(resetsAt - now),
+          time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now),
+        })
+      : null,
+    accountLabel ?? null,
+    pace ? t(PACE_LABEL[pace]) : null,
+  ].filter((detail) => detail !== null);
   return (
     <UsageRow
       label={window.label}
       fill={left}
       tone={left <= 10 ? "error" : left <= 20 ? "warning" : null}
       value={`${left}%`}
-      ariaValue={`${left}% left`}
+      ariaValue={t("{left}% left", { left })}
+      description={description}
       tooltip={
         <>
           <span className="text-foreground">
-            {window.label}: {left}% left
+            {t("{label}: {left}% left", { label: window.label, left })}
           </span>
-          {window.resetsAt && resetsAt > now ? (
-            <span className="text-muted-foreground">
-              Resets in {formatDuration(resetsAt - now)} ·{" "}
-              {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
+          {description.map((detail) => (
+            <span key={detail} className="text-muted-foreground">
+              {detail}
             </span>
-          ) : null}
-          {accountLabel ? <span className="text-muted-foreground">{accountLabel}</span> : null}
-          {pace ? <span className="text-muted-foreground">{PACE_LABEL[pace]}</span> : null}
+          ))}
         </>
       }
     />
@@ -283,6 +293,15 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now),
         }
       : null;
+  const description = [
+    window.pace ? gt(PACE_LABEL[window.pace]) : null,
+    next && reset
+      ? accounts > 1
+        ? gt("+{percent}% in {duration} · {time}", { percent: next.restoresPercent, ...reset })
+        : gt("Resets in {duration} · {time}", reset)
+      : null,
+    sourceLabels.length > 0 ? gt("From {sources}", { sources: sourceLabels.join(", ") }) : null,
+  ].filter((detail) => detail !== null);
   return (
     <UsageRow
       label={window.label}
@@ -291,6 +310,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
       tick={window.paceRemainingPercent}
       value={`${left}%`}
       ariaValue={gt("{left}% left", { left })}
+      description={description}
       tooltip={
         <>
           <span className="text-foreground">
@@ -302,24 +322,11 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
                 })
               : gt("{label}: {left}% left", { label: window.label, left })}
           </span>
-          {window.pace ? (
-            <span className="text-muted-foreground">{gt(PACE_LABEL[window.pace])}</span>
-          ) : null}
-          {next && reset ? (
-            <span className="text-muted-foreground">
-              {accounts > 1
-                ? gt("+{percent}% in {duration} · {time}", {
-                    percent: next.restoresPercent,
-                    ...reset,
-                  })
-                : gt("Resets in {duration} · {time}", reset)}
+          {description.map((detail) => (
+            <span key={detail} className="text-muted-foreground">
+              {detail}
             </span>
-          ) : null}
-          {sourceLabels.length > 0 ? (
-            <span className="text-muted-foreground">
-              {gt("From {sources}", { sources: sourceLabels.join(", ") })}
-            </span>
-          ) : null}
+          ))}
         </>
       }
     />
@@ -334,6 +341,7 @@ export function UsageRow({
   tick = null,
   value,
   ariaValue = value,
+  description = [],
   tooltip,
   muted = false,
 }: {
@@ -345,9 +353,11 @@ export function UsageRow({
   readonly tick?: number | null;
   readonly value: string;
   readonly ariaValue?: string;
+  readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
 }) {
+  const descriptionId = useId();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -355,6 +365,7 @@ export function UsageRow({
           <div
             tabIndex={0}
             aria-label={`${label}: ${ariaValue}`}
+            aria-describedby={description.length > 0 ? descriptionId : undefined}
             className="col-span-3 grid h-6 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]"
           />
         }
@@ -402,6 +413,11 @@ export function UsageRow({
         >
           {value}
         </span>
+        {description.length > 0 ? (
+          <span id={descriptionId} hidden>
+            {description.join(". ")}
+          </span>
+        ) : null}
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
       <TooltipPopup side="left" sideOffset={16}>
