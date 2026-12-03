@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import { createServer } from "node:net";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
-import { clearTimeout, setTimeout } from "node:timers";
+import { scheduler } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
@@ -240,7 +240,7 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
     shutdown(1);
   };
   let closeWatcher: (() => void) | undefined;
-  let restartTimer: ReturnType<typeof setTimeout> | undefined;
+  let restartWait: AbortController | undefined;
   console.log(
     `[cox] Web http://127.0.0.1:${config.webPort} · API http://127.0.0.1:${config.serverPort}`,
   );
@@ -277,30 +277,41 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
         config.root,
         (file, event) => {
           if (changedPaths.get(file) !== "rename") changedPaths.set(file, event);
-          restartTimer ??= setTimeout(() => {
-            restartTimer = undefined;
-            const [changed] =
-              [...changedPaths].find(([file, event]) => {
-                try {
-                  const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
-                  if (stat?.isDirectory()) return event === "rename";
-                  return !stat || Math.max(stat.mtimeMs, stat.ctimeMs) >= startedAt;
-                } catch {
-                  return true;
-                }
-              }) ?? [];
-            changedPaths.clear();
-            if (!changed || stopping || restartPending) return;
-            console.log(
-              `[cox] Restarting development server after ${NodePath.relative(config.root, changed)} changed.`,
-            );
-            if (server) {
-              restartPending = true;
-              terminate(server);
-            } else {
-              startServer();
-            }
-          }, 150);
+          if (restartWait !== undefined) return;
+          const wait = new AbortController();
+          restartWait = wait;
+          void scheduler
+            .wait(150, { signal: wait.signal })
+            .then(() => {
+              if (wait.signal.aborted) return;
+              restartWait = undefined;
+              const [changed] =
+                [...changedPaths].find(([file, event]) => {
+                  try {
+                    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+                    if (stat?.isDirectory()) return event === "rename";
+                    return !stat || Math.max(stat.mtimeMs, stat.ctimeMs) >= startedAt;
+                  } catch {
+                    return true;
+                  }
+                }) ?? [];
+              changedPaths.clear();
+              if (!changed || stopping || restartPending) return;
+              console.log(
+                `[cox] Restarting development server after ${NodePath.relative(config.root, changed)} changed.`,
+              );
+              if (server) {
+                restartPending = true;
+                terminate(server);
+              } else {
+                startServer();
+              }
+            })
+            .catch((error: unknown) => {
+              if (!wait.signal.aborted) {
+                handleWatchError(error instanceof Error ? error : new Error(String(error)));
+              }
+            });
         },
         handleWatchError,
       );
@@ -325,7 +336,7 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
     return await result;
   } finally {
     closeWatcher?.();
-    clearTimeout(restartTimer);
+    restartWait?.abort();
     await Promise.all(closed);
     process.removeListener("SIGINT", onInterrupt);
     process.removeListener("SIGTERM", onTerminate);
