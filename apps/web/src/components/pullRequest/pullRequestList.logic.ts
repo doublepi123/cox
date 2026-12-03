@@ -14,6 +14,7 @@ import type {
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListCursors,
+  PullRequestListInput,
   PullRequestListFilters,
   PullRequestListState,
   PullRequestState,
@@ -667,6 +668,19 @@ export function mergePullRequestLists(
 }
 
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */
+interface PullRequestListTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestListInput;
+}
+
+export function pullRequestListTargetsWithRetries(
+  current: ReadonlyArray<PullRequestListTarget>,
+  failed: ReadonlyArray<PullRequestListTarget>,
+): ReadonlyArray<PullRequestListTarget> {
+  const currentKeys = new Set(current.map((target) => JSON.stringify(target)));
+  return [...current, ...failed.filter((target) => !currentKeys.has(JSON.stringify(target)))];
+}
+
 export function samePullRequestListCursors(
   left: Readonly<Record<string, PullRequestListCursors>>,
   right: Readonly<Record<string, PullRequestListCursors>> | null,

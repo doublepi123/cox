@@ -19,6 +19,7 @@ import {
   matchesPullRequestQuery,
   mergePullRequestLists,
   samePullRequestListCursors,
+  pullRequestListTargetsWithRetries,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
@@ -490,6 +491,22 @@ const ENV_1 = "env-1" as EnvironmentId;
 const ENV_2 = "env-2" as EnvironmentId;
 
 describe("merging the environments' own listings", () => {
+  it("keeps the failed environment's cursor when the other environment advances", () => {
+    const readable = {
+      environmentId: ENV_1,
+      input: { state: "open", cursors: { "github.com acme/web": "second" } },
+    } as const;
+    const failed = {
+      environmentId: ENV_2,
+      input: { state: "open", cursors: { "gitlab.com acme/docs": "first" } },
+    } as const;
+    expect(pullRequestListTargetsWithRetries([readable], [failed])).toEqual([readable, failed]);
+    expect(pullRequestListTargetsWithRetries([readable, failed], [failed])).toEqual([
+      readable,
+      failed,
+    ]);
+  });
+
   it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
     const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
 

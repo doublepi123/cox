@@ -50,6 +50,7 @@ import {
   settlePullRequestOverrides,
   largestPullRequestReadCount,
   samePullRequestListCursors,
+  pullRequestListTargetsWithRetries,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -294,7 +295,15 @@ export function PullRequestsPage() {
     regrown: ReadonlyArray<string>;
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
-  }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+    failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
+  }>({
+    key: filterKey,
+    size: PAGE_SIZE,
+    cursors: null,
+    regrown: [],
+    turn: turnRefreshToken,
+    failed: [],
+  });
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
@@ -305,9 +314,10 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   }
-  const listTargets = environmentQueries.flatMap(({ environmentId, projectIds }) => {
+  const pagedTargets = environmentQueries.flatMap(({ environmentId, projectIds }) => {
     const cursors = sentCursors?.[environmentId];
     if (sentCursors !== null && cursors === undefined && !sentRegrown.includes(environmentId)) {
       return [];
@@ -329,6 +339,8 @@ export function PullRequestsPage() {
       },
     ];
   });
+  const failed = page.key === filterKey ? page.failed : [];
+  const listTargets = pullRequestListTargetsWithRetries(pagedTargets, failed);
   const listQuery = usePullRequestList(listTargets);
   /**
    * Kept as its own read rather than remembered from an earlier answer because an answer cannot
@@ -608,6 +620,7 @@ export function PullRequestsPage() {
         cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
+        failed: listQuery.failed,
       });
       return;
     }
@@ -617,6 +630,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   };
   const collapsedPage = () => {
@@ -631,6 +645,7 @@ export function PullRequestsPage() {
       ),
       cursors: null,
       turn: turnRefreshToken,
+      failed: [],
     };
   };
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
