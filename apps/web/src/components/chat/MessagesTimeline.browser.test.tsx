@@ -280,15 +280,19 @@ describe("MessagesTimeline work rows", () => {
         }),
       ),
     );
-    const toggle = () =>
-      screen.container.querySelector<HTMLElement>('[data-timeline-row-kind="work-toggle"] button');
-    await expect.poll(() => toggle()).not.toBeNull();
-    await click(toggle()!);
+    const toggle = await vi.waitFor(() => {
+      const button = screen.container.querySelector<HTMLElement>(
+        '[data-timeline-row-kind="work-toggle"] button',
+      );
+      expect(button).not.toBeNull();
+      return page.elementLocator(button!);
+    });
+    await userEvent.click(toggle);
     await expect.element(screen.getByRole("region", { name: "Tool calls" })).toBeVisible();
     await expect
       .poll(() => screen.getByRole("region", { name: "Tool calls" }).element().clientHeight)
       .toBeGreaterThan(0);
-    await click(toggle()!);
+    await userEvent.click(toggle);
     await expect
       .element(screen.getByRole("region", { name: "Tool calls" }))
       .not.toBeInTheDocument();
