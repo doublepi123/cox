@@ -146,6 +146,28 @@ it("distinguishes text edits from caret moves in change notifications", async ()
   expect(onChange.mock.lastCall?.[5]).toBe(false);
 });
 
+it.each([
+  { value: "`see #4 more`", suppressed: true },
+  { value: "```text\nsee #4", suppressed: true },
+  { value: "see #4 more", suppressed: false },
+  { value: "`see` #4 more", suppressed: false },
+])("suppresses triggers typed inside inline code in $value", async ({ value, suppressed }) => {
+  const onChange = vi.fn<ComposerPromptEditorProps["onChange"]>();
+  await using screen = await mountEditor(value, true, [], onChange);
+  const { editor } = screen;
+  await act(async () => {
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      const index = node.isText ? (node.text ?? "").indexOf("#4") : -1;
+      if (index >= 0) caret = pos + index + 2;
+    });
+    editor.commands.setTextSelection(caret);
+    typeText(editor, caret, caret, "2");
+  });
+  expect(onChange.mock.lastCall?.[0]).toBe(value.replace("#4", "#42"));
+  expect(onChange.mock.lastCall?.[3]).toBe(suppressed);
+});
+
 async function mountEditor(...props: Parameters<typeof composer>) {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await render(composer(...props)));
