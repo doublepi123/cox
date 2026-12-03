@@ -502,6 +502,16 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
+  it("shows directory hints for same-name links ending in a literal space", async () => {
+    setup();
+    await using screen = await renderText(
+      "[first](</tmp/one/a.ts >) and [second](</tmp/two/a.ts >)",
+      { threadRef },
+    );
+    await expect.element(screen.getByText(/a\.ts\s+· tmp\/one/)).toBeVisible();
+    await expect.element(screen.getByText(/a\.ts\s+· tmp\/two/)).toBeVisible();
+  });
+
   it("opens a path from Markdown rendered in another checkout under that checkout", async () => {
     setup();
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };

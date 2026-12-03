@@ -1,3 +1,4 @@
+import { decodeString } from "micromark-util-decode-string";
 import {
   isNetworkPath,
   isWindowsAbsolutePath,
@@ -248,6 +249,21 @@ function trimAscii(value: string): string {
   let end = value.length;
   while (/[ \t\r\n]/.test(value[end - 1] ?? "")) end--;
   return value.slice(0, end).replace(/^[ \t\r\n]+/, "");
+}
+
+export function encodeMarkdownLinkBoundaryWhitespace(
+  href: string,
+  escapeStrayPercent: boolean,
+): string {
+  const authored = isWindowsAbsolutePath(href) ? href.replaceAll("\\", "\\\\") : href;
+  const decoded = decodeString(authored);
+  if (!/^[ \t]|[ \t]$/.test(decoded)) return href;
+  const escaped = escapeStrayPercent ? decoded.replace(/%(?![\dA-Za-z]{2})/g, "%25") : decoded;
+  return escaped
+    .replace(/\p{Cs}/gu, "\uFFFD")
+    .split("%")
+    .map((part) => encodeURI(part))
+    .join("%");
 }
 
 export function normalizeMarkdownLinkDestination(value: string): string {
@@ -864,7 +880,7 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       // A link cannot contain a link, but it can contain an image.
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
-      const href = trimAscii(markdown.slice(destination.hrefStart, destination.hrefEnd));
+      const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
       if (href) hrefs.push(href);
     }
   }

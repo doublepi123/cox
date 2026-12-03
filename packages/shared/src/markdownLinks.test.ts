@@ -254,6 +254,13 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
+  it("preserves literal whitespace only inside angle destinations", () => {
+    expect(extractMarkdownLinkHrefs("[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )")).toEqual([
+      "/tmp/one/a.ts ",
+      "/tmp/two/b.ts",
+    ]);
+  });
+
   it.each(["\n\n", "\n \t\n", "\r\r"])(
     "ends an unfinished label before a blank line %j after a backslash",
     (breaks) => {
