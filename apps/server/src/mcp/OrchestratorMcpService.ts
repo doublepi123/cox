@@ -148,6 +148,8 @@ const DEFAULT_THREAD_LIST_LIMIT = 50;
 const DEFAULT_THREAD_READ_LIMIT = 50;
 const DEFAULT_THREAD_RUN_LIMIT = 10;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 20_000;
+const THREAD_READ_TRUNCATED_NOTE =
+  "Some items are cut off (`textTruncated`). Raise `maxCharsPerItem` or read again with the item’s `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -3193,6 +3195,8 @@ const make = Effect.gen(function* () {
         items: [],
         nextPosition: page.at(-1)?.position ?? null,
         hasMore: false,
+        earlierPosition: page[0]?.position ?? null,
+        note: THREAD_READ_TRUNCATED_NOTE,
       });
       const itemBudget = Math.max(
         THREAD_READ_RESULT_MAX_BYTES - envelopeBytes,
@@ -3275,6 +3279,7 @@ const make = Effect.gen(function* () {
         items,
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: !newestFirst && (timeline.hasMore || items.length < page.length),
+        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
         ...(newestFirst
           ? {
               earlierPosition:

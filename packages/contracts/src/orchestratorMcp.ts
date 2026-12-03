@@ -495,6 +495,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 

@@ -757,6 +757,14 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
           textTruncated: index < expected.length - 1,
           nextTextOffset: index < expected.length - 1 ? textOffset : null,
         });
+        if (index < expected.length - 1) {
+          expect(result).toMatchObject({
+            note: expect.stringContaining("textOffset=nextTextOffset"),
+          });
+          expect(result).toMatchObject({ note: expect.stringContaining("maxCharsPerItem") });
+        } else {
+          expect(result).not.toHaveProperty("note");
+        }
       }
     }
 
