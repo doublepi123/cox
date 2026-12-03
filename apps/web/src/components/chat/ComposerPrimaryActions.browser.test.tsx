@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 
 vi.mock("../../hooks/useSettings", () => ({
@@ -41,6 +41,22 @@ function setup(overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>>
 }
 
 describe("composer follow-up actions", () => {
+  it("previews Steer only for the macOS command modifier", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const { ui } = setup({ followUpBehavior: "queue" });
+    await using screen = await render(ui);
+    const press = (type: "keydown" | "keyup", key: string) =>
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+      });
+    await press("keydown", "Control");
+    await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+    await press("keyup", "Control");
+    await press("keydown", "Meta");
+    await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+    await press("keyup", "Meta");
+  });
+
   it("defaults to queueing and offers immediate steering without keyboard modifiers", async () => {
     const { ui, onSubmitMessage, onDispatchMessage } = setup();
     await using screen = await render(ui);
