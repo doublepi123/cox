@@ -276,6 +276,9 @@ describe("WorkflowRunsView", () => {
       .not.toBeInTheDocument();
     await expect.element(runs).toMatchTextContent("Asks: Ship release 1.2?");
     await expect.element(screen.getByText("The diff touches the installer.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("navigation", { name: "Steps so far" }))
+      .not.toMatchTextContent("Ship release 1.2?");
 
     await screen.getByRole("button", { name: "Ask the agent first" }).click();
     expect(thread).toHaveBeenCalledWith("ship", { threadId: "thread-9", environmentId: null });
@@ -972,5 +975,36 @@ describe("WorkflowRunsView", () => {
       .element(screen.getByRole("combobox", { name: "Kind of question" }))
       .not.toBeInTheDocument();
     localStorage.removeItem(KIND_KEY);
+  });
+
+  it("lets workflow run details use a wide window", async () => {
+    setup({ runs: [run({ runId: "wide", title: "Wide report" })], questions: [] });
+    await using _desktop = await desktop();
+    await browserPage.viewport(1920, 800);
+    await using screen = await render(page("wide"));
+
+    const article = screen.getByRole("article", { name: "Wide report" }).element();
+    expect(article.getBoundingClientRect().width).toBeGreaterThan(1024);
+  });
+
+  it("shows the last quick steps while a question waits", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      {
+        ship: [
+          step({ name: "prepare", kind: "step" }),
+          step({ name: "approve", kind: "ask", status: "running", endedAt: null }),
+        ],
+      },
+    );
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+
+    await expect
+      .element(screen.getByRole("region", { name: "What happened" }))
+      .toMatchTextContent("prepare");
   });
 });
