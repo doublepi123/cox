@@ -8,6 +8,8 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   filePreviewReadErrorMessage,
@@ -86,6 +88,16 @@ describe("isMarkdownPreviewFile", () => {
     expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
+  });
+});
+
+describe("browser document file detection", () => {
+  it("treats hash and question marks in workspace paths as filename characters", () => {
+    expect(isPdfPreviewFile("spec.pdf#notes.txt")).toBe(false);
+    expect(isPdfPreviewFile("Q#4/report.pdf")).toBe(true);
+    expect(isPdfPreviewFile("why?.pdf")).toBe(true);
+    expect(isBrowserPreviewFile("page.html#notes.txt")).toBe(false);
+    expect(isBrowserPreviewFile("Q#4/index.html")).toBe(true);
   });
 });
 
@@ -1778,7 +1790,7 @@ O, then {\up0 level} again.}
         '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover%20art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>',
       )
       .file("cover art.png", png, { base64: true })
-      .file("crlf.css", String.raw`.crlf{background:url(cover\20` + "\r\n" + "art.png)}")
+      .file("crlf.css", ".crlf{background:url(cover\\20\r\nart.png)}")
       .file(
         "one.xhtml",
         `<html><head><style>${rules}</style><link rel="stylesheet" href="crlf.css"/></head><body><p class="control">a</p><p class="quoted">b</p><p class="bare">c</p><p class="hex">d</p><p class="crlf">e</p></body></html>`,
