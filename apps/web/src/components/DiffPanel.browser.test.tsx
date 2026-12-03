@@ -11,6 +11,7 @@ import {
   TurnItemId,
   type ClientSettings,
   type OrchestrationGetTurnDiffResult,
+  type ProjectTrackedFolder,
   type ReviewBranchCommitsResult,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
@@ -45,6 +46,7 @@ const state = vi.hoisted(() => ({
   project: {
     workspaceRoot: "/project",
     repositoryIdentity: null as { rootPath: string } | null,
+    trackedFolders: [] as ReadonlyArray<ProjectTrackedFolder>,
   },
   toolCallItem: null as unknown,
   config: null as unknown as Atom.Atom<null>,
@@ -54,6 +56,8 @@ const state = vi.hoisted(() => ({
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
+  taskFolder: null as unknown as ResultAtom<unknown>,
+  editorOpens: [] as string[],
 }));
 
 vi.mock("~/state/server", () => ({
@@ -88,7 +92,7 @@ vi.mock("~/state/entities", () => ({
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
-  filesystemEnvironment: {},
+  filesystemEnvironment: { taskFolder: () => state.taskFolder },
 }));
 vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
 vi.mock("~/hooks/useSettings", () => {
@@ -120,7 +124,12 @@ vi.mock("~/state/queries", () => ({
   useDebouncedValue: <A,>(value: A) => value,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
-vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
+vi.mock("~/editorPreferences", () => ({
+  useOpenInPreferredEditor: () => async (target: string) => {
+    state.editorOpens.push(target);
+    return { _tag: "Success" };
+  },
+}));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => state.fileContextMenu }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
@@ -216,7 +225,10 @@ function setup(failedBaseRef: string | null) {
   state.diffFilesCollapsed = false;
   state.diffLayout = DEFAULT_CLIENT_SETTINGS.diffLayout;
   state.codeViewMounts = 0;
-  state.project = { workspaceRoot: "/project", repositoryIdentity: null };
+  state.project = { workspaceRoot: "/project", repositoryIdentity: null, trackedFolders: [] };
+  state.editorOpens = [];
+  useRightPanelStore.setState({ byThreadKey: {} });
+  state.taskFolder = Atom.make(AsyncResult.success({ taskFolder: null }));
   state.toolCallItem = null;
   state.checkpoints = [];
   state.checkpointDiff = null;
@@ -807,7 +819,11 @@ it("opens a tool-call diff file relative to its project workspace", async () => 
   await using _viewport = await viewportScope(1280, 800);
   using context = setup("origin/orphan");
   state.thread = { ...state.thread!, worktreePath: null };
-  state.project = { workspaceRoot: "/repo/apps/web", repositoryIdentity: { rootPath: "/repo" } };
+  state.project = {
+    ...state.project,
+    workspaceRoot: "/repo/apps/web",
+    repositoryIdentity: { rootPath: "/repo" },
+  };
   const status = AsyncResult.getOrThrow(context.registry.get(state.status));
   state.status = Atom.make(
     AsyncResult.success({ ...status, workingTree: { ...status.workingTree, rootPath: "/repo" } }),
@@ -983,6 +999,60 @@ it("explains a branch diff whose only changes are hidden test files", async () =
   await vi.waitFor(() =>
     expect(screen.getByText(path, { exact: true }).all().length).toBeGreaterThan(0),
   );
+});
+
+it.each([
+  { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
+  { repository: `${cwd}/~`, surface: null },
+  { repository: `${cwd}/api\\..`, surface: null },
+  { repository: `${cwd}/a:repo`, surface: null },
+  { repository: "/elsewhere/api", surface: null },
+])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
+  await using _viewport = await viewportScope(1280, 800);
+  using context = setup(null);
+  const path = "notes.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    kind: "working-tree" as const,
+    patchesDeferred: false,
+    diff: "diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,1 +1,2 @@\n base\n+note\n",
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
+  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
+  state.project = { ...state.project, trackedFolders: [{ name: "api", path: repository }] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+      },
+    }),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const title = await vi.waitFor(() => {
+    const element = [...screen.container.querySelectorAll("diffs-container")]
+      .map((block) => block.shadowRoot?.querySelector<HTMLElement>("[data-title]"))
+      .find((candidate) => candidate?.textContent === path);
+    expect(element).toBeDefined();
+    return element!;
+  });
+  await act(() => title.click());
+  const { activeSurfaceId } = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    context.threadRef,
+  );
+  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
+  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
 });
 
 it("opens a repository-relative file from a nested project without a remote", async () => {
