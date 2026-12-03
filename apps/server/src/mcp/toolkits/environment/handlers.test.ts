@@ -145,6 +145,7 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
 
 it.effect("cox_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
+  const clientRef = SecretRef.make("secret-ref:linear-client");
   let saved: ServerSettingsPatch | undefined;
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
@@ -157,6 +158,7 @@ it.effect("cox_mcp_server_update saves a secretRef as a secret and never shows i
             Authorization: { secretRef: ref, prefix: "Bearer " },
             "X-Team": "${LINEAR_TEAM}",
           },
+          oauth: { clientId: "lin-client", clientSecret: { secretRef: clientRef } },
         },
       })
       .pipe(Stream.unwrap, Stream.runCollect);
@@ -168,6 +170,7 @@ it.effect("cox_mcp_server_update saves a secretRef as a secret and never shows i
         { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
         { name: "X-Team", value: "${LINEAR_TEAM}", sensitive: false },
       ],
+      oauth: { clientId: "lin-client", clientSecret: { value: "client-secret", sensitive: true } },
     });
     expect(result.at(-1)?.result).toEqual({
       servers: {
@@ -175,6 +178,7 @@ it.effect("cox_mcp_server_update saves a secretRef as a secret and never shows i
           enabled: true,
           url: "https://mcp.linear.app/mcp",
           headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
+          oauth: { clientId: "lin-client", clientSecret: { stored: true } },
         },
       },
     });
@@ -185,7 +189,11 @@ it.effect("cox_mcp_server_update saves a secretRef as a secret and never shows i
           layerEnvironment({
             getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
             consumeSecret: (input) =>
-              input.ref === ref ? Effect.succeed("lin-secret") : Effect.die("unexpected secretRef"),
+              input.ref === ref
+                ? Effect.succeed("lin-secret")
+                : input.ref === clientRef
+                  ? Effect.succeed("client-secret")
+                  : Effect.die("unexpected secretRef"),
             updateSettings: (patch) =>
               Effect.sync(() => {
                 saved = patch;

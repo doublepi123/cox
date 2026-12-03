@@ -719,6 +719,41 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
+  it("passes a registered OAuth client to an HTTP MCP server", () => {
+    const url = "https://example.com/mcp";
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSessionFor(ThreadId.make("thread-claude-mcp-oauth")),
+        tools: {
+          servers: [
+            {
+              name: "example",
+              transport: {
+                type: "http",
+                url,
+                headers: [],
+                oauth: {
+                  clientId: "registered-client",
+                  clientSecret: { value: "test-secret", sensitive: true },
+                },
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "oauth",
+        },
+      },
+      readOnlySandbox: false,
+    });
+    const expected = {
+      type: "http",
+      url,
+      headers: {},
+      oauth: { clientId: "registered-client", clientSecret: "test-secret" },
+    } as const;
+    assert.deepEqual(overrides.mcpServers?.example, expected);
+  });
+
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
