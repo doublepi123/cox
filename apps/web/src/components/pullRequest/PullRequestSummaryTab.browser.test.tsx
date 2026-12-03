@@ -152,6 +152,81 @@ async function render(value = detail) {
   });
 }
 
+it("keeps expanded comments open across summary remounts", async () => {
+  setup();
+  const value = {
+    ...detail,
+    comments: [
+      {
+        id: "long-comment",
+        kind: "issue-comment" as const,
+        author: null,
+        body: Array.from({ length: 40 }, (_, index) => `Paragraph ${index}`).join("\n\n"),
+        createdAt: "2026-09-01T00:00:00Z",
+        url: null,
+        path: null,
+        reviewState: null,
+      },
+    ],
+    commentCount: 1,
+  };
+  {
+    await using screen = await render(value);
+    await userEvent.click(screen.getByRole("button", { name: "Show full comment" }));
+    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+  }
+  {
+    await using screen = await render(value);
+    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+  }
+});
+
+it("keeps an opened resolved conversation open across summary remounts", async () => {
+  setup();
+  localStorage.setItem(
+    "cox:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: false, resolved: true }),
+  );
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: `${detail.url}/resolved-conversation`,
+    reviewThreads: [
+      {
+        id: "resolved-thread",
+        path: "README.md",
+        line: 1,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          {
+            id: "resolved-comment",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            body: "Resolved note",
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
+    ],
+  };
+  {
+    await using screen = await render(value);
+    await userEvent.click(screen.getByRole("button", { name: "Resolved", exact: true }));
+    await expect
+      .element(screen.getByRole("button", { name: "Resolved", exact: true }))
+      .toHaveAttribute("aria-expanded", "true");
+  }
+  {
+    await using screen = await render(value);
+    const resolved = screen.getByRole("button", { name: "Resolved", exact: true });
+    await expect.element(resolved).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(resolved);
+    await expect.element(resolved).toHaveAttribute("aria-expanded", "false");
+  }
+  localStorage.removeItem("cox:pull-request-comment-filter:v1");
+});
+
 it("reveals SHA-like and note-like headings and opens Checks for a checks link", async () => {
   setup();
   const sha = "a".repeat(40);

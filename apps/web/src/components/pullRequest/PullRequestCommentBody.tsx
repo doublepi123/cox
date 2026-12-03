@@ -4,12 +4,20 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { observeResize } from "~/lib/observeResize";
+import { LRUCache } from "~/lib/lruCache";
+
+const expandedComments = new LRUCache<boolean>(256, 64 * 1024);
 
 export function PullRequestCommentBody({
   className,
+  expandedKey,
   ...props
-}: ComponentProps<typeof PullRequestMarkdown>) {
-  const [expanded, setExpanded] = useState(false);
+}: ComponentProps<typeof PullRequestMarkdown> & { expandedKey: string }) {
+  const [expanded, setExpandedState] = useState(() => expandedComments.get(expandedKey) ?? false);
+  const setExpanded = (next: boolean) => {
+    expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    setExpandedState(next);
+  };
   const [overflowing, setOverflowing] = useState(false);
   const clip = useRef<HTMLDivElement>(null);
   const id = useId();

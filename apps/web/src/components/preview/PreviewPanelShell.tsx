@@ -211,13 +211,13 @@ function PreviewPanelShellFrame(
         className={cn(
           "h-full min-h-0 w-full",
           collapsible && "overflow-clip",
-          isInline && collapsible && !maximized && "flex justify-end",
+          isInline && collapsible && !maximized && "flex justify-end [--resizable-width:inherit]",
         )}
       >
         <div
           className={cn(
             "flex h-full min-h-0 min-w-0 flex-col",
-            isInline && collapsible && !maximized && "shrink-0",
+            isInline && collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
           )}
           style={
             isInline && collapsible && !maximized

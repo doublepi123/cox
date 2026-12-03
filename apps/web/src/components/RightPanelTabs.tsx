@@ -99,6 +99,7 @@ import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
   newestPullRequestSummary,
   pullRequestEnvironment,
+  threadPullRequestLinkToSummary,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -737,10 +738,11 @@ function PullRequestSurfaceIcon({
     resolvedEnvironmentId === null
       ? undefined
       : configs.get(resolvedEnvironmentId)?.environment.capabilities;
-  const linkedSnapshot =
+  const linkedPullRequest =
     capabilities !== undefined
-      ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
+      ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface) ?? null)
       : null;
+  const linkedSnapshot = linkedPullRequest?.snapshot ?? null;
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot !== null
       ? null
@@ -763,7 +765,13 @@ function PullRequestSurfaceIcon({
     number: surface.number,
   };
   const sharedSummary = useSharedPullRequestSummary(resolvedEnvironmentId, reference);
-  const status = linkedSnapshot ?? newestPullRequestSummary(detail, sharedSummary) ?? seed ?? null;
+  const linkedSummary =
+    linkedPullRequest === null
+      ? null
+      : threadPullRequestLinkToSummary(linkedPullRequest, surface.projectId as ProjectId);
+  const liveStatus = newestPullRequestSummary(detail, sharedSummary);
+  const status =
+    newestPullRequestSummary(linkedSummary, liveStatus) ?? linkedSnapshot ?? seed ?? null;
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
@@ -1331,6 +1339,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             scrollFade
             sizing="flex"
             data-right-panel-tab-list
+            data-drag-region-clipped-no-drag={tabScrollState.hasOverflow ? "" : undefined}
             onKeyDown={(event) => {
               if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;
               event.preventDefault();

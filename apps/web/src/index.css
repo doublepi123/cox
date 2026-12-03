@@ -1,6 +1,12 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss";
 
+@property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Browser window controls overlay geometry. */
@@ -349,6 +355,14 @@ html[data-cox-desktop]
   :is([data-workspace-titlebar], [data-chat-header])
   :is(button, a, input, select, textarea, [role="button"], [contenteditable="true"]) {
   -webkit-app-region: no-drag;
+}
+
+html[data-cox-desktop] [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+html[data-cox-desktop] [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
 }
 
 html[data-cox-desktop]
