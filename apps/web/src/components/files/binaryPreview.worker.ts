@@ -73,9 +73,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new Error("This archive contains more than 2,048 entries.");
     let checksum = 0;
-    for (let index = 0; index < 512; index++)
-      checksum += index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-    if (checksum !== number(offset + 148, 8)) throw new Error("The TAR header is damaged.");
+    let signedChecksum = 0;
+    for (let index = 0; index < 512; index++) {
+      const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
+      checksum += byte;
+      signedChecksum += byte < 128 ? byte : byte - 256;
+    }
+    const storedChecksum = number(offset + 148, 8);
+    if (storedChecksum !== checksum && (storedChecksum === 0 || storedChecksum !== signedChecksum))
+      throw new Error("The TAR header is damaged.");
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
     const attributes: Record<string, string> = metadata ? {} : { ...globalPax, ...localPax };
@@ -165,8 +171,13 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  if (entries.length === 0) throw new Error("This archive has no readable entries.");
-  return entries;
+  const lastEntryIndex = new Map(entries.map((entry, index) => [entry.path, index]));
+  const listed = entries.filter(
+    (entry, index) =>
+      lastEntryIndex.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+  );
+  if (listed.length === 0) throw new Error("This archive has no readable entries.");
+  return listed;
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
