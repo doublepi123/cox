@@ -1,3 +1,4 @@
+import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { useTranslation } from "../../i18n";
 import { LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
 import { createContext, useContext, useRef, useState } from "react";
@@ -10,6 +11,14 @@ import { Spinner } from "../ui/spinner";
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
 );
+
+export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  const type = mime?.startsWith("audio/")
+    ? mime
+    : audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type === null || document.createElement("audio").canPlayType(type) !== "";
+}
 
 type AudioPreviewProps = {
   readonly src: string;

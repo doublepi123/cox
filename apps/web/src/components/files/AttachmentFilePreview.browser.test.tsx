@@ -4301,6 +4301,37 @@ it.each([
   },
 );
 
+it.each(["audio/aiff", "application/octet-stream"])(
+  "offers Save for an AIFF attachment served as %s",
+  async (mimeType) => {
+    const file = new Blob([new Uint8Array(12)], { type: mimeType });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="speech.aiff"
+        mimeType={mimeType}
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+    expect(screen.container.querySelector("audio")).toBeNull();
+  },
+);
+
+it("mounts the player for a WAV attachment", async () => {
+  const file = new Blob([new Uint8Array(44)], { type: "audio/wav" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="speech.wav"
+      mimeType={file.type}
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  expect(screen.container.querySelector("audio")).not.toBeNull();
+});
+
 it("groups a truncated attachment byte count with the app locale", async () => {
   setLanguagePreference("zh");
   using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
