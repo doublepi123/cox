@@ -945,7 +945,7 @@ export function composerFileMatchesReattachMarker(
   );
 }
 function terminalContextDedupKey(context: TerminalContextDraft): string {
-  return `${context.terminalId}\u0000${context.lineStart}\u0000${context.lineEnd}`;
+  return `${context.terminalId}\u0000${context.lineStart}\u0000${context.lineEnd}\u0000${context.text}`;
 }
 function normalizeTerminalContextForThread(
   threadId: ThreadId,
