@@ -178,43 +178,43 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
   ): Effect.fn.Return<AcpSchema.DisconnectMcpResponse, AcpMcpOverAcpError> {
     const connection = yield* connectionFor(request.connectionId);
     connections.delete(request.connectionId);
-    const sessionId = connection.sessionId;
-    if (sessionId !== null) {
-      yield* Effect.gen(function* () {
-        const response = yield* Effect.tryPromise({
-          try: (signal) =>
-            fetchImplementation(options.endpoint, {
-              method: "DELETE",
-              signal,
-              headers: {
-                authorization: options.authorization,
-                "mcp-session-id": sessionId,
-                ...(connection.protocolVersion === null
-                  ? {}
-                  : { "mcp-protocol-version": connection.protocolVersion }),
-              },
-            }),
-          catch: bridgeError,
-        });
-        if (!response.ok && response.status !== 404) {
-          return yield* Effect.fail(
-            new AcpMcpOverAcpError(
-              `Cox MCP endpoint rejected disconnect with HTTP ${response.status}.`,
-            ),
-          );
-        }
-        yield* Effect.promise(
-          () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+    yield* Effect.gen(function* () {
+      const sessionId = connection.sessionId;
+      if (sessionId === null) return;
+      const response = yield* Effect.tryPromise({
+        try: (signal) =>
+          fetchImplementation(options.endpoint, {
+            method: "DELETE",
+            signal,
+            headers: {
+              authorization: options.authorization,
+              "mcp-session-id": sessionId,
+              ...(connection.protocolVersion === null
+                ? {}
+                : { "mcp-protocol-version": connection.protocolVersion }),
+            },
+          }),
+        catch: bridgeError,
+      });
+      if (!response.ok && response.status !== 404) {
+        return yield* Effect.fail(
+          new AcpMcpOverAcpError(
+            `Cox MCP endpoint rejected disconnect with HTTP ${response.status}.`,
+          ),
         );
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: DISCONNECT_TIMEOUT,
-          orElse: () =>
-            Effect.fail(new AcpMcpOverAcpError("Cox MCP endpoint did not answer disconnect.")),
-        }),
-        Effect.onError(() => Effect.sync(() => connections.set(request.connectionId, connection))),
+      }
+      yield* Effect.promise(
+        () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
       );
-    }
+    }).pipe(
+      (close) => untilNegotiated(connection, close),
+      Effect.timeoutOrElse({
+        duration: DISCONNECT_TIMEOUT,
+        orElse: () =>
+          Effect.fail(new AcpMcpOverAcpError("Cox MCP endpoint did not answer disconnect.")),
+      }),
+      Effect.onError(() => Effect.sync(() => connections.set(request.connectionId, connection))),
+    );
     return {};
   });
 
