@@ -19,8 +19,16 @@ const boundedText = (value: string | null | undefined, maximumLength: number): s
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
 
-const choiceId = (value: string): string | undefined =>
-  value === "" ? ACP_EMPTY_OPTION_VALUE : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(
+  MAX_TEXT_LENGTH + 1,
+  "_",
+);
+
+const choiceId = (value: string): string | undefined => {
+  if (value === "") return ACP_EMPTY_OPTION_VALUE;
+  if (value === ACP_EMPTY_OPTION_VALUE) return ACP_LITERAL_EMPTY_OPTION_VALUE;
+  return boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+};
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
@@ -44,7 +52,7 @@ function selectChoices(
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
       id,
-      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || id,
+      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
     if (choices.length === MAX_OPTION_CHOICES) break;

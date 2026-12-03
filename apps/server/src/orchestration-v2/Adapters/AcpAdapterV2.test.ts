@@ -7928,40 +7928,33 @@ describe("AcpAdapterV2", () => {
         modelSelection: customAgentSelection,
         runtimePolicy,
       });
-      assert.deepEqual(agentDescriptor, {
-        id: "agent",
-        label: "Agent",
-        type: "select",
-        options: [
-          { id: ACP_EMPTY_OPTION_VALUE, label: "Copilot" },
-          { id: "example", label: "example" },
-        ],
-        currentValue: "example",
-      });
+      assert.isTrue(agentDescriptor?.type === "select");
+      const literal =
+        agentDescriptor?.type === "select"
+          ? agentDescriptor.options.find((option) => option.label === "Literal")
+          : undefined;
+      assert.isDefined(literal);
+      if (literal === undefined) throw new Error("Missing literal agent choice");
+      assert.notEqual(literal.id, ACP_EMPTY_OPTION_VALUE);
+      assert.equal(agentDescriptor?.currentValue, "example");
 
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          modelSelection: {
+      for (const value of [literal.id, ACP_EMPTY_OPTION_VALUE]) {
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
             instanceId,
-            model: "default",
-            options: [{ id: "agent", value: ACP_EMPTY_OPTION_VALUE }],
-          },
-          now: yield* DateTime.now,
-        }),
-      );
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
-
-      assert.equal(
-        agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
-        ACP_EMPTY_OPTION_VALUE,
-      );
+            runtimePolicy,
+            modelSelection: { instanceId, model: "default", options: [{ id: "agent", value }] },
+            now: yield* DateTime.now,
+          }),
+        );
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        assert.equal(agentDescriptor?.currentValue, value);
+      }
       const sentAgentValues = Array.from(yield* Queue.takeAll(protocolEvents))
         .filter(
           (event) =>
@@ -7970,7 +7963,7 @@ describe("AcpAdapterV2", () => {
             rawProtocolRequestParam(event, "configId") === "agent",
         )
         .map((event) => rawProtocolRequestParam(event, "value"));
-      assert.deepEqual(sentAgentValues, ["example", ""]);
+      assert.deepEqual(sentAgentValues, ["example", "_t3/empty", ""]);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

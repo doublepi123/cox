@@ -132,6 +132,7 @@ import {
 } from "./clientTerminals.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
+  ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
@@ -8538,9 +8539,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const optionSelections = [
             ...explicitOptions,
             ...defaults.filter((option) => !explicitOptions.some(({ id }) => id === option.id)),
-          ].map((selection) =>
-            selection.value === ACP_EMPTY_OPTION_VALUE ? { ...selection, value: "" } : selection,
-          );
+          ].map((selection) => {
+            if (selection.value === ACP_EMPTY_OPTION_VALUE) return { ...selection, value: "" };
+            if (selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE) {
+              return { ...selection, value: ACP_EMPTY_OPTION_VALUE };
+            }
+            return selection;
+          });
           const configOptions = yield* runtime.getConfigOptions;
           const availableConfigIds = new Set(configOptions.map((option) => option.id));
           const hasNativeConfigWithSyntheticModeId = availableConfigIds.has(
