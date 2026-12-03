@@ -1731,6 +1731,7 @@ interface TerminalManagerOptions {
     ReadonlyArray<ResourceMonitorProcessTableEntry>,
     TerminalSubprocessCheckError
   >;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -1986,6 +1987,68 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     activePastes.delete(process);
     Deferred.doneUnsafe(paste.finished, Effect.void);
   };
+
+  const canonicalInput =
+    options.canonicalInput ??
+    Effect.fnUntraced(function* (pty: PtyAdapter.PtyProcess) {
+      if (pty.device === undefined) return undefined;
+      const result = yield* processRunner
+        .run({
+          command: "stty",
+          args: [platform === "linux" ? "-F" : "-f", pty.device, "-a"],
+          timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(Effect.option);
+      if (Option.isNone(result) || result.value.code !== 0 || result.value.timedOut)
+        return undefined;
+      const flags = result.value.stdout.split(/[\s;]+/);
+      if (flags.includes("-icanon")) return false;
+      return flags.includes("icanon") ? true : undefined;
+    });
+  const canonicalLineBytes = platform === "win32" ? undefined : platform === "linux" ? 4095 : 1023;
+  const overlongInput = (data: string) =>
+    canonicalLineBytes !== undefined &&
+    data.length * 3 > canonicalLineBytes &&
+    data.split(/[\r\n]/).some((line) => Buffer.byteLength(line) > canonicalLineBytes);
+  const rawInputs = new WeakMap<PtyAdapter.PtyProcess, true | Deferred.Deferred<boolean>>();
+  const waitForRawInput = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    const pending = rawInputs.get(process);
+    if (pending === true) return true;
+    if (pending !== undefined) return yield* Deferred.await(pending);
+    const ready = Deferred.makeUnsafe<boolean>();
+    rawInputs.set(process, ready);
+    const exited = Deferred.makeUnsafe<void>();
+    let changed = Deferred.makeUnsafe<void>();
+    const stopData = process.onData(() => Deferred.doneUnsafe(changed, Effect.void));
+    const stopExit = process.onExit(() => Deferred.doneUnsafe(exited, Effect.void));
+    yield* Effect.gen(function* () {
+      while (session.process === process && session.status === "running") {
+        changed = Deferred.makeUnsafe<void>();
+        if ((yield* canonicalInput(process)) !== true) return true;
+        yield* Deferred.await(changed).pipe(Effect.timeoutOption("1 second"));
+      }
+      return false;
+    }).pipe(
+      Effect.race(Deferred.await(exited).pipe(Effect.as(false))),
+      Effect.timeoutOption("60 seconds"),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          stopData();
+          stopExit();
+          const raw = Exit.isSuccess(exit) && Option.getOrElse(exit.value, () => false);
+          if (raw) rawInputs.set(process, true);
+          else rawInputs.delete(process);
+          Deferred.doneUnsafe(ready, Effect.succeed(raw));
+        }),
+      ),
+      Effect.forkIn(workerScope),
+    );
+    return yield* Deferred.await(ready);
+  });
 
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
@@ -3898,6 +3961,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
         }
         return releasePaste(process);
+      }
+
+      if (overlongInput(input.data)) {
+        const raw = yield* waitForRawInput(session, process);
+        if (session.process !== process || session.status !== "running") {
+          if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (!raw) return yield* writeError("The shell reads whole lines and would cut this input");
       }
 
       // A write that waits for a paste belongs to the same PTY even if its session restarts.

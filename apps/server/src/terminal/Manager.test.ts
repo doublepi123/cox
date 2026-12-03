@@ -48,7 +48,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as TerminalManager from "./Manager.ts";
-import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
@@ -242,6 +241,7 @@ interface CreateManagerOptions {
   >;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   registerTerminalProcesses?: Parameters<
     typeof TerminalManager.makeWithOptions
   >[0]["registerTerminalProcesses"];
@@ -291,6 +291,7 @@ const createManager = (
           ? { subprocessInspector: options.subprocessInspector }
           : {}),
         ...(options.processTable !== undefined ? { processTable: options.processTable } : {}),
+        ...(options.canonicalInput === undefined ? {} : { canonicalInput: options.canonicalInput }),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -767,6 +768,42 @@ it.layer(
           finish === "end" ? ["first", "last", "typing"] : ["first", "typing"],
         );
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["raw", "close", "deadline"] as const)(
+    "waits for a starting shell to accept an overlong command (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        let canonical = true;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () => Effect.sync(() => canonical),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const long = "echo " + "é".repeat(3000) + "\r";
+        const pending = yield* manager
+          .write({ ...target, data: long })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("1 second");
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(process.writes).toEqual(["y\r"]);
+        if (outcome === "raw") {
+          canonical = false;
+          process.emitData("$ ");
+          yield* Fiber.join(pending);
+          expect(process.writes).toEqual(["y\r", long]);
+        } else {
+          if (outcome === "close") yield* manager.close(target);
+          else yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe(
+            outcome === "deadline" ? "TerminalWriteError" : "TerminalNotRunningError",
+          );
+          expect(process.writes).toEqual(["y\r"]);
+        }
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
   it.effect("does not reserve the terminal when writing a paste start fails", () =>

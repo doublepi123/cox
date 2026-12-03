@@ -25,6 +25,7 @@ export interface PtyExitEvent {
 
 export interface PtyProcess {
   readonly pid: number;
+  readonly device?: string | undefined;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
