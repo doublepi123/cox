@@ -17,6 +17,7 @@ interface Shell {
   readonly lastVisitedAt?: string | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
   readonly wokeAt?: string | null;
+  readonly opens?: { readonly openedAt: number } | null;
 }
 
 function at(seconds: number) {
@@ -194,6 +195,41 @@ it("advances the watermark to a wake without waiting for the throttle", () => {
   vi.advanceTimersByTime(1_000);
   t.update({ updatedAt: at(16) });
   expect(t.visits).toHaveLength(2);
+});
+
+it("retries a failed open without advancing a watermark rolled back by mark unread", async () => {
+  using t = setup("open-retry-mark-unread", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: { completedAt: at(10) },
+    opens: { openedAt: 1_000 },
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  const unreadAt = "2026-01-01T00:00:09.999Z";
+  t.update({ lastVisitedAt: unreadAt });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: unreadAt, opened: true }]);
+});
+
+it("retries just the watermark if another client opens an older shell", async () => {
+  using t = setup("open-retry-older-shell", {
+    updatedAt: at(20),
+    lastVisitedAt: at(0),
+    latestRun: null,
+    opens: { openedAt: 1_000 },
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  t.update({ lastVisitedAt: at(10), opens: { openedAt: 2_000 } });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
 it("retries a failed visit when the same shell returns after reconnect", async () => {

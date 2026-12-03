@@ -22,6 +22,7 @@ interface VisitedShell {
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly opens?: { readonly openedAt: number } | null | undefined;
   /**
    * When a scheduled wake the user is looking at took effect. A wake later
    * than `updatedAt` is an update the server never sent, so the watermark
@@ -72,6 +73,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       let lastDispatchedUpdatedAt: string | null = null;
       let lastAcceptedUpdatedAt: string | null = null;
       let retryPending = false;
+      let pendingOpenBaseline: number | null | undefined;
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
       let lastDispatchGeneration = registry.get(sessionGenerationAtom);
       let active = true;
@@ -94,9 +96,31 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           lastAcceptedUpdatedAt = visitedAt;
       };
 
-      const dispatch = (shell: VisitedShell, visitedAt: string, opened: boolean) => {
+      const openAdvanced = (shell: VisitedShell | null, baseline: number | null | undefined) => {
+        const openedAt = shell?.opens?.openedAt;
+        return openedAt !== undefined && (baseline == null || openedAt > baseline);
+      };
+
+      const markedUnread = (shell: VisitedShell | null) => {
+        const completedAt = shell?.latestRun?.completedAt;
+        const lastVisitedAt = shell?.lastVisitedAt;
+        return (
+          completedAt != null &&
+          lastVisitedAt != null &&
+          Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
+        );
+      };
+
+      const dispatch = (
+        shell: VisitedShell,
+        visitedAt: string,
+        opened: boolean,
+        requestVisitedAt = visitedAt,
+      ) => {
         clearTimer();
         retryPending = false;
+        const openedAtBefore =
+          shell.opens === undefined ? undefined : (shell.opens?.openedAt ?? null);
         lastDispatchedUpdatedAt = visitedAt;
         lastDispatchAt = Date.now();
         lastDispatchGeneration = registry.get(sessionGenerationAtom);
@@ -107,7 +131,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             environmentId: shell.environmentId,
             input: {
               threadId: shell.id,
-              visitedAt,
+              visitedAt: requestVisitedAt,
               ...(opened ? { opened: true } : {}),
             },
           },
@@ -115,18 +139,27 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         ).then((result) => {
           if (!active) return;
           if (!AsyncResult.isFailure(result)) {
-            accept(visitedAt);
+            accept(requestVisitedAt);
             return;
           }
-          if (
-            lastAcceptedUpdatedAt !== null &&
-            Date.parse(lastAcceptedUpdatedAt) >= Date.parse(visitedAt)
-          )
-            return;
           if (lastDispatchedUpdatedAt !== visitedAt) return;
-          if (opened) openPending = true;
+          const current = registry.get(options.threadShellAtom(ref));
+          const acknowledgedWatermark =
+            lastAcceptedUpdatedAt !== null &&
+            Date.parse(lastAcceptedUpdatedAt) >= Date.parse(visitedAt);
+          const confirmedOpen = openAdvanced(current, openedAtBefore);
+          if (
+            opened &&
+            !confirmedOpen &&
+            !(openedAtBefore === undefined && acknowledgedWatermark)
+          ) {
+            openPending = true;
+            pendingOpenBaseline = openedAtBefore;
+          }
+          if (!openPending && (acknowledgedWatermark || (confirmedOpen && markedUnread(current))))
+            return;
           retryPending = true;
-          onShell(registry.get(options.threadShellAtom(ref)));
+          onShell(current);
         });
       };
 
@@ -146,8 +179,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           return;
         }
         if (shell.lastVisitedAt) accept(shell.lastVisitedAt);
+        if (retryPending && openPending && openAdvanced(shell, pendingOpenBaseline)) {
+          openPending = false;
+          pendingOpenBaseline = undefined;
+          if (markedUnread(shell)) retryPending = false;
+        }
         if (
           retryPending &&
+          (!openPending || pendingOpenBaseline === undefined) &&
           lastAcceptedUpdatedAt !== null &&
           lastDispatchedUpdatedAt !== null &&
           Date.parse(lastAcceptedUpdatedAt) >= Date.parse(lastDispatchedUpdatedAt)
@@ -167,8 +206,20 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // The open rides on the first visit the server hears, however late
         // the shell arrives, so it still counts toward search ranking.
         if (openPending) {
+          const acceptedWatermark =
+            retryPending &&
+            lastAcceptedUpdatedAt !== null &&
+            Date.parse(lastAcceptedUpdatedAt) >= updatedAtMs
+              ? lastAcceptedUpdatedAt
+              : null;
           openPending = false;
-          dispatch(shell, visitedAt, true);
+          pendingOpenBaseline = undefined;
+          dispatch(
+            shell,
+            acceptedWatermark ?? visitedAt,
+            true,
+            acceptedWatermark !== null ? (shell.lastVisitedAt ?? visitedAt) : visitedAt,
+          );
           return;
         }
         const lastVisitedAtMs = shell.lastVisitedAt ? Date.parse(shell.lastVisitedAt) : NaN;
