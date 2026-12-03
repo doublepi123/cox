@@ -1462,10 +1462,12 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
 export function markdownReferenceDefinitions(markdown: string): string[] {
   const labels = new Map<string, string>();
   for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\.){1,999})\]:/g)) {
-    const label = match[1]!.replace(/[ \t\r\n\f\v]+/g, " ");
-    const key = label.trim().toLowerCase();
-    // `[^1]:` is a footnote.
-    if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
+      const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
+      const key = label.trim().toLowerCase();
+      // `[^1]:` is a footnote.
+      if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    }
   }
   if (labels.size === 0) return [];
   let probe = "";
