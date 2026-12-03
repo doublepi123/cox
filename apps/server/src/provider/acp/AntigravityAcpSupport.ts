@@ -63,6 +63,19 @@ export function antigravityServesCox(version: string): boolean {
   return major! > 1 || (major === 1 && (minor! > 5 || (minor === 5 && patch! >= 1)));
 }
 
+// `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
+export function antigravitySteersWithPrompt(
+  initializeResult: EffectAcpSchema.InitializeResponse,
+): boolean {
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(
+    initializeResult.agentInfo?.version ?? "",
+  );
+  if (match === null) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 1 || (major === 1 && minor >= 5);
+}
+
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<

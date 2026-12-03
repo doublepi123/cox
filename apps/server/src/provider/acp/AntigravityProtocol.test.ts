@@ -8,6 +8,7 @@ import {
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
   antigravitySubagentOutput,
+  antigravityToolMayChangeOutlivingSubagents,
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
@@ -75,6 +76,31 @@ describe("native Antigravity subagent tools", () => {
     expect(
       antigravitySubagentOutput({ toolCallId: "trajectory:4", data: { rawOutput: {} } }),
     ).toBeUndefined();
+  });
+
+  it("names the native swarm and subagent control tools that can change a detached child, excluding MCP", () => {
+    const toolCall = { toolCallId: "trajectory:7", kind: "other", data: {} };
+    const mcp = { data: { meta: { is_mcp_tool_call: true } } };
+    for (const title of [
+      "Run swarm",
+      "Run post_message",
+      "Run read_board",
+      "Run send_message",
+      "Running send_message",
+      "Run send_message?",
+      "Run manage_subagents",
+      "Running manage_subagents",
+      "Run manage_subagents?",
+    ]) {
+      expect(antigravityToolMayChangeOutlivingSubagents({ ...toolCall, title })).toBe(true);
+      expect(antigravityToolMayChangeOutlivingSubagents({ ...toolCall, title, ...mcp })).toBe(
+        false,
+      );
+    }
+    for (const title of ["Running start_subagent", "Run invoke_subagent?", "Run command"]) {
+      expect(antigravityToolMayChangeOutlivingSubagents({ ...toolCall, title })).toBe(false);
+    }
+    expect(antigravityToolMayChangeOutlivingSubagents(toolCall)).toBe(false);
   });
 
   it("classifies swarm worker launches and formats legacy swarm board tools cleanly", () => {

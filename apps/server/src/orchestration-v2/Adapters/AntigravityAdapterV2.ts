@@ -22,14 +22,15 @@ import {
   antigravityPermissionMode,
   antigravityPermissionDisposition,
   applyAntigravityAcpModelSelection,
+  antigravitySteersWithPrompt,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
+  readAntigravityChildrenAtWork,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravitySubagentTranscript,
-  readAntigravitySubagentReport,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import {
@@ -41,6 +42,7 @@ import {
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravitySubagentOutput,
+  antigravityToolMayChangeOutlivingSubagents,
   classifyAntigravitySubagentToolCall,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
@@ -273,6 +275,8 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsCompaction: false,
     requiresSignIn: isAntigravitySignInRequiredError,
     promptInactivityTimeout: "15 minutes",
+    // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
+    steersWithPrompt: antigravitySteersWithPrompt,
     ...(options.profileDirectory === undefined
       ? {}
       : {
@@ -285,10 +289,16 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory: options.profileDirectory!,
               rootSessionId: sessionId,
             }),
-          subagentHasReported: (sessionId: string, childSessionId: string) =>
-            readAntigravitySubagentReport(options.profileDirectory!, sessionId, childSessionId),
-          watchPromptOutcome: (sessionId: string) =>
-            watchAntigravityPromptOutcome(options.profileDirectory!, sessionId),
+          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
+            readAntigravityChildrenAtWork({
+              profileDirectory: options.profileDirectory!,
+              rootSessionId: sessionId,
+              toolCallIds: nativeTaskIds,
+              ...(childSessionIds === undefined ? {} : { childSessionIds }),
+            }),
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          watchPromptOutcome: (sessionId: string, turnStart) =>
+            watchAntigravityPromptOutcome(options.profileDirectory!, sessionId, turnStart),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel(options.profileDirectory!, sessionId),
         }),

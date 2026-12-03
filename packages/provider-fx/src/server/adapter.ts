@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -97,6 +98,13 @@ const decodeFxSubagentResult = Schema.decodeUnknownOption(
   ),
 );
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+const decodeFxSteeringCapability = Schema.decodeUnknownOption(
+  Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
+);
+// fx 0.0.18+ advertises steering; a `session/prompt` marked `fx.steer` then joins the running turn.
+const fxSteersWithPrompt = (initializeResult: EffectAcpSchema.InitializeResponse) =>
+  Option.isSome(decodeFxSteeringCapability(initializeResult.agentCapabilities?._meta));
 
 /**
  * fx clips every tool result to 199 bytes, so a long sub-agent reply arrives
@@ -188,6 +196,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
     extractSubagentUpdate: extractFxSubagentUpdate,
+    steersWithPrompt: fxSteersWithPrompt,
+    steerPromptMeta: { fx: { steer: true } },
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
 }
