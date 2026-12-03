@@ -4,6 +4,7 @@ import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsi
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { use, useState } from "react";
+import { MessageId } from "@t3tools/contracts";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon } from "lucide-react";
@@ -252,6 +253,13 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        citationSource={{
+          messageId: MessageId.make(row.id),
+          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
+          itemKey: row.id,
+          request: ctx.citationRequest,
+          listRef: ctx.listRef,
+        }}
       />
     </div>
   );

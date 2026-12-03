@@ -1,6 +1,7 @@
 import { useTranslation } from "../../i18n";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
-import { memo, useState, useId } from "react";
+import { memo, useState, useId, type ComponentProps } from "react";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 import { findRevealRef } from "./markdownFindContext";
 import {
   isAtomCommandInterrupted,
@@ -46,6 +47,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd,
   workspaceRoot,
   findActive = false,
+  citationSource,
 }: {
   planMarkdown: string;
   environmentId: EnvironmentId;
@@ -53,9 +55,20 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   findActive?: boolean;
+  citationSource?: Omit<ComponentProps<typeof AssistantCitationSource>, "children">;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+  const request = citationSource?.request;
+  const expandKey =
+    request?.citation.messageId === citationSource?.messageId ? (request?.key ?? null) : null;
+  const [lastExpandKey, setLastExpandKey] = useState<string | null>(() =>
+    request?.activationRef.current.scrolled ? expandKey : null,
+  );
+  if (expandKey !== lastExpandKey) {
+    setLastExpandKey(expandKey);
+    if (expandKey !== null) setExpanded(true);
+  }
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");
@@ -88,6 +101,16 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const revealRef = findRevealRef(() => setExpanded(true));
   const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
+  const markdown = (
+    <ChatMarkdown
+      text={displayedPlanMarkdown}
+      cwd={cwd}
+      environmentId={environmentId}
+      threadRef={threadRef}
+      isStreaming={false}
+      headingLevelOffset={3}
+    />
+  );
 
   const handleDownload = () => {
     downloadPlanAsTextFile(downloadFilename, saveContents);
@@ -205,15 +228,10 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               isStreaming={false}
               headingLevelOffset={3}
             />
+          ) : citationSource && !isCollapsed ? (
+            <AssistantCitationSource {...citationSource}>{markdown}</AssistantCitationSource>
           ) : (
-            <ChatMarkdown
-              text={displayedPlanMarkdown}
-              cwd={cwd}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              isStreaming={false}
-              headingLevelOffset={3}
-            />
+            markdown
           )}
           {isCollapsed ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent" />
