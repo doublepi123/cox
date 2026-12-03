@@ -27,6 +27,51 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
+  it.each(["repository", "host", "selectedHost"])("drops a non-string %s", (key) => {
+    expect(matchedSearch(`/pull-requests?${key}=123`)?.[key]).toBeUndefined();
+    expect(matchedSearch(`/pull-requests?${key}=null`)?.[key]).toBeUndefined();
+  });
+
+  it("drops invalid filters and ids from the matched route", () => {
+    expect(
+      matchedSearch(
+        "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
+      ),
+    ).toMatchObject({
+      involvement: "all",
+      state: "open",
+      draft: undefined,
+      review: undefined,
+      checks: undefined,
+      sort: undefined,
+      number: undefined,
+      host: undefined,
+      projectId: undefined,
+      environmentId: undefined,
+      selectedProjectId: undefined,
+      selectedEnvironmentId: undefined,
+    });
+  });
+
+  it("keeps valid filters, ids, and the case of repository names", () => {
+    expect(
+      matchedSearch(
+        "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&repository=Owner%2FRepo&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
+      ),
+    ).toMatchObject({
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+      sort: "newest",
+      number: 42,
+      repository: "Owner/Repo",
+      projectId: "proj-1",
+      environmentId: "env-1",
+      selectedProjectId: "proj-2",
+      selectedEnvironmentId: "env-2",
+    });
+  });
+
   it("cuts a long author and label before an emoji the limit would split", () => {
     const author = "a".repeat(199);
     const label = "b".repeat(199);
