@@ -93,7 +93,7 @@ describe("UsagePriceOverrides", () => {
     await expect.element(modelId).not.toHaveAttribute("aria-invalid");
     await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
 
-    await userEvent.type(page.getByLabelText("Input price for glm-5.3"), "2");
+    await userEvent.type(page.getByLabelText("Token input price for glm-5.3"), "2");
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("Output is required on workstation.");
@@ -119,7 +119,7 @@ describe("UsagePriceOverrides", () => {
     await using _screen = await renderPrices();
     const mapTo = page.getByLabelText("Map my-preview to model");
     await userEvent.clear(mapTo);
-    await userEvent.type(page.getByLabelText("Input price for my-preview"), "2");
+    await userEvent.type(page.getByLabelText("Token input price for my-preview"), "2");
     await userEvent.type(mapTo, "gpt-4o");
 
     await expect
@@ -133,7 +133,7 @@ describe("UsagePriceOverrides", () => {
 
   it("keeps typed prices when a priced model's new mapping is cleared", async () => {
     await using _screen = await renderPrices();
-    const input = page.getByLabelText("Input price for priced-model");
+    const input = page.getByLabelText("Token input price for priced-model");
     await userEvent.clear(input);
     await userEvent.type(input, "2");
     const mapTo = page.getByLabelText("Map priced-model to model");

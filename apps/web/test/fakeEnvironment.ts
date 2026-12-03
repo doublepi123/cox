@@ -676,6 +676,17 @@ export function installFakeEnvironment(
 ): Disposable {
   threads = fixtures;
   additionalProjects = projects;
+  if (shellSubscriber) {
+    for (const extra of projects) {
+      Effect.runSync(
+        Queue.offer(shellSubscriber, {
+          kind: "project.updated",
+          sequence: ++sequence,
+          project: { ...project, ...extra },
+        }),
+      );
+    }
+  }
   commands.length = 0;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
