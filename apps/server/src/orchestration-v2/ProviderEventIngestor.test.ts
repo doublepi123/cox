@@ -1910,7 +1910,7 @@ layer("ProviderEventIngestorV2", (it) => {
         threadId: threadEvent.threadId,
         itemId: steer.id,
       });
-      const steerUpdated = (status: "pending" | "completed") =>
+      const steerUpdated = (status: "pending" | "completed", atPromptStart = false) =>
         ingest({
           type: "steer.updated",
           driver: CODEX_DRIVER,
@@ -1918,13 +1918,42 @@ layer("ProviderEventIngestorV2", (it) => {
           runId,
           messageId,
           status,
+          ...(atPromptStart ? { atPromptStart: true as const } : {}),
         });
 
       yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
       yield* steerUpdated("pending");
       assert.deepInclude(yield* projected, { status: "pending", completedAt: null });
-      yield* steerUpdated("completed");
+      const answer: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("turn-item:steer-read-answer"),
+        threadId: threadEvent.threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "assistant_message",
+        messageId: MessageId.make("message:steer-read-answer"),
+        text: "Answer to the original prompt.",
+        streaming: false,
+        phase: "final_answer",
+      };
+      yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: answer });
+      const answerBeforeRead = yield* projectionStore.getTurnItem({
+        threadId: answer.threadId,
+        itemId: answer.id,
+      });
+      assert.isBelow(steer.ordinal, answerBeforeRead!.ordinal);
+      yield* steerUpdated("completed", true);
       assert.equal((yield* projected)?.status, "completed");
+      assert.isAbove((yield* projected)!.ordinal, answerBeforeRead!.ordinal);
     }),
   );
 

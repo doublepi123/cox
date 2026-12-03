@@ -1228,6 +1228,12 @@ export const layer: Layer.Layer<
                 .write({
                   guardPendingUserInputCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  ...(input.event.type === "steer.updated" &&
+                  input.event.status === "completed" &&
+                  input.event.atPromptStart &&
+                  events[0]?.type === "turn-item.updated"
+                    ? { moveTurnItemToEnd: events[0].payload.id }
+                    : {}),
                   events,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));

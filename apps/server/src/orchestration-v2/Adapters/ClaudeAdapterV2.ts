@@ -87,6 +87,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
@@ -99,6 +100,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
+  MessageId,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -411,8 +413,9 @@ export function spawnClaudeProcessGroup(
   onExit?: () => void,
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
+  spawn: LaunchedChild.Spawn = LaunchedChild.spawnNative,
 ): ClaudeSpawnedProcess {
-  const child = NodeChildProcess.spawn(
+  const child = spawn(
     "/bin/sh",
     ["-c", CLAUDE_GROUP_WATCH_SCRIPT, "t3-claude", options.command, ...options.args],
     {
@@ -1341,6 +1344,7 @@ export const layerQueryRunner: Layer.Layer<
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
 
     return ClaudeAgentSdkQueryRunner.of({
       allocateSessionId: crypto
@@ -1414,7 +1418,13 @@ export const layerQueryRunner: Layer.Layer<
                 // Node can report "exit" before it has read the stderr the CLI wrote.
                 let stderrDone = () => {};
                 stderrClosed = new Promise((resolve) => (stderrDone = resolve));
-                return spawnClaudeProcessGroup(spawnOptions, stopScope, appendStderr, stderrDone);
+                return spawnClaudeProcessGroup(
+                  spawnOptions,
+                  stopScope,
+                  appendStderr,
+                  stderrDone,
+                  launchChild ?? LaunchedChild.spawnNative,
+                );
               }
               return spawnClaudeWindowsProcess(spawnOptions, environment, options.stderr);
             });
@@ -2669,6 +2679,16 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpT
       !isSyntheticClaudeTurnId(boundaryNativeId)
     ) {
       return boundaryNativeId;
+    }
+
+    const boundaryTurn = sourceTurns[boundaryIndex]!;
+    if (input.message !== undefined && isCompactionCommandMessage(input.message)) {
+      const earlierTurn = sourceTurns
+        .filter((turn) => turn.ordinal < boundaryTurn.ordinal)
+        .toSorted((left, right) => left.ordinal - right.ordinal)
+        .at(-1);
+      const earlierCursor = earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
+      if (earlierCursor !== null) return earlierCursor;
     }
 
     const terminalTurnsAfterBoundary = sourceTurns
@@ -4934,6 +4954,7 @@ interface ActiveClaudeTurnContext {
   compactionFailure: { readonly message: string | undefined } | null;
   // Steers end segments whose usage is excluded from the final result; bill them too, oldest first.
   readonly steeredSegmentUsage: Array<SDKResultMessage["usage"]>;
+  readonly pendingSteers: Map<string, MessageId>;
   // Ledger growth of the steered segments; undefined once any segment's growth is unknown.
   steeredLedgerUsage: ClaudeLedgerUsage | undefined;
   readonly rootModels: Set<string>;
@@ -11459,6 +11480,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = input.message;
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
+          if (context !== null) {
+            for (const uuid of claudeEchoedPromptUuids(message)) {
+              const messageId = context.pendingSteers.get(uuid);
+              if (messageId === undefined) continue;
+              context.pendingSteers.delete(uuid);
+              yield* emitProviderEvent({
+                type: "steer.updated",
+                driver: CLAUDE_PROVIDER,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                messageId,
+                status: "completed",
+                ...(message.type === "result" ? {} : { atPromptStart: true as const }),
+              });
+            }
+          }
           if (
             context?.promptUuid === null &&
             liveQuery?.query === input.query &&
@@ -12201,6 +12238,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !existing.stopping &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
+            if (
+              existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
+              canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
+              (existing.selection.apiModelId === compiledSelection.apiModelId ||
+                existing.openedPermissionMode === queryPolicy.permissionMode)
+            ) {
+              const applied = yield* (
+                existing.selection.queryIdentity === "" ||
+                existing.selection.apiModelId !== compiledSelection.apiModelId
+                  ? existing.query.setModel(compiledSelection.apiModelId)
+                  : Effect.void
+              ).pipe(
+                Effect.andThen(
+                  existing.query.applyFlagSettings(
+                    claudeLiveSelectionFlagSettings(compiledSelection),
+                  ),
+                ),
+                Effect.timeoutOption("10 seconds"),
+                Effect.catch((cause) =>
+                  Effect.logWarning("orchestration-v2.claude-wake-selection-failed", {
+                    cause,
+                  }).pipe(Effect.as(Option.none())),
+                ),
+              );
+              existing.selection = Option.isSome(applied)
+                ? compiledSelection
+                : { ...existing.selection, queryIdentity: "" };
+            }
             return existing;
           }
           const replaceStaleProcess =
@@ -12725,6 +12790,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               latestAssistantRateLimit: null,
               compactionFailure: null,
               steeredSegmentUsage: [],
+              pendingSteers: new Map(),
               steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
               rootModels: new Set(),
               subagentsByTaskId: new Map(),
@@ -13136,6 +13202,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
               persistAttachmentBudget(existing.nativeThreadId),
             );
+            const steerUuid = (yield* crypto.uuidV4()) as NonNullable<SDKUserMessage["uuid"]>;
             const userMessage = yield* makeClaudeUserMessageWithAttachments({
               text: applyClaudePromptEffortPrefix(
                 turnInput.message.text,
@@ -13144,6 +13211,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
               attachments: turnInput.message.attachments,
               priority: turnInput.nonInterrupting ? "next" : "now",
+              uuid: steerUuid,
               attachmentsDir,
               fileSystem,
               pdfReservation,
@@ -13155,6 +13223,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!turnInput.nonInterrupting) {
               yield* backgroundForegroundSubagents(existing, backgroundDeadline);
             }
+            currentTurn.pendingSteers.set(steerUuid, turnInput.message.messageId);
             // The turn can end while the moves are answered. A steer offered
             // then would start a new turn the orchestrator never asked for, so
             // the steer fails and the orchestrator starts the follow-up turn.

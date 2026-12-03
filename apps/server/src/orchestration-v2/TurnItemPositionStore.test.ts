@@ -56,3 +56,36 @@ it.effect("reuses an item's position without attempting another allocation inser
     );
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("moves a late-read steer behind its turn's first answer", () =>
+  Effect.gen(function* () {
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadId = ThreadId.make("thread:steer-position");
+    const runId = RunId.make("run:steer-position");
+    const steerId = TurnItemId.make("item:late-steer");
+    const answerId = TurnItemId.make("item:first-answer");
+    const steerPosition = yield* positions.allocate({
+      threadId,
+      turnItemId: steerId,
+      runId,
+      runOrdinal: 1,
+    });
+    const answerPosition = yield* positions.allocate({
+      threadId,
+      turnItemId: answerId,
+      runId,
+      runOrdinal: 1,
+    });
+
+    const movedPosition = yield* positions.allocate({
+      threadId,
+      turnItemId: steerId,
+      runId,
+      runOrdinal: 1,
+      moveToEnd: true,
+    });
+
+    assert.isAbove(answerPosition, steerPosition);
+    assert.isAbove(movedPosition, answerPosition);
+  }).pipe(Effect.provide(layerTest)),
+);

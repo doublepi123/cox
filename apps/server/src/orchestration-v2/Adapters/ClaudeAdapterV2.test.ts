@@ -3616,6 +3616,125 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           changes.until(() => continuationRequests.length >= count),
       };
     });
+  it.effect("applies a changed model before a continuation wake", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-model-before-wake"),
+          text: "Start background work.",
+          attachments: [],
+          modelSelection: {
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-opus-5-5",
+          },
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "result-model-before-wake", result: "Waiting." }),
+      );
+      yield* harness.awaitTerminal(1);
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-model-wake"),
+          text: "Background task completed.",
+          attachments: [],
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+          modelSelection: {
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-sonnet-4-6",
+          },
+        }),
+      );
+      assert.deepInclude(harness.liveSelectionChanges[0], { model: "claude-sonnet-4-6" });
+      assert.lengthOf(harness.liveSelectionChanges, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("reports when Claude reads a steer after the first answer", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-claude-late-steer"),
+        text: "Answer the original prompt.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({ uuid: "assistant-before-steer-read", text: "First answer." }),
+      );
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: input.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        }),
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("message:late-steer"),
+          text: "Add one detail.",
+          attachments: [],
+        },
+      });
+      const steerUuid = harness.offeredMessages.at(-1)?.uuid;
+      assert.isString(steerUuid);
+      const echo = makeAssistantTextFrame({ uuid: "assistant-after-steer-read", text: "Second." });
+      Reflect.set(echo, "user_message_uuid", steerUuid);
+      yield* harness.offerAndWait(echo);
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === MessageId.make("message:late-steer"),
+        ),
+      );
+      const accepted = harness.events.find(
+        (event) =>
+          event.type === "steer.updated" &&
+          event.messageId === MessageId.make("message:late-steer"),
+      );
+      assert.deepInclude(accepted, {
+        type: "steer.updated",
+        status: "completed",
+        atPromptStart: true,
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
   it.effect("keeps a background subagent's card on the turn that launched it", () =>
@@ -8593,6 +8712,77 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   const makeRollbackHarness = makeWakeHarnessWithOptions({
     close: (sdkMessages) => Queue.shutdown(sdkMessages),
   });
+
+  it.effect("forks a compact turn from its preceding assistant cursor", () =>
+    Effect.gen(function* () {
+      const forkCursors: Array<string | undefined> = [];
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        forkSession: (input) =>
+          Effect.sync(() => {
+            forkCursors.push(input.options?.upToMessageId);
+            return { sessionId: "forked-after-compact" };
+          }),
+      });
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-fork-before-compact"),
+          text: "Keep this answer.",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({ uuid: "assistant-before-compact", text: "Kept." }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "result-before-compact", result: "Kept." }),
+      );
+      yield* harness.awaitTerminal(1);
+      const firstTurn = lastProviderTurn(harness.events);
+      assert.isString(firstTurn.nativeTurnRef?.nativeId);
+      const compactTurn = {
+        ...firstTurn,
+        id: ProviderTurnId.make("provider-turn-compact-without-cursor"),
+        ordinal: firstTurn.ordinal + 1,
+        nativeTurnRef: null,
+      };
+      const laterTurn = {
+        ...compactTurn,
+        id: ProviderTurnId.make("provider-turn-running-after-compact"),
+        ordinal: compactTurn.ordinal + 1,
+        status: "running" as const,
+        completedAt: null,
+      };
+      yield* harness.runtime.forkThread({
+        sourceProviderThread: {
+          ...harness.providerThread,
+          nativeThreadRef: {
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeId: WAKE_NATIVE_SESSION,
+            strength: "strong",
+          },
+        },
+        sourceProviderTurns: [firstTurn, compactTurn, laterTurn],
+        providerTurnId: compactTurn.id,
+        message: { role: "user", text: "/compact", attachments: [] },
+        targetThreadId: ThreadId.make("thread-claude-fork-after-compact"),
+      });
+      assert.deepEqual(forkCursors, [firstTurn.nativeTurnRef?.nativeId]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { kind: "fork with inherited head", fork: true, headMessageId: "remapped-inherited-head" },

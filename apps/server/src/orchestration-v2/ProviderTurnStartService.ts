@@ -1527,6 +1527,11 @@ export const layer: Layer.Layer<
               cause: `Native fork transfer ${nativeForkTransfer.id} has no source provider execution.`,
             });
           }
+          const sourceMessage = (yield* projectionStore.getThreadRecords(
+            nativeForkTransfer.sourceThreadId,
+            ["messages"],
+            { messageIds: [sourceRun.userMessageId] },
+          )).messages.find((message) => message.id === sourceRun.userMessageId);
           // Providers refuse to fork a busy thread, so a source that started a turn after
           // dispatch planned this fork gets the portable context dispatch gives a busy source.
           const sourceBusy = sourceProjection.runs.some(
@@ -1544,6 +1549,7 @@ export const layer: Layer.Layer<
                 ...(sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
+                ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
             if (forked._tag === "Success") return forked.success;
