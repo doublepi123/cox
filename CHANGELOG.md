@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.59 — 2026-12-03
+
+- Port T3 improvements to chat history navigation, queued messages, tool details, Git and pull request workflows, themes, and keyboard interactions.
+- Add arrows and labels to image annotations and attach saved Browser screenshots and recordings to a chat.
+- Speed up session reconnection and preserve native steering and background work in ACP adapters.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-03/README.md) for the upstream scope and verification.
+
 ## 0.2.57 — 2026-12-02
 
 - In Cox chats and `/computer` side chats, prefer Cox Desktop for the user's desktop,
