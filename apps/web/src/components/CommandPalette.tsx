@@ -565,11 +565,14 @@ function OpenCommandPaletteDialog(props: {
   };
   const openAddedProject = async (
     projectRef: ScopedProjectRef,
+    created: EnvironmentProject,
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
-    // A moved draft is keyed from the project record, so wait for it to reach this client.
+    // Project defaults read the synced record, but a lagging shell must not strand the draft.
     const project =
-      addProjectDraftId === null ? null : await waitForProject(projectRef, 3_000).catch(() => null);
+      addProjectDraftId === null
+        ? null
+        : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? created);
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
@@ -1828,11 +1831,23 @@ function OpenCommandPaletteDialog(props: {
     }
     using projectOpen = captureProjectOpen();
     const projectId = newProjectId();
+    const title = inferProjectTitleFromPath(cwd);
+    const createdAt = new Date().toISOString();
+    const project = {
+      id: projectId,
+      environmentId: input.environmentId,
+      title,
+      workspaceRoot: cwd,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt,
+      updatedAt: createdAt,
+    } satisfies EnvironmentProject;
     const createResult = await createProject({
       environmentId: input.environmentId,
       input: {
         projectId,
-        title: inferProjectTitleFromPath(cwd),
+        title,
         workspaceRoot: cwd,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
@@ -1853,7 +1868,7 @@ function OpenCommandPaletteDialog(props: {
     }
 
     const navigationResult = await settlePromise(() =>
-      openAddedProject(scopeProjectRef(input.environmentId, projectId), projectOpen),
+      openAddedProject(scopeProjectRef(input.environmentId, projectId), project, projectOpen),
     );
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);

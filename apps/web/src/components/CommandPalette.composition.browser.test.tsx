@@ -1,3 +1,6 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -298,6 +301,28 @@ it("keeps the source list visible after a dismissed repository lookup succeeds",
     await lookup;
   });
   expect(sources.element()).toBeVisible();
+});
+
+it("moves a draft to a project before its shell update arrives", async () => {
+  const draftId = DraftId.make("late-project-draft");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("starter")),
+    draftId,
+  );
+  store.setPrompt(draftId, "Keep this draft");
+  using _cleanup = {
+    [Symbol.dispose]: () => store.clearDraftThread(draftId),
+  };
+
+  await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project", draftId }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/late-project");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`));
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this draft");
 });
 
 it("keeps the active thread when a folder add finishes after changing threads", async () => {
