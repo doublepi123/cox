@@ -137,6 +137,7 @@ import {
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
+import { getDiffHeaderFileKey } from "./diffs/diffHeaderClick";
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
@@ -160,11 +161,7 @@ function getDiffHeaderClickAction(event: MouseEvent) {
     (node): node is HTMLElement =>
       node instanceof HTMLElement && node.hasAttribute("data-diffs-header"),
   );
-  const root = header?.getRootNode();
-  const fileKey =
-    root instanceof ShadowRoot
-      ? root.host.querySelector("[data-diff-file-key]")?.getAttribute("data-diff-file-key")
-      : null;
+  const fileKey = header ? getDiffHeaderFileKey(header) : null;
   return fileKey ? { type: "toggle" as const, fileKey } : null;
 }
 

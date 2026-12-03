@@ -22,6 +22,7 @@ const {
   orderDiffAtom,
   reviewDiffAtom,
   viewedFilesAtom,
+  leadingSpaceDiffAtom,
 } = await vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const filePatch = (path: string) =>
@@ -66,6 +67,24 @@ const {
     onlyTestFilesDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
     ),
+    leadingSpaceDiffAtom: Atom.make(
+      AsyncResult.success({
+        ...firstPage,
+        patch: [" note.txt", "note.txt"]
+          .map((path) =>
+            [
+              `diff --git a/${path} b/${path}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${path}`,
+              "@@ -0,0 +1 @@",
+              `+Added ${JSON.stringify(path)}`,
+              "",
+            ].join("\n"),
+          )
+          .join(""),
+      }),
+    ),
     reviewDiffAtom: Atom.make(() =>
       AsyncResult.success(
         mocks.refreshed ? { ...firstPage, patch: firstPage.patch + filePatch("b.ts") } : firstPage,
@@ -99,6 +118,7 @@ const mocks = vi.hoisted(() => ({
   onlyTestFiles: false,
   reviewFixture: false,
   viewedFixture: false,
+  withLeadingSpaceFile: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
 }));
@@ -117,6 +137,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
+        if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
         if (mocks.reviewFixture) return reviewDiffAtom;
         return mocks.orderFixture
           ? orderDiffAtom
@@ -185,6 +206,7 @@ const detail: PullRequestDetailView = {
 
 function setup({ paged }: { paged: boolean }) {
   mocks.paged = paged;
+  mocks.withLeadingSpaceFile = false;
   mocks.diffCommits = [];
 }
 
@@ -200,7 +222,10 @@ const tab = (
     detail={
       withViewed
         ? { ...detail, capabilities: { ...detail.capabilities, viewedFiles: "environment" } }
-        : { ...detail, changedFiles: mocks.paged ? 41 : detail.changedFiles }
+        : {
+            ...detail,
+            changedFiles: mocks.paged ? 41 : mocks.withLeadingSpaceFile ? 2 : detail.changedFiles,
+          }
     }
     selectedCommitOid={null}
     onSelectedCommitChange={() => {}}
@@ -226,6 +251,40 @@ it("can show test files again from the narrow Code tab empty state", async () =>
   await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Show test files", exact: true }).click();
   await expect.element(screen.getByText("a.test.ts", { exact: true }).first()).toBeVisible();
+});
+
+it("folds only the diff whose title has a leading space", async () => {
+  setup({ paged: false });
+  mocks.withLeadingSpaceFile = true;
+  using _fixture = {
+    [Symbol.dispose]: () => {
+      mocks.withLeadingSpaceFile = false;
+    },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
+
+  const toggles = screen.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
+  const titles = await vi.waitFor(() => {
+    const elements = toggles
+      .elements()
+      .map((toggle) =>
+        toggle.closest("diffs-container")?.shadowRoot?.querySelector<HTMLElement>("[data-title]"),
+      );
+    expect(elements.map((title) => title?.textContent)).toEqual([" note.txt", "note.txt"]);
+    return elements;
+  });
+
+  await act(() => {
+    titles[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  });
+
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
 });
 
 it("keeps tests in source order when a source basename contains a dot", async () => {
