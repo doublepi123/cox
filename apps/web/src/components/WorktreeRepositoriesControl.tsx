@@ -1,3 +1,4 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { useTranslation } from "../i18n";
 import {
   resolveWorktreeRepositorySelection,
@@ -6,7 +7,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { FolderGitIcon } from "lucide-react";
-import { memo, useState } from "react";
+import { Fragment, memo, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -80,8 +81,10 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
     normalizedFilter === ""
       ? choices
       : choices.filter((choice) => matchesFilter(choice, normalizedFilter));
+  const filterable = choices.length > FILTER_ABOVE_CHOICES;
+  const Items = filterable ? MenuPrimitive.List : Fragment;
 
-  return (
+  const menu = (
     <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
       <MenuTrigger
         render={<ComposerControl size="xs" />}
@@ -98,87 +101,97 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
         <ComposerContextLabel>{selection.label}</ComposerContextLabel>
       </MenuTrigger>
       <MenuPopup align="start" side="top" {...composerFloatingLayerProps}>
-        {choices.length > FILTER_ABOVE_CHOICES ? (
+        {filterable ? (
           <MenuSearchInput
             autoFocus
+            render={<MenuPrimitive.Input />}
             value={filter}
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder={t("Filter repositories")}
             aria-label={t("Filter repositories")}
           />
         ) : null}
-        <MenuGroup>
-          <MenuGroupLabel>
-            {selection.needsChoice
-              ? t("Choose the repositories this thread works on")
-              : t("Each gets its own worktree on the thread's branch")}
-          </MenuGroupLabel>
-          {visible.length === 0 ? <MenuItem disabled>{t("No repositories match")}</MenuItem> : null}
-          {visible.map((choice) => (
-            <MenuCheckboxItem
-              key={choice.repositoryPath}
-              checked={selected.has(choice.repositoryPath)}
-              closeOnClick={false}
-              onCheckedChange={(next) =>
-                choose(
-                  choices.flatMap((candidate) =>
-                    (
-                      candidate.repositoryPath === choice.repositoryPath
-                        ? next
-                        : selected.has(candidate.repositoryPath)
-                    )
-                      ? [candidate.repositoryPath]
-                      : [],
-                  ),
-                )
-              }
-            >
-              <span className="flex min-w-0 items-baseline gap-2">
-                <MenuItemLabel>{choice.name}</MenuItemLabel>
-                {choice.relativePath !== undefined && choice.relativePath !== choice.name ? (
-                  <MenuItemDetail>{choice.relativePath}</MenuItemDetail>
-                ) : null}
-              </span>
-            </MenuCheckboxItem>
-          ))}
-        </MenuGroup>
-        {props.offersBaseBranch ? (
-          <>
-            <MenuSeparator />
-            <MenuGroup>
-              <MenuGroupLabel>
-                {t("Start from this branch where a repository has it")}
-              </MenuGroupLabel>
-              <MenuSearchInput
-                value={baseBranch}
-                onChange={(event) =>
-                  setWorktreeBaseBranch(
-                    props.project,
-                    trimAsciiWhitespace(event.currentTarget.value),
+        <Items>
+          <MenuGroup>
+            <MenuGroupLabel>
+              {selection.needsChoice
+                ? t("Choose the repositories this thread works on")
+                : t("Each gets its own worktree on the thread's branch")}
+            </MenuGroupLabel>
+            {visible.length === 0 ? (
+              <MenuItem disabled>{t("No repositories match")}</MenuItem>
+            ) : null}
+            {visible.map((choice) => (
+              <MenuCheckboxItem
+                key={choice.repositoryPath}
+                checked={selected.has(choice.repositoryPath)}
+                closeOnClick={false}
+                onCheckedChange={(next) =>
+                  choose(
+                    choices.flatMap((candidate) =>
+                      (
+                        candidate.repositoryPath === choice.repositoryPath
+                          ? next
+                          : selected.has(candidate.repositoryPath)
+                      )
+                        ? [candidate.repositoryPath]
+                        : [],
+                    ),
                   )
                 }
-                placeholder={t("Each repository's default branch")}
-                aria-label={t("Base branch")}
-              />
-            </MenuGroup>
-          </>
-        ) : null}
-        <MenuSeparator />
-        <MenuItem
-          closeOnClick={false}
-          disabled={selected.size === choices.length}
-          onClick={() => choose(choices.map((choice) => choice.repositoryPath))}
-        >
-          {t("Select all")}
-        </MenuItem>
-        <MenuItem
-          closeOnClick={false}
-          disabled={chosen !== undefined && selected.size === 0}
-          onClick={() => choose([])}
-        >
-          {t("Select none")}
-        </MenuItem>
+              >
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <MenuItemLabel>{choice.name}</MenuItemLabel>
+                  {choice.relativePath !== undefined && choice.relativePath !== choice.name ? (
+                    <MenuItemDetail>{choice.relativePath}</MenuItemDetail>
+                  ) : null}
+                </span>
+              </MenuCheckboxItem>
+            ))}
+          </MenuGroup>
+          {props.offersBaseBranch ? (
+            <>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  {t("Start from this branch where a repository has it")}
+                </MenuGroupLabel>
+                <MenuSearchInput
+                  value={baseBranch}
+                  onChange={(event) =>
+                    setWorktreeBaseBranch(
+                      props.project,
+                      trimAsciiWhitespace(event.currentTarget.value),
+                    )
+                  }
+                  placeholder={t("Each repository's default branch")}
+                  aria-label={t("Base branch")}
+                />
+              </MenuGroup>
+            </>
+          ) : null}
+          <MenuSeparator />
+          <MenuItem
+            closeOnClick={false}
+            disabled={selected.size === choices.length}
+            onClick={() => choose(choices.map((choice) => choice.repositoryPath))}
+          >
+            {t("Select all")}
+          </MenuItem>
+          <MenuItem
+            closeOnClick={false}
+            disabled={chosen !== undefined && selected.size === 0}
+            onClick={() => choose([])}
+          >
+            {t("Select none")}
+          </MenuItem>
+        </Items>
       </MenuPopup>
     </Menu>
+  );
+  return filterable ? (
+    <MenuPrimitive.FilterProvider filter={null}>{menu}</MenuPrimitive.FilterProvider>
+  ) : (
+    menu
   );
 });

@@ -49,3 +49,24 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
   await expect.element(baseBranch).toHaveValue("release\u00a0");
   expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
 });
+
+it("focuses the repository filter when the menu opens from the keyboard", async () => {
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("filter-draft")}
+      offersBaseBranch
+    />,
+  );
+
+  screen
+    .getByRole("button", { name: /^Repositories in the new worktree/ })
+    .element()
+    .focus();
+  await userEvent.keyboard("{Enter}");
+  const filter = page.getByPlaceholder("Filter repositories");
+  await expect.element(filter).toHaveFocus();
+  await userEvent.keyboard("repo-9");
+  await expect.element(filter).toHaveValue("repo-9");
+  await expect.element(page.getByRole("menuitemcheckbox")).toHaveTextContent("repo-9");
+});
