@@ -1,0 +1,495 @@
+cox_commit	subject
+3e6e1385d651b8046c80a89f0d03798659bd24ef	fix(web): show TAR files directly under their folder when a path contains a dot segment
+0f038955e1739abecfbcd8f3bc7034d4a3782c90	fix(web): list v7 TAR folders marked by a trailing slash as folders
+aee858477f17b6d72339aa21f7c477008754b1a1	fix(web): honor RTF Unicode fallback lengths above ten bytes
+a90a7698f4f4db318df8ce8a054dee64ffede464	fix(web): preserve inline PNG media types and parameters
+e9daf8bcfedb81d586278081d0b9251d9e185d4c	fix(web): enforce the record limit at the end of TSV files
+cf0637b699d7d7b204b7fc13ace9e1212948414c	fix(contracts): accept webhook dedupe placeholders for query keys containing spaces
+6de1d2ccb6a0f36b572c73591be8c92a52f49801	fix(client-runtime): workflow feed summary keeps glob asterisks literal
+82ac4e24850955a809fb2aa45a154a7cdf9d44f5	fix(web): clear theme import errors and preserve numbered copies
+ccdf82cf98a5c1f2becd24b0d5df93d91116288e	fix(web): let Escape close settings after font save
+1891ec9ffcd3d26f525f7f0f2cd66ec587b0d206	fix(web): recognize pasted file attachments by filename
+cf6fee427a88e69d8a8b63a60248fad3bb060326	fix(web): keep PR search shortcuts within dialog focus
+364b4fbd38d769155e10aa7eb9affe9c68e54feb	fix(web): preserve unfinished keybinding edits
+cd29f75aa110aedcd80384151cb2413ed52e0654	fix(web): preserve valid workflow routes and tab selections
+b46a6b07b068fb1260ad19633f8565daa6483200	fix(web): keep line and column in relative MSBuild terminal links
+bf4e76fceaf5d15e1b4e36ee787b67abd31f4e99	fix(web): clear workflow overwrite warnings when disk returns to baseline
+b6faf4f1d625c012f5c322110e9f886f2e5d3436	fix(web): search translated keybinding source labels
+872b6d61ebed07093750735587d9a7ce83115b6c	fix(shared): recognize inline Windows file paths with consecutive spaces
+49e75df4ca50159f965362281e67ce178c9dbda5	fix(shared): keep backticks literal in sent file mention labels
+ccba7ff3402e4cb26de8944a79a4836da539089d	fix(shared): preserve Markdown footnotes across headings and indentation
+b9f8c03b5cbd38515ee76a872d4f014f9ada55ff	fix(preview): preserve document labels and text extraction
+a752f4e5d0bf37551d0aa198c9b5847fbe192cda	fix(workflows): show resumed queue places in admission order
+9326bb1cc396a8b9dfd7f034619fb82f3e39c11b	fix(shared): palette search keeps threads matched by project and environment
+c47f2f63f7eab911e31998ebb1b9bb39012d5988	fix(cursor): a symlink loop in a skills folder no longer fails skill discovery
+209937f6958d88b616e4d5a81a9fe966c9e27498	fix(preview): normalize single-slash URLs and spaced local paths
+ec6e9481e11ac3b79169586cbca78cbf7e7bc686	fix(web): skip JPEG fill bytes and standalone markers when detecting Display P3
+125a9da13964fd1dbd76c41c9c21686c132b6e65	fix(source-control): preserve mixed line endings when removing merge credits
+40733a720101771a48830090442f902d785620cb	fix(shared): preserve trailing code spaces before a proposed plan title
+013f20d105847bc45ae54b632746044cf6e7c825	fix(server): preserve literal replacement characters in clipped tool diffs
+3eea741d4f380e0d3d53789e540a7514af710f58	fix(shared): match Greek final sigma in PR composer suggestions
+c9b2892140063a4f1e681e19ff48e2ecb8e1f7b5	fix(web): stop held digit keys from repeatedly toggling question answers
+e9414ee750330c460d2d73c07e56e89da170388e	fix(client-runtime): typed absolute project paths with dot segments are collapsed
+3d7e7711fd97a97450f8322a7b95f9fbc2a42052	fix(web): refuse saving an edit to a deleted action
+babcaee1bbaa7654fe2c278f17cc5a05ccb67410	fix(client-runtime): preserve repeated JSON keys in displayed tool output
+444d18435fd3e78d061ea8b16cc644ebf4e77bc1	fix(web): stop showing the previous Usage period as loading after the new period fails
+7cbb13e491244cb2cdd40460e786458e4a8d2fb4	fix(workflows): recover and rescan after directory watch failures
+422bd9f7c8d2e5c38d83c1295411a46ffae79eb8	fix(web): preserve directives and ignore insight markers inside comments
+e225581390e6a83bb5a2d627401c74d35602fac1	fix(web): keep shortcut hints active until both modifier keys are released
+f86ca7a9f1c7a6264b55eb0090554aa4dd1dab54	fix(web): composer code blocks containing an indented closing fence stay intact when sent
+a797ad5ac1c5604fbc10bd359274a8c15293f7b2	fix(client-runtime): preserve shell command labels across heredocs and option terminators
+2b531ff63a9f3368e131580518497ddbcd8767ab	fix(web): let Enter exit code blocks with CRLF blank lines
+5b5f14cd4703365dc777a8c9d08f5d1e53e3d6e8	fix(shared): open Codex citations to percent-encoded file URLs
+5f451f358da0552851273f03d5a2c0b99b50135a	fix(shared): preserve dot-segment IDs in assistant citations
+1d6aff73f4c62e4b685abf7385144e772478b171	fix(server): preserve ordinary JSON keys in recorded Codex replay frames
+d840c7227c61106b3213e21b8cbf52344ba8c7f7	fix(shared): keep search snippets and highlights aligned with matches
+da56e4de819b9ad09ec9810d34ea38ccbb2db8e0	fix(web): Open VSX theme imports keep input.background colors
+34c35f75f0ee247154b927aa6d71e9f06936d301	fix(bitbucket): reviewer lookup finds members past the first page of 50
+e4e6ef818ee07cd7e5e6f70e63053b4c346bc03a	fix(forgejo): pull request label picker and label edits include organization labels
+cd0bf361df026581b0424cec114f5724a80ca9c4	fix(web): preserve EPUB stylesheet resources and navigation
+3788c92a97d2606576a1a650eb44126cee8eabaa	fix(web): keep PDF internal links in the current preview
+cf7501c8d63ebb907a52b859d8ac8d3db35a2f4f	fix(web): protect active drawings and restore image preview focus
+5f2c06f7138af7a743816a2d219b76ca6c8c08ed	fix(server): clean up submodule checkpoint refs after .gitmodules removal
+f4ab6ed9b2566a5b10634f83cb34563e26fb896a	fix(server): worktree checkout from a nested project no longer moves the shared checkout
+a3e925e70f6556457561275601f625e10f8b8d2c	fix(acp): distinguish filenames with trailing whitespace in read counts
+3df5057f457442fa6a2f7ac3477ac217c3d68625	fix(provider-core): use singular counts in context handoff summaries
+e745c05e7c9596020722050f64dee06e3c4610dd	fix(git): preserve remote names and skip inapplicable remote probes
+59e7ef220367ec0e4a5c2087e87c117d954d388f	fix(source-control): preserve branch names and recognize renamed GitHub repositories
+ef2c08140045529ec1bbecc78ba695b07c01f185	fix(azure-devops): preserve nonbreaking spaces in pull request branch names
+1b7c82922fec0ca37589bb3935f1cc4de7a8ccec	fix(web): stop linking GitHub bot comment authors to missing profiles
+11608d85031ed0568babdf46c42bddc475e1b171	feat(forgejo): auto-merge pull requests once checks pass
+6d2aaf18f100e5485ba34b8daef5ad386285d5a4	fix(server): shortened commit messages and thread titles keep two-unit vowel signs
+cd9239ad6479f8232c215cda7f215e7544487a47	fix(server): tag Codex threads by their real source
+09ddb04e0ab23d4f2fab3053c6e80073693205ea	fix(chat): show MCP tool output once
+bf606906f60df679506131ffe50e2b10589e82b0	fix(client-runtime): handle heredocs, apostrophes, and subshell comments in quoted shell expansions
+5587a5eb301f552150bbdc1bda5b23a1d0d0c5dc	fix(review-guide): preserve whitespace in saved guide filenames
+e908895f911d5b83c42c4d445c910b27985db011	fix(web): invalid or blank scope params in Settings URLs no longer lock out scoped pages
+a3b674efa38ad0e7fdf3307285dd7a82177cb2ec	fix(web): collapse dot segments in a typed tracked folder path
+f4e5b81a7e1f502af202065b4a62dbbb9ad05bda	fix(web): closing an editor during a failing autosave retries the draft
+6c28df6d8fe297ef844acf4fb17bc221c67eadf6	fix(web): clear favicon cache promise on IndexedDB error
+2dedbcdc7173fa72305676bc35a3f165284fe6f3	fix(web): code in a reopened draft keeps its syntax colors
+15f3435f489c21e8175084e4a80ccfad019bfc81	fix(web): keep byte-order mark changes visible when ignoring whitespace
+d16e33fbde2d5b1da7aa3b65be76d895cf5bee34	fix(server): persist project model on create
+83dc25f40a1b311b86866b96fd0563e2edd7a424	fix(web): clearing a model mapping across environments no longer demands prices on unmapped ones
+ca2f42be34dbe4a47a0ca7d6bed98d6183fbe44a	fix(shared): html_render lines stay visible on themes with a dark accent
+149fa6e3f5c09c86914f5e2547de1c925b74da69	fix(web): keep the favicon of a host named local on its own origin after reload
+f88263184bafe2818d9bf3517f25ddc035db5489	fix(web): keys pressed with a context menu open no longer type into the composer
+e89da1fc8558d3372d5ef104f9ca76420d32e86e	fix(web): keep context menu open when leaving submenu onto parent menu
+43a3500ef82c82b2fbf89bad78dc1b1ed0af22a5	fix(web): pressing Escape to dismiss Cite no longer closes Find in Thread
+c6bdc447dd1126195616b1eb45da1563a74dba3f	fix(web): pressing Escape to close Find in Thread keeps the citation highlight
+72dab9e4772a45513664fa2d37fc8173d6db7cd1	fix(web): inline math in right-to-left paragraphs no longer renders garbled
+cf27eaee96146e7c9db5d50e8a345cc43f90bdac	fix(web): project icons in thread link chips no longer flash full size while loading
+7887b4cb76a3f8a9431ea5dae8644071795dda89	fix(contracts): preserve literal filenames in browser automation uploads
+81ba030c00a111ca836ebbbe1a636c4fd4967237	fix(server): Antigravity skill list includes skills.json from the instance profile
+638e8e878424736ec00e6808bba3402f08e3a9a7	fix(server): long select options in the streamed browser no longer end in a broken character
+1fc6a7e925d6599a5bb0ed5b039af9ffc93e8cc0	fix(server): click timeouts no longer quote a long target ending in half an emoji
+62eabc6662adeb4017cdedd2479143143c4adb65	fix(server): a failed Claude workspace probe keeps the machine's slash commands
+23ae9d2184fe2c512f132528f31c9952eee6fd8b	fix(server): rolling back a Codex thread stops its running native subagents
+3b41f587b9494a1cf93536b1925ab412e6817963	fix(server): thread search snippets start with whole emoji
+0de2bbf2202cb66e78e508440d153b2df4609af3	fix(server): turn starts skip a timing-out folder's baseline without waiting on its lock
+8a3f95e40fc9f14205ba35790c9a73911bd65bd2	fix(server): price Antigravity Orchestrator (Argon) usage
+1cdbabdf3377eee09e16467a9ea7ad162c4a96c2	fix(server): Send now on a queued command already first explains why nothing happens
+868eb1876b53c6975926e63d19038e8f104104d5	fix(cli): keep the exact directory passed to project add --track
+3d5d442f5aa47628c4a1ffcff12b6d5b8e522997	fix(web): preserve exact changed filenames in editor actions
+3eafcf33d045736ab7e6fc25bb5f0805a94604e9	fix(server): kill launched commands after an unexpected server exit
+69c5908746556bfb914d5f8673f257b5423ada20	chore(cursor): upgrade the SDK to 1.5.3
+f3ed4128b96d57550f4ab4eca1ef5e26808119e4	fix(server): surface a recovery code for missing thread workspaces
+c726b91d6d7be400bf4a1cfbcc5a16867f3dbd5f	fix(projects): guard repair of missing project roots
+4818645262d7bde3d0baaf4caaa114932611c8a3	feat(orchestration): rebind idle thread workspaces with an expected-path check
+42545c44061812a0fe21144ea7bdd9ad4980a19c	feat(web): recover the working folder of an existing thread
+514dc33bafb1ae472ab4985b6650470e43283ebf	fix(web): recheck missing workspaces before resuming sends
+5d8af3d8b4eb8fb5325badc797639630a8119081	feat(web): browse recovery folders and open thread moves from the palette
+e9870878b14e60ea0d2a6059fb6c0cfdb9d0f3bf	fix(web): preserve prompt stash keyboard focus and shortcuts
+a1e5978083820708c1d446d9b2c1becc7b4b2b7d	test(web): clear storage before each browser test file
+25db61a3f698eff3f1f6b07f0b3ae6c893fc7e0a	test(web): fake environment answers the app's first discovery
+eb092a8469e7cda8fd5df06e3f9ea8fa8b7697a0	test(web): wait for editor focus before undo in the citation comment test
+84a652341f0d126c14149d6797af74ea605561ff	fix(web): cancel tab drags when switching threads
+0e498159c4ad5b98f3d3de6d388db7d9734701e6	fix(web): open terminal diagnostic paths at their reported lines
+93933d8b90a39a7cf2b87e5f4fbdfe2de1208eef	fix(web): preserve terminal link targets around punctuation and emphasis
+ed8bbddc451993ff67cc3a2b09b19177fe2866e6	fix(shared): respect Markdown block boundaries in footnote scans
+991a32dae1ecb0c439f3378f538928ded3595a14	fix(shared): resolve Markdown definitions after headings and HTML blocks
+6f97a04489f25632f2e022ee5b66fcbf84a6703f	fix(markdown): preserve reference links and videos around list code
+da40664fa3c1d3f11081ab25a82a2231f9aa04a5	fix(web): keep saved prompts when leaving during stash restore
+3f90df8584ccd81ad96db01f75c4477179ac92f5	fix(web): preserve RTF Unicode text, scripts and page boundaries
+d5a3b52f2ea05e1706e532dd69055e49b42c0181	fix(web): render OpenDocument text styles and slide numbers
+09ab04812eb746b936ff32dbc9c40fa96abfc5ae	fix(web): preserve intentionally blank ODS cells
+7b00f9423beaef87e105243b80efa7d95abd002e	fix(web): copy all previewable ODS rows after Select All
+641726dc0231e5510b154da0a54f3e14c1b7b7c3	fix(server): a symlink loop in an Antigravity skills folder no longer fails skill discovery
+351468be6976a4101c4e4ce22ddd0049bd0ec450	fix(opencode): republish models when a catalog change only affects legacy flags
+615564dd94e2500e285ff03c44662f4aa1d14df6	fix(server): read EPUB chapters stored as .xht files
+0baf09d648535957c845e31396eae2eb93d82b0c	fix(acp): preserve empty choices and omit skipped optional text
+0ca56fe9f0e647929aeba862d56fe7ccab32dd64	fix(acp-registry): show the end of terminal sign-in failures
+17e79cd1f040901efb6ea91f2b48d3bc41f9e3ed	fix(acp-registry): skip Linux libc probes for non-Linux targets
+4ad7c0a032303fc812a2ae9dd4203ac093332b87	fix(workflows): keep definition editor in sync across delete and undo
+7f91a66c6f5d3e26fae89634800ceb499b6b3ea1	fix(opencode): label filename globs as file searches
+5ad0f6279595e6bdad3f707cac2277955ad2c60e	fix(attachments): preserve document headings and notebook line breaks
+71fa90ec663b66cbe78311eafe7f8549bb5ba2c8	fix(web): show detached HEAD in the branch picker
+a8b01d10cb4580c0f19f5d2e57fa89bae23db70d	fix(git): keep dependent vowel signs with their letters when truncating
+75fa53bad173e7fdc926dd9627377a6431c98da9	fix(web): clear branch search when selecting or creating a ref
+0ed1543e83a025338c549259d029829c161e8c4f	fix(web): preserve branch search input and show pending results
+070d6a970097b699264758c72d78ceb8c2854f26	fix(web): dismiss open popups before branch picker shortcut
+f78dca31e79aa77f2c49e54da70d236d27df46cf	fix(shared): recognize Vitest type tests and Cypress specs
+7abfe46180acd61b3dda9468aff47f8ed798a13c	fix(contracts): preserve valid branch queries across the wire
+5bf3868402258b7c49707ec4e93813bd13293337	fix(web): show correct whole attachment upload percentages
+52bce8baafbb69f14177b4587d4363ef97772402	fix(shared): open canonical wildcard and rooted localhost preview addresses
+2e247069b24e053b6663ca2e727286fe9adef083	fix(shared): accept a trailing slash in new-thread prompt links
+75404134c335e3046b1c2d19861835668be8b15a	fix(shared): preview Perl, awk and csh script MIME types
+c251bcd7e98d34b2ee7f43a24fb58256bbe69318	fix(git): preserve excluded staged changes during selected commits
+383abd41f6da5e6be5cde436463c04c11da872e6	fix(terminal): honor NUL padding in live and saved output
+af2e7683624fe32f00373b690a350a299f96fb26	fix(pr): handle draft and unsupported hosted search qualifiers
+b987381f1bd5e997100142f6a2973aed0379e29e	fix(pr): match canonically equivalent Unicode in searches and completions
+0f7ce2d1e634a96935c7515f1ddf9d93216c5d43	fix(workflows): retry agent stops after cancellation
+e63c8004470ef53dc941767bb49a6e466966a342	fix(workflows): bound result reads after an agent deadline
+87a68b4ed1bcc77fa5fe28d59ba48ef5c31a194a	fix(workflows): stop the active restart chain at the workflow deadline
+115ef3a073470cfacf90a9665a6272674d1d2f14	fix(models): preserve the precedence of repeated option IDs
+9334e16d102f2344892ef7748957f377d53008d3	fix(projects): resolve dot segments in home-relative paths
+1ff8a44c890b7fb977613ca104e46713c78faaaf	fix(projects): keep the clone name for root file URLs
+78cfb2687e814b4590db8cc73199103d14457b95	fix(workspace): preserve spaces in listed paths on the wire
+126dda928f6c6dcb7cdbe083260c36be342b1b4d	docs(workspace): explain thread moves and missing folder recovery
+4b88b628cf1fefa447f600d839818597b9716706	fix(pr): combine label filters and let the author menu replace typed values
+e8d262846b3ff2272f15de315f650f111d8f2e48	fix(pr): match both Greek sigma forms in linked searches
+a1c5b6afbe32257bec158ef5f03c6b6db4fe51e1	fix(worktrees): keep background setup results visible through follow-ups
+16b5438a403b4bd7ac3004617f165c7b5fad0598	fix(composer): retain the trailing skill chip when editing a queued run
+0f0131fb1ed65e072169b2c474dfea88d91ddbed	fix(web): hide prompt links the receiver cannot open
+16bff8140845d516683346d5daf2857f48bb7c5c	fix(contracts): explain invalid webhook dedupe templates
+d947f3c1019a6b2e29f36665f0e188f541cc2f0b	fix(web): match Shift+i on Turkish dotted-I layouts
+7fb91d78021e478cbe905093d6c93a602bdc07e9	fix(web): keep queued edits until stash cancellation succeeds
+a436d4ed709873b3bf3ed320b6a274131c6d43fd	fix(server): follow keybindings symlink changes and retargets
+8a9e8de75a54e8cf6c44bf1783ab7bf5685753f1	fix(search): preserve whole graphemes in thread snippets
+a2e8ddfa2e4542d6474456bf5d33f0be34ec8712	fix(git): preserve fenced examples in merge messages
+25a161fb27257f2039e5d4e5cbc86440d3727032	fix(web): parse continued lines in unquoted heredocs
+246ac63a2010b404d6cc99ba69efccd07e489c79	fix(workflows): reload imports when reloading a definition
+25d75c1c4fdad1349f7db3867ca2cae2185a32a8	fix(web): protect stash shortcuts from held or modified keys
+c79dda983944fccb0b1a3c64c15ed3b03d95487c	fix(web): resolve CSS escapes in EPUB style imports
+930cdb48fd3ba48750dca9cf2457bbdb80f940fb	fix(web): close the context menu before the underlying dialog
+c634fde5be9343b669538277831e32704d290782	fix(web): reconstruct JPEG ICC profiles in sequence order
+e56ba1d4cc984db6ce9db575102225d52b9dbfb9	fix(web): center fallback provider initials
+4a9a554396861e42cd4cd39b5eeaddf1cf1272ca	test(web): retain OMO icon coverage alongside fallback initials
+89fff7be69381ff3d10c4c2c336bc331bdffe596	fix(chat): display the labels of selected question options
+ef4fdd5fc86dd92c589e6dace810f103779641a4	fix(web): fold older stopped turns in the timeline
+18d288df1cc2dc426cca39e71087562c0c879084	fix(webhooks): preserve leading question marks in parameter names
+20f350ad7c4075cc8e99b58602c61d5bf2f10b46	fix(storage): use singular labels for single-file cleanup
+02666b1ec3ba5db48d6b25ef4dcd1d048f248b62	fix(settings): honor a top-level provider binary path
+dc6438ad7ca7c13020d93964e7aac79ec37673f4	fix(settings): preserve provider configuration across migration and removal
+cc70d296eb810a277ea7054501b74e63dc27ba09	test(server): verify process exit and liveness from kernel state
+177bdb4b230f5cba909e2cf30bdd390a0452a78d	fix(projects): preserve POSIX backslashes when choosing the workspace mode
+5931c2966714e0a9ce53313ca5e0ce85b98b9bb2	fix(projects): resolve double-slash paths for the target platform
+1bb617931dca9afc2dc3f89c5de15f5c5d78dcba	fix(git): recognize forge aliases after insteadOf rewriting
+153c1e405250827aa34407513d251ce24428964f	fix(workspaces): read task-folder lookups without waiting on event writes
+885800c70cd283c6e8ea02911de2a5617be8fae6	fix(search): reload ignore rules after native watcher changes
+6f094b565bd2fb719a8b3a52c1f291f390302819	fix(workspaces): keep folder browsing usable beside blank names
+eddef181da6ce1d24b0707eca5606975e4419ac5	fix(cli): preserve combining marks at the thread title boundary
+343ebb8925c5767cb24ecd671799cfd7d2069038	fix(preview): preserve whole emoji at title and dialog limits
+55ad4b1573d81258974a2defbd492e5b9133d7f8	fix(worktrees): name the checkout blocking workspace recovery
+70f0decda573dc07a43daf2e3c15db4ef7896f7b	fix(cleanup): remove task-folder worktrees after branch rename
+6b7a0ab07fd5010b3f6c6efc80f25ae04a13faac	fix(import): keep complete graphemes in derived thread titles
+5605d2790491b8981beb7b63f11a80224e6acb23	test(preview): cover dialog flags and untruncated streamed pastes
+8a7bab097af7a91b1b85de84667508b71ca70cd0	fix(search): keep dotfile prefixes in search ranking and highlights
+4f8092420a610292b3da1f747024e14177daad6e	fix(usage): skip non-regular transcript files
+eae564de10938ae66e201129c016d71a88eaef3e	fix(preview): bound screenshot screencast handoff waits
+b46095913ae1e753323c2826b764b4d68ef9ac41	test(client-runtime): give approval-text stress cases separate deadlines
+38b753c6b9a09cf2add4caf58ddaf23b544f7117	test(web): wait for dialog autofocus before keyboard context menu
+d44df8c1031cf453b74ecd97fbfa30d07e7fc17c	fix(scheduled-tasks): clear held warnings after an occurrence recovers
+829e127f7fbe54958a357e9fc54f44d9f8fa0173	fix(acp): capture slash commands advertised after session setup
+174bb99b21c96488adf2b1ef87e160ca07a67505	fix(web): recognize more options before inline scripts
+e6e68ef60b7a056aebb07921f0f8c741bb88e555	fix(files): fall back from Windows native realpath failures
+ee0ab30d9dd887902a225822a26471dcf62de3a6	fix(telemetry): corroborate CPU PSI with available CPU time
+ab8b46013daf83f1a18d26d7bc4534d01acb02e7	fix(gitlab): preserve mode-only merge request changes
+85e68e75b557870556de8f1cb764426ff7b78386	fix(forges): parse nested GitLab merge request routes before GitHub
+87fb3a5b830c367222c34a89c8c467f8f83ae69b	fix(forges): preserve exact filenames in review comments
+4e769336881f81723d6c5539db9a1951cd8fc677	fix(pull-requests): restore focus after title editing
+05777f2f2061a19465452656863e403179826733	fix(pull-requests): discard invalid route search values
+5e1e3a80eea6da25abcec4b2af35b3129ef5160b	fix(web): preserve native PR link modifiers
+4b6758de82df94acc1ac1511a1b7a08e11307be6	fix(web): leave browser find shortcut with open PR menus
+fc7782a9a6d0a4ef1a0918a85d64dc42fd792f10	fix(pull-requests): keep search labels at grapheme boundaries
+bafc945a284e2cffb3ef41dc8a735eafd2320d65	test(pull-requests): preserve colors for labels with prototype names
+001be40609ce4557e1b953845363fbd3386220f2	fix(pull-requests): retain failed repository continuation cursors
+831d87361a1101428e398a21640c684f177bd2bd	fix(pull-requests): retain failed environment requests while paging
+4487b136b4fca4572c318fb1a737ff495683872e	fix(pull-requests): discard superseded asynchronous link opens
+5610d37ed862768f5472497ecb353f0c1972da52	fix(git): remove linked worktrees from bare repositories
+0e5496ddafdaae5c4e9cf700148b75c53ef354f5	fix(git): route bare repository worktree deletion to the Git driver
+5009a9c1a9c001c17716187db8be7302514f1829	fix(cleanup): retry failed forge lookups when started manually
+ee8b09123f56c79bcd36e75018d8aa2d0b0bf0a2	fix(pull-requests): refresh readers after partial provider writes
+9289338a22bf3bc0f7e6b5a8ebd71f2a45a8727b	fix(composer): keep the stash safe across questions and competing shortcuts
+bcbaa1d07e1aa000fd4b1a0d375efc9d70ed44bf	fix(composer): restore stash attachments without unresolved references
+83b9e311e930ea18484c72f42961532e78df24f3	fix(composer): dismiss slash descriptions when the menu loses context
+45e9bdca3afea1f0d6eb654ed64061b8cbe48c60	fix(scheduled-tasks): preserve whole graphemes in derived titles
+d5836c0ed56e64597cd1bcb36f3e19d81d493de7	fix(diffs): preserve provider file paths and patch-like file contents
+ee5812b42af63e1ada2d634d1c837e39af9fff25	fix(preview): keep error strings valid at both length limits
+1df0c33bc841773f381f3426d11439b90bf17cba	fix(dev): restart and reattach watches after source directory moves
+d5b4e885a109b265555d95d2f2033b4388d4496c	fix(claude): read context limits when usage omits the 1m suffix
+2e32fa7fa5554737160dba2a98089e5913bd94a2	fix(codex): use the catalog reasoning default when no effort is selected
+34d91749c13904848ccb2b1c3d6af3dcfaaeb877	fix(threads): restore worktrees before queueing fresh and schema sends
+86521b31c2345b4731120650db3ac4386899fb74	fix(queue): report disabled provider when sending a queued message now
+59db362f3c630395d77e105d2f92f327476d13bd	fix(opencode): preserve changed files in apply_patch results
+e65ff91c48396aa2f080ba0c19598c5bc1850c49	fix(opencode): frame large SDK events in one pass
+2c6799c3223b3ad9dc652d7837cc366817d0ad9c	fix(opencode): bound rollback and fork history reads
+8092fb0e3894bc9eec719d33110342ce4554daa6	fix(search): match accented queries in SQLite scan mode
+3f647eb8626c2b6235de2ecf946c3be840fce81a	fix(diff): keep exact paths in mode-only Git headers
+5b41d85d320de7350231287c982422dbcf9df023	fix(agents): suppress suggestions repeating prompts with attachments
+f202e8ae8f8287de83cc15a2aa889c7098256be5	fix(pull-request): report when all CI checks have finished
+ff412f6c666cf1d98a70a7700a142b3f672e64c7	test(pull-request): reject a watch result after moving its thread
+2240f2e5bedef21466f551a0e5943d6e9627ec98	fix(pull-request): keep a watch stopped after a late first read
+821c315b9ddc13d84b888a81618999470a09b0d9	fix(markdown): decode file URLs containing literal percent characters
+118ae7fcb261d8c0abf20992f1cbd33b8b365075	fix(markdown): preserve backslashes in POSIX image paths
+f9d3cc743e0a69084117dc66ddb9eacf3b494e13	fix(composer): preserve context link examples inside inline code
+168fc326637044a3098d107101de4c95bd5c9bde	fix(markdown): frame standalone pictures and retain theme sources
+c440353c0dc65765a894548a7ddb81510a26e8e8	fix(markdown): preserve literal boundary spaces in angle destinations
+eeb129194b6b6b7474094b832053e8a13fae60a4	fix(projects): keep stacked monogram initials intact
+4813bf603d0a9cb7fbcaf87313824763c051a413	fix(titles): keep Thai and Lao AM vowels intact at truncation
+2072fc19fb2c9b174b4b280346975fa66b2a29e7	fix(markdown): recognize fullwidth sentence terminators in direction votes
+8e26e456ebb797666fa40428db3fdedbcf562e67	fix(search): keep vowel signs when folding message queries
+8af88b047b11a93d091d15ee428e7da7485f6b80	fix(voice): separate accented Latin words in auto dictation
+db345d5882319ddbdfae193ea9b5cf00d55abff6	fix(process): isolate Linux proxy output from the server
+49aaf35e531fe1db35f480c3a63bdb1476c264a9	fix(markdown): open inline GitHub-style file ranges
+f094f86ab3e7cbab0491b39cca48104bcfbe43fe	fix(web): show one overload label for CPU and I/O pressure
+8d7302f51d51e80bceeb6b151d9e6b1e67d89420	fix(client): use singular core in a one-core freeze notice
+ce5c2c0494a8f00b8246b21c22291a275680d94f	fix(runtime): keep searching PATH past the standalone Node alias
+7a1a13a6dec4d8471dc62ae0ddee83075502d302	fix(web): highlight files with uppercase extensions
+b40cf101515565859d2f20a6d67c2a1256f19bbf	fix(preview): honor cancellation during ZIP extraction
+04e2cfc9886ad986626fdd38b9e023d8f84ab5e6	fix(web): refresh Uncommitted when the changed files change
+e5bd9e574cf38b12b8ec52b0ab6583e15c766874	test(markdown): verify browser SVG sizing and inline URL policy
+749d0a6691d1ae4f023b2637b84a32345842ad0d	fix(web): preserve graphemes when truncating branch labels
+4a99854dc72fe198181d085019c753738074ca00	fix(pull-request): discard synced reaction overrides after refresh
+2c54b8e94c28f212c667d37f15f59ada331d0ec6	fix(review): preserve file line numbers across excerpt hunks
+c0b18d01ab55b798cf9456740d9c20a557a2671c	fix(chat): preserve pending navigation and localize response fork titles
+42f948bc2e9f1a9ae61e99a100f5aa699c9508a2	fix(composer): suppress completion inside inline code
+7b95b6dfa69e74bf759e886105431e9d55fd4228	fix(search): index raw inline file chips as displayed
+47ffddad60a8294151902d2e04bb49d418523791	fix(markdown): preserve leading hashes in follow-up labels
+5f38cc0332593a746163a6144329c2379601447d	test(markdown): keep literal pipes in table file links
+49fa85573fe945c5dcbd701058ef93e2e8b2e84b	fix(settings): search licenses by translated bundle labels
+b386dd68b02fa863f31a57919d416f6e427a7f23	fix(worktree): skip repositories with no commits in new worktree choices
+7d2c53873dbdc9ca8b8ae8ae1aaea01ab04685db	feat(editor): support opening projects in Devin Desktop
+7fb84612d2c691946a747417d40a6b68ee4d76d9	fix(preview): scroll one viewport on Space in a scaled table
+8639b94e84079b2fa7d090babd18c0d6ccb4af99	fix(preview): keep copy feedback tied to the copied file
+38ed9752b1c2e6b39ebb74923ad4ef44f0390dcd	fix(diff): open nested repository files in the thread panel
+034f19cc0e1084d873d5595b89da1e0fd4eb1341	fix(cli): resolve apt package aliases under any locale
+eb2a9a86931c76e011f6e99e0c6cec6a7198be02	test(cli): preserve absolute invocation in browser sudo hints
+4b9ca91ca13a007ca72092b99b71de09413b3ccf	fix(terminal): wait for raw input before sending an overlong command
+5940bbcb218dd38fcaba66bf10190b732679e38f	fix(review): clean up temporary base refs after an interrupted fetch
+22e2c8fd75d2fb161d6e7b35686f7c8a1ffe4312	fix(git): push the branch used for divergence checks
+07a800609ccc9c3098cb4cd9cabb7a2405d38254	fix(git): bind confirmed actions to the selected branch
+79db4336798a1166c719133e93229e41292a3e79	fix(git): keep PR creation on the branch that was pushed
+33d8837e9a7f228124dd1268343ea2c5f7999e66	fix(git): use dedicated worktrees for fork pull requests
+654782d492aab0bdb9f4947298ad7aa9ab12d738	fix(git): guard the checked-out branch during PR worktree refresh
+12b02d76fdf74e7494126988dfedaa754422290a	fix(git): start closed PR worktrees at the recorded commit
+3be221a918f1cf986fdfa816440b83052cdc1e68	fix(git): preserve settled PR worktree heads and upstreams
+3a8d2dcc678d59d3782258698133a0a39e90fb94	fix(web): resolve pasted shell-quoted folder paths
+06f3189eadf041713eac7b172909594fe7a1406e	fix(acp): close MCP sessions issued during disconnect
+2b9d6bdd3d8b126886b911e15fcdbb2ab2c014ae	fix(acp): distinguish literal and empty option values
+f714ed2a63f41774aeb3b68d01e38c0f5f17f933	fix(shared): reject invalid SCP remote hostnames
+1ea980c7b3de2803863a82985e0665d198a1b609	fix(web): keep composer suggestions above floating preview
+4f2f558824160c290c344a4936db848e04559559	fix(web): dismiss existing menus when a route dialog opens
+7e1aff43ddf6a6d63eadf458bc2b7789e4286bd7	fix(git): guard feature branch commits in active checkouts
+0178aefc5c214f76815fa685ba8da4956efab29a	fix(web): restore focus after closing the usage dialog
+fd77268aa1ed589e76842b540df95763d4d35df6	fix(web): fold PR diffs by their rendered file identity
+7fdc7d81f325231342527519455c1c7f6af0955a	fix(server): preserve the replacement provider session status
+f80a1598fc1137c9ed08e46482b7b80dd49ae3f9	fix(acp): keep elicitation items distinct across runtime recovery
+f764b153042363a1b1ae5eb446710196b81dc3fa	fix(web): show question kind counts in the workflow filter
+ababe37610fc7363814413c8259759ecc79de0a7	fix(web): retry PDF previews with the renewed asset URL
+82c3f73335ac3268deec1b01461c959b2b38c2db	fix(web): reuse the side chat fork when its reply is lost
+0dceebab149b0d248f9c0cdf3983ef7f3e1ac929	fix(web): preview contiguous members in TAR archives
+8d68254d17a2711b3f197593740cf7e905495d7b	fix(shared): preserve pull request watches after rewinding
+76eb59056c71313a4855481ff0081f2d71887af8	fix(web): consume Escape when dismissing a focused toast
+a83ce94a150c22a02c8a730789f7ca0f7e92f403	fix(web): leave settings search shortcuts to open context menus
+0b0f6d754d60351f8ea7550dcc4f0974aab4bec3	fix(web): preserve focus and handle held Enter in the stash
+154171fa142951a2320c110f06ef72bd1026eba4	fix(web): preserve reference labels across blockquote wraps
+d087a24c129a0e2a1589744401a9df9c1ff487c0	fix(web): preserve literal markup when copying Markdown text
+63a3b31c7379de10794f203c86a4296f3fdc593a	fix(web): dismiss open popups before the model picker
+262cfc29256a3ea7c4fb9dbe84e589f88a8c9af3	fix(web): activate split terminal panes in pointer capture
+b37b099b0c0729e067771a50e230688db47e4514	fix(web): close the PR composer when the command palette opens
+07346a8c14a98c555514f0dc6b200427f7514261	fix(web): dismiss the focused timeline minimap preview with Escape
+4d62a91f74fdd24f866105aa9a2152b508d87256	fix(claude): keep multi-duration timers awaited on recovery
+8707600f9059eef9ea12f03409020e4ae8d062e0	perf(server): bound reads when accepting delegated completion
+1465d3b536a3cda9059b48b0bdb6501955040682	perf(server): bound reads before starting queued messages
+5ef1df4bfd0cd515a523de39935bfa7534c7ebaa	fix(web): cancel stale spreadsheet jumps on selection
+4d7527591eb8acb14fa82a92e4b440f0364caede	fix(server): preserve quote boundaries around drawing descriptions
+c2a1055e8e424797cc5b1e807a447c2050e646f6	fix(mcp): explain how to continue reading truncated items
+485179935b8fbebd655345aa7512d104e6b7ce64	fix(server): settle snoozed threads when their pull request merges
+9fa052cfb4b7a3d89d1eea7039cf9d9d22ff7f10	perf(server): index archived-inclusive pull request sweeps
+d82731be0413d89f5c56a735a324347da78d2cdf	fix(server): keep the forge URL on synchronized pull requests
+cb8681ae339216d1c28dad983a4cd704c1c76238	fix(web): keep content search focused when toggling options
+e44c0a813108392ac85b2e5432c29f9578e379e8	fix(web): normalize line endings when checking workflow edits
+5494e7c0b6ffc9c82367a7c6b09491667a86cddf	fix(workflows): preserve idempotency for pruned skipped runs
+5a01216e472a6244dcfaf95f1fcae95d7cda08cd	fix(client-runtime): preserve visit state when retrying opens
+004f58d7a80a3b90353a75da84c2ad3235d07ce6	fix(acp): recover native sessions after a load disconnect
+8c48e609fb0b4f91a315c80dac6832bdbb48c58c	fix(dev): use a cancellable wait for server restart debounce
+22f4dca9df50779d14cfb5acfa046d9b5eec45ac	fix(web): advance from the parent row when settling delegated threads
+c54712ba9df0f958286c4d6631cb041fc2c75413	fix(client-runtime): keep subscriptions alive across session interruption
+b758af03bd64b0761340476367b4910bcf91af07	fix(workflows): reject oversized messages before storage
+33049ac625218352385c29f30481fd476dd082fb	fix(web): keep the workflows breadcrumb visible beside long environment names
+01282d213761d0991f9690ac693a8fe88974a5e7	fix(client-runtime): clear mounted threads when their environment is removed
+1e2c8601b46c66a92bcea7153c199b5a213d635b	fix: restore workspace lint and format gates
+6508d9f4471d46ed3274808ca04f30b779145e9b	fix(server): omit print-only text from presentation attachments
+dc54aa65b04e5296f728e717daabbd80dc7a7257	fix(preview): deliver long browser host setup commands
+94c88270c02321fefdf3b882031ed3191e290a21	fix(server): preserve inherited XLSX number formats
+ed155e77d0072814fad7909ba659094dd4ed92d8	fix(web): list current TAR members and read legacy checksums
+a84a0326ebffed9cac80492faa54177667321662	fix(web): preview concatenated gzip members
+25497be7169b87f4b797963abf396d390fad4d4a	fix(web): use the first nonblank row as a CSV header
+0589f593e20c42b1175c08c40dabe920f1bcfc30	fix(web): offer Save for audio the browser cannot play
+2da63126470649ec84eae66bcb0cc1428940f88a	fix(web): retain preview annotations with long page URLs
+eacb7e5a45b6981a44e1b747fa1038c64c470efd	fix(web): count CR line breaks in full-file previews
+f1de195dc329e6ad9029f445638acddb0252394a	fix(web): decode GB18030 streams in large text previews
+5e8638aaa75a1ac9c6623cb6b27938b1183af57b	fix(web): keep the archive list after dismissing a member
+fe87994aa02fd9268749403200f8fe3bdfc55a45	fix(web): preserve links and list markers across clipboard round trips
+01fab20ea097f0468ab3a8fa60a0b3590cb6c3b4	fix(web): filter and select Diff base refs
+7e1a5cb3d4d112366de4f23b0e5ea6395f533341	fix(web): leave Changes eligible to refresh after skipped reads
+caa50ef5e493cac1a35b9afbec69538c03e824c8	fix(web): refresh Changes after an in-place branch checkout
+120f5149d14e27bc24f70674cf49d9cdab841bc3	test(web): verify Uncommitted refreshes after a commit
+6840285ea8335d4391a643cace11119f0ba87f57	fix(web): remember the repository of the selected Diff commit
+e5ec360771db6a3b8a8bb80c1a961271c7c97715	fix(web): wrap history errors and preserve typed underscores
+e5171c5c447e39954c9f1e05152406f2d504ed77	fix(web): preserve input, media and file preview behavior
+aefa054951cad490db99899b0f553e875b3ec735	fix(server): distinguish MCP parameter errors and cancellations
+2e7b36eb56296367ad10e4a5af194b176f4847cc	fix(mcp): describe and classify background wait requests
+87363e1620a0d2e71dd52e6e0516a7083c51ef33	fix(server): isolate background pull request forge reads
+1a617a9fef4d9b608825b57cfc8149c87d03d1e7	test(server): verify failed Antigravity edits retain the tool error
+8dbdd3b5005ad82d595e8672dad21f70b78669d7	fix(claude): ignore absorbed steer records when checking resume history
+af7d767f1e4c66d819dde1eb9b3a45109075c41c	fix(web): align sidebar notices and preserve thread row controls
+ec78035ce95d2af57af7219aca9264c74e773bb9	fix(web): keep focus and keyboard actions in settings
+9f3ce5bdfe7603d2455eaf3d1ae9521307f6ec86	perf(server): index workflow runs for status and tag queries
+f9d99abe039cc327d382b4fb4410dc0f21df8757	fix(web): improve workflow run layout and guard panel shortcuts
+2110c819374616ea51f29bf7a325408b8bd5ebc3	fix(web): read packaged TextMate colors for theme imports
+caad89dd5e673250ce20d044dc4ec15585a64da7	fix(workflows): find runs by pull requests they touched
+af86ef62371bc3cff54bcdd8604e6ad23d486966	fix(web): keep the sidebar card rename field inside its row
+b1acdb73e60f12d3c1e77d1bb44f5ab33ab618b5	fix(workflows): scan PR pages for newly opened requests
+27190da61c97c5b6c82dde7302a8ec54016ab621	fix(web): match the platform modifier for composer steering
+708a5bbdd050847068aa97426d6ff10e6344bb2a	fix(web): ignore repeated settle and pin shortcuts
+4c47a88bc055cc1630459467d52b23651e11efa5	fix(web): use singular wording for one token in usage
+4f01870aa7f12dff6af317eb41817d3fd4ac88bb	fix(web): close permissions when the effort shortcut moves focus
+ef51bfa86068f3b0dc86fba4e0598bf6f07d9115	fix(search): resolve thread pull requests across URL variants
+3bb9db7d5d5e37ee725051ad6ce066af4c68ce4a	fix: keep the branch pull request unlinked
+c0d2af66c45ef3b679ec6a952faffa7b9b51d992	fix(search): fold final sigma when matching thread titles
+62b46b46728bf851db10bdd84b92ee53508e5bc0	fix(web): keep tool diff headers relative to the workspace
+f91e610a485f954b49e244e590979f259ea3e179	fix(web): restore focus after rename and dialog control changes
+9ffaab2dae2ea68f33d640b95cbce48a2c7ca9ec	fix(web): keep focus and state consistent in the publish wizard
+0268cb44e33b5314a2564f93476a464ea92f1ed3	test(acp): verify steering preserves the prompt inactivity deadline
+a1b2e8391b804a983e17a2066e080e1eab707032	fix(web): clear the base branch picker on disconnect
+b68b5e8e5b2655e458fae79bc1c1ce2843cba7e8	fix(web): preserve the exact worktree base branch name
+9570e21ac21ba966b19600c5bc25c5cb4f90ef8a	fix(web): disable the backend dev proxy in browser tests
+93020b7a8e336c32ed29d065f02dc9a697323429	test(web): verify shared tooltip stays anchored during fade-out
+4bf5f643b636df03cf068dd2b5549ae977453071	fix(web): fit the floating preview above a narrowed composer
+64a54ee59e5f939f906aebc203a101c5a14b175c	fix(web): layer thread details above the floating preview
+3efbdd27c5e57255bb0d1b9e0b458bd713768876	fix(web): wait for refreshed project defaults when opening a draft
+2f30155eb1297b1c223439574566035d38ee1b0b	fix(web): keep distinct terminal selections on the same rows
+1b21771e57cb8527f26dca6d0cb6382aea765a3f	fix(web): treat preview filenames as literal paths
+209dc4a18a8189faf54af98cf63b5a8b19b5cb6f	fix(web): number the terminal rows that contain selected text
+8293c7e530bbd3fc81432fc79fb2f97bab4b3a1d	fix(web): bind pasted terminal chips to the saved excerpt
+d00c812e04223dbd6a9343bcc3f85374de46a9f9	fix(web): resolve cross-block Markdown references while streaming
+2092fc8f923d5c03f02bf7a9b2491e2591b840f5	fix(web): render insight callouts after a leading BOM
+880d22295d75daf61d32e9dcb15a8b6859c5d4a8	fix(web): block chat panel shortcuts behind open popups
+ef166abd4c3d1e51eced1ca61c7d96ba0b94c42b	fix(web): keep horizontal wheel gestures off the timeline
+78a6eae7e4fa8d1da39d698d594434409f84caa0	feat(web): integrate workflow runs into the resizable right panel
+5693b227bdaba9df5400bc997af87b08c1f81fb9	test(web): verify workflow tabs stay open behind their menu
+77aaef18b127197ce36914c55a6ce746808f65d8	fix(web): leave panel launcher shortcuts to the context menu
+ee2b83612a004b44138d49186289eb0f4cb78c63	fix(web): focus command palette when its search is disabled
+a919748a47fefbfff812dbc9708502bae44950f5	fix(web): keep shared picker tooltips anchored while fading
+d16a241b4f77d5d4222d80b31197b0c9491dbf4b	fix(web): use consistent rounding for command options
+5407ef0e74206b8137c1305b9ee28b6b354c876d	fix(web): use singular wording when one pull request fails to close
+ee8503799841fb5a5db642893f43ec43ab9f5f75	test(web): cover localized duplicate theme names
+f796ba2a36952ab67c28022970b3d11a47bc89fc	fix(web): cancel middle-click navigation on workspace file chips
+ebfd65185557bc09714200991b6ac13358785346	fix(web): keep thread actions behind open menus
+ef91101ff56847e06ce298f3f349394913b2d891	fix(web): float a reopened preview with one click
+fb99ffb1c251bdb44aeae363213ce6cf463f6e7b	fix(web): dismiss a float when its browser docks in the panel
+bb99eef33d3fc009af6507058e31f4dc8da84770	fix(web): use singular wording for one-line review excerpts
+6e8414a5cb23cd40b503970f501c53e1161a0594	feat(web): open pull request links at their named targets
+9952f3cecc2c5c867c103690d573f7448455dd14	fix(web): open standalone pull request deep links reliably
+fb8ab8868282202307153d53eaceee79f83d8762	fix(web): discard invalid scheduled-task search parameters
+f5b170c5c148f63fbb6edcad5628fac4dd245f5f	fix(web): close the link pull request dialog when leaving its thread
+869793fd5719d951523f040c89b4789d88e3dcee	fix(web): preserve panel launcher keyboard ownership
+3ee103a695675d9e6a4b726b2a3d736994f1f39f	fix(web): return focus to the chat after closing the panel by pointer
+0119b6dc291e3de76bdb1c0cb1ec2e42b7bf76f7	fix(web): restore preview panel origin after pointer close
+4197097c187c8758e779281869c14ee8e33985a5	fix(web): activate terminal tabs from their padding
+55dcb45edd0120ea2ea149d2a60e0b2c201d8752	fix(web): hide tab scroll controls when the entire strip fits
+9e867dc56578f87ed80c8f2dfee594837224a259	fix(web): retain preview annotations from pages with long titles
+867694dd8f6de44b4cf9af0ef21712bbb8015adb	fix(web): preserve pull request references across lifted media
+93a78a71f9090470189e109aaf73ade572c8cc38	fix(web): bind preview screenshots to their annotation records
+81091edeee4e133104d20c79837b41a20729928d	fix(web): preserve literal underscores in restored drafts
+f323219bd3620944efa77c4d6da5a7ff3540f2d5	fix(web): let Escape close media previews before stopping a thread
+5b9b3bf83539773c57e09a949b7e13481552d385	fix(server): preserve Antigravity launch environment and startup metadata
+d6020a0301a599c83596389c94b70e5d9c926547	fix(web): scope project actions by environment and project
+16559f9d79b6e52dbf6248552bc50847d5bc4e97	fix(opencode): keep Cox MCP tool names within model limits
+7b082662168e034acdbe14a2097b5c7b2c47f9ad	feat(web): apply imported VS Code syntax colors to code
+6e93896e028bc9301cb21f699c53d2345d10cd87	fix(source-control): fall back to SSH on GitHub clone auth failure
+ecf717e1d7570af9410b37a060cc004082247ec0	feat(gitlab): read CI job logs and retry jobs from Cox
+06dde4ac6ae06a39f803edd6a2be41c765e5b4d6	fix(web): restore composer focus after removing a referenced image
+225d6f9dafebb67f1e897a96e62c1772c9d1812f	fix(desktop): use native menu system language in Cox
+303e4cc60d1e7f52b668e9a47463a833f9cb4624	fix(web): allow non-Latin 1Password provider labels
+95534a65bdc7a9b01ee8164de2b14d9cc1142c9b	test(web): cover project-disabled text generation models
+4e9fb4a19bdbb835edea6ac43af33f25a64caf68	fix(server): let conversation-only rollback proceed during checkpoint capture
+932453da35a84b56e51b25e75de30f4a34f85d88	fix(server): share update progress across the same provider installation
+25b26530f6802873a5a74a01ba293cd1beadc74a	fix(providers): keep update advisories during transient refresh failures
+6b1e0478bc50b6f003e8ed879390e1f4824d1079	fix(web): align sidebar dragging, row layout and hover actions
+efb0f717ed7625fa65f8b5a4aec719b37833429e	fix(codex): reap the session scope after app-server teardown
+a5a664dbbe2a9067679582ed6bcc520560a8a4ff	fix(web): retain model picker focus when leaving Permissions
+695f7644ecec1c720a6b85ec9ace14ff66cf8515	fix(web): preserve right panel interaction and pull request state
+5ecd3523ffb8c17e9cb7265ee43f81d835c7be40	perf(test): load only projects that own named tests
+2bd0be5feab5f145fb156d5fdb51d06533d19c77	fix(web): describe thread usage details to screen readers
+126ff7babaa38ce0450388d3adc72d14cee80a89	fix(linux): narrow the OOM score gap for agent processes
+e329b1ed915002c855ac670804d02bf467f8f6d9	fix(server): retain declared MCP error codes in tool analytics
+c9b73a5fe46f48c15d79b456271b0f55aa393567	fix(web): focus author and label searches from the keyboard
+72723df60b6dc9cf26ec73daae192b6f07ef898e	fix(web): measure the inline thread details card at the interface font size
+633b594d5d82bafc620a3ffe050a0949d1283a19	fix(search): persist recent opens without inflating frequency
+afb3175e4606649211ef236ed4291eb83d307500	fix(web): retain file picker results and open the highlighted row
+447470e53cf8fe3fc89c7af1e50ec172ed8548c6	fix(web): retry history paging for a different find match
+f6b33e256336dee8fb59773536ceac01db8de311	test(web): cover expanded tool groups with fractional measurements
+22288054dc881f3ccf638b05af1af3a678931d0b	fix(i18n): distinguish token input and script icon labels
+738a1a581556328a8d11745d786d167cc42043dd	fix(web): preserve list scroll when recovering focus after removal
+e167838170ddfc11969e96f26c3fc0458b7f7471	fix(server): delete nested subagent threads with their parent
+49f99c60219a1ac24a28e3cb44d72ae687582ceb	fix(server): track sibling-started delegated work under its parent
+0699a918a234e113e7d8a064c608567e6f7d9c92	fix(claude): preserve steer position and launch through the Linux spawner
+30cec7730d3ca282703e92d4a5da1368f7e63113	fix(web): reconcile current pull request status across linked surfaces
+19eb247bb22e7162a6636b964a4c0385bdfc2fc7	fix(web): warn when keybindings are invalid at startup
+27cb9ab22c6aa29256bdaf548a61de0dc4a8c40d	feat(web): dismiss host pressure notices from the sidebar
+2c53ebd1c6698d8a10f2e8b34ffef8476b354edc	fix(server): resend all requests dropped from a closed provider session
+dfe1490e24e3fbb7516c85ac0105226d5bf99321	fix(codex): withdraw superseded replies after a reconnect
+1cd28f71914cec5d071edd98eb58682d51b0b5ae	fix(server): retire sessions when a provider instance changes
+865228928354326f6e11a049316740a5cc8d7ed4	fix(web): avoid shifting chat while messages sync
+e7d9acc89e3ad5c092baf8e03a6aa2cc7723aa78	fix(web): keep queued edits open for reply-only prompts
+a6a00a189de6c9a797f166820b3ef486a723d06b	fix(web): preserve composer attachments and focus across edits
+6a7923cb95df461c2666e3c7a525c3b35be9e1d7	fix(web): preserve saved prompts while images are being prepared
+2bbd8d858c93a573fe0fd37b77b61b2e5da6d242	fix(web): preserve thread links after HTML attribute backticks
+afd7acaddfe6531fc6eb44c1f953d060b87a2434	fix(web): query literal file mention paths
+0f6e44192534426429b9cc2760d888d9fcb7f0df	fix(web): restore popup trigger focus after the command palette
+e72a017a6dee9da1e87e3bb5c56a20cb7b32c151	fix(server): bound source-control media caching and signing
+ae1398a8b1cdca6d3d421d1d1ea274711075aa2c	fix(web): cancel PR checkout handoff when its toast closes
+8bb6d13f24634885716c75f4c01c7b735bfa5248	fix(web): open folder-project pull requests in the side panel
+b6f433d4e301317545cb2976c471a7305034280a	test(web): cover branch selection for forced new worktrees
+f3451d6a23d5580698b63b7a21e2430a942a717a	fix(web): focus the worktree repository filter from the keyboard
+652c114ab0b6def97529c7ddb2e5fa774e7eb037	fix(web): carry the current draft to a freshly created project
+e0ce1bd160fce8d1e5ab47aaf5d59d1ff40bfe12	test(web): scope the failed-copy assertion to the toast
+1ba50285b448e52b768d58c342a8c72881c87fb5	fix(desktop): keep local folder paths when dropped into the composer
+c7f92ba43b26751d1fd7690b4a8a46920cec6970	test(web): open thread details before checking branch changes
+d06b88bb17b4f4fbf280bdb8252df795674a47c5	perf(client): cache thread pull request chains and list rows
+cb429c69329f895b456603a9e8741c768e15dfaa	fix(web): preserve wording in pull request comment previews
+f8049f4298bff904a0f3a9b70a1d7a989fd1661b	fix(web): preview updated diff images in draft threads
+6b6772d2844484417a68ba9a50de54a7ece69583	fix(server): launch user worktree requests in plain project folders
+dc722e6ab40e46429947fea8071549ff85b0de15	feat(web): reference project folders from the composer
+74ebb87db57b0aff7d4079476fd9cbae0e6e8cb0	fix(web): keep shortcuts in their owning side chat
+f6fa6b062e893c95329dc6989a856a858caecb1b	fix(web): keep navigation shortcuts available from focused editors
+a6e546ef8053ad2a4bf19f8e116dca7e22c7db0c	fix(server): preserve wake ownership and bound orchestration reads
+d96302c9d4a17990bc6392c86946a901634126da	feat(web): cite text from proposed plans
+2f0521b3500ebc50fae33a7a31706f70a258dc39	fix(web): retain draft undo history while answering a question
+34103507be09cc5ab5bc9f1aadb8b1d39b557336	fix(web): save citation comments when leaving the draft
+29e035bbe45d7164686098f066654aba44a0d991	feat(server): create and refresh pull requests through SCM tools
+e0e995ef77ad1919fa941ce1f8c3cfd9211e2a34	fix(web): reflect live delegation and provider history
+0203145893de424da04902606b861fb11b46487d	fix(web): close an existing popup before opening a composer control
+135549191f746ce9f89ac0002a0bbf0f96ea0de7	fix(codex): preserve goal continuation across delegated wakes
+fd4b4eb8dd08820da2c437d76c4bb4a79cda11a7	perf(web): avoid rerendering unrelated sidebar thread rows
+a96358c1e02a34d4aefcf7468d9cc13f24f15aa8	feat(server): support registered OAuth clients for HTTP MCP servers
+11ac7f0e94f9847b24a3d5f7bdb1099744c972bd	test(web): wait for actionable tool-group controls
+d3057255141a8ef73d8e65998e7a26fa31b92e75	fix(server): preserve parent repositories in delegated worktrees
+aa8c61e0234f09d6a0f4d984af341c097ed6c961	fix(web): preview recorded edits as bounded file diffs
+828f03782e55852dee302bee5ac4003245cd30a1	test(web): cover stashing and restoring a queued citation
+6a8084e7e26ebe817b60ee73c824a509e0086aed	fix(web): display path-only tool results as a file list
+da7344b3a70bf3496476020dae0d0b282bb56a1f	feat(web): add arrows and text to image annotations
+c0702af7f863951f9a62b030a9b62c351fa41e7b	feat(chat): page sparse thread history and recall older prompts
+cd5c7e6240bfb5a600dd302ec6558154a8a25414	perf(runtime): pipeline session recovery and skip redundant sync work
+13a060f2e51f89109689e53360ee105103aa818e	test(server): exercise empty multi-repo handoff plans
+b974d55b5cc94374e4a11daae9f316927958a907	fix(chat): load complete command notices and retain thread read metadata
+5ae38a6137915d873c73f7b68ea2c24beb7e862d	fix(providers): keep native ACP turns and background workers live
+f8e3e0b5e951bc6f3dc7f6288cb447973da3b983	feat(preview): use the viewing thread palette for HTML previews
+7607f3ed879ad631cdf1ba654c620cafececfbba	feat(preview): attach saved browser captures to their chat
+cbb2e630f0660599c043cb7dc2694d069a746784	fix(chat): improve tool detail rendering and thread read links
+5173b019849ec326835c508b6171eb335817fba9	fix(chat): show clear file details and expand individual tool diffs
+
+[Showing lines 15-506 of 506; earlier output dropped]
