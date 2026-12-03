@@ -51,6 +51,7 @@ const state = vi.hoisted(() => ({
   toolCallItem: null as unknown,
   config: null as unknown as Atom.Atom<null>,
   status: null as unknown as ResultAtom<VcsStatusResult>,
+  statusByCwd: new Map<string, ResultAtom<VcsStatusResult>>(),
   localRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   remoteRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
@@ -78,7 +79,8 @@ vi.mock("~/state/review", () => ({
 }));
 vi.mock("~/state/vcs", () => ({
   vcsEnvironment: {
-    status: () => state.status,
+    status: ({ input }: { input: { cwd: string } }) =>
+      state.statusByCwd.get(input.cwd) ?? state.status,
     listRefs: ({ input }: { input: { refKind: "local" | "remote" } }) =>
       input.refKind === "local" ? state.localRefs : state.remoteRefs,
   },
@@ -222,6 +224,7 @@ function setup(failedBaseRef: string | null) {
   localStorage.removeItem("t3code.diffFileTreeOpen");
   state.filePatches.clear();
   state.requestedPaths.clear();
+  state.statusByCwd.clear();
   state.diffFilesCollapsed = false;
   state.diffLayout = DEFAULT_CLIENT_SETTINGS.diffLayout;
   state.codeViewMounts = 0;
@@ -1228,6 +1231,72 @@ it("selects the first matching base ref on Enter after searching", async () => {
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
 });
+
+it.each([null, `${cwd}/api`])(
+  "removes committed files from Uncommitted for checkout %s",
+  async (repository) => {
+    using context = setup("origin/orphan");
+    const base = preview();
+    const path = "committed.txt";
+    const insertions = 1;
+    const file = { path, insertions, deletions: 0 };
+    const status = AsyncResult.getOrThrow(context.registry.get(state.status));
+    const dirty = {
+      ...status,
+      hasWorkingTreeChanges: true,
+      workingTree: { ...status.workingTree, files: [file], insertions },
+    };
+    const statusAtom = Atom.make<AsyncResult.AsyncResult<VcsStatusResult, Error>>(
+      AsyncResult.success(dirty),
+    );
+    let committed = false;
+    state.previews.set(
+      null,
+      Atom.readable(() =>
+        AsyncResult.success({
+          ...base,
+          sources: [
+            {
+              ...base.sources[0]!,
+              kind: "working-tree",
+              files: committed
+                ? []
+                : [{ path, previousPath: null, additions: insertions, deletions: 0 }],
+            },
+          ],
+        }),
+      ),
+    );
+    if (repository === null) {
+      state.status = statusAtom;
+    } else {
+      state.status = Atom.make(AsyncResult.success({ ...status, isRepo: false, refName: null }));
+      state.statusByCwd.set(repository, statusAtom);
+      state.project = { ...state.project, trackedFolders: [{ name: "api", path: repository }] };
+      state.taskFolder = Atom.make(
+        AsyncResult.success({
+          taskFolder: {
+            root: cwd,
+            repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+          },
+        }),
+      );
+    }
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    const option = screen.getByRole("option", { name: path, exact: true });
+    await expect.element(option).toBeInTheDocument();
+    committed = true;
+    await act(() => context.registry.set(statusAtom, AsyncResult.success(status)));
+    await expect.element(option).not.toBeInTheDocument();
+  },
+);
 
 it("shows the checked-out branch changes when Changes becomes visible", async () => {
   using context = setup("origin/orphan");
