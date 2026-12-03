@@ -25,6 +25,7 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "running" | "exited">(),
   pendingSurfaces: [] as Array<() => void>,
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
+  surfaceMounts: [] as HTMLElement[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   writes: [] as string[],
@@ -70,9 +71,10 @@ const fakeSurface: object = new Proxy(
 );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
-    create: (_mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
+    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
         fixture.surfaceOptions.push(options);
+        fixture.surfaceMounts.push(mount);
         fixture.pendingSurfaces.push(() => resolve(fakeSurface));
       }),
   },
@@ -223,6 +225,7 @@ function setup() {
   ]);
   fixture.pendingSurfaces = [];
   fixture.surfaceOptions = [];
+  fixture.surfaceMounts = [];
   fixture.reportedSize = null;
   fixture.writes = [];
   fixture.runWrite = async () => ({ _tag: "Success" });
@@ -297,6 +300,26 @@ function SplitDrawer(props: {
     />
   );
 }
+
+it("activates a split pane whose running app stops pointer events for mouse reporting", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using _screen = await render(
+    <SplitDrawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  expect(fixture.surfaceMounts).toHaveLength(2);
+  for (const mount of fixture.surfaceMounts) {
+    mount.addEventListener("pointerdown", (event) => event.stopPropagation());
+    await act(() =>
+      mount.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })),
+    );
+  }
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"]]);
+});
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();
