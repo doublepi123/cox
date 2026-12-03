@@ -430,6 +430,8 @@ export class WorkflowStore extends Context.Service<
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
+    readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
+    readonly runPruned: (workflow: string, key: string) => Effect.Effect<boolean>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -770,11 +772,14 @@ export const make = Effect.gen(function* () {
           INSERT INTO workflow_runs (
             run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
             parent_run_id, parent_wait, started_at, updated_at
-          ) VALUES (
+          ) SELECT
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
             ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
             ${at}, ${at}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM workflow_pruned_run_receipts
+            WHERE workflow = ${run.workflow} AND idempotency_key = ${run.idempotencyKey}
           )
           ON CONFLICT DO NOTHING
           RETURNING run_id
@@ -1171,6 +1176,11 @@ export const make = Effect.gen(function* () {
           if (ids.length === 0) continue;
           yield* sql.withTransaction(
             Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO workflow_pruned_run_receipts (workflow, idempotency_key)
+                SELECT workflow, idempotency_key FROM workflow_runs WHERE ${sql.in("run_id", ids)}
+                ON CONFLICT DO NOTHING
+              `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_marks WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_run_references WHERE ${sql.in("run_id", ids)}`;
@@ -1482,6 +1492,23 @@ export const make = Effect.gen(function* () {
         Effect.orDie,
       );
       return rows[0];
+    }),
+    runSeen: Effect.fn("WorkflowStore.runSeen")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
+        UNION ALL
+        SELECT 1 FROM workflow_pruned_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    runPruned: Effect.fn("WorkflowStore.runPruned")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_pruned_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
     }),
     runByKey: Effect.fn("WorkflowStore.runByKey")(function* (workflow, key) {
       const rows = yield* sql<RunRow>`

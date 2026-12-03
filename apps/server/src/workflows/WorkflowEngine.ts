@@ -264,6 +264,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (wait !== undefined) yield* seeTurn(wait);
   });
 
+  const prunedRunError = (name: string) =>
+    new WorkflowInputError({
+      problem: `The run of ${name} under this key was skipped and has since been deleted. Give the start a key of its own.`,
+    });
+
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
@@ -316,6 +321,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return yield* other(earlier);
       }
+      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
+        return yield* prunedRunError(name);
+      }
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const encode = Schema.encodeUnknownEffect(payloadCodec);
       const encoded = yield* encode(input).pipe(
@@ -341,7 +349,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       });
       // The key is unique, so the row holding it is the run, even one another version started.
       const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder !== undefined && holder.run_id !== runId) return yield* other(holder);
+      if (holder === undefined) return yield* prunedRunError(name);
+      if (holder.run_id !== runId) return yield* other(holder);
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
@@ -448,6 +457,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
     Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
+  const openedPoll = yield* Semaphore.make(1);
   /**
    * Start a run for each pull request opened since the trigger last looked. The first
    * look only notes the time, so a workflow never starts on everything that was already there.
@@ -495,10 +505,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // The key is the address, so a pull request seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
-                if (
-                  !turnedDown.has(key) &&
-                  (yield* store.runByKey(definition.name, key)) === undefined
-                ) {
+                if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
                   yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
@@ -527,7 +534,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         );
       }
     }
-  }).pipe(Effect.withSpan("Workflows.fireOpened"));
+  }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
 
   const noChecksSince = new Map<string, number>();
   /** End each wait on a pull request that has got where the wait wanted it. */
@@ -614,7 +621,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         (yield* random.uuidV4());
       const idempotencyKey = `hook:${hook.hookId}:${key}`;
       // A retry of a run that exists starts nothing, so it takes none of the minute.
-      if ((yield* store.runByKey(hook.workflow, idempotencyKey)) === undefined) {
+      if (!(yield* store.runSeen(hook.workflow, idempotencyKey))) {
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const recent = (hookStarts.get(hook.hookId) ?? []).filter((at) => now - at < 60_000);
         if (recent.length >= HOOK_RUNS_PER_MINUTE) {

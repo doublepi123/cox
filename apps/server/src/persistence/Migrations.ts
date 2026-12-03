@@ -114,6 +114,7 @@ import Migration0099 from "./Migrations/099_TurnItemTypeStatusIndex.ts";
 import Migration0100 from "./Migrations/100_ActiveShellIndexIndexes.ts";
 import Migration0101 from "./Migrations/101_SubagentSettledIndex.ts";
 import Migration0102 from "./Migrations/102_PullRequestThreadIndex.ts";
+import Migration0103 from "./Migrations/103_WorkflowPrunedRunReceipts.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -219,6 +220,7 @@ const migrationEntries = [
   [100, "ActiveShellIndexIndexes", Migration0100],
   [101, "SubagentSettledIndex", Migration0101],
   [102, "PullRequestThreadIndex", Migration0102],
+  [103, "WorkflowPrunedRunReceipts", Migration0103],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -136,6 +136,7 @@ describe("runMigrations", () => {
         [100, "ActiveShellIndexIndexes"],
         [101, "SubagentSettledIndex"],
         [102, "PullRequestThreadIndex"],
+        [103, "WorkflowPrunedRunReceipts"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
