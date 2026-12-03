@@ -150,7 +150,9 @@ function KindExplanations(props: {
   const { t: gt } = useTranslation();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
-      <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      {props.kinds.findIndex((value) => titleGroup(value) === titleGroup(kind)) === index ? (
+        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      ) : null}
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure)}
       </p>
@@ -172,9 +174,10 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {severeHostPressureKinds(entry.pressure)
-                .map((kind) => kindTitle(gt, kind, null))
-                .join(" · ")}
+              {Array.from(
+                new Set(severeHostPressureKinds(entry.pressure).map(titleGroup)),
+                (kind) => kindTitle(gt, kind, null),
+              ).join(" · ")}
             </p>
           ) : null}
           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
