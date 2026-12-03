@@ -258,8 +258,74 @@ function mediaTableAt(
   return { end, rows: hasMedia ? rows : null };
 }
 
-export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  return splitBodyAt(body, 0);
+function withDefinitions(
+  segment: PullRequestBodySegment,
+  definitions: string,
+): PullRequestBodySegment {
+  if (segment.kind === "attachment") return segment;
+  if (segment.kind === "table") {
+    return {
+      ...segment,
+      rows: segment.rows.map((cells) =>
+        cells.map((cell) => ({
+          ...cell,
+          segments: cell.segments.map((inner) => withDefinitions(inner, definitions)),
+        })),
+      ),
+    };
+  }
+  if (!segment.text.includes("[")) return segment;
+  const bomLength = segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF") ? 1 : 0;
+  return {
+    ...segment,
+    text: definitions + segment.text.slice(bomLength),
+    sourceOffset: segment.sourceOffset + bomLength - definitions.length,
+  };
+}
+
+/**
+ * The first definition of each label in a body, each on one line so it stands outside the quote or
+ * list it was written in, as the client's Markdown parser reads them.
+ */
+export type FindReferenceDefinitions = (body: string) => ReadonlyArray<string>;
+
+/** How much text the body's definitions may add across all the segments that lead with them. */
+const DEFINITIONS_MAX_ADDED_LENGTH = 256 * 1024;
+
+function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>): number {
+  let count = 0;
+  for (const segment of segments) {
+    if (segment.kind === "markdown") count += segment.text.includes("[") ? 1 : 0;
+    else if (segment.kind === "table") {
+      for (const cells of segment.rows)
+        for (const cell of cells) count += segmentsWithReferences(cell.segments);
+    }
+  }
+  return count;
+}
+
+export function splitPullRequestBody(
+  body: string,
+  findDefinitions?: FindReferenceDefinitions,
+): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBodyAt(body, 0);
+  const whole = segments.length === 1 && segments[0]!.kind === "markdown";
+  if (whole || findDefinitions === undefined || !body.includes("]:")) return segments;
+  const definitions = findDefinitions(body);
+  if (definitions.length === 0) return segments;
+  const leading = `${definitions.join("\n")}\n\n`;
+  if (leading.length * segmentsWithReferences(segments) > DEFINITIONS_MAX_ADDED_LENGTH) {
+    const text = body.replace(/^(?:\r|\n)+/u, "");
+    return [
+      {
+        id: "markdown:0",
+        kind: "markdown",
+        text: text.trimEnd(),
+        sourceOffset: body.length - text.length,
+      },
+    ];
+  }
+  return segments.map((segment) => withDefinitions(segment, leading));
 }
 
 function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
