@@ -1505,8 +1505,8 @@ export const make = Effect.gen(function* () {
                         : `${project.repository} could not be read. ${error.accessHint}`,
                   },
                 ],
-                truncated: false,
-                nextCursor: null,
+                truncated: cursor !== undefined,
+                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
               }),
             ),
           );
@@ -1522,6 +1522,7 @@ export const make = Effect.gen(function* () {
         if (
           input.filters === undefined ||
           cursor === null ||
+          batch.errors.length > 0 ||
           batch.entries.length >= limit ||
           reads >= FILTERED_LIST_READS
         ) {
@@ -1649,6 +1650,10 @@ export const make = Effect.gen(function* () {
     const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
 
     const nextCursors: Record<string, string> = {};
+    for (const { host, cursorKey } of selected) {
+      const cursor = input.cursors?.[cursorKey];
+      if (viewers[host] === undefined && cursor !== undefined) nextCursors[cursorKey] = cursor;
+    }
     for (const batch of batches) {
       if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
     }
@@ -1670,7 +1675,7 @@ export const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated),
+      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
     };
   });
@@ -3225,7 +3230,12 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
