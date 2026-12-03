@@ -467,6 +467,81 @@ it.effect.each([
   }),
 );
 
+it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is refused", () =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    let fallbackEnv: NodeJS.ProcessEnv | undefined;
+    const git = {
+      execute: (input: GitVcsDriver.ExecuteGitInput) =>
+        Effect.gen(function* () {
+          const url = input.args.at(-2)!;
+          urls.push(url);
+          if (url.startsWith("git@")) {
+            fallbackEnv = input.env;
+            return processOutput();
+          }
+          yield* (
+            input.progress?.onStderrLine?.(
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            ) ?? Effect.void
+          );
+          return yield* new GitCommandError({
+            operation: input.operation,
+            command: "git",
+            cwd: input.cwd,
+            reason: "authentication_failed",
+            detail: "Git command exited with a non-zero status.",
+          });
+        }),
+    } satisfies Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+    const result = yield* cloneInTemporaryDirectory(git, {
+      remoteUrl: "https://github.com/octocat/t3code.git",
+    });
+    assert.deepStrictEqual(urls, [
+      "https://github.com/octocat/t3code.git",
+      "git@github.com:octocat/t3code.git",
+    ]);
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
+    assert.strictEqual(fallbackEnv?.SSH_ASKPASS, "");
+    assert.strictEqual(fallbackEnv?.SSH_ASKPASS_REQUIRE, "never");
+  }),
+);
+
+it.effect.each([
+  ["an explicit HTTPS request", "https://github.com/octocat/t3code.git", "https"],
+  ["a non-GitHub remote", "https://gitlab.com/octocat/t3code.git", undefined],
+  ["an embedded credential", "https://token@github.com/octocat/t3code.git", undefined],
+] as const)("does not retry over SSH for %s", ([, remoteUrl, protocol]) =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const git = {
+      execute: (input: GitVcsDriver.ExecuteGitInput) =>
+        Effect.gen(function* () {
+          urls.push(input.args.at(-2)!);
+          yield* (
+            input.progress?.onStderrLine?.(
+              "fatal: could not read Username for remote: terminal prompts disabled",
+            ) ?? Effect.void
+          );
+          return yield* new GitCommandError({
+            operation: input.operation,
+            command: "git",
+            cwd: input.cwd,
+            reason: "authentication_failed",
+            detail: "Git command exited with a non-zero status.",
+          });
+        }),
+    } satisfies Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+    yield* Effect.flip(
+      cloneInTemporaryDirectory(git, {
+        remoteUrl,
+        ...(protocol === undefined ? {} : { protocol }),
+      }),
+    );
+    assert.deepStrictEqual(urls, [remoteUrl]);
+  }),
+);
+
 it.effect.each([
   ["a plain token", "s3cret"],
   ["a token with an apostrophe", "s3'cret"],
