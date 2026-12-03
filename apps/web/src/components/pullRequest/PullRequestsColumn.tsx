@@ -144,7 +144,7 @@ export function PullRequestsColumn({
       if (
         event.target instanceof Element &&
         event.target.closest(
-          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-keybinding-capture]',
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]',
         )
       )
         return;
