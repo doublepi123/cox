@@ -545,7 +545,10 @@ it("copying a failed text-and-image message preserves its image", async () => {
         }
       }
     });
-    await page.getByRole("button", { name: "Copy message", exact: true }).last().click();
+    await page
+      .getByRole("region", { name: "Notifications" })
+      .getByText("Copy message", { exact: true })
+      .click();
     await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
     await editor.click();
     await act(() =>
