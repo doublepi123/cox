@@ -1,6 +1,8 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { render } from "../../test/render";
 import { BranchToolbar } from "./BranchToolbar";
 
@@ -35,4 +37,40 @@ it("shows Current checkout in the thread panel when a worktree cannot be created
   await expect.element(screen.getByText("Current checkout", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
   await expect.element(screen.getByText("New worktree", { exact: true })).not.toBeInTheDocument();
+});
+
+it("uses the project branch as the base when a draft forces a new worktree", async () => {
+  const draftId = DraftId.make("forced-worktree-draft");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("scratch")),
+    draftId,
+    { branch: "feature", worktreePath: "/scratch/existing", envMode: "worktree" },
+  );
+  using _cleanup = {
+    [Symbol.dispose]: () => store.clearDraftThread(draftId),
+  };
+
+  await using screen = await render(
+    <BranchToolbar
+      layout="panel"
+      environmentId={EnvironmentId.make("local")}
+      threadId={ThreadId.make(draftId)}
+      projectId={ProjectId.make("scratch")}
+      worktreePath="/scratch/existing"
+      isServerThread={false}
+      showGitControls
+      forceNewWorktree
+      envMode="local"
+      envLocked={false}
+      draftId={draftId}
+      startFromOrigin={false}
+      onEnvModeChange={() => {}}
+      onStartFromOriginChange={() => {}}
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("combobox", { name: "Branch: From feature" }))
+    .toBeVisible();
 });
