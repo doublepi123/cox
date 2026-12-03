@@ -14,6 +14,23 @@ import {
 } from "./diffRendering";
 
 describe("getRenderablePatch", () => {
+  it("preserves exact file paths and modes without hunks", () => {
+    const paths = ["foo b/bar", "script", "script "];
+    const patch = paths
+      .flatMap((path) => [`diff --git a/${path} b/${path}`, "old mode 100644", "new mode 100755"])
+      .join("\r\n");
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected parsed files");
+    expect(
+      rendered.files.map((file) => [
+        resolveFileDiffPath(file),
+        file.prevName,
+        file.prevMode,
+        file.mode,
+      ]),
+    ).toEqual(paths.map((path) => [path, undefined, "100644", "100755"]));
+  });
+
   it("hides indentation changes around inserted JSX without moving review lines", () => {
     const patch = [
       "diff --git a/item.tsx b/item.tsx",

@@ -1551,3 +1551,27 @@ index 0cc43c4a7de60dc1a80a4b383f1fe4a477ae6d07..60b7d17d619bc5efcdc4e871b673e878
      }
    },
    "publishConfig": {
+diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
+--- a/dist/utils/parsePatchFiles.js
++++ b/dist/utils/parsePatchFiles.js
+@@ -91,7 +91,13 @@
+-			if (currentFile.deletionLines.length === 1 && oldFile?.contents === "") currentFile.deletionLines.length = 0;
+-			for (const line of lines) {
+-				if (line.startsWith("diff --git")) {
+-					const filenameMatch = line.trim().match(GIT_DIFF_HEADER_FILENAMES);
+-					if (filenameMatch == null) {
+-						if (throwOnError) throw Error("parsePatchContent: invalid git diff header");
+-						else console.error("parsePatchContent: invalid git diff header", line);
++			if (currentFile.deletionLines.length === 1 && oldFile?.contents === "") currentFile.deletionLines.length = 0;
++			for (const line of lines) {
++				if (line.startsWith("diff --git")) {
++					const header = trimLineEnd(line);
++					const samePath = header.slice(13, header.length / 2 + 5);
++					if (header === `diff --git a/${samePath} b/${samePath}`) {
++						currentFile.name = detachString(samePath);
++						continue;
++					}
++					const filenameMatch = header.match(GIT_DIFF_HEADER_FILENAMES);
++					if (filenameMatch == null) {
++						if (throwOnError) throw Error("parsePatchContent: invalid git diff header");
++						else console.error("parsePatchContent: invalid git diff header", line);
