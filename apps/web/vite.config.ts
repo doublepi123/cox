@@ -14,6 +14,7 @@ import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
+import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import {
@@ -46,6 +47,8 @@ const buildSourcemap: boolean | "hidden" =
       ? "hidden"
       : true;
 
+const namedFiles = await cliTestFiles();
+const webFiles = namedFiles?.filter((file) => file.startsWith("apps/web/src/"));
 const unitTestProject = {
   extends: true,
   test: {
@@ -387,9 +390,13 @@ export default defineConfig(({ mode }) => {
     worker: { format: "es" },
     test: {
       projects: [
-        defineProject(unitTestProject),
-        defineProject(browserTestProject),
-        defineProject(renderScenariosProject),
+        ...(webFiles === undefined || webFiles.some((file) => !/\.browser\.test\.tsx?$/.test(file))
+          ? [defineProject(unitTestProject)]
+          : []),
+        ...(webFiles === undefined || webFiles.some((file) => /\.browser\.test\.tsx?$/.test(file))
+          ? [defineProject(browserTestProject)]
+          : []),
+        ...(webFiles === undefined ? [defineProject(renderScenariosProject)] : []),
       ],
     },
   };

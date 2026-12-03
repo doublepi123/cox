@@ -1,10 +1,15 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
+import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
 const excluded = ["**/.cox/**", "**/node_modules/**", "**/dist/**", "**/.git/**", "**/release/**"];
 const packageProjects = ["apps/server", "apps/web", "packages/client-runtime"];
 const isRootRun = process.cwd() === import.meta.dirname;
+const testFiles = isRootRun ? await cliTestFiles() : undefined;
+const testOwners = testFiles?.map(
+  (file) => packageProjects.find((directory) => file.startsWith(`${directory}/`)) ?? "root",
+);
 
 export default defineConfig({
   run: { cache: { scripts: false } },
@@ -45,14 +50,21 @@ export default defineConfig({
     ...(isRootRun
       ? {
           projects: [
-            ...packageProjects,
-            {
-              extends: true,
-              test: {
-                name: "root",
-                exclude: [...excluded, ...packageProjects.map((directory) => `${directory}/**`)],
-              },
-            },
+            ...packageProjects.filter((directory) => testOwners?.includes(directory) ?? true),
+            ...((testOwners?.includes("root") ?? true)
+              ? [
+                  {
+                    extends: true as const,
+                    test: {
+                      name: "root",
+                      exclude: [
+                        ...excluded,
+                        ...packageProjects.map((directory) => `${directory}/**`),
+                      ],
+                    },
+                  },
+                ]
+              : []),
           ],
         }
       : {}),
