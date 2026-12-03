@@ -57,7 +57,6 @@ import {
   useState,
   type ComponentProps,
   type RefObject,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
@@ -1392,8 +1391,11 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     file.data?.truncated === true;
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const copyTarget = JSON.stringify([environmentId, cwd, previewPath, attachment?.id]);
+  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: previewPath ?? "",
+    onCopy: setCopiedTarget,
     onError: (error) =>
       toastManager.add({
         type: "error",
@@ -1401,6 +1403,7 @@ function FilePreviewPanelContent({
         description: error.message,
       }),
   });
+  const isCopied = hasCopied && copiedTarget === copyTarget;
   const mayOpenEditor =
     previewPath !== null &&
     !isHostFile &&
@@ -1643,7 +1646,7 @@ function FilePreviewPanelContent({
           {copyableContents !== null ? (
             <FileSurfaceAction
               label={isCopied ? "Copied" : "Copy contents"}
-              onPress={() => copyToClipboard(copyableContents, undefined)}
+              onPress={() => copyToClipboard(copyableContents, copyTarget)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
