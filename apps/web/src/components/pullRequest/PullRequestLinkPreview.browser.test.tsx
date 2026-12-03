@@ -17,12 +17,17 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown, readPreview: vi.fn() }));
+const state = vi.hoisted(() => ({
+  restoredPreview: null as unknown,
+  activity: null as unknown,
+  activityAtom: {},
+  readPreview: vi.fn(),
+}));
 vi.mock("~/state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.readPreview }));
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((atom: unknown) => ({
-    data: state.restoredPreview,
+    data: atom === state.activityAtom ? state.activity : state.restoredPreview,
     dataUpdatedAt: 0,
     error: null,
     failure: null,
@@ -31,21 +36,28 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => undefined,
   })) as never,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => ({
-  ...(await original()),
-  useSharedPullRequestSummary: (() => known) as never,
-}));
+vi.mock(import("~/state/pullRequests"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    pullRequestEnvironment: {
+      ...actual.pullRequestEnvironment,
+      activity: () => state.activityAtom,
+    } as never,
+    useSharedPullRequestSummary: (() => known) as never,
+  };
+});
 
 import { setLanguagePreference } from "~/i18n";
 import { startDeferredChangeRequestLinkOpen } from "~/lib/openPullRequestLink";
 import { act, render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
 
-function renderPreview() {
+function renderPreview(url = known.url) {
   return render(
     <PullRequestLinkPreview
-      link={<a href={known.url}>#1</a>}
-      originalUrl={known.url}
+      link={<a href={url}>#1</a>}
+      originalUrl={url}
       target={{
         environmentId: EnvironmentId.make("environment"),
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
@@ -53,6 +65,29 @@ function renderPreview() {
     />,
   );
 }
+
+it("shows the linked comment without breaking apart inline formatting", async () => {
+  const url = known.url + "#issuecomment-7";
+  state.restoredPreview = null;
+  state.activity = {
+    comments: [
+      { url: known.url + "#issuecomment-6", body: "Other comment" },
+      {
+        url,
+        body: "Please re**start** the job.\n\nLinux![passing](https://example.com/linux.svg)Windows",
+      },
+    ],
+    reviewThreads: [],
+  };
+  try {
+    await using screen = await renderPreview(url);
+    await userEvent.hover(screen.getByRole("link"));
+    await expect.element(page.getByText("Please restart the job. Linux Windows")).toBeVisible();
+    expect(page.getByText("Other comment").query()).toBeNull();
+  } finally {
+    state.activity = null;
+  }
+});
 
 it("keeps a refreshing preview's state and title over an older known summary", async () => {
   state.restoredPreview = {

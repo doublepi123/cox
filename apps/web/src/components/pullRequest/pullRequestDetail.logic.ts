@@ -1,5 +1,11 @@
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
-import { markdownHtmlComments } from "~/markdown/wordsHast";
+import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
+import type { Nodes } from "hast";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -11,6 +17,7 @@ import {
   PullRequestDetail,
   PullRequestOperationError,
   type PullRequestAction,
+  type PullRequestActivity,
   type PullRequestActor,
   type PullRequestBaseComparison,
   type PullRequestCheck,
@@ -40,6 +47,56 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
+
+const LINK_EXCERPT_LENGTH = 280;
+
+/** The words of a markdown body, without markup, HTML or images, for a short preview. */
+function markdownExcerpt(body: string): string | null {
+  const words: string[] = [];
+  const visit = (node: Nodes) => {
+    if (node.type === "text") words.push(node.value);
+    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
+      words.push(" ");
+    if (node.type === "element" && node.tagName === "pre") return;
+    if (
+      node.type === "element" &&
+      (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
+    )
+      return;
+    if (node.type === "element" && node.tagName === "blockquote") {
+      const paragraph = node.children.find((child) => child.type === "element");
+      const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
+      if (first?.type === "text") {
+        const marker = GITHUB_ALERT_MARKER.exec(first.value);
+        if (marker && (/[\r\n]$/.test(marker[0]) || paragraph?.children.length === 1)) {
+          first.value = first.value.slice(marker[0].length);
+        }
+      }
+    }
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(markdownTree(body, { skipHtml: true }));
+  const text = words.join("").replace(/\s+/gu, " ").trim();
+  if (text === "") return null;
+  if (text.length <= LINK_EXCERPT_LENGTH) return text;
+  let end = LINK_EXCERPT_LENGTH - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
+export function pullRequestLinkedCommentExcerpt(
+  anchor: string,
+  activity: Pick<PullRequestActivity, "comments" | "reviewThreads">,
+): string | null {
+  const target = resolvePullRequestReviewAnchor(anchor, activity.comments, activity.reviewThreads);
+  const comment =
+    activity.comments.find((candidate) => pullRequestAnchorMatchesUrl(target, candidate.url)) ??
+    activity.reviewThreads
+      .flatMap((thread) => thread.comments)
+      .find((candidate) => pullRequestAnchorMatchesUrl(target, candidate.url));
+  return comment === undefined ? null : markdownExcerpt(comment.body);
+}
 
 export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string> = {
   merge: "Merge",

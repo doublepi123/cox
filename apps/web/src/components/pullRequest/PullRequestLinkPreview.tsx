@@ -1,6 +1,7 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import {
   cloneElement,
   useRef,
@@ -19,6 +20,7 @@ import { useEnvironmentQuery } from "~/state/query";
 
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { pullRequestLinkedCommentExcerpt } from "./pullRequestDetail.logic";
 import { PullRequestActorAvatar, resolvePullRequestState } from "./pullRequestPresentation";
 
 interface PullRequestLinkPreviewTarget {
@@ -61,6 +63,14 @@ export function PullRequestLinkPreview({
         })
       : null,
   );
+  const anchor = parsePullRequestAnchor(originalUrl);
+  const activity = useEnvironmentQuery(
+    open && anchor?.kind === "timeline" ? pullRequestEnvironment.activity(target) : null,
+  ).data;
+  const excerpt =
+    activity && anchor?.kind === "timeline"
+      ? pullRequestLinkedCommentExcerpt(anchor.anchor, activity)
+      : null;
   const summary = useSharedPullRequestSummary(
     open ? target.environmentId : null,
     open ? target.input : null,
@@ -145,6 +155,9 @@ export function PullRequestLinkPreview({
                 <p className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty">
                   {card.title}
                 </p>
+                {excerpt === null ? null : (
+                  <p className="mt-1 break-words text-xs text-muted-foreground">{excerpt}</p>
+                )}
                 {card.author === undefined ? null : (
                   <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     <PullRequestActorAvatar actor={card.author} className="size-4" />
