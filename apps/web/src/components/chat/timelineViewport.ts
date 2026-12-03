@@ -6,7 +6,11 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
+import {
+  createUpwardScrollDetector,
+  isHorizontalWheel,
+  isTimelineScrollTarget,
+} from "./timelineScrollTarget";
 
 /**
  * Which thread the mounted timeline list opened on. LegendList's
@@ -77,7 +81,12 @@ export function attachTimelineViewport(scrollNode: HTMLElement): TimelineViewpor
     for (const listener of listeners) listener(navigation);
   };
   const handleWheel = (event: WheelEvent) => {
-    if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY)) return;
+    if (
+      event.ctrlKey ||
+      isHorizontalWheel(event) ||
+      !isTimelineScrollTarget(event.target, scrollNode, event.deltaY)
+    )
+      return;
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });

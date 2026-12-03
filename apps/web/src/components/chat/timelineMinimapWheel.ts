@@ -1,5 +1,8 @@
+import { isHorizontalWheel } from "./timelineScrollTarget";
+
 export function forwardWheelToTimeline(event: WheelEvent, timeline: HTMLElement): void {
-  if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0) return;
+  if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || isHorizontalWheel(event))
+    return;
   event.preventDefault();
 
   const forwarded = new WheelEvent("wheel", {

@@ -1,3 +1,7 @@
+export function isHorizontalWheel(event: Pick<WheelEvent, "deltaX" | "deltaY" | "shiftKey">) {
+  return event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+}
+
 export function isTimelineScrollTarget(
   target: EventTarget | null,
   timeline: HTMLElement,
