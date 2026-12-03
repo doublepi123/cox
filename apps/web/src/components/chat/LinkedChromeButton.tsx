@@ -59,19 +59,20 @@ export function LinkedChromeButton({ threadId }: { threadId: string }) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[-webkit-app-region:no-drag]"
-            aria-label={t("Linked Chrome")}
-            title={t("Linked Chrome")}
-          />
-        }
-      >
-        <GlobeIcon className="size-4" />
-      </DialogTrigger>
+      <span className="inline-flex [-webkit-app-region:no-drag]">
+        <DialogTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("Linked Chrome")}
+              title={t("Linked Chrome")}
+            />
+          }
+        >
+          <GlobeIcon className="size-4" />
+        </DialogTrigger>
+      </span>
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>{t("Linked Chrome")}</DialogTitle>

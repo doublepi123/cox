@@ -18,6 +18,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 const ArtifactId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
 );
+const isArtifactId = Schema.is(ArtifactId);
 const Reference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024));
 const Destination = Schema.Struct({ document: Reference, target: Reference });
 const Pending = Schema.Struct({
@@ -312,7 +313,7 @@ const list = async (root: string, document: string | undefined) => {
   if (!directory) return [];
   const artifacts: Array<typeof Description.Type> = [];
   for await (const entry of directory) {
-    if (!entry.isDirectory() || !Schema.is(ArtifactId)(entry.name)) continue;
+    if (!entry.isDirectory() || !isArtifactId(entry.name)) continue;
     const artifact = await describe(root, entry.name).catch(() => undefined);
     if (!artifact) continue;
     if (

@@ -26,6 +26,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, readdir: vi.fn(actual.readdir) };
 });
 
+const decodeListEntriesInput = Schema.decodeEffect(ProjectListEntriesInput);
+const encodeListEntriesResult = Schema.encodeEffect(ProjectListEntriesResult);
+const encodeBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
+
 const layerTest = Layer.empty.pipe(
   Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
@@ -914,12 +918,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-list-padded-" });
         yield* writeTextFile(cwd, "dir /notes ", "x");
 
-        const input = yield* Schema.decodeEffect(ProjectListEntriesInput)({
+        const input = yield* decodeListEntriesInput({
           cwd,
           directoryPath: "dir ",
         });
         const listed = yield* workspaceEntries.list(input);
-        const encoded = yield* Schema.encodeEffect(ProjectListEntriesResult)(listed);
+        const encoded = yield* encodeListEntriesResult(listed);
 
         expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
       }),
@@ -935,7 +939,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           yield* writeTextFile(cwd, `${name}/README.md`, "");
         }
 
-        const encoded = yield* Schema.encodeEffect(FilesystemBrowseResult)(
+        const encoded = yield* encodeBrowseResult(
           yield* workspaceEntries.browse({ partialPath: yield* appendSeparator(cwd) }),
         );
 
