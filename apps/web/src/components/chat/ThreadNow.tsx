@@ -67,40 +67,34 @@ function ThreadNowLine({
   );
 }
 
-function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
+export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
   return (
-    <div
-      className={lineClassName}
-      role={phase === "failed" ? "alert" : "status"}
-      data-composer-sync-status={phase}
-    >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-      <span className="truncate">{threadSyncLabel(phase)}</span>
+    <div className="relative h-0">
+      <div
+        className={cn(lineClassName, "absolute inset-x-0 top-0 pb-0")}
+        role={phase === "failed" ? "alert" : "status"}
+        data-composer-sync-status={phase}
+      >
+        {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+        <span className="truncate">{threadSyncLabel(phase)}</span>
+      </div>
     </div>
   );
 }
 
-/**
- * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * the sync status while messages load, then the goal.
- */
 export function ThreadNow({
   attention,
   work,
-  syncPhase,
   goal,
 }: {
-  /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
-      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

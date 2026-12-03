@@ -10,7 +10,22 @@ vi.mock(import("./CommandOutputPanel"), () => ({
 
 import { render } from "../../../test/render";
 import { backgroundWorkNowItem } from "./ThreadActivityBanners";
-import { ThreadNow } from "./ThreadNow";
+import { ThreadNow, ThreadSyncStatus } from "./ThreadNow";
+
+it("does not move the next timeline item when the sync hint appears", async () => {
+  const timelineEnd = (syncing: boolean) => (
+    <div>
+      {syncing ? <ThreadSyncStatus phase="syncing" /> : null}
+      <div data-testid="timeline-end-marker" className="h-4" />
+    </div>
+  );
+  await using screen = await render(timelineEnd(false));
+  const marker = screen.getByTestId("timeline-end-marker").element();
+  const top = marker.getBoundingClientRect().top;
+  await screen.rerender(timelineEnd(true));
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Syncing messages...");
+  expect(marker.getBoundingClientRect().top).toBe(top);
+});
 
 it("opens full command details for short labels and keeps pending tasks current", async () => {
   const command = "python3 audit.py -j 6\n> scratch/audit.log 2>&1";
@@ -40,7 +55,6 @@ it("opens full command details for short labels and keeps pending tasks current"
   ) => (
     <ThreadNow
       attention={null}
-      syncPhase={null}
       goal={null}
       work={backgroundWorkNowItem({
         environmentId: EnvironmentId.make("test"),
