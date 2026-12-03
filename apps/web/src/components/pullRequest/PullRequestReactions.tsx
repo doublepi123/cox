@@ -22,6 +22,7 @@ import {
   pullRequestReactionName,
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
@@ -58,7 +59,11 @@ export function PullRequestReactionBar({
   });
 
   const signature = pullRequestReactionsSignature(reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
@@ -73,13 +78,15 @@ export function PullRequestReactionBar({
         reacted,
       },
     });
+    const saved = result._tag === "Success";
+    setPending((current) => {
+      if (current.values.get(content) !== entry) return current;
+      const next = new Map(current.values);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
+      return { signature: current.signature, values: next };
+    });
     if (result._tag === "Failure") {
-      setPending((current) => {
-        if (current.values.get(content) !== entry) return current;
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
       toastManager.add({ type: "error", title: "The reaction could not be saved" });
       return;
     }
