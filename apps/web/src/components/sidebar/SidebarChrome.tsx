@@ -253,8 +253,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter mobileNavigation>
-      <SidebarProviderUpdatePill />
-      <SidebarHostPressureWarning />
+      <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        <SidebarProviderUpdatePill />
+        <SidebarHostPressureWarning />
+      </div>
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

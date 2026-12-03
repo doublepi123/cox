@@ -1052,7 +1052,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         },
         ...sortable.listeners,
       }
-    : {};
+    : { style: {} };
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1539,7 +1539,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           sortable?.isDragging && "relative z-20",
         )}
       >
-        <Tooltip disabled={isRenaming || sortable?.isDragging}>
+        <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
           <TooltipTrigger
             render={
               <div
@@ -1611,6 +1611,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                      variantAction === "settle" &&
+                        showSnoozeButton &&
+                        !isWoke &&
+                        "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
+                      snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                     )}
                   >
                     {pendingSync ? (
@@ -1665,7 +1670,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   </span>
                   <span
                     className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch self-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
+                      (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
+                      showSnoozeButton && "has-[:focus-visible]:static",
+                      snoozeMenuOpen && "pointer-events-auto static opacity-100",
                       unpinButton &&
                         "pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:opacity-100",
                     )}
@@ -1685,7 +1693,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <AlarmClockOffIcon className="mb-px size-3" />
                         </button>
                       )
-                    ) : !props.settlementSupported ? null : variantAction === "unsettle" ? (
+                    ) : !props.settlementSupported &&
+                      (variantAction === "unsettle" || !showSnoozeButton) ? null : variantAction ===
+                      "unsettle" ? (
                       <SharedTooltipTrigger
                         render={
                           <button
@@ -1705,24 +1715,38 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <Undo2Icon className="mb-px size-3.5" />
                       </SharedTooltipTrigger>
                     ) : (
-                      <SharedTooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label={t("Settle thread")}
-                            onClick={handleSettleClick}
-                            onPointerDown={handleActionPointerDown}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground",
-                              isWoke && "group-any-hover/sidebar-row:static",
-                            )}
+                      <span className="flex items-stretch">
+                        {showSnoozeButton ? (
+                          <SnoozeMenuButton
+                            open={snoozeMenuOpen}
+                            onOpenChange={setSnoozeMenuOpen}
+                            onSnooze={handleSnoozePreset}
+                            timestampFormat={props.timestampFormat}
+                            environmentId={thread.environmentId}
                           />
-                        }
-                        side="right"
-                        label={t("Settle thread")}
-                      >
-                        <CheckIcon className="size-3" />
-                      </SharedTooltipTrigger>
+                        ) : null}
+                        {props.settlementSupported ? (
+                          <SharedTooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-label={t("Settle thread")}
+                                onClick={handleSettleClick}
+                                onPointerDown={handleActionPointerDown}
+                                className={cn(
+                                  "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground",
+                                  (isWoke || showSnoozeButton) &&
+                                    "group-any-hover/sidebar-row:static",
+                                )}
+                              />
+                            }
+                            side="right"
+                            label={t("Settle thread")}
+                          >
+                            <CheckIcon className="size-3" />
+                          </SharedTooltipTrigger>
+                        ) : null}
+                      </span>
                     )}
                     {deleteButton}
                     {unpinButton}
@@ -1746,10 +1770,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
-        metaLineEmpty && "[contain-intrinsic-size:auto_58px]",
+        "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
       )}
+      style={{
+        ...sortableRootProps.style,
+        containIntrinsicSize: metaLineEmpty ? "auto 3.625rem" : "auto 4.875rem",
+      }}
     >
       <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
         <TooltipTrigger

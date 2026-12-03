@@ -137,6 +137,36 @@ it("renders the pull request number in the compact tabular badge", async () => {
   expect(badge.element().querySelector("span span")).toHaveClass("max-w-16", "truncate");
 });
 
+it("reserves card rows at a 20px interface font size", async () => {
+  const root = document.documentElement;
+  const previousFontSize = root.style.fontSize;
+  root.style.fontSize = "20px";
+  try {
+    const f = fixture("card");
+    await using screen = await render(
+      f.element({
+        environmentLabel: "Desk",
+        thread: { ...f.props.thread, branch: "feature" },
+      }),
+    );
+    const row = screen.container.querySelector("li");
+    if (row === null) throw new Error("Expected a sidebar row");
+    expect(getComputedStyle(row).containIntrinsicSize).toBe("auto 97.5px");
+  } finally {
+    root.style.fontSize = previousFontSize;
+  }
+});
+
+it("offers snooze on an active thread in a folder row", async () => {
+  const f = fixture("folder");
+  await using screen = await render(f.element({ snoozeSupported: true }));
+  await userEvent.hover(screen.getByRole("button", { name: /Pinned thread/ }));
+  const snooze = screen.getByRole("button", { name: "Snooze thread", exact: true }).element();
+  const settle = screen.getByRole("button", { name: "Settle thread", exact: true }).element();
+  expect(snooze.getBoundingClientRect().height).toBe(24);
+  expect(settle.getBoundingClientRect().height).toBe(24);
+});
+
 it("can pin an unpinned card from the keyboard", async () => {
   const f = fixture("card");
   await using screen = await render(f.element({ isPinned: false }));

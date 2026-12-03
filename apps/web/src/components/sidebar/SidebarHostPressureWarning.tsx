@@ -20,6 +20,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type GT = ReturnType<typeof useTranslation>["t"];
 type Strained = {
@@ -54,19 +55,27 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         );
   return (
     <Popover>
-      <div className="flex min-w-0 shrink-0">
-        <PopoverTrigger
+      <div className="relative mx-(--sidebar-row-content-inset) flex min-w-0 shrink-0">
+        <SharedTooltipTrigger
           render={
-            <Button
-              variant="warning-outline"
-              size="compact"
-              data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="warning-outline"
+                  size="compact"
+                  data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+                  fill
+                  align="start"
+                />
+              }
             />
           }
+          label={pillTitle}
+          align="start"
         >
           <TriangleAlertIcon />
           <span className="min-w-0 truncate">{pillTitle}</span>
-        </PopoverTrigger>
+        </SharedTooltipTrigger>
       </div>
       <PopoverPopup side="top" align="start" padding="compact">
         {only === null ? (
