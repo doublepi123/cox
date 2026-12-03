@@ -90,7 +90,10 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   );
   const project =
     findProjectForChangeRequest(candidates, link) ??
-    (lendHostProject ? findProjectOnChangeRequestHost(candidates, link) : undefined);
+    (lendHostProject
+      ? (findProjectOnChangeRequestHost(candidates, link) ??
+        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+      : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
     project,

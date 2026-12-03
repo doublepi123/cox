@@ -74,6 +74,7 @@ export function useOpenChangeRequestLink(
     if (!openInApp || shouldOpenPullRequestExternally(event)) return false;
     const resolvedThreadRef = targetThreadRef ?? threadRef;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
+    const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
     const openPullRequest = () => {
       // Read at click time: every provider status push replaces the config map, and
       // subscribing would hand every rendered link a new handler. Projects likewise, so a
@@ -84,6 +85,7 @@ export function useOpenChangeRequestLink(
         projects: readProjects(),
         configLoaded: (environmentId) => serverConfigs.has(environmentId),
         environmentId: resolvedThreadRef?.environmentId ?? targetEnvironmentId,
+        projectId: commitThread?.projectId,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
@@ -136,7 +138,6 @@ export function useOpenChangeRequestLink(
       });
       return true;
     };
-    const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
     const commitProject =
       commitThread && resolvedThreadRef
         ? readProject({

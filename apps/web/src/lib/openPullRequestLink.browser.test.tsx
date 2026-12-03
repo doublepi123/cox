@@ -6,7 +6,7 @@ import { page } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../test/render";
 
-const state = vi.hoisted(() => ({ preview: vi.fn(), openLink: vi.fn() }));
+const state = vi.hoisted(() => ({ preview: vi.fn(), openLink: vi.fn(), folder: false }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
 vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("../state/environments"), async (original) => ({
@@ -15,9 +15,9 @@ vi.mock(import("../state/environments"), async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  readProjects: () => [project],
+  readProjects: () => [state.folder ? { ...project, repositoryIdentity: null } : project],
   useProjects: () => [project],
-  readProject: () => project,
+  readProject: () => (state.folder ? { ...project, repositoryIdentity: null } : project),
   readThreadShell: () => ({ projectId: "project", worktreePath: null }),
 }));
 vi.mock("../state/server", async (original) => {
@@ -156,6 +156,33 @@ it.each(["#issuecomment-28", "#note_123", "/files#diff-abcR57"])(
     expect(state.preview).not.toHaveBeenCalled();
   },
 );
+
+it("opens a folder thread's pull request in its own side panel", async () => {
+  setup();
+  state.folder = true;
+  const url = "https://github.com/Effect-TS/effect/pull/7";
+  function PullRequestLink() {
+    const open = useOpenChangeRequestLink(threadRef);
+    return (
+      <button type="button" onClick={(event) => open(event, url)}>
+        Open PR
+      </button>
+    );
+  }
+  try {
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <PullRequestLink />
+      </AppAtomRegistryProvider>,
+    );
+    await screen.getByRole("button", { name: "Open PR" }).click();
+    expect(
+      JSON.stringify(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]),
+    ).toContain(url);
+  } finally {
+    state.folder = false;
+  }
+});
 
 it("opens an available commit in the closed Diff pane without the pane resetting it", async () => {
   setup();
