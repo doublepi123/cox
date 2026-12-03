@@ -85,6 +85,8 @@ it.each([
   ["shiftKey", commitUrl],
   ["altKey", commitUrl],
   ["shiftKey", pullRequestCommitUrl],
+  ["shiftKey", "https://github.com/Effect-TS/effect/pull/1"],
+  ["altKey", "https://github.com/Effect-TS/effect/pull/1"],
 ] as const)("keeps %s clicks on %s native", async (modifier, url) => {
   setup();
   await using screen = await render(
