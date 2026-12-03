@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import * as NodeFS from "node:fs";
 import { createServer } from "node:net";
 import * as NodePath from "node:path";
+import { performance } from "node:perf_hooks";
+import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
@@ -117,6 +120,60 @@ export async function resolveDevPorts(config: ReturnType<typeof createDevConfig>
   );
 }
 
+function watchServerSources(
+  root: string,
+  onChange: (path: string, event: NodeFS.WatchEventType) => void,
+  onError: (error: Error) => void,
+) {
+  const packages = NodePath.join(root, "packages");
+  const packageDirs = [NodePath.join(root, "apps/server")];
+  if (NodeFS.existsSync(packages)) {
+    for (const entry of NodeFS.readdirSync(packages, { withFileTypes: true })) {
+      if (entry.isDirectory()) packageDirs.push(NodePath.join(packages, entry.name));
+    }
+  }
+  const close: Array<() => void> = [];
+  const watch = (directory: string, recursive: boolean, listener: NodeFS.WatchListener<string>) => {
+    try {
+      const watcher = NodeFS.watch(directory, { recursive }, listener);
+      watcher.on("error", onError);
+      return watcher;
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return;
+      throw cause;
+    }
+  };
+  try {
+    for (const directory of packageDirs) {
+      const src = NodePath.join(directory, "src");
+      const watchSrc = () =>
+        watch(src, true, (event, name) => {
+          if (name !== null) onChange(NodePath.join(src, name), event);
+        });
+      let sourceWatcher = watchSrc();
+      close.push(() => sourceWatcher?.close());
+      const parent = watch(directory, false, (event, name) => {
+        if (name === "package.json") onChange(NodePath.join(directory, name), event);
+        if (event !== "rename" || name !== "src") return;
+        try {
+          sourceWatcher?.close();
+          sourceWatcher = watchSrc();
+          onChange(src, event);
+        } catch (cause) {
+          onError(cause instanceof Error ? cause : new Error(String(cause)));
+        }
+      });
+      close.push(() => parent?.close());
+    }
+  } catch (error) {
+    for (const stop of close) stop();
+    throw error;
+  }
+  return () => {
+    for (const stop of close) stop();
+  };
+}
+
 export async function runDev(initial: ReturnType<typeof createDevConfig>): Promise<number> {
   const config = await resolveDevPorts(initial);
   const releaseLock =
@@ -126,8 +183,19 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
           NodePath.join(config.env.COX_HOME!, "userdata"),
           `pid ${process.pid}, ${config.mode}, server port ${config.serverPort}, web port ${config.webPort}`,
         );
-  const children: ChildProcess[] = [];
-  const closed: Promise<void>[] = [];
+  const children = new Set<ChildProcess>();
+  const closed = new Set<Promise<void>>();
+  const terminate = (child: ChildProcess) => {
+    if (child.pid === undefined) return;
+    try {
+      if (process.platform === "win32") child.kill("SIGTERM");
+      else process.kill(-child.pid, "SIGTERM");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+        console.error(error);
+      }
+    }
+  };
   let stop: ((exitCode: number) => void) | undefined;
   const result = new Promise<number>((resolve) => {
     stop = resolve;
@@ -136,59 +204,107 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
   const shutdown = (exitCode: number) => {
     if (stopping) return;
     stopping = true;
-    for (const child of children) {
-      if (child.pid === undefined) continue;
-      try {
-        if (process.platform === "win32") child.kill("SIGTERM");
-        else process.kill(-child.pid, "SIGTERM");
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-          console.error(error);
-        }
-      }
-    }
+    for (const child of children) terminate(child);
     stop?.(exitCode);
   };
   const onInterrupt = () => shutdown(130);
   const onTerminate = () => shutdown(143);
   process.once("SIGINT", onInterrupt);
   process.once("SIGTERM", onTerminate);
-  const start = (command: string, args: string[], directory: string) => {
+  const start = (
+    command: string,
+    args: string[],
+    directory: string,
+    onClose: (code: number | null, signal: NodeJS.Signals | null) => void = (code, signal) =>
+      shutdown(code ?? (signal ? 1 : 0)),
+  ) => {
     const child = spawn(command, args, {
       cwd: NodePath.join(config.root, directory),
       env: config.env,
       stdio: "inherit",
       detached: process.platform !== "win32",
     });
-    children.push(child);
-    closed.push(new Promise<void>((resolve) => child.once("close", () => resolve())));
-    child.once("error", (error) => {
-      console.error(error.message);
-      shutdown(1);
+    children.add(child);
+    const completion = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    closed.add(completion);
+    child.once("error", handleWatchError);
+    child.once("close", (code, signal) => {
+      children.delete(child);
+      closed.delete(completion);
+      if (!stopping) onClose(code, signal);
     });
-    child.once("exit", (code, signal) => shutdown(code ?? (signal ? 1 : 0)));
+    return child;
   };
+  const handleWatchError = (error: Error) => {
+    console.error(error.message);
+    shutdown(1);
+  };
+  let closeWatcher: (() => void) | undefined;
+  let restartTimer: ReturnType<typeof setTimeout> | undefined;
   console.log(
     `[cox] Web http://127.0.0.1:${config.webPort} · API http://127.0.0.1:${config.serverPort}`,
   );
   console.log(`[cox] Isolated development state: ${config.env.COX_HOME}`);
   try {
     if (config.mode !== "dev:web") {
-      start(
-        process.execPath,
-        [
-          "--watch",
-          "src/bin.ts",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          String(config.serverPort),
-          "--home-dir",
-          config.env.COX_HOME!,
-          "--no-browser",
-        ],
-        "apps/server",
+      let server: ChildProcess | undefined;
+      let restartPending = false;
+      let startedAt = 0;
+      const startServer = () => {
+        startedAt = performance.timeOrigin + performance.now();
+        restartPending = false;
+        server = start(
+          process.execPath,
+          [
+            "src/bin.ts",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            String(config.serverPort),
+            "--home-dir",
+            config.env.COX_HOME!,
+            "--no-browser",
+          ],
+          "apps/server",
+          () => {
+            server = undefined;
+            if (restartPending) startServer();
+          },
+        );
+      };
+      const changedPaths = new Map<string, NodeFS.WatchEventType>();
+      closeWatcher = watchServerSources(
+        config.root,
+        (file, event) => {
+          if (changedPaths.get(file) !== "rename") changedPaths.set(file, event);
+          restartTimer ??= setTimeout(() => {
+            restartTimer = undefined;
+            const [changed] =
+              [...changedPaths].find(([file, event]) => {
+                try {
+                  const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+                  if (stat?.isDirectory()) return event === "rename";
+                  return !stat || Math.max(stat.mtimeMs, stat.ctimeMs) >= startedAt;
+                } catch {
+                  return true;
+                }
+              }) ?? [];
+            changedPaths.clear();
+            if (!changed || stopping || restartPending) return;
+            console.log(
+              `[cox] Restarting development server after ${NodePath.relative(config.root, changed)} changed.`,
+            );
+            if (server) {
+              restartPending = true;
+              terminate(server);
+            } else {
+              startServer();
+            }
+          }, 150);
+        },
+        handleWatchError,
       );
+      startServer();
     }
     if (config.mode !== "dev:server") {
       start(
@@ -208,6 +324,8 @@ export async function runDev(initial: ReturnType<typeof createDevConfig>): Promi
     }
     return await result;
   } finally {
+    closeWatcher?.();
+    clearTimeout(restartTimer);
     await Promise.all(closed);
     process.removeListener("SIGINT", onInterrupt);
     process.removeListener("SIGTERM", onTerminate);

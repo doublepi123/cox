@@ -95,6 +95,75 @@ describe("local development configuration", () => {
     expect(listener.listening).toBe(true);
   });
 
+  it("restarts for a moved-in subtree and keeps watching a replaced source root", async () => {
+    const root = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cox-dev-watch-"));
+    await using reservation = createServer();
+    await new Promise<void>((resolve) => reservation.listen(0, "127.0.0.1", resolve));
+    const reserved = reservation.address();
+    if (reserved === null || typeof reserved === "string")
+      throw new Error("Expected a TCP listener.");
+    await new Promise<void>((resolve, reject) =>
+      reservation.close((error) => (error ? reject(error) : resolve())),
+    );
+    const server = NodePath.join(root, "apps/server");
+    const src = NodePath.join(server, "src");
+    const incoming = NodePath.join(server, "incoming");
+    await NodeFS.mkdir(src, { recursive: true });
+    await NodeFS.mkdir(incoming);
+    const boot = (label: string) =>
+      `console.log(${JSON.stringify(`BOOT ${label}`)}); setInterval(() => {}, 1000);\n`;
+    await NodeFS.writeFile(NodePath.join(src, "bin.ts"), boot("original"));
+    await NodeFS.writeFile(NodePath.join(incoming, "new.ts"), "export {};\n");
+    const driver = NodePath.join(root, "driver.mjs");
+    await NodeFS.writeFile(
+      driver,
+      `
+      import { createDevConfig, runDev } from ${JSON.stringify(new URL("./dev-runner.ts", import.meta.url).href)};
+      process.exitCode = await runDev(createDevConfig("dev:server", process.env, ${JSON.stringify(root)}));
+    `,
+    );
+    const child = spawn(process.execPath, [driver], {
+      env: {
+        ...process.env,
+        COX_SERVER_PORT: String(reserved.port),
+        COX_WEB_PORT: String(reserved.port === 5733 ? 5734 : 5733),
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+    let output = "";
+    child.stdout!.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    const expectBoots = (labels: string[]) =>
+      vi.waitFor(
+        () => {
+          expect(output.split("\n").filter((line) => line.startsWith("BOOT "))).toEqual(
+            labels.map((label) => `BOOT ${label}`),
+          );
+        },
+        { timeout: 1_500 },
+      );
+    try {
+      await expectBoots(["original"]);
+      await NodeFS.rename(incoming, NodePath.join(src, "incoming"));
+      await expectBoots(["original", "original"]);
+      await NodeFS.rename(src, NodePath.join(server, "old-src"));
+      await NodeFS.mkdir(src);
+      await NodeFS.writeFile(NodePath.join(src, "bin.ts"), boot("replacement"));
+      await expectBoots(["original", "original", "replacement"]);
+      await NodeFS.writeFile(NodePath.join(src, "bin.ts"), boot("edited"));
+      await expectBoots(["original", "original", "replacement", "edited"]);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      await exited;
+      await NodeFS.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("starts an isolated server and shuts down only its own process group", async () => {
     const root = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cox-launcher-"));
     await using callback = createHttpServer();
