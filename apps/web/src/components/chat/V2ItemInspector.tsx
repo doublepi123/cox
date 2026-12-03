@@ -3,10 +3,13 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  fileSearchFailureText,
   isJsonToolText,
+  toolArgumentLanguage,
   toolCallLines,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -14,7 +17,6 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
@@ -78,17 +80,24 @@ const monoClassName =
 function StructuredValue({
   value,
   highlightJson = false,
+  inline = false,
   language,
 }: {
   readonly value: unknown;
   readonly highlightJson?: boolean;
+  readonly inline?: boolean;
   readonly language?: "typescript" | "html" | "json";
 }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   const isJson = highlightJson && isJsonToolText(text);
   if (!text) return null;
+  const Tag = inline ? "span" : "pre";
   return (
-    <pre className={cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)}>
+    <Tag
+      className={
+        inline ? undefined : cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)
+      }
+    >
       {language || isJson ? (
         <RenderErrorBoundary fallback={text}>
           <Suspense fallback={text}>
@@ -98,7 +107,7 @@ function StructuredValue({
       ) : (
         text
       )}
-    </pre>
+    </Tag>
   );
 }
 
@@ -231,7 +240,7 @@ function ToolCallBody(
   props: ToolOutputState & {
     readonly command?: string;
     readonly args?: unknown;
-    readonly toolName?: string | null;
+    readonly tool?: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
     readonly exitCode?: number | undefined;
     /** Replaces fetched output. */
     readonly outputSlot?: ReactNode;
@@ -244,20 +253,23 @@ function ToolCallBody(
       {call.command ? <ShellCommandBlock command={call.command} /> : null}
       {call.args ? (
         <div className="text-foreground/85">
-          {call.args.map(([key, value]) => (
-            <div key={key}>
-              <span className="text-muted-foreground">{key} </span>
-              {key === "html" ? (
-                <StructuredValue value={value} language="html" />
-              ) : key === "code" && isJavaScriptReplTool(props.toolName) ? (
-                <StructuredValue value={value} language="typescript" />
-              ) : isJsonToolText(value) ? (
-                <StructuredValue value={value} language="json" />
-              ) : (
-                value
-              )}
-            </div>
-          ))}
+          {call.args.map((argument) => {
+            const language = toolArgumentLanguage(argument, props.tool);
+            return (
+              <div key={argument.key}>
+                <span className="text-muted-foreground">{argument.key} </span>
+                {language ? (
+                  <StructuredValue
+                    value={argument.text}
+                    language={language}
+                    inline={argument.inlineJson}
+                  />
+                ) : (
+                  argument.text
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : null}
       {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
@@ -284,6 +296,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   );
   const item = fetched.item;
   const outputState = fetched.output;
+  const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && item.text ? (
@@ -370,7 +383,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <div className={cn("text-foreground/85", monoClassName)}>{item.patterns.join("\n")}</div>
       ) : null}
 
-      {item.type === "file_search" && item.results?.length ? (
+      {fileSearchFailure ? (
+        <pre className={cn("max-h-80 overflow-auto text-destructive", monoClassName)}>
+          {fileSearchFailure}
+        </pre>
+      ) : item.type === "file_search" && item.results?.length ? (
         <FileSearchResults
           pattern={item.pattern}
           results={item.results}
@@ -408,7 +425,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
 
       {item.type === "dynamic_tool" ? (
         <ToolCallBody
-          toolName={item.toolName}
+          tool={item}
           args={item.input}
           {...outputState}
           onImageExpand={props.onImageExpand}

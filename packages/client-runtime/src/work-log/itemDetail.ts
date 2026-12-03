@@ -3,11 +3,61 @@ import type {
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
-import { toolOutputImageBlocks, toolOutputImages } from "@t3tools/shared/toolOutput";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import {
+  isJavaScriptReplTool,
+  truncatedCommandNotificationPrefix,
+} from "@t3tools/shared/toolActivity";
+import {
+  compactDynamicToolOutput,
+  toolOutputImageBlocks,
+  toolOutputImages,
+} from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+
+export function threadReadTarget(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+) {
+  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "cox_thread_read") {
+    return null;
+  }
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  const returned = output?.isError ? undefined : output?.thread;
+  const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
+  const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
+  if (threadId === null) return null;
+  const thread = returned?.threadId === threadId ? returned : undefined;
+  let linkedEnvironmentId: EnvironmentId | null = null;
+  if (thread?.link) {
+    replaceThreadLinks(thread.link, (link) => {
+      if (
+        link.environmentId !== null &&
+        threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+      ) {
+        linkedEnvironmentId ??= link.environmentId;
+      }
+      return undefined;
+    });
+  }
+  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  const environmentId = inputEnvironment
+    ? EnvironmentId.make(inputEnvironment)
+    : (linkedEnvironmentId ?? sourceEnvironmentId);
+  return {
+    ref: { environmentId, threadId },
+    title:
+      linkedEnvironmentId === null || linkedEnvironmentId === environmentId
+        ? (thread?.title ?? null)
+        : null,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -167,12 +217,39 @@ function formatToolValue(value: unknown, hasImagePreview = false): string | null
   return formatJsonValue(value);
 }
 
+interface ToolArgument {
+  readonly key: string;
+  readonly text: string;
+  readonly inlineJson: boolean;
+}
+
+export function toolArgumentLanguage(
+  argument: ToolArgument,
+  tool?: Pick<
+    Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+    "toolName" | "nativeItemRef"
+  >,
+): "html" | "typescript" | "json" | null {
+  const { key, inlineJson } = argument;
+  if (inlineJson) return "json";
+  if (key === "html") return "html";
+  if (
+    key === "code" &&
+    (isJavaScriptReplTool(tool?.toolName) ||
+      (tool?.toolName === "execute" && tool.nativeItemRef?.driver === "opencode"))
+  ) {
+    return "typescript";
+  }
+  const text = argument.text.trim();
+  return (/^[[{]/.test(text) || text.includes("\n")) && isJsonToolText(text) ? "json" : null;
+}
+
 export function toolCallLines(input: {
   readonly command?: string | undefined;
   readonly args?: unknown;
 }): {
   readonly command: string | null;
-  readonly args: ReadonlyArray<readonly [string, string]> | null;
+  readonly args: ReadonlyArray<ToolArgument> | null;
   readonly argsText: string | null;
 } {
   if (input.command !== undefined) {
@@ -181,20 +258,20 @@ export function toolCallLines(input: {
   }
   const args = input.args;
   if (isRecord(args) && !isSummarizedValue(args)) {
-    const entries = Object.entries(args).flatMap(
-      ([key, value]): Array<readonly [string, string]> => {
-        if (value === undefined) return [];
-        // An empty string or null can be the point of a call (a clear or reset), so show it.
-        return [
-          [
-            key,
+    const entries = Object.entries(args).flatMap(([key, value]): ToolArgument[] => {
+      if (value === undefined) return [];
+      // An empty string or null can be the point of a call (a clear or reset), so show it.
+      return [
+        {
+          key,
+          text:
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          ],
-        ];
-      },
-    );
+          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+        },
+      ];
+    });
     return { command: null, args: entries.length > 0 ? entries : null, argsText: null };
   }
   return { command: null, args: null, argsText: formatToolValue(args) };
@@ -287,6 +364,23 @@ function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchR
     : groups.map((lines) => lines.join("\n")).join("\n\n");
 }
 
+export function fileSearchFailureText(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_search" }>,
+): string | null {
+  if (item.status !== "failed" || item.results?.length !== 1) return null;
+  const result = item.results[0];
+  if (!result || result.line !== undefined || result.column !== undefined) return null;
+  const preview = result.preview?.trim();
+  if (!preview) return null;
+  const error = preview.startsWith("{") ? parseJson(preview) : undefined;
+  return isRecord(error) &&
+    Object.keys(error).length === 1 &&
+    typeof error.message === "string" &&
+    error.message.trim()
+    ? error.message.trim()
+    : preview;
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "command_execution":
@@ -296,7 +390,10 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
         ? null
         : formatToolValue(item.output, item.viewedImagePath !== undefined);
     case "file_search":
-      return item.results?.length ? fileSearchResultsText(item.results) : null;
+      return (
+        fileSearchFailureText(item) ??
+        (item.results?.length ? fileSearchResultsText(item.results) : null)
+      );
     case "web_search":
       return item.results?.length
         ? item.results

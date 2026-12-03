@@ -1,8 +1,96 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  threadReadTarget,
+  toolArgumentLanguage,
+  toolCallLines,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
+
+it("highlights the code argument of OpenCode's execute tool", () => {
+  const code = "const answer: number = 42;";
+  const codeArgument = { key: "code", text: code, inlineJson: false };
+  const tool = {
+    toolName: "execute",
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("opencode"),
+      nativeId: "call-execute",
+      strength: "strong" as const,
+    },
+  };
+  expect(toolArgumentLanguage(codeArgument, tool)).toBe("typescript");
+  expect(toolArgumentLanguage(codeArgument, { ...tool, nativeItemRef: null })).toBeNull();
+  expect(toolArgumentLanguage({ ...codeArgument, key: "description" }, tool)).toBeNull();
+});
+
+it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
+  const { args } = toolCallLines({
+    args: {
+      limit: 100,
+      includeSubagents: true,
+      dryRun: false,
+      cursor: null,
+      query: "100",
+      label: "",
+      options: { dryRun: false },
+      paths: ["README.md"],
+    },
+  });
+  expect(
+    args?.map((arg) => [arg.key, arg.text, arg.inlineJson, toolArgumentLanguage(arg)]),
+  ).toEqual([
+    ["limit", "100", true, "json"],
+    ["includeSubagents", "true", true, "json"],
+    ["dryRun", "false", true, "json"],
+    ["cursor", "null", true, "json"],
+    ["query", "100", false, null],
+    ["label", '""', false, null],
+    ["options", '{"dryRun":false}', false, "json"],
+    ["paths", '["README.md"]', false, "json"],
+  ]);
+});
+
+it("uses a thread read's saved link and keeps unfinished calls in their requested environment", () => {
+  const source = EnvironmentId.make("source");
+  const remote = EnvironmentId.make("remote");
+  const threadId = ThreadId.make("task(1)");
+  const read = {
+    ...toolItem(undefined),
+    type: "dynamic_tool",
+    toolName: "mcp__cox__cox_thread_read",
+    input: { args: { threadId, environmentId: remote } },
+  } as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+  expect(threadReadTarget(read, source)).toEqual({
+    ref: { threadId, environmentId: remote },
+    title: null,
+  });
+  expect(
+    threadReadTarget(
+      {
+        ...read,
+        input: { threadId },
+        output: {
+          thread: {
+            threadId,
+            title: "Saved title",
+            link: "[Saved title](<t3-thread://v2/remote/task(1)>)",
+          },
+        },
+      },
+      source,
+    ),
+  ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
+});
 
 describe("ACP tool call content output", () => {
   it("shows the text of ACP content entries, not their JSON", () => {

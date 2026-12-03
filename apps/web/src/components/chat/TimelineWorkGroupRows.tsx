@@ -614,11 +614,7 @@ export function LiveWorkEntryTimelineRow({
               extensions={row.active ? THINKING_PREVIEW_MARKDOWN : THOUGHT_PREVIEW_MARKDOWN}
             />
           ) : threadLabel ? (
-            <ThreadReadLabel
-              label={threadLabel}
-              environmentId={ctx.activeThreadEnvironmentId}
-              linked={false}
-            />
+            <ThreadReadLabel label={threadLabel} linked={false} />
           ) : (
             label
           )

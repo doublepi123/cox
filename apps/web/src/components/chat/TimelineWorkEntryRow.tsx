@@ -12,7 +12,6 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
-  ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Link } from "@tanstack/react-router";
@@ -22,7 +21,10 @@ import {
   toolGroupAction,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
-import { turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
+import {
+  threadReadTarget,
+  turnItemNeedsDetailFetch,
+} from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -47,7 +49,6 @@ import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
 import {
   threadReadLabelPrefix,
-  threadReadTargetId,
   threadReadTargetTitle,
   workEntryDisplayLabel,
   workEntryReadOutput,
@@ -80,11 +81,10 @@ import {
 import { inspectorHasDetail } from "./V2ItemInspector.logic";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
-  const rawThreadId = threadReadTargetId(entry);
-  const threadId = rawThreadId === null ? null : ThreadId.make(rawThreadId);
-  const shell = useThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
-  const title = threadReadTargetTitle(shell);
-  return threadId && title ? { threadId, title } : null;
+  const target = threadReadTarget(entry.structuredPayload, environmentId);
+  const shell = useThreadShell(target?.ref ?? null);
+  const title = threadReadTargetTitle(shell) ?? target?.title;
+  return target && title ? { ...target.ref, title } : null;
 }
 
 export function threadReadLabel(label: string, target: ReturnType<typeof useThreadReadTarget>) {
@@ -94,11 +94,9 @@ export function threadReadLabel(label: string, target: ReturnType<typeof useThre
 
 export function ThreadReadLabel({
   label,
-  environmentId,
   linked,
 }: {
   label: NonNullable<ReturnType<typeof threadReadLabel>>;
-  environmentId: EnvironmentId;
   linked: boolean;
 }) {
   return (
@@ -107,7 +105,7 @@ export function ThreadReadLabel({
       {linked ? (
         <Link
           to="/$environmentId/$threadId"
-          params={{ environmentId, threadId: label.threadId }}
+          params={{ environmentId: label.environmentId, threadId: label.threadId }}
           className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           onClick={stopRowToggle}
           onKeyDown={stopRowToggle}
@@ -533,11 +531,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   }
                 />
               ) : threadLabel ? (
-                <ThreadReadLabel
-                  label={threadLabel}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  linked
-                />
+                <ThreadReadLabel label={threadLabel} linked />
               ) : (
                 previewText
               )}
