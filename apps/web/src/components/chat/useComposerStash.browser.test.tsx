@@ -1,9 +1,14 @@
 import {
   EnvironmentId,
+  MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -266,6 +271,47 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
   });
   expect(onMovedToStash).toHaveBeenCalledTimes(1);
   expect(promptRef.current).toBe("");
+});
+
+it("restores the original assistant citation after stashing an edited queued reply", async () => {
+  const target = DraftId.make("stash-queued-reply");
+  const citation = {
+    version: 1 as const,
+    environmentId: EnvironmentId.make("stash-env"),
+    threadId: ThreadId.make("cited-thread"),
+    messageId: MessageId.make("original-answer"),
+    text: "The previous answer",
+    start: 0,
+    end: 19,
+    prefix: "",
+    suffix: "",
+  };
+  const prompt = `${serializeAssistantCitation(citation)} Check the tests`;
+  const promptRef = { current: prompt };
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(target);
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
+    move.clearComposer();
+    return true;
+  });
+  await using screen = await render(
+    <Harness
+      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
+    />,
+  );
+  await act(pressStashShortcut);
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+  await screen.rerender(<RestoreHarness input={queuedEditInput(target, promptRef)} />);
+  await act(() => screen.container.querySelector("button")!.click());
+  await vi.waitFor(() => expect(promptRef.current).toBe(prompt));
+  expect(collectAssistantCitations(promptRef.current).map(({ citation }) => citation)).toEqual([
+    citation,
+  ]);
 });
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
