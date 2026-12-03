@@ -282,6 +282,8 @@ export const en = {
   Workflow: "Workflow",
   "All {count} workflows": "All {count} workflows",
   "All workflows": "All workflows",
+  "Workflow run": "Workflow run",
+  "Select a run first": "Select a run first",
   "Workflow runs": "Workflow runs",
   "Has not run yet.": "Has not run yet.",
   "Hide skipped": "Hide skipped",

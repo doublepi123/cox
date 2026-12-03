@@ -242,6 +242,8 @@ export const zh = {
   Workflow: "工作流",
   "All {count} workflows": "全部 {count} 个工作流",
   "All workflows": "所有工作流",
+  "Workflow run": "工作流运行",
+  "Select a run first": "请先选择一次工作流运行",
   "Workflow runs": "工作流运行记录",
   "Has not run yet.": "尚未运行。",
   "Hide skipped": "隐藏已跳过的运行",

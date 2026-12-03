@@ -1,3 +1,4 @@
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Atom } from "effect/reactivity";
 import {
   EnvironmentId,
@@ -22,6 +23,7 @@ import { getLanguage, setLanguagePreference } from "~/i18n";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { useClosedViewStore } from "../../closedViewStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { readWorkflowPane } from "./workflowPane.logic";
@@ -99,6 +101,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const permissionAtom = () => (state.permitted ? canOperate : cannotOperate);
   return {
     ...actual,
+    primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS),
     serverEnvironment: {
       ...actual.serverEnvironment,
       workflowsLive: (() => state.live) as never,
@@ -1134,6 +1137,52 @@ describe("WorkflowsPage", () => {
       .element(screen.getByRole("article", { name: "Nightly sync" }))
       .not.toBeInTheDocument();
     await expect.element(row).toHaveFocus();
+  });
+
+  it("keeps the run open while its tab context menu is open", async () => {
+    setup({ runs: [run({ runId: "one", title: "Menu report" })], questions: [] });
+    const panel = useRightPanelStore.getState();
+    const closedViews = useClosedViewStore.getState();
+    using _restore = {
+      [Symbol.dispose]: () => {
+        useRightPanelStore.setState(panel, true);
+        useClosedViewStore.setState(closedViews, true);
+      },
+    };
+    const router = workflowsRouter("/workflows?env=laptop&run=one");
+    await using _desktop = await desktop();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const report = screen.getByRole("article", { name: "Menu report" });
+    const tab = screen.getByRole("button", { name: "Menu report", exact: true });
+    const menu = browserPage.getByRole("menu", { name: "Context menu" });
+    await expect.element(tab).toBeVisible();
+    await act(() => {
+      tab
+        .element()
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await expect.element(menu).toBeVisible();
+    const press = (key: string, altKey = false) =>
+      act(() =>
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            altKey,
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    await press("w");
+    await press("b", true);
+    await expect.element(menu).toBeVisible();
+    await expect.element(report).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await press("w");
+    await expect.element(report).not.toBeInTheDocument();
   });
 
   it("hides the run panel from the header toggle and shows the run again on the next press", async () => {
