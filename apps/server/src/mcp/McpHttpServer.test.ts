@@ -19,6 +19,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -34,6 +35,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -264,6 +266,56 @@ const callTool = (name: string, args: Record<string, unknown>) =>
   });
 
 const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
+
+it.effect.each(["invalid_params", "cancelled"] as const)(
+  "records %s for unsuccessful MCP calls",
+  (errorCode) =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const recorded = yield* Deferred.make<{ event: string; properties: unknown }>();
+      const WaitToolkit = Toolkit.make(OrchestratorToolkit.tools.cox_thread_wait);
+      const layer = McpHttpServer.toolkitRegistration(
+        WaitToolkit,
+        McpToolAccess.toLayer(WaitToolkit, {
+          cox_thread_wait: McpToolAccess.reads(() =>
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+        }),
+      ).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mergeAll(
+            McpToolAccessTestkit.liveThreadsLayer,
+            Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+            ServerSettings.layerTest(),
+            Layer.succeed(AnalyticsService.AnalyticsService, {
+              record: (event, properties) => Deferred.succeed(recorded, { event, properties }),
+              flush: Effect.void,
+              recordOwners: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        if (errorCode === "invalid_params") {
+          const failure = yield* Effect.flip(callTool("cox_thread_wait", { threadId: [] }));
+          expect(failure).toBeInstanceOf(McpSchema.InvalidParams);
+          expect(yield* Deferred.isDone(entered)).toBe(false);
+        } else {
+          const fiber = yield* Effect.forkChild(
+            callTool("cox_thread_wait", { threadId: "thread-cancelled" }),
+          );
+          yield* Deferred.await(entered);
+          yield* Fiber.interrupt(fiber);
+        }
+        const event = yield* Deferred.await(recorded);
+        expect(event).toMatchObject({
+          event: "mcp.tool.invoked",
+          properties: { tool: "cox_thread_wait", outcome: "error", errorCode },
+        });
+      }).pipe(Effect.provide(layer));
+    }),
+);
 
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
