@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { setLanguagePreference } from "../../i18n";
 
 const ENVIRONMENT_ID = vi.hoisted(() => "workstation");
 
@@ -72,6 +73,17 @@ const renderPrices = (initialModel?: string) =>
   );
 
 describe("UsagePriceOverrides", () => {
+  it("describes the input-token price in the selected UI language", async () => {
+    setLanguagePreference("zh");
+    try {
+      await using _screen = await renderPrices();
+      await expect.element(page.getByText("输入令牌", { exact: true })).toBeVisible();
+      await expect.element(page.getByLabelText("priced-model 的输入令牌价格")).toBeVisible();
+    } finally {
+      setLanguagePreference("system");
+    }
+  });
+
   it("waits for a price before flagging an unpriced model's new row", async () => {
     await using _screen = await renderPrices("glm-5.3");
     const modelId = page.getByLabelText("New model ID");

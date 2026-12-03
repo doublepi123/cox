@@ -375,7 +375,7 @@ export function UsagePriceOverrides({
                       <TableHead>{t("Model ID")}</TableHead>
                       <TableHead>{t("Map to")}</TableHead>
                       {USAGE_PRICE_FIELDS.map((field) => (
-                        <TableHead key={field.key}>{field.label}</TableHead>
+                        <TableHead key={field.key}>{t(field.label)}</TableHead>
                       ))}
                       <TableHead>
                         <Button
@@ -486,7 +486,10 @@ export function UsagePriceOverrides({
                                     <Input
                                       size="compact"
                                       inputMode="decimal"
-                                      aria-label={`${field.label} price for ${row.model || "new model"}`}
+                                      aria-label={t("{field} price for {model}", {
+                                        field: t(field.label),
+                                        model: row.model || t("new model"),
+                                      })}
                                       value={value}
                                       placeholder={
                                         row.isNew

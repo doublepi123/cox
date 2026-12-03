@@ -56,7 +56,7 @@ import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
 const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string }> = [
-  { id: "play", label: "Play" },
+  { id: "play", label: "Play icon" },
   { id: "test", label: "Test" },
   { id: "lint", label: "Lint" },
   { id: "configure", label: "Configure" },
