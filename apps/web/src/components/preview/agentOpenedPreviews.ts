@@ -8,7 +8,7 @@ import {
   previewThreadRefsAtom,
   type ThreadPreviewState,
 } from "../../previewStateStore";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
@@ -98,6 +98,19 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       followPreviewSessions(threadRef, next);
     }
   });
+}
+
+export function dockFloatingPreviewInPanel(threadRef: ScopedThreadRef): void {
+  const miniPlayer = usePreviewMiniPlayerStore.getState();
+  const floating = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
+  if (!floating) return;
+  const docked = selectActiveRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  );
+  if (docked?.kind === "preview" && docked.resourceId === floating.tabId) {
+    miniPlayer.close(threadRef);
+  }
 }
 
 export function floatPanelSurfaceOnClose(
