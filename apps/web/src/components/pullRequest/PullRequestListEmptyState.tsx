@@ -1,4 +1,3 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { useTranslation } from "../../i18n";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { PlusIcon, SearchIcon } from "lucide-react";
@@ -7,6 +6,8 @@ import { openCommandPalette } from "../../commandPaletteBus";
 import { Button } from "../ui/button";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+
+const queryGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function BranchMark({ joined }: { joined: boolean }) {
   return (
@@ -73,7 +74,7 @@ export function PullRequestListEmptyState({
   const { t } = useTranslation();
   const shownQuery =
     query.length > 48
-      ? `${query.slice(0, splitsSurrogatePair(query, 48) ? 47 : 48).trimEnd()}…`
+      ? `${query.slice(0, queryGraphemes.segment(query).containing(48)?.index ?? 48).trimEnd()}…`
       : query;
   if (!hasProjects) {
     return (

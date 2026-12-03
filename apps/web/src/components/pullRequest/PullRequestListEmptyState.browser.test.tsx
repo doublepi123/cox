@@ -2,13 +2,18 @@ import { expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
 
-it.each([false, true])(
-  "keeps whole characters in a truncated pull request query (searching: %s)",
-  async (searching) => {
-    const prefix = "a".repeat(47);
+it.each([
+  { searching: false, length: 47, emoji: "🚀" },
+  { searching: true, length: 47, emoji: "🚀" },
+  { searching: false, length: 46, emoji: "🇺🇸" },
+  { searching: true, length: 46, emoji: "👨‍👩‍👧" },
+])(
+  "keeps $emoji whole in a truncated pull request query (searching: $searching)",
+  async ({ searching, length, emoji }) => {
+    const prefix = "a".repeat(length);
     await using screen = await render(
       <PullRequestListEmptyState
-        query={prefix + "🚀tail"}
+        query={prefix + emoji + "tail"}
         filtered={false}
         searching={searching}
         hasProjects
