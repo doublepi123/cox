@@ -82,9 +82,15 @@ function CommandDialogPopup({
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
           // The first tabbable can be an input addon, such as a submenu's Back button.
-          initialFocus={() =>
-            coarsePointer ? popupRef.current : (popupRef.current?.querySelector("input") ?? true)
-          }
+          initialFocus={() => {
+            const popup = popupRef.current;
+            if (coarsePointer) return popup;
+            return (
+              popup?.querySelector<HTMLInputElement>(
+                'input:not(:disabled):not([aria-hidden="true"])',
+              ) ?? popup
+            );
+          }}
           ref={popupRef}
           className={cn(
             DIALOG_POPUP_CLASS,

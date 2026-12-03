@@ -13,12 +13,9 @@ import { Kbd, KbdGroup } from "./ui/kbd";
 function claimFocusInOpenDialog(input: HTMLInputElement | null) {
   if (!input || window.matchMedia("(pointer: coarse)").matches) return;
   const active = input.ownerDocument.activeElement;
-  if (
-    active === null ||
-    active === input.ownerDocument.body ||
-    input.closest('[role="dialog"]')?.contains(active)
-  ) {
-    input.focus();
+  const dialog = input.closest<HTMLElement>('[role="dialog"]');
+  if (active === null || active === input.ownerDocument.body || dialog?.contains(active)) {
+    (input.disabled ? dialog : input)?.focus();
   }
 }
 
