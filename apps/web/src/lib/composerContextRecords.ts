@@ -39,7 +39,7 @@ import {
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
-import { normalizeElementContextSelection } from "./elementContext";
+import { clampPageUrl, normalizeElementContextSelection } from "./elementContext";
 import {
   formatTerminalContextLabel,
   normalizeTerminalContextText,
@@ -253,7 +253,7 @@ export function previewAnnotationContextRecord(
       "preview-annotation",
     ),
     annotationId: annotation.id,
-    pageUrl: annotation.pageUrl,
+    pageUrl: clampPageUrl(annotation.pageUrl),
     pageTitle: annotation.pageTitle,
     comment: annotation.comment.trim(),
     targetSummary: previewAnnotationTargetSummary(annotation),

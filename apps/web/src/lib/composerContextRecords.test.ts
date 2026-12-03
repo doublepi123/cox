@@ -250,6 +250,24 @@ describe("composerContextRecords", () => {
     expect(restored.elements[0]?.id).toBe("el_1");
   });
 
+  it("keeps the annotation and selected element from a page with a long URL", () => {
+    const base = "http://localhost:3000/?state=";
+    const prefix = base + "x".repeat(2_046 - base.length);
+    const pageUrl = prefix + "😀" + "x".repeat(100);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageUrl,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageUrl },
+      })),
+    });
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elementIds).toEqual(["el_1"]);
+    expect(record.pageUrl).toBe(prefix + "…");
+    expect(record.elements?.[0]?.pageUrl).toBe(record.pageUrl);
+  });
+
   it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
     const context = {
       id: "term-1",
