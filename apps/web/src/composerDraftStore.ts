@@ -944,8 +944,10 @@ export function composerFileMatchesReattachMarker(
     videoMimeType(file) !== null
   );
 }
-function terminalContextDedupKey(context: TerminalContextDraft): string {
-  return `${context.terminalId}\u0000${context.lineStart}\u0000${context.lineEnd}\u0000${context.text}`;
+export function terminalContextDedupKey(context: TerminalContextDraft): string {
+  const lineStart = Math.max(1, Math.floor(context.lineStart));
+  const lineEnd = Math.max(lineStart, Math.floor(context.lineEnd));
+  return `${context.terminalId.trim()}\u0000${lineStart}\u0000${lineEnd}\u0000${normalizeTerminalContextText(context.text)}`;
 }
 function normalizeTerminalContextForThread(
   threadId: ThreadId,
