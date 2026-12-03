@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { useTranslation } from "../../i18n";
@@ -45,9 +45,26 @@ export function SidebarRowLayoutRow() {
   const stored = useClientSettings((settings) => settings.sidebarRowLayout);
   const layout = resolveSidebarRowLayout(stored);
   const [dragged, setDragged] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const save = (next: SidebarRowLayout) =>
     updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(next) });
   const label = (id: string) => t(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? id);
+  const cancelOnEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || dragged === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedItem = [...layout.top, ...layout.middle, ...layout.bottom, ...layout.hidden].find(
+      (token) => token.key === dragged,
+    );
+    setAnnouncement(t("Put {item} back.", { item: label(draggedItem?.id ?? dragged) }));
+    setDragged(null);
+  });
+  useEffect(() => {
+    if (dragged === null) return;
+    const listener = (event: KeyboardEvent) => cancelOnEscape(event);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, [dragged]);
   return (
     <SettingsRow
       id="sidebar-row-layout"
@@ -65,6 +82,9 @@ export function SidebarRowLayoutRow() {
             </DialogHeader>
             <DialogPanel>
               <div className="space-y-4">
+                <div role="status" aria-live="polite" className="sr-only">
+                  {announcement}
+                </div>
                 <div
                   aria-label={t("Sidebar row preview")}
                   className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs"

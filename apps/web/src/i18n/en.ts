@@ -4047,6 +4047,7 @@ export const en = {
   "Preview selected window": "Preview selected window",
   "Attach only a selected region": "Attach only a selected region",
   "Drag a box around the part to attach.": "Drag a box around the part to attach.",
+  "Put {item} back.": "Put {item} back.",
   "Choose center region": "Choose center region",
   "Private window preview": "Private window preview",
   "Attach screenshot to draft": "Attach screenshot to draft",

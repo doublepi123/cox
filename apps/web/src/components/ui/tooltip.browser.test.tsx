@@ -224,6 +224,35 @@ it("opens a shared tooltip in place the first time", async () => {
   expect(moving).toEqual([]);
 });
 
+it("jumps between a row tooltip and its nested action tooltip", async () => {
+  await using screen = await render(
+    <div className="p-40">
+      <SharedTooltipProvider>
+        <SharedTooltipTrigger
+          label="Thread details"
+          side="right"
+          align="start"
+          variant="glass"
+          render={<div className="flex w-60 items-center justify-between p-2" />}
+        >
+          <span>Thread title</span>
+          <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+            Snooze
+          </SharedTooltipTrigger>
+        </SharedTooltipTrigger>
+      </SharedTooltipProvider>
+    </div>,
+  );
+  await userEvent.hover(screen.getByText("Thread title"));
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  await expect.element(page.getByText("Snooze thread")).toBeVisible();
+  expect(
+    getComputedStyle(document.querySelector<HTMLElement>("[data-slot=tooltip-positioner]")!)
+      .transitionProperty,
+  ).not.toContain("left");
+});
+
 it("closes the shared tooltip when its open trigger is removed", async () => {
   const tree = (showReaction: boolean) => (
     <SharedTooltipProvider>

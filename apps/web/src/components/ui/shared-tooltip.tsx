@@ -46,6 +46,7 @@ interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
   readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
+  readonly instant: boolean;
 }
 
 interface HoveredTrigger {
@@ -75,6 +76,10 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
     : tokens.filter((token) => token !== id);
   if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
   else element.removeAttribute("aria-describedby");
+}
+
+function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
+  return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
 function createPositionAnchor(anchor: HTMLElement) {
@@ -136,11 +141,13 @@ function SharedTooltipHost({ children }: { children: ReactNode }) {
   const [api] = useState<SharedTooltipApi>(() => {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       clearTimer();
+      const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
+        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
@@ -266,6 +273,7 @@ function SharedTooltipHost({ children }: { children: ReactNode }) {
             className={state.className}
             width={state.width ?? "default"}
             textFormat={state.textFormat ?? "default"}
+            instantPosition={state.instant}
             interactive
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {

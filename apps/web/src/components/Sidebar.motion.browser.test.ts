@@ -32,4 +32,35 @@ describe("sidebar list motion", () => {
 
     expect(above.getBoundingClientRect().top).toBe(before);
   });
+
+  it("preserves bottom scroll position through a drag release and trims its padding", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; width: 300px; overflow: auto";
+    const list = document.createElement("ul");
+    list.style.cssText = "margin: 0; padding: 0";
+    for (let index = 0; index < 10; index++) {
+      const row = document.createElement("li");
+      row.style.cssText = "height: 40px; list-style: none";
+      list.append(row);
+    }
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    using _motion = { [Symbol.dispose]: () => motion.dispose() };
+    viewport.scrollTop = 200;
+    expect(viewport.scrollTop).toBe(200);
+    motion.release();
+    list.lastElementChild?.remove();
+    list.lastElementChild?.remove();
+    motion.update(false);
+
+    expect(viewport.scrollTop).toBe(200);
+    expect(Number.parseFloat(list.style.paddingBottom)).toBeGreaterThanOrEqual(80);
+
+    viewport.scrollTop = 0;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(list.style.paddingBottom).toBe("0px");
+  });
 });

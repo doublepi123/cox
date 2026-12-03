@@ -83,7 +83,6 @@ function fixture(variant: "card" | "slim" | "folder" | "folder-multiline") {
     onUnsettle: vi.fn(),
     onSnooze: vi.fn(),
     onUnsnooze: vi.fn(),
-    onPin: vi.fn(),
     onUnpin: vi.fn(),
     onAcknowledgeWoke: vi.fn(),
     sortableId: "pinned-row",
@@ -180,19 +179,13 @@ it("keeps the card rename field within its title row", async () => {
   expect(f.props.onCommitRename).toHaveBeenCalledTimes(1);
 });
 
-it("can pin an unpinned card from the keyboard", async () => {
+it("does not show pin as a card action", async () => {
   const f = fixture("card");
   await using screen = await render(f.element({ isPinned: false }));
-  const pin = screen.getByRole("button", { name: "Pin thread", exact: true });
-  const button = pin.element();
-  if (!(button instanceof HTMLButtonElement)) throw new Error("Expected the pin button");
-  button.focus();
-  await expect.element(pin).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  expect(f.props.onPin).toHaveBeenCalledExactlyOnceWith(
-    scopeThreadRef(f.props.thread.environmentId, f.props.thread.id),
-  );
-  expect(f.props.onThreadClick).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole("button", { name: /Pinned thread/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Pin thread", exact: true }))
+    .not.toBeInTheDocument();
 });
 
 describe("pinned sidebar thread actions", () => {

@@ -3828,6 +3828,7 @@ export const zh = {
   "Preview selected window": "预览所选窗口",
   "Attach only a selected region": "仅添加选定区域",
   "Drag a box around the part to attach.": "拖动框选要添加的区域。",
+  "Put {item} back.": "已将 {item} 放回原位。",
   "Choose center region": "选择中央区域",
   "Private window preview": "私密窗口预览",
   "Attach screenshot to draft": "将截图添加到草稿",

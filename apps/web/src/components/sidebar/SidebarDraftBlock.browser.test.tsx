@@ -6,12 +6,18 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
+import {
+  DEFAULT_SIDEBAR_ROW_LAYOUT,
+  resolveSidebarRowLayout,
+  type SidebarRowLayout,
+} from "./sidebarRowLayout";
 
 const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
 function DraftBlock(props: {
   routeDraftId?: string | null;
   terminalLabels?: ReadonlyMap<string, string>;
+  layout?: SidebarRowLayout;
 }) {
   const routeDraftId = props.routeDraftId ?? null;
   const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
@@ -25,6 +31,7 @@ function DraftBlock(props: {
       projectByKey={new Map()}
       projectDisplayNameByKey={new Map()}
       routeDraftId={routeDraftId}
+      layout={props.layout ?? DEFAULT_SIDEBAR_ROW_LAYOUT}
       onNavigateToDraft={vi.fn()}
       onDraftContextMenu={vi.fn()}
     />
@@ -82,6 +89,41 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await expect.element(row).toHaveAccessibleName("Next draft preview, Unsent draft");
   await act(() => initial.clearDraftThread(nextDraftId));
   await expect.element(row).not.toBeInTheDocument();
+});
+
+it("sizes draft cards to the visible sidebar row layout", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const environmentId = EnvironmentId.make("draft-layout-environment");
+  const draftId = DraftId.make("draft-layout");
+  initial.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("draft-layout-project")),
+    draftId,
+    { threadId: ThreadId.make("draft-layout-thread") },
+  );
+  initial.setPrompt(draftId, "Draft preview");
+  const layout = resolveSidebarRowLayout({
+    top: ["title:wrap"],
+    middle: ["projectName"],
+    bottom: ["branch:wide"],
+  });
+  await using screen = await render(
+    <ul>
+      <DraftBlock layout={layout} />
+    </ul>,
+  );
+  const card = screen
+    .getByTestId("sidebar-draft-row")
+    .element()
+    .querySelector<HTMLElement>("[style*='--sidebar-card-height']");
+  expect(card?.style.getPropertyValue("--sidebar-card-height")).toBe("6.125rem");
 });
 
 it("lists empty drafts by terminal label while their terminal exists, active or not", async () => {
