@@ -418,6 +418,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           ),
                         );
                       }
+                      if (Cause.hasInterruptsOnly(cause)) return Stream.empty;
                       if (defectReported && Cause.hasDies(cause)) {
                         return Stream.empty;
                       }
