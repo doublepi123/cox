@@ -1,7 +1,9 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
+  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestListInput,
   type PullRequestListResult,
@@ -44,6 +46,11 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 });
 
 import {
+  readPullRequestDetailSnapshot,
+  writePullRequestDetailSnapshot,
+} from "../components/pullRequest/pullRequestDetail.logic";
+import { environmentProjects } from "./projects";
+import {
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -53,7 +60,10 @@ import {
   restorePullRequestList,
   restoredPullRequestList,
   threadPullRequestLinkToSummary,
+  linkedThreadPullRequestReference,
+  pullRequestObservationReference,
   usePullRequestList,
+  useSharedPullRequestSummary,
 } from "./pullRequests";
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
@@ -82,6 +92,67 @@ const observed = (value: PullRequestSummary, observedAt: number) => ({
 });
 
 describe("pull request summary cache", () => {
+  it("resolves linked references to the project that owns the host repository", () => {
+    const environmentId = EnvironmentId.make("linked-reference-env");
+    const threadProjectId = ProjectId.make("thread-project");
+    const owningProjectId = ProjectId.make("owning-project");
+    const project = (id: ProjectId, canonicalKey: string) =>
+      ({
+        id,
+        environmentId,
+        repositoryIdentity: {
+          provider: SourceControlProviderKind.make("github"),
+          canonicalKey,
+          displayName: canonicalKey.slice("github.com/".length),
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: `https://${canonicalKey}.git`,
+          },
+        },
+      }) as EnvironmentProject;
+    const projects = [
+      project(threadProjectId, "github.com/acme/other"),
+      project(owningProjectId, "github.com/acme/repo"),
+    ];
+    expect(
+      linkedThreadPullRequestReference(projects, environmentId, threadProjectId, {
+        host: "github.com",
+        repository: "acme/repo",
+        number: 7,
+      }),
+    ).toEqual({
+      projectId: owningProjectId,
+      host: "github.com",
+      repository: "acme/repo",
+      number: 7,
+    });
+  });
+
+  it("normalizes bare checkout selectors to the matching hosted reference", () => {
+    const project = {
+      provider: SourceControlProviderKind.make("github"),
+      canonicalKey: "github.com/acme/repo",
+      displayName: "acme/repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/repo.git",
+      },
+    };
+    expect(
+      pullRequestObservationReference(
+        { projectId: ProjectId.make("project-1"), repository: "repo", number: 7 },
+        project,
+      ),
+    ).toEqual({
+      projectId: ProjectId.make("project-1"),
+      repository: "repo",
+      number: 7,
+      host: "github.com",
+    });
+  });
+
   it("orders same-dated snapshots by the server's read time, not by arrival", () => {
     const stale = observed(summary({ observedAt: 200 }), 500);
     const held = observed(
@@ -158,8 +229,8 @@ describe("pull request summary cache", () => {
       threadPullRequestLinkToSummary(
         { ...link, snapshot: { ...link.snapshot, updatedAt: null } },
         stale.projectId,
-      ),
-    ).toBeNull();
+      )?.updatedAt,
+    ).toBe("1970-01-01T00:00:00.000Z");
   });
 });
 
@@ -301,6 +372,102 @@ describe("pull request list answers across a reload", () => {
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
+  const linkedEnvironment = EnvironmentId.make("linked-cache-env");
+  const linkedProjectId = ProjectId.make("project-1");
+  const linkedHosted = {
+    projectId: linkedProjectId,
+    host: "gitlab.com",
+    repository: "acme/repo",
+    number: 7,
+  };
+  const linkedCheckout = { ...linkedHosted, host: undefined };
+  const openDetail = {
+    ...listEntry(7),
+    provider: SourceControlProviderKind.make("gitlab"),
+    repository: "acme/repo",
+    url: "https://gitlab.com/acme/repo/-/merge_requests/7",
+    workspaceRoot: "/repo",
+    body: "",
+    changedFiles: 1,
+    closedAt: null,
+    mergedAt: null,
+    reviewers: [],
+    checks: [],
+    mergeCapabilities: { merge: true, squash: true, rebase: false },
+    capabilities: {
+      diff: true,
+      comment: false,
+      search: true,
+      actions: [],
+      mergeMethods: [],
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: [],
+      comment: false,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+    },
+  } satisfies PullRequestDetail;
+  const project: EnvironmentProject = {
+    id: linkedProjectId,
+    environmentId: linkedEnvironment,
+    title: "repo",
+    workspaceRoot: "/repo",
+    repositoryIdentity: {
+      provider: openDetail.provider,
+      canonicalKey: "gitlab.com/acme/repo",
+      displayName: "acme/repo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/acme/repo.git",
+      },
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: openDetail.createdAt,
+    updatedAt: openDetail.updatedAt,
+  };
+
+  it("shares the newest cached detail between hosted and checkout references", () => {
+    const storage = makeStorage();
+    const mergedAt = "2026-07-03T00:00:00Z";
+    const mergedDetail = {
+      ...openDetail,
+      state: "merged",
+      updatedAt: mergedAt,
+      closedAt: mergedAt,
+      mergedAt,
+    } satisfies PullRequestDetail;
+    writePullRequestDetailSnapshot(storage, linkedEnvironment, linkedHosted, openDetail);
+    writePullRequestDetailSnapshot(storage, linkedEnvironment, linkedCheckout, mergedDetail);
+    expect(readPullRequestDetailSnapshot(storage, linkedEnvironment, linkedHosted)?.state).toBe(
+      "open",
+    );
+    expect(readPullRequestDetailSnapshot(storage, linkedEnvironment, linkedCheckout)?.state).toBe(
+      "merged",
+    );
+    const projectLookup = vi
+      .spyOn(environmentProjects, "projectAtom")
+      .mockReturnValue(Atom.make(project));
+    vi.stubGlobal("window", { localStorage: storage });
+    try {
+      expect(
+        useSharedPullRequestSummary(linkedEnvironment, linkedHosted, { restoreDetail: true })
+          ?.state,
+      ).toBe("merged");
+      expect(
+        useSharedPullRequestSummary(linkedEnvironment, linkedCheckout, { restoreDetail: true })
+          ?.state,
+      ).toBe("merged");
+    } finally {
+      vi.unstubAllGlobals();
+      projectLookup.mockRestore();
+    }
+  });
 
   it("names the environment whose list failed while the others' rows still show", () => {
     listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));

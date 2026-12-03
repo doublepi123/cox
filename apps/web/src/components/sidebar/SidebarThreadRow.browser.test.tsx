@@ -1,6 +1,7 @@
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import type { ComponentProps } from "react";
@@ -122,6 +123,8 @@ it("renders the pull request number in the compact tabular badge", async () => {
     <ThreadPullRequestBadgeControl
       render={<InlineButton />}
       badge={null}
+      environmentId={EnvironmentId.make("environment")}
+      projectId={ProjectId.make("project")}
       pullRequests={[]}
       number={124}
       url={url}

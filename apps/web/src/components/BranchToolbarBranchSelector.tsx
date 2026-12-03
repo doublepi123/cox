@@ -64,12 +64,12 @@ import {
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 import {
+  useLinkedThreadPullRequest,
   ThreadPullRequestBadgeControl,
   prStatusIndicator,
   resolveDisplayedThreadPr,
-  resolveThreadPullRequestBadge,
-  useLinkedThreadPullRequest,
 } from "./ThreadStatusIndicators";
+import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 
 import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";
@@ -608,13 +608,16 @@ export function BranchToolbarBranchSelector({
     true,
     serverThread?.pullRequests,
     serverThread?.branchPullRequest,
+    serverThread?.projectId,
   );
   const currentLinkedPr = supportsMultiplePullRequests
     ? resolveThreadCurrentPullRequestLink(serverThread?.pullRequests ?? [])
     : null;
-  const prBadge = supportsMultiplePullRequests
-    ? resolveThreadPullRequestBadge(serverThread?.pullRequests)
-    : null;
+  const prBadge = useSharedThreadPullRequestBadge(
+    environmentId,
+    serverThread?.projectId,
+    supportsMultiplePullRequests ? serverThread?.pullRequests : undefined,
+  );
   const displayedPr = linkedStatus?.pr ?? (currentLinkedPr === null ? branchPr : null);
   const displayedPrStatus = prStatusIndicator(
     displayedPr,
@@ -750,6 +753,8 @@ export function BranchToolbarBranchSelector({
           <ThreadPullRequestBadgeControl
             render={<ComposerControl size="xs" />}
             badge={prBadge}
+            environmentId={environmentId}
+            projectId={serverThread?.projectId ?? null}
             pullRequests={serverThread?.pullRequests ?? []}
             number={prNumber}
             url={prUrl}
@@ -802,6 +807,7 @@ export function BranchToolbarBranchSelector({
         {displayMode === "panel" && prNumber !== undefined && prUrl !== undefined ? (
           <ThreadDetailsPrRows
             threadRef={threadRef}
+            projectId={serverThread?.projectId ?? null}
             links={serverThread?.pullRequests ?? []}
             currentLink={currentLinkedPr}
             onOpenLink={openPrLink}

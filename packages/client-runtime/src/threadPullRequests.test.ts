@@ -392,6 +392,16 @@ describe("chain selection and badge state", () => {
     });
   });
 
+  it("aggregates badge status from shared live answers when available", () => {
+    const bottom = link(1, { snapshot: snapshot({ state: "merged", headBranch: "base" }) });
+    const top = link(2, { snapshot: snapshot({ state: "merged", baseBranch: "base" }) });
+    expect(
+      resolveThreadPullRequestBadge([bottom, top], (entry) =>
+        entry.number === bottom.number ? { state: "open", isDraft: false } : entry.snapshot,
+      ),
+    ).toEqual({ kind: "stack", layers: 2, state: "open" });
+  });
+
   it("uses aggregate state and distinguishes unrelated work from a stack", () => {
     const bottom = link(1, { snapshot: snapshot({ state: "merged", headBranch: "base" }) });
     const top = link(2, { snapshot: snapshot({ state: "closed", baseBranch: "base" }) });
