@@ -26,6 +26,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
@@ -1045,6 +1046,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
                 : value.labels.filter((label) => !names.has(label.name)),
             }));
           }
+        }),
+      onSettled: (target, registry, exit) =>
+        Effect.sync(() => {
+          if (Exit.isFailure(exit)) registry.refresh(labelCandidates(target));
         }),
     }),
     setThreadResolution: createEnvironmentRpcCommand(runtime, {

@@ -1263,6 +1263,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
       let candidateReads = 0;
       let refuse = false;
       let failDetail = false;
+      const applied = new Set(["existing"]);
       const existing = { name: "existing", color: "111111" };
       const addedLabel = { name: "new", color: "abcdef" };
       const detailRefreshStarted = yield* Latch.make();
@@ -1284,14 +1285,24 @@ it.effect("updates cached labels after successful edits without rereading the ho
             candidateReads++;
             return {
               candidates: [
-                { ...existing, description: null, isApplied: true },
-                { ...addedLabel, description: "description", isApplied: false },
+                { ...existing, description: null, isApplied: applied.has("existing") },
+                { ...addedLabel, description: "description", isApplied: applied.has("new") },
               ],
               truncated: false,
             };
           }),
-        [WS_METHODS.pullRequestsSetLabels]: () =>
-          refuse ? Effect.fail(new MutationRefused()) : Effect.void,
+        [WS_METHODS.pullRequestsSetLabels]: (input: {
+          readonly labels: ReadonlyArray<string>;
+          readonly applied: boolean;
+        }) =>
+          Effect.sync(() => {
+            for (const name of input.labels) {
+              if (input.applied) applied.add(name);
+              else applied.delete(name);
+            }
+          }).pipe(
+            Effect.andThen(() => (refuse ? Effect.fail(new MutationRefused()) : Effect.void)),
+          ),
       } as unknown as WsRpcProtocolClient;
       const { atoms, registry } = yield* makeTestRuntime(client);
       const target = {
@@ -1346,13 +1357,16 @@ it.effect("updates cached labels after successful edits without rereading the ho
         );
         expect(result._tag).toBe(refuse ? "Failure" : "Success");
         expect((yield* AtomRegistry.getResult(registry, detail)).labels).toEqual([addedLabel]);
-        expect((yield* AtomRegistry.getResult(registry, candidates)).candidates).toMatchObject([
+        expect(
+          (yield* AtomRegistry.getResult(registry, candidates, { suspendOnWaiting: true }))
+            .candidates,
+        ).toMatchObject([
           { name: "existing", isApplied: false },
-          { name: "new", isApplied: true },
+          { name: "new", isApplied: !refuse },
         ]);
       }
       expect(detailReads).toBe(1);
-      expect(candidateReads).toBe(1);
+      expect(candidateReads).toBe(2);
 
       failDetail = true;
       registry.refresh(detail);
