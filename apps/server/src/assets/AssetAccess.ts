@@ -292,18 +292,29 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     : null;
 });
 
+const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.realPath(filePath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound" || error.reason._tag === "Unknown",
+      (error) =>
+        realPathWithoutNativeResolver(filePath).pipe(
+          Effect.filterOrFail(
+            (resolved): resolved is string => resolved !== null,
+            () => error,
+          ),
+        ),
+    ),
+  );
+});
+
 const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(function* (
   filePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const nativeCanonicalFile = yield* ProjectFaviconResolver.optionOnNotFound(
-    fileSystem.realPath(filePath),
+  const canonicalFile = Option.getOrNull(
+    yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(filePath)),
   );
-  // Windows' native realpath returns ENOENT on drives without a mount-manager name
-  // (some USB and RAM-disk drivers) although the file is readable.
-  const canonicalFile = Option.isSome(nativeCanonicalFile)
-    ? nativeCanonicalFile.value
-    : yield* realPathWithoutNativeResolver(filePath);
   if (canonicalFile === null) return null;
 
   const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(canonicalFile));
@@ -330,8 +341,8 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     if (Option.isNone(resolved)) return null;
 
     const [canonicalRoot, canonicalFile] = yield* Effect.all([
-      ProjectFaviconResolver.optionOnNotFound(fileSystem.realPath(input.workspaceRoot)),
-      ProjectFaviconResolver.optionOnNotFound(fileSystem.realPath(resolved.value.absolutePath)),
+      ProjectFaviconResolver.optionOnNotFound(canonicalPath(input.workspaceRoot)),
+      ProjectFaviconResolver.optionOnNotFound(canonicalPath(resolved.value.absolutePath)),
     ]);
     if (Option.isNone(canonicalRoot) || Option.isNone(canonicalFile)) return null;
 
@@ -340,7 +351,7 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
     if (input.previewBaseRelativePath !== undefined) {
       const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
-        fileSystem.realPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
+        canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
       );
       const belowBase = Option.isSome(canonicalBase)
         ? path.relative(canonicalBase.value, canonicalFile.value)
@@ -492,7 +503,6 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
     readonly expiresAt: number;
   }) {
     const path = yield* Path.Path;
-    const fileSystem = yield* FileSystem.FileSystem;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
     const relativePath = path.isAbsolute(input.requestedPath)
       ? path.relative(input.workspaceRoot, input.requestedPath)
@@ -561,7 +571,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
         resource: input.resource,
       });
     }
-    const canonicalWorkspaceRoot = yield* fileSystem.realPath(input.workspaceRoot).pipe(
+    const canonicalWorkspaceRoot = yield* canonicalPath(input.workspaceRoot).pipe(
       Effect.mapError(
         (cause) =>
           new AssetWorkspaceResolutionError({
@@ -844,7 +854,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           : {
               version: 1,
               kind: "project-favicon",
-              workspaceRoot: yield* fileSystem.realPath(workspaceRoot).pipe(
+              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
                 Effect.mapError(
                   (cause) =>
                     new AssetWorkspaceResolutionError({
