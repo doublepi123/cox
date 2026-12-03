@@ -259,6 +259,40 @@ it("sizes a raw HTML image by width and height written with px units", async () 
   expect({ width, height }).toEqual({ width: 14, height: 7 });
 });
 
+it.each([
+  ["exponent dimensions", 'width="2e2px" height="5E1" viewBox="0 0 100 100"', 200, 50],
+  ["a width and viewBox", 'width="48" viewBox="0 0 24 24"', 48, 48],
+  ["a height and viewBox", 'height="100" viewBox="0 0 200 50"', 400, 100],
+  ["a leading plus sign", 'width="+200px" height="80px"', 200, 80],
+  ["a leading decimal point", 'width=".5e2px" height="80px"', 50, 80],
+])("honors an SVG with %s", async (_, attributes, width, height) => {
+  setup();
+  const xml =
+    '<svg xmlns="http://www.w3.org/2000/svg" ' +
+    attributes +
+    '><rect width="10" height="10"/></svg>';
+  const src = "data:image/svg+xml," + encodeURIComponent(xml);
+  await using screen = await render(
+    <HostImageUrlContext value={() => src}>
+      <ChatMarkdown cwd={undefined} text="![SVG image](/work/image.svg)" />
+    </HostImageUrlContext>,
+  );
+  await expect.element(screen.getByAltText("SVG image")).toBeVisible();
+  const image = screen.getByAltText("SVG image").element() as HTMLImageElement;
+  await image.decode();
+  const bounds = image.getBoundingClientRect();
+  expect({ width: bounds.width, height: bounds.height }).toEqual({ width, height });
+});
+
+it("keeps an authored inline SVG data URL outside the chat image loader", async () => {
+  setup();
+  const xml = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"/>';
+  const src = "data:image/svg+xml;base64," + btoa(xml) + "#demo";
+  await using screen = await renderText("![SVG image](" + src + ")");
+  await expect.element(screen.getByText("Image unavailable · SVG image")).toBeVisible();
+  expect(screen.container.querySelector("img")).toBeNull();
+});
+
 it("fades a streaming reply's blocks in once, not again when it remounts", async () => {
   setup();
   const message = (
