@@ -121,7 +121,8 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
 
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
@@ -165,6 +166,27 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("floats a reopened browser in one click", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    const panels = useRightPanelStore.getState();
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.setState(panels, true) };
+    panels.openBrowser(TEST_THREAD_REF, "tab-1");
+    const source = browserMiniPlayerSource("tab-1");
+    usePreviewMiniPlayerStore.getState().open(TEST_THREAD_REF, source);
+    await using screen = await render(view());
+    const float = screen.getByRole("button", { name: /float(ing)? preview/i });
+    await expect.element(float).toHaveAttribute("aria-pressed", "false");
+    await float.click();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, TEST_THREAD_REF)
+        .isOpen,
+    ).toBe(false);
+    expect(
+      Object.values(usePreviewMiniPlayerStore.getState().byThreadKey).map((entry) => entry.source),
+    ).toEqual([source]);
+  });
+
   it.each(["mailto:alice@example.com", "http://"])(
     "reports rejected address %s without navigating or recording it",
     async (address) => {
