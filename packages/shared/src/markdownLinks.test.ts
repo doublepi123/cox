@@ -403,6 +403,18 @@ describe("extractMarkdownLinkHrefs", () => {
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
+  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
+    ).toBe("C:/My Folder/100%/notes.md:10");
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
+      "/tmp/My Folder/100%%/a%20b.md",
+    );
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
+      "/tmp/100%/notes%FF.md:10",
+    );
+  });
+
   it("resolves a relative folder with a trailing slash against cwd", () => {
     expect(resolveMarkdownFileLinkTarget("patches/", "/repo/project")).toBe(
       "/repo/project/patches/",
