@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -36,6 +36,43 @@ async function openPanelFromComposer(screen: Screen) {
 }
 
 describe("PreviewPanelShell focus", () => {
+  it.each(["collapse", "unmount", "keyboard"] as const)(
+    "restores the right focus after %s",
+    async (mode) => {
+      function Layout() {
+        const [open, setOpen] = useState(true);
+        return (
+          <div>
+            <div data-workspace-area="composer">
+              <input aria-label="Message New thread" />
+            </div>
+            <button type="button" data-right-panel-toggle onClick={() => setOpen(false)}>
+              Toggle right panel
+            </button>
+            {open || mode !== "unmount" ? (
+              <PreviewPanelShell mode="inline" open={open}>
+                <div role="region" aria-label="Open a surface" tabIndex={-1} />
+              </PreviewPanelShell>
+            ) : null}
+          </div>
+        );
+      }
+      await using screen = await render(<Layout />);
+      const composer = screen.getByRole("textbox", { name: "Message New thread" });
+      const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+      await composer.click();
+      await act(() => screen.getByRole("region", { name: "Open a surface" }).element().focus());
+      if (mode === "keyboard") {
+        await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+        await expect.element(toggle).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
+      } else {
+        await toggle.click();
+      }
+      await expect.element(mode === "keyboard" ? toggle : composer).toHaveFocus();
+    },
+  );
+
   it.each([390, 1280])(
     "preserves controlled collapse and focus with responsive presentation at %ipx",
     async (width) => {
