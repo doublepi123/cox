@@ -494,6 +494,30 @@ Review triggered.
     },
   );
 
+  it.each([true, false])(
+    "says the checks finished when a failure is first seen with nothing running (required: %s)",
+    (required) => {
+      const gated = (name: string, status: PullRequestCheck["status"]) => ({
+        ...check(name, status),
+        required,
+      });
+      const macos = gated("macos", "failure");
+      const running = evaluatePullRequestWatch(
+        watch(),
+        detail({ checks: [gated("macos", "pending"), gated("windows", "pending")] }),
+        noRemarks,
+      );
+      assert.deepEqual(running.changes, []);
+
+      const done = detail({ checks: [macos, gated("windows", "success")] });
+      const finished = evaluatePullRequestWatch(running.next, done, noRemarks);
+      assert.deepEqual(finished.changes, [
+        { kind: "checks-failed", failed: [macos] },
+        { kind: "checks-finished", passed: 1, failing: [macos] },
+      ]);
+    },
+  );
+
   it("says the checks finished only once every check has, a maintainer's approval included", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
       ...check(name, status),
@@ -584,6 +608,7 @@ Review triggered.
     const pushed = detail({ ...recovered, headSha: "bbbbbbbbbb" });
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, pushed, noRemarks).changes, [
       { kind: "checks-failed", failed: [labels] },
+      { kind: "checks-finished", passed: 1, failing: [labels] },
     ]);
   });
 

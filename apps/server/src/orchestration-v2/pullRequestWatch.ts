@@ -162,7 +162,11 @@ export function evaluatePullRequestWatch(
         checks.some((check) => check.status === "pending" || check.status === "action-required");
       if (running) {
         if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
-      } else if (owedBefore.length > 0 || rerun) {
+      } else if (
+        owedBefore.length > 0 ||
+        rerun ||
+        (newlyFailed.length > 0 && failed.length < checks.length)
+      ) {
         changes.push({
           kind: "checks-finished",
           passed: checks.filter((check) => check.status === "success").length,
