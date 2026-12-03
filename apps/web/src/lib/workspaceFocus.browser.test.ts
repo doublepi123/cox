@@ -248,6 +248,22 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(moved));
   });
 
+  it("recovers focus inside an open dialog when its action disables", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const dialog = fixture.append('<div role="dialog" tabindex="-1"><button>Save</button></div>');
+    const button = dialog.querySelector("button")!;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    dialog.removeAttribute("tabindex");
+    button.disabled = false;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
   it("keeps moving while a hover popup without focus is open", () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);

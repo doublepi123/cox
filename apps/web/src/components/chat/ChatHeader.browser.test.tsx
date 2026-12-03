@@ -79,6 +79,19 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
+it("returns focus to the title when Escape cancels a rename", async () => {
+  persisted.title = "New thread";
+  await using screen = await render(header(persisted.title));
+  const title = screen.getByRole("button", { name: "Thread actions for New thread" });
+  await title.dblClick();
+  const input = screen.getByRole("textbox", { name: "Thread title" });
+  await input.fill("Unsaved title");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(input).not.toBeInTheDocument();
+  await expect.element(title).toHaveFocus();
+  expect(persisted.title).toBe("New thread");
+});
+
 it("shows the Windows computer-control indicator and capability names", async () => {
   using _language = englishLanguage();
   const state: DesktopComputerUseState = {
