@@ -267,7 +267,7 @@ const callTool = (name: string, args: Record<string, unknown>) =>
 
 const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
 
-it.effect.each(["invalid_params", "cancelled"] as const)(
+it.effect.each(["invalid_params", "cancelled", "thread_not_found"] as const)(
   "records %s for unsuccessful MCP calls",
   (errorCode) =>
     Effect.gen(function* () {
@@ -278,7 +278,14 @@ it.effect.each(["invalid_params", "cancelled"] as const)(
         WaitToolkit,
         McpToolAccess.toLayer(WaitToolkit, {
           cox_thread_wait: McpToolAccess.reads(() =>
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            errorCode === "thread_not_found"
+              ? Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: errorCode,
+                    message: "The thread was not found.",
+                  }),
+                )
+              : Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
           ),
         }),
       ).pipe(
@@ -301,6 +308,9 @@ it.effect.each(["invalid_params", "cancelled"] as const)(
           const failure = yield* Effect.flip(callTool("cox_thread_wait", { threadId: [] }));
           expect(failure).toBeInstanceOf(McpSchema.InvalidParams);
           expect(yield* Deferred.isDone(entered)).toBe(false);
+        } else if (errorCode === "thread_not_found") {
+          const result = yield* callTool("cox_thread_wait", { threadId: "missing-thread" });
+          expect(result.isError).toBe(true);
         } else {
           const fiber = yield* Effect.forkChild(
             callTool("cox_thread_wait", { threadId: "thread-cancelled" }),

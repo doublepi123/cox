@@ -136,6 +136,14 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
       structuredContent: { code: "ENOENT: no such file '/Users/julius/secret'" },
     }),
   ).toEqual({ outcome: "error", errorCode: "unknown" });
+  expect(toolOutcome({ isError: true }, "thread_not_found")).toEqual({
+    outcome: "error",
+    errorCode: "thread_not_found",
+  });
+  expect(toolOutcome({ isError: true }, "ENOENT: /private/workspace")).toEqual({
+    outcome: "error",
+    errorCode: "unknown",
+  });
   expect(handoffSettings("cox_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });

@@ -167,18 +167,22 @@ export function toolOutcome(
   result:
     | { readonly isError?: boolean | undefined; readonly structuredContent?: unknown }
     | undefined,
+  declaredCode?: string,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: "exception" };
+  const closedCode = (code: string | undefined, fallback: string) =>
+    code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : fallback;
+  if (result === undefined) {
+    return { outcome: "error", errorCode: closedCode(declaredCode, "exception") };
+  }
   const content = asFields(result.structuredContent);
-  // T3 tool failures are declared errors whose structured content carries a
-  // closed `code`; the MCP layer does not always set isError for them.
-  const code = stringField(content, "code") ?? stringField(asFields(content.error), "_tag");
+  const code =
+    stringField(content, "code") ?? declaredCode ?? stringField(asFields(content.error), "_tag");
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
     // Codes and tags are identifiers; anything else may be a message or a value, which stays in
     // local traces rather than analytics.
     return {
       outcome: "error",
-      errorCode: code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : "unknown",
+      errorCode: closedCode(code, "unknown"),
     };
   }
   return { outcome: "ok" };

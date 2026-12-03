@@ -6,7 +6,9 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
@@ -29,6 +31,13 @@ import {
   readCaller,
   unavailable,
 } from "./threadAccess.ts";
+
+export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
+  "cox/mcp/McpToolAccess/ToolCallFailure",
+  { defaultValue: () => undefined },
+);
+
+const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
 const builtHere: unique symbol = Symbol("cox/mcp/McpToolAccess/builtHere");
@@ -379,6 +388,25 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         }
         return yield* here(params);
       });
+  }
+  for (const [name, handler] of Object.entries(handlers)) {
+    const handle = handler as (
+      params: unknown,
+    ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+    handlers[name] = (params: unknown) =>
+      handle(params).pipe(
+        Effect.tapError((error) =>
+          Effect.gen(function* () {
+            const observed = yield* ToolCallFailure;
+            if (observed === undefined) return;
+            if (isOrchestratorFailure(error)) {
+              observed.code = error.code;
+            } else if (Predicate.hasProperty(error, "_tag") && typeof error._tag === "string") {
+              observed.code = error._tag;
+            }
+          }),
+        ),
+      );
   }
   return handlers as Toolkit.HandlersFrom<Tools>;
 });
