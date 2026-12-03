@@ -1719,6 +1719,122 @@ describe("pullCurrentBranch", () => {
       ),
     ),
   );
+
+  it.effect.each(["before", "during"] as const)(
+    "moves only the expected branch when another is switched in %s the refresh",
+    (when) =>
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* git(cwd, ["fetch", "origin"]);
+        const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["branch", "separate-work"]);
+        const moveStarted = yield* Deferred.make<void>();
+        const releaseMove = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !["read-tree", "merge"].includes(String(command.args[0]))
+            ) {
+              return handle;
+            }
+            yield* Deferred.succeed(moveStarted, undefined);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: Deferred.await(releaseMove).pipe(Effect.andThen(handle.exitCode)),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const external = yield* GitVcsDriver.GitVcsDriver;
+        const switchToSeparateWork = external.execute({
+          operation: "GitVcsDriver.test.switch",
+          cwd,
+          args: ["switch", "separate-work"],
+          allowNonZeroExit: true,
+          timeoutMs: 10_000,
+        });
+
+        if (when === "before") yield* switchToSeparateWork;
+        const moving = yield* driver
+          .refreshCheckedOutBranch({ cwd, branch: initialBranch, targetCommit: remoteHead })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        if (when === "during") {
+          yield* Deferred.await(moveStarted);
+          const result = yield* switchToSeparateWork;
+          yield* Deferred.succeed(releaseMove, undefined);
+          assert.notEqual(result.exitCode, 0);
+        }
+        yield* Deferred.succeed(releaseMove, undefined);
+        const refreshed = yield* Fiber.join(moving);
+
+        assert.equal(yield* git(cwd, ["rev-parse", "separate-work"]), originalHead);
+        assert.equal(refreshed.moved, when === "during");
+        assert.equal(
+          yield* git(cwd, ["rev-parse", initialBranch]),
+          when === "during" ? remoteHead : originalHead,
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports another branch already at the target commit as off target", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      yield* git(cwd, ["switch", "-c", "separate-work", remoteHead]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const expected = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        branch: initialBranch,
+        targetCommit: remoteHead,
+      });
+      const anyBranch = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const external = yield* GitVcsDriver.GitVcsDriver;
+      let switched = false;
+      const racingDriver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (
+              !switched &&
+              ChildProcess.isStandardCommand(command) &&
+              command.args[0] === "symbolic-ref"
+            ) {
+              switched = true;
+              return git(cwd, ["switch", "--quiet", initialBranch]).pipe(
+                Effect.provideService(GitVcsDriver.GitVcsDriver, external),
+                Effect.orDie,
+                Effect.andThen(delegate.spawn(command)),
+              );
+            }
+            return delegate.spawn(command);
+          }),
+        ),
+      );
+      const switchedBack = yield* racingDriver.refreshCheckedOutBranch({
+        cwd,
+        branch: initialBranch,
+        targetCommit: remoteHead,
+      });
+
+      assert.deepStrictEqual(expected, { headCommit: remoteHead, moved: false, onTarget: false });
+      assert.deepStrictEqual(anyBranch, { headCommit: remoteHead, moved: false, onTarget: true });
+      assert.isTrue(switched);
+      assert.deepStrictEqual(switchedBack, {
+        headCommit: remoteHead,
+        moved: false,
+        onTarget: false,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 it.effect("a refreshed ref list reads the current branch and repository paths once", () =>

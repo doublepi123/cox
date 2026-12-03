@@ -3248,6 +3248,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((target) =>
             gitCore.refreshCheckedOutBranch({
               cwd: worktreePath,
+              branch: localPullRequestBranch,
               targetCommit: target.commitSha,
               resetWhenHeadCommit: upstreamCommitBeforeFetch,
             }),
