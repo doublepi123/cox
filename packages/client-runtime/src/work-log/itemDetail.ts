@@ -3,6 +3,7 @@ import type {
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import { toolOutputImageBlocks, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
@@ -224,6 +225,13 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
       return item.outputOmitted === true;
     case "dynamic_tool":
       return item.outputOmitted === true || isSummarizedValue(item.input);
+    case "notification":
+      return (
+        item.detailTruncated === true ||
+        (!item.detail?.trim() &&
+          item.runId !== null &&
+          truncatedCommandNotificationPrefix(item) !== undefined)
+      );
     default:
       return false;
   }
@@ -347,7 +355,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "user_input_request":
       return item.questions.length > 0;
     case "notification":
-      return Boolean(item.detail?.trim());
+      return Boolean(item.detail?.trim()) || turnItemNeedsDetailFetch(item);
     case "system_notice":
       return item.message.trim().length > 0;
     case "error":
