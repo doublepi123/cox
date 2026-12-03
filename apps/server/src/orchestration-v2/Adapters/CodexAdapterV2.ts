@@ -62,6 +62,7 @@ import {
 } from "@t3tools/shared/model";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
@@ -190,19 +191,24 @@ type CodexFileChangeKinds = Readonly<
 >;
 
 // Diff parsers split at Git headers once one exists, so each file of a multi-file patch needs its own.
-function codexMultiFilePatch(
+function quotedPatchPath(path: string): string {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') ? quoted : `"${quoted}"`;
+}
+
+function codexFileChangePatch(
   changes: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__FileUpdateChange>,
 ): string {
   return changes
     .map(({ path, kind, diff }) => {
       const oldPath = path;
       const newPath = (kind.type === "update" && kind.move_path) || path;
-      const git = `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n`;
+      const git = `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${newPath}`)}\n`;
       if (kind.type === "update" && diff.startsWith("diff --git ")) return diff;
       if (kind.type === "update" && diff.startsWith("--- ")) return `${git}${diff}`;
       let hunks = diff;
       // Codex records added and deleted files as their raw contents.
-      if (kind.type !== "update") {
+      if (kind.type !== "update" && diff.length > 0) {
         const lines = diff.split("\n");
         const hasFinalNewline = diff.endsWith("\n");
         if (hasFinalNewline) lines.pop();
@@ -210,8 +216,8 @@ function codexMultiFilePatch(
         const range = `1,${lines.length}`;
         hunks = `@@ -${added ? "0,0" : range} +${added ? range : "0,0"} @@\n${lines.map((line) => `${added ? "+" : "-"}${line}`).join("\n")}\n${hasFinalNewline ? "" : "\\ No newline at end of file\n"}`;
       }
-      const before = kind.type === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
-      const after = kind.type === "delete" ? "/dev/null" : JSON.stringify(`b/${newPath}`);
+      const before = kind.type === "add" ? "/dev/null" : quotedPatchPath(`a/${oldPath}`);
+      const after = kind.type === "delete" ? "/dev/null" : quotedPatchPath(`b/${newPath}`);
       return `${git}--- ${before}\n+++ ${after}\n${hunks}`;
     })
     .map((section) => (section.endsWith("\n") ? section : `${section}\n`))
@@ -4391,7 +4397,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "file_change",
               fileName: firstChange.path,
               diffStr:
-                item.changes.length > 1 ? codexMultiFilePatch(item.changes) : firstChange.diff,
+                item.changes.length > 1 ||
+                (firstChange.kind.type !== "update" && firstChange.diff.length > 0)
+                  ? codexFileChangePatch(item.changes)
+                  : firstChange.diff,
               changes: item.changes.map((change) => {
                 const movePath = change.kind.type === "update" ? change.kind.move_path : undefined;
                 return movePath

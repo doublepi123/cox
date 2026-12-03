@@ -12647,6 +12647,143 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect("gives empty added and deleted files no hunk in a multi-file patch", () =>
+      Effect.gen(function* () {
+        const changes: Array<FileUpdateChange> = [
+          renameC,
+          { path: "/w/empty.ts", kind: { type: "add" }, diff: "" },
+          { path: "/w/gone.ts", kind: { type: "delete" }, diff: "" },
+        ];
+        const { harness } = yield* startApprovalTurn("file-change-multi-empty", [
+          fileChange("started", nativeTurnId, "patch-a", changes),
+          fileChange("completed", nativeTurnId, "patch-a", changes),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/c.ts" "b//w/d.ts"',
+            '--- "a//w/c.ts"',
+            '+++ "b//w/d.ts"',
+            "@@",
+            'diff --git "a//w/empty.ts" "b//w/empty.ts"',
+            "--- /dev/null",
+            '+++ "b//w/empty.ts"',
+            'diff --git "a//w/gone.ts" "b//w/gone.ts"',
+            '--- "a//w/gone.ts"',
+            "+++ /dev/null",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("C-quotes a control character in a multi-file patch path", () =>
+      Effect.gen(function* () {
+        const changes: Array<FileUpdateChange> = [
+          { path: "/w/odd\u0007name.txt", kind: { type: "add" }, diff: "hello\n" },
+          { path: "/w/z-normal.txt", kind: { type: "add" }, diff: "hello\n" },
+        ];
+        const { harness } = yield* startApprovalTurn("file-change-multi-control", [
+          fileChange("started", nativeTurnId, "patch-a", changes),
+          fileChange("completed", nativeTurnId, "patch-a", changes),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
+            "--- /dev/null",
+            '+++ "b//w/odd\\aname.txt"',
+            "@@ -0,0 +1,1 @@",
+            "+hello",
+            'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
+            "--- /dev/null",
+            '+++ "b//w/z-normal.txt"',
+            "@@ -0,0 +1,1 @@",
+            "+hello",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("records a lone added file's patch-like contents as added lines", () =>
+      Effect.gen(function* () {
+        const contents = "--- /dev/null\n+++ b//w/note.patch\n@@ -0,0 +1 @@\n+payload\n";
+        const changes: Array<FileUpdateChange> = [
+          { path: "/w/note.patch", kind: { type: "add" }, diff: contents },
+        ];
+        const { harness } = yield* startApprovalTurn("file-change-single-patch-contents", [
+          fileChange("started", nativeTurnId, "patch-a", changes),
+          fileChange("completed", nativeTurnId, "patch-a", changes),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/note.patch" "b//w/note.patch"',
+            "--- /dev/null",
+            '+++ "b//w/note.patch"',
+            "@@ -0,0 +1,4 @@",
+            "+--- /dev/null",
+            "++++ b//w/note.patch",
+            "+@@ -0,0 +1 @@",
+            "++payload",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("keeps every path of a completed multi-file patch", () =>
       Effect.gen(function* () {
         const { harness } = yield* startApprovalTurn("file-change-multi-path", [

@@ -16,7 +16,7 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
       parsed.files.every((file) => {
         const path = resolveFileDiffPath(file).replaceAll("\\", "/");
         return (
-          file.hunks.length > 0 &&
+          (file.hunks.length > 0 || (item.changes?.length ?? 0) > 1) &&
           item.changes?.some((recorded) => {
             const recordedPath = recorded.path.replaceAll("\\", "/");
             return (
