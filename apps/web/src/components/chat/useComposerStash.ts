@@ -30,7 +30,10 @@ import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { compressImageForStash } from "../../lib/imageCompression";
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "~/lib/composerContextReferences";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { isEditableFocused } from "../../lib/editableFocus";
@@ -50,7 +53,10 @@ import {
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
@@ -266,10 +272,11 @@ export function useComposerStash(input: {
 
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
-    let restoredFileCount = 0;
+    const discardedReferences: string[] = [];
     const stashedFiles = entry.files ?? [];
     if (stashedFiles.length > 0) {
-      const composerFilesNow = readAttachmentDraft().files;
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const composerFilesNow = draftNow?.files ?? [];
       const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
       const retainedUploadIds = new Set(
         composerFilesNow.flatMap((file) =>
@@ -309,17 +316,19 @@ export function useComposerStash(input: {
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileIds.add(file.id);
           existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
+            discardedReferences.push(toKindScopedComposerContextId("file", file.id));
           } else {
+            existingFileIds.add(file.id);
             retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
           }
           continue;
         }
         if (existingFileKeys.has(key)) {
+          discardedReferences.push(toKindScopedComposerContextId("file", file.id));
           if (!expired && !retainedUploadIds.has(file.attachmentId)) {
             duplicateFiles.push(file);
           }
@@ -335,12 +344,15 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        readAttachmentDraft().images.length + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) + composerFilesNow.length,
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
       const skippedFiles = appendedFiles.slice(capacity);
       unrestoredFileNames = skippedFiles.map((file) => file.name);
+      for (const file of skippedFiles) {
+        discardedReferences.push(toKindScopedComposerContextId("file", file.id));
+      }
       // A non-durable take can resurrect the stash entry after a reload;
       // deleting these uploads would leave it pointing at nothing.
       if (durable) {
@@ -373,25 +385,23 @@ export function useComposerStash(input: {
           setComposerTrigger(null);
           promptChanged = true;
         }
-        restoredFileCount = filesToAppend.length;
       }
     }
 
     let unrestoredImageNames: string[] = [];
     if (entry.attachments.length > 0) {
-      const attachmentDraft = readAttachmentDraft();
-      const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const imagesNow = draftNow?.images ?? [];
+      const existingIds = new Set(imagesNow.map((image) => image.id));
       // The draft store also dedupes by mimeType+sizeBytes+name, so filter
       // on the same key here. Counting a duplicate against capacity would
       // burn a slot the store then refuses to fill, pushing a genuinely
       // unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(
-        attachmentDraft.images.map(
-          (image) => `${image.mimeType}\0${image.sizeBytes}\0${image.name}`,
-        ),
+        imagesNow.map((image) => `${image.mimeType}\0${image.sizeBytes}\0${image.name}`),
       );
       const capacity = remainingComposerAttachmentSlots(
-        attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
+        imagesNow.length + (draftNow?.files.length ?? 0),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const pending = entry.attachments.filter(
@@ -401,11 +411,33 @@ export function useComposerStash(input: {
             `${attachment.mimeType}\0${attachment.sizeBytes}\0${attachment.name}`,
           ),
       );
-      unrestoredImageNames = pending.slice(capacity).map((attachment) => attachment.name);
+      const skippedImages = pending.slice(capacity).map((attachment) => attachment.name);
       const restoredImages = hydrateImagesFromPersisted(pending.slice(0, capacity));
       if (restoredImages.length > 0) {
-        addComposerDraftImages(composerDraftTarget, restoredImages);
+        addComposerDraftImages(composerDraftTarget, restoredImages, {
+          onCapacityExceeded: (image) => skippedImages.push(image.name),
+        });
       }
+      unrestoredImageNames = skippedImages;
+      const draftImageIds = new Set(
+        (getComposerDraft(composerDraftTarget)?.images ?? []).map((image) => image.id),
+      );
+      for (const attachment of entry.attachments) {
+        if (!draftImageIds.has(attachment.id)) {
+          discardedReferences.push(toKindScopedComposerContextId("image", attachment.id));
+        }
+      }
+    }
+    let chipFreePrompt = promptRef.current;
+    for (const reference of discardedReferences) {
+      chipFreePrompt = removeInlineContextReference(chipFreePrompt, reference).prompt;
+    }
+    if (chipFreePrompt !== promptRef.current) {
+      promptRef.current = chipFreePrompt;
+      setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+      setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+      setComposerTrigger(null);
+      promptChanged = true;
     }
 
     const missingImageReasons: string[] = [];
@@ -503,16 +535,6 @@ export function useComposerStash(input: {
         }),
       ),
     ];
-    if (prompt.length === 0 && images.length === 0 && files.length === 0) {
-      const entries = usePromptStashStore.getState().entries;
-      const entry = entries.length === 1 ? entries[0] : undefined;
-      if (entry && !entry.pendingImageCount) {
-        await restoreStashEntry(entry);
-      } else {
-        setIsStashMenuOpen((open) => !open);
-      }
-      return;
-    }
     // The snapshot only holds compressed images; a still-compressing one would land in the
     // emptied composer instead of travelling with this entry.
     if (countPreparingComposerImages(attachmentTargetKey) > 0) {
@@ -521,6 +543,16 @@ export function useComposerStash(input: {
         title: "Still compressing a pasted image.",
         description: "Stash again once it finishes compressing.",
       });
+      return;
+    }
+    if (prompt.length === 0 && images.length === 0 && files.length === 0) {
+      const entries = usePromptStashStore.getState().entries;
+      const entry = entries.length === 1 ? entries[0] : undefined;
+      if (entry && !entry.pendingImageCount) {
+        await restoreStashEntry(entry);
+      } else {
+        setIsStashMenuOpen((open) => !open);
+      }
       return;
     }
     if (

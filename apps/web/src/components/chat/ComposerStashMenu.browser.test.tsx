@@ -276,6 +276,21 @@ it("leaves modified Enter in the composer alone while the stash is open", async 
   await expect.element(editor()).toHaveValue("Unsent draft\n");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
+
+  for (const modifier of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {
+    for (const key of ["ArrowUp", "ArrowDown"]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        [modifier]: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        textarea.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, `${modifier} ${key}`).toBe(false);
+    }
+  }
 });
 
 it("does not restore on Shift+Enter when a stash restore button is focused", async () => {

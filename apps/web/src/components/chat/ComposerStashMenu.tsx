@@ -109,7 +109,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (entries.length === 0) return;
+      if (entries.length === 0 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey)
+        return;
       event.preventDefault();
       event.stopPropagation();
       const currentIndex = entries.findIndex((entry) => entry.id === highlightedEntry?.id);
