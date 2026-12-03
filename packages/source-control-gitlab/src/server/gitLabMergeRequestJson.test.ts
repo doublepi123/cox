@@ -270,6 +270,7 @@ describe("decodePipelineStageChecksJson", () => {
   function stagesJson(
     stages: ReadonlyArray<Record<string, unknown> | null> | null,
     hasNextPage = false,
+    projectId?: string,
   ): string {
     return JSON.stringify({
       data: {
@@ -280,6 +281,7 @@ describe("decodePipelineStageChecksJson", () => {
                 ? null
                 : {
                     path: "/fork/web/-/pipelines/9",
+                    ...(projectId === undefined ? {} : { project: { id: projectId } }),
                     stages: { nodes: stages, pageInfo: { hasNextPage } },
                   },
           },
@@ -348,6 +350,32 @@ describe("decodePipelineStageChecksJson", () => {
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
+  });
+
+  it("keeps job identity only for current native builds on the pipeline project", () => {
+    const stages = [
+      {
+        name: "test",
+        jobs: {
+          nodes: [
+            { name: "unit", id: "gid://gitlab/Ci::Build/1", status: "FAILED", retried: true },
+            { name: "unit", id: "gid://gitlab/Ci::Build/2", status: "FAILED" },
+            { name: "bridge", id: "gid://gitlab/Ci::Bridge/3", status: "FAILED" },
+            { name: "external", id: "gid://gitlab/GenericCommitStatus/4", status: "FAILED" },
+            { name: "unknown", webPath: "/fork/web/-/jobs/5", status: "FAILED" },
+          ],
+        },
+      },
+    ];
+    const decode = (projectId?: string) =>
+      expectSuccess(
+        decodePipelineStageChecksJson(stagesJson(stages, false, projectId), "https://gitlab.com"),
+      );
+    const checks = decode("gid://gitlab/Project/42");
+    expect(checks).toHaveLength(4);
+    expect(checks?.[0]).toMatchObject({ name: "test / unit", nativeId: "42/2" });
+    expect(checks?.slice(1).every((check) => !("nativeId" in check))).toBe(true);
+    expect(decode()?.every((check) => !("nativeId" in check))).toBe(true);
   });
 
   it.each([

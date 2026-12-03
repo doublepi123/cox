@@ -2841,6 +2841,93 @@ it.effect("does not revive old summaries when project epochs are evicted", () =>
   }),
 );
 
+it.effect("reads current failed CI logs and refreshes before re-running jobs", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("gitlab");
+    const calls: Array<readonly string[]> = [];
+    let nativeId = "42/2";
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/work",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+        project({ id: "p2", title: "another", workspaceRoot: "/other", repository: "acme/other" }),
+      ],
+      providers: [
+        fakePullRequestProvider(kind, {
+          getChangeRequestChecks: () =>
+            Effect.sync(() => ({
+              state: "open" as const,
+              checks: [
+                {
+                  name: "test / unit",
+                  status: "failure" as const,
+                  description: null,
+                  url: null,
+                  nativeId,
+                },
+                { name: "lint", status: "success" as const, description: null, url: null },
+              ],
+            })),
+          getCheckLogs: (input) =>
+            Effect.sync(() => {
+              calls.push([input.host, ...input.checks.map((check) => check.nativeId ?? "")]);
+              return input.checks.map(({ name, url }) => ({
+                name,
+                url,
+                log: "tail",
+                truncated: false,
+                detail: null,
+              }));
+            }),
+          forgetChangeRequestReads: () =>
+            Effect.sync(() => {
+              nativeId = "42/3";
+            }),
+          rerunChecks: (input) =>
+            Effect.sync(() => {
+              calls.push([input.host, ...input.checks.map((check) => check.nativeId ?? "")]);
+              return input.checks.map(({ name }) => ({ name, rerun: true, detail: null }));
+            }),
+        }),
+        fakePullRequestProvider(SourceControlProviderKind.make("github")),
+      ],
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      repository: "acme/web",
+      host: "gitlab.com",
+      number: 7,
+    };
+    const publicChecks = yield* service.checks(ref);
+    assert.isFalse(publicChecks?.checks.some((check) => "nativeId" in check));
+    assert.deepStrictEqual(yield* service.checkLogs({ ...ref, tailLines: 20 }), [
+      { name: "test / unit", url: null, log: "tail", truncated: false, detail: null },
+    ]);
+    assert.deepStrictEqual(yield* service.rerunChecks({ ...ref, check: "TEST / UNIT" }), [
+      { name: "test / unit", rerun: true, detail: null },
+    ]);
+    assert.deepStrictEqual(calls, [
+      ["gitlab.com", "42/2"],
+      ["gitlab.com", "42/3"],
+    ]);
+    const unsupported = yield* service
+      .checkLogs({
+        projectId: "p2" as ProjectId,
+        repository: "acme/other",
+        host: "github.com",
+        number: 1,
+        tailLines: 20,
+      })
+      .pipe(Effect.flip);
+    assert.include(unsupported.message, "does not provide check logs");
+  }),
+);
+
 it.effect("a refresh or a finished turn drops the provider's own change request reads", () =>
   Effect.gen(function* () {
     const forgotten: Array<{ readonly repository: string; readonly number?: number } | undefined> =

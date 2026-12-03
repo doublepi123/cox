@@ -95,6 +95,9 @@ import {
   type ProviderListCursor,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  type ProviderCheck,
+  type ProviderCheckLog,
+  type ProviderCheckRerun,
   type PullRequestProviderApi,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -168,6 +171,12 @@ const VIEWER_CACHE_CAPACITY = 32;
 
 export type PullRequestError = PullRequestUnavailableError | PullRequestOperationError;
 
+function publicCheck(check: ProviderCheck) {
+  const result = { ...check };
+  delete result.nativeId;
+  return result;
+}
+
 const routingCredential = Context.Reference<{
   readonly credentialFingerprint: string;
   readonly viewer: string;
@@ -236,6 +245,12 @@ export class PullRequestService extends Context.Service<
     readonly checks: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
+    readonly checkLogs: (
+      input: PullRequestRef & { readonly check?: string; readonly tailLines: number },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
+    readonly rerunChecks: (
+      input: PullRequestRef & { readonly check?: string },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
@@ -569,6 +584,10 @@ function withRateLimitBackoff(
     ...(api.getChangeRequestChecks === undefined
       ? {}
       : { getChangeRequestChecks: wrap("getChangeRequestChecks", api.getChangeRequestChecks) }),
+    ...(api.getCheckLogs === undefined
+      ? {}
+      : { getCheckLogs: wrap("getCheckLogs", api.getCheckLogs) }),
+    ...(api.rerunChecks === undefined ? {} : { rerunChecks: wrap("rerunChecks", api.rerunChecks) }),
     ...(api.getChangeRequestSummary === undefined
       ? {}
       : {
@@ -1920,7 +1939,7 @@ export const make = Effect.gen(function* () {
             closedAt: changeRequest.closedAt,
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
-            checks: changeRequest.checks,
+            checks: changeRequest.checks.map(publicCheck),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -3289,7 +3308,16 @@ export const make = Effect.gen(function* () {
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
                   observeRead,
-                  Effect.map(({ value, observedAt }) => ({ ...value, observedAt })),
+                  Effect.map(
+                    ({
+                      value,
+                      observedAt,
+                    }): PullRequestChecks & { readonly observedAt: number } => ({
+                      ...value,
+                      checks: value.checks.map(publicCheck),
+                      observedAt,
+                    }),
+                  ),
                 ),
         ),
       );
@@ -4030,6 +4058,94 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const ciChecks = Effect.fn("PullRequestService.ciChecks")(function* (
+    project: SupportedProject,
+    input: PullRequestRef & { readonly check?: string },
+    operation: "checkLogs" | "rerunChecks",
+  ) {
+    const repository = {
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      repository: project.repository,
+      number: input.number,
+    };
+    const { checks } = yield* (
+      project.api.getChangeRequestChecks?.(repository) ?? project.api.getChangeRequest(repository)
+    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const name = input.check?.trim().toLowerCase();
+    if (name === undefined) {
+      return {
+        repository,
+        selected: checks.filter(
+          (check) => check.status === "failure" || check.status === "cancelled",
+        ),
+      };
+    }
+    const selected = checks.filter((check) => check.name.toLowerCase() === name);
+    if (selected.length === 0) {
+      return yield* new PullRequestOperationError({
+        operation,
+        detail: `No check is named ${input.check}.`,
+      });
+    }
+    return { repository, selected };
+  });
+
+  const checkLogs: PullRequestService["Service"]["checkLogs"] = Effect.fn(
+    "PullRequestService.checkLogs",
+  )(function* (input) {
+    const project = yield* requireProject(yield* canonicalRef(input));
+    const read = project.api.getCheckLogs;
+    if (!read) {
+      return yield* new PullRequestOperationError({
+        operation: "checkLogs",
+        detail: "This host does not provide check logs.",
+      });
+    }
+    const { repository, selected } = yield* ciChecks(project, input, "checkLogs");
+    const logs = yield* read({
+      ...repository,
+      checks: selected.slice(0, 5),
+      tailLines: Math.min(2_000, Math.max(1, input.tailLines)),
+    }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
+    return [
+      ...logs,
+      ...selected.slice(5).map(({ name, url }) => ({
+        name,
+        url,
+        log: null,
+        truncated: false,
+        detail: "Ask for this check by name to read its log.",
+      })),
+    ];
+  });
+
+  const rerunChecks: PullRequestService["Service"]["rerunChecks"] = Effect.fn(
+    "PullRequestService.rerunChecks",
+  )(function* (input) {
+    const ref = yield* canonicalRef(input);
+    const project = yield* requireProject(ref);
+    const rerun = project.api.rerunChecks;
+    if (!rerun) {
+      return yield* new PullRequestOperationError({
+        operation: "rerunChecks",
+        detail: "This host cannot re-run checks.",
+      });
+    }
+    yield* (
+      project.api.forgetChangeRequestReads?.({
+        repository: project.repository,
+        number: ref.number,
+      }) ?? Effect.void
+    );
+    const { repository, selected } = yield* ciChecks(project, input, "rerunChecks");
+    const results = yield* rerun({ ...repository, checks: selected }).pipe(
+      Effect.mapError(toPullRequestError("rerunChecks")),
+      Effect.ensuring(invalidate({ reference: ref }, { notifyReaders: true })),
+    );
+    return results;
+  });
+
   return PullRequestService.of({
     withSharedProjectReads,
     routing,
@@ -4060,6 +4176,8 @@ export const make = Effect.gen(function* () {
     refreshAfterTurn,
     detail: credentialCached(detail),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checkLogs,
+    rerunChecks,
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),

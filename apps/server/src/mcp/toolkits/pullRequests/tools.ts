@@ -178,6 +178,15 @@ export class PullRequestGuideFailedError extends Schema.TaggedError<PullRequestG
   }
 }
 
+export class PullRequestCiFailedError extends Schema.TaggedError<PullRequestCiFailedError>()(
+  "PullRequestCiFailedError",
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export const PullRequestToolError = Schema.Union([
   OrchestratorMcpFailure,
   McpCapabilityUnavailableError,
@@ -194,6 +203,7 @@ export const PullRequestToolError = Schema.Union([
   PullRequestWatchFromSubagentError,
   PullRequestProjectNotFoundError,
   PullRequestGuideFailedError,
+  PullRequestCiFailedError,
 ]);
 export type PullRequestToolError = typeof PullRequestToolError.Type;
 
@@ -471,6 +481,64 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const CheckLogsTool = Tool.make("ci_logs", {
+  description:
+    "Read the tail of a pull request's failing CI logs, or a named check's log, on a supported host.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...GuideTarget.fields,
+    check: Schema.optional(TrimmedNonEmptyString),
+    tailLines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))),
+  }),
+  success: Schema.Struct({
+    ...PullRequestIdentity,
+    checks: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        url: Schema.NullOr(Schema.String),
+        log: Schema.NullOr(Schema.String),
+        truncated: Schema.Boolean,
+        detail: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+  failure: PullRequestToolError,
+  dependencies: [...dependencies, PullRequestService.PullRequestService],
+})
+  .annotate(Tool.Title, "Read CI logs")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const RerunChecksTool = Tool.make("ci_rerun", {
+  description:
+    "Re-run a pull request's failing CI checks, or one named check, on a supported host.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...GuideTarget.fields,
+    check: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    ...PullRequestIdentity,
+    checks: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        rerun: Schema.Boolean,
+        detail: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+  failure: PullRequestToolError,
+  dependencies: [...dependencies, PullRequestService.PullRequestService],
+})
+  .annotate(Tool.Title, "Re-run CI")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
+
 export const PullRequestsToolkit = Toolkit.make(
   LinkPullRequestTool,
   LinkPullRequestsTool,
@@ -481,4 +549,6 @@ export const PullRequestsToolkit = Toolkit.make(
   UnwatchPullRequestTool,
   WritePullRequestGuidesTool,
   ReadPullRequestGuideTool,
+  CheckLogsTool,
+  RerunChecksTool,
 );

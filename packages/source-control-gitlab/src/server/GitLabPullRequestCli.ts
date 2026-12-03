@@ -85,9 +85,13 @@ import {
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
 import type {
+  ProviderCheckLog,
+  ProviderCheckReference,
+  ProviderCheckRerun,
   ProviderChangeRequestSummary,
   ProviderFileStats,
   ProviderListCursor,
+  ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
@@ -355,6 +359,17 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly host?: string | undefined;
     }) => Effect.Effect<string, GitLabPullRequestCliError>;
+
+    readonly readCheckLogs: (
+      input: ProviderRepositoryRef & {
+        readonly checks: ReadonlyArray<ProviderCheckReference>;
+        readonly tailLines: number;
+      },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, GitLabPullRequestCliError>;
+
+    readonly rerunChecks: (
+      input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitLabPullRequestCliError>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -1909,8 +1924,87 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const checkJobPath = (check: ProviderCheckReference): string | null => {
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(check.nativeId ?? "");
+    return match ? `projects/${match[1]}/jobs/${match[2]}` : null;
+  };
+  const unsupportedCheck = "This check does not identify a native GitLab job.";
+
   return GitLabPullRequestCli.of({
     getViewerUsername: viewerUsername,
+
+    readCheckLogs: Effect.fn("GitLabPullRequestCli.readCheckLogs")(function* (input) {
+      return yield* Effect.forEach(
+        input.checks,
+        (check): Effect.Effect<ProviderCheckLog, GitLabPullRequestCliError> => {
+          const { name, url } = check;
+          const path = checkJobPath(check);
+          const unavailable = (detail: string): ProviderCheckLog => ({
+            name,
+            url,
+            log: null,
+            truncated: false,
+            detail,
+          });
+          if (!path) return Effect.succeed(unavailable(unsupportedCheck));
+          return api({
+            cwd: input.cwd,
+            host: input.host,
+            path: `${path}/trace`,
+            maxOutputBytes: 16 * 1024 * 1024,
+            timeoutMs: 60_000,
+          }).pipe(
+            Effect.map(({ stdout, stdoutTruncated }) => {
+              if (!stdout && !stdoutTruncated) {
+                return unavailable("GitLab returned an empty log for this job.");
+              }
+              const lines = stdout.trimEnd().split("\n");
+              const tail = Math.max(1, input.tailLines);
+              const log = lines.slice(-tail).join("\n");
+              const maxChars = 20_000;
+              return {
+                name,
+                url,
+                log: log.slice(-maxChars),
+                truncated: stdoutTruncated || lines.length > tail || log.length > maxChars,
+                detail: stdoutTruncated ? "The job log exceeded the read limit." : null,
+              };
+            }),
+            Effect.catchTags({
+              GitLabCliCommandError: (error) => Effect.succeed(unavailable(error.detail)),
+            }),
+          );
+        },
+        { concurrency: 4 },
+      );
+    }),
+
+    rerunChecks: Effect.fn("GitLabPullRequestCli.rerunChecks")(function* (input) {
+      const paths = new Map<string, string | null>();
+      const results: ProviderCheckRerun[] = [];
+      for (const check of input.checks) {
+        const path = checkJobPath(check);
+        if (!path) {
+          results.push({ name: check.name, rerun: false, detail: unsupportedCheck });
+          continue;
+        }
+        let detail = paths.get(path);
+        if (detail === undefined) {
+          detail = yield* api({
+            cwd: input.cwd,
+            host: input.host,
+            path: `${path}/retry`,
+            method: "POST",
+          }).pipe(
+            Effect.as<string | null>(null),
+            Effect.catchTags({ GitLabCliCommandError: (error) => Effect.succeed(error.detail) }),
+          );
+          paths.set(path, detail);
+        }
+        results.push({ name: check.name, rerun: detail === null, detail });
+      }
+      return results;
+    }),
 
     listMergeRequests: Effect.fn("GitLabPullRequestCli.listMergeRequests")(function (input) {
       const perPage = Math.min(input.limit + 1, MAX_PAGE_SIZE);

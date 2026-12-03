@@ -47,6 +47,7 @@ import {
   PullRequestWatchFromSubagentError,
   PullRequestThreadRequiredError,
   PullRequestGuideFailedError,
+  PullRequestCiFailedError,
   PullRequestProjectNotFoundError,
   PullRequestsToolkit,
   type ThreadPullRequestEntry,
@@ -431,6 +432,23 @@ const make = Effect.gen(function* () {
     number: target.number,
   });
 
+  const locateCiTarget = Effect.fn("PullRequestsToolkit.locateCiTarget")(function* (
+    input: PullRequestTargetInput,
+  ) {
+    const [entry] = yield* locateAll([input]);
+    if (entry?.target === null) {
+      return yield* new PullRequestCiFailedError({
+        detail: entry.failure ?? "Could not resolve the pull request.",
+      });
+    }
+    if (!entry?.target || !entry.project) {
+      return yield* new PullRequestProjectNotFoundError({
+        repository: entry?.target?.repository ?? input.repository ?? "",
+      });
+    }
+    return { target: entry.target, ref: guideReference(entry.project, entry.target) };
+  });
+
   const guideFailureDetail = (error: { readonly message: string }) =>
     "detail" in error && typeof error.detail === "string" ? error.detail : error.message;
 
@@ -602,6 +620,39 @@ const make = Effect.gen(function* () {
     ),
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
+    ci_logs: McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { target, ref } = yield* locateCiTarget(input);
+        const checks = yield* pullRequests
+          .checkLogs({
+            ...ref,
+            tailLines: input.tailLines ?? 200,
+            ...(input.check === undefined ? {} : { check: input.check }),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new PullRequestCiFailedError({ detail: guideFailureDetail(cause), cause }),
+            ),
+          );
+        return { ...target, checks };
+      }),
+    ),
+    ci_rerun: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const { target, ref } = yield* locateCiTarget(input);
+        const checks = yield* pullRequests
+          .rerunChecks({
+            ...ref,
+            ...(input.check === undefined ? {} : { check: input.check }),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new PullRequestCiFailedError({ detail: guideFailureDetail(cause), cause }),
+            ),
+          );
+        return { ...target, checks };
+      }),
+    ),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const located = yield* locateAll(input.pullRequests);

@@ -9,6 +9,73 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { gitLabViewerPermissions, make } from "./GitLabPullRequestProvider.ts";
 
+it.effect("reads a fork job trace and retries a native job once on the selected host", () =>
+  Effect.gen(function* () {
+    const host = "gitlab.example.test:8443";
+    const calls: Array<{
+      readonly host: string | undefined;
+      readonly args: ReadonlyArray<string>;
+    }> = [];
+    const native = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              calls.push({ host: input.env?.GITLAB_HOST, args: input.args });
+              return Effect.succeed(
+                TestSourceControlHost.processOutput(
+                  input.args[1]?.endsWith("/trace") ? "start\nerror 1\nerror 2\n" : "{}",
+                ),
+              );
+            },
+          },
+        }),
+      ),
+    );
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provideService(GitLabCli.GitLabCli, native),
+    );
+    const provider = yield* make.pipe(
+      Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+    );
+    assert.isDefined(provider.getCheckLogs);
+    assert.isDefined(provider.rerunChecks);
+    const job = { name: "unit", url: `https://${host}/fork/web/-/jobs/2`, nativeId: "42/2" };
+    const external = { name: "external", url: `https://${host}/fork/web/-/jobs/3` };
+    const ref = { cwd: "/repo", host, repository: "acme/web" };
+    expect(yield* provider.getCheckLogs({ ...ref, checks: [job, external], tailLines: 2 })).toEqual(
+      [
+        { name: "unit", url: job.url, log: "error 1\nerror 2", truncated: true, detail: null },
+        {
+          name: "external",
+          url: external.url,
+          log: null,
+          truncated: false,
+          detail: "This check does not identify a native GitLab job.",
+        },
+      ],
+    );
+    expect(
+      yield* provider.rerunChecks({
+        ...ref,
+        checks: [job, { ...job, name: "unit alias" }, external],
+      }),
+    ).toEqual([
+      { name: "unit", rerun: true, detail: null },
+      { name: "unit alias", rerun: true, detail: null },
+      {
+        name: "external",
+        rerun: false,
+        detail: "This check does not identify a native GitLab job.",
+      },
+    ]);
+    expect(calls.map((call) => [call.host, call.args[1], call.args.includes("POST")])).toEqual([
+      [host, "projects/42/jobs/2/trace", false],
+      [host, "projects/42/jobs/2/retry", true],
+    ]);
+  }),
+);
+
 it.effect.each(["merge", "disable-auto-merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
   (action) =>
