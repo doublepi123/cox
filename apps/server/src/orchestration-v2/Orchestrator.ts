@@ -13999,11 +13999,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const readNotificationAcceptance = Effect.fn("Orchestrator.readNotificationAcceptance")(
+    function* (threadId: ThreadId, messageId: OrchestrationV2ConversationMessage["id"]) {
+      const thread = yield* projectionStore.getThread(threadId);
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+        messageRoles: ["user"],
+      });
+      const message = messages.find((row) => row.id === messageId);
+      if (message?.delegatedCompletion === undefined) {
+        return { thread, runs: [], messages: [], subagents: [] };
+      }
+      const ownership = message.delegatedCompletion;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [ownership.parentRunId],
+      });
+      const parentRun = runs.find((run) => run.id === ownership.parentRunId);
+      if (parentRun === undefined) {
+        return { thread, runs: [], messages: [message], subagents: [] };
+      }
+      const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [parentRun.id],
+        omitSettledSubagents: true,
+      });
+      return { thread, runs: [parentRun], messages: [message], subagents };
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
   const dispatchNotificationAccepted = Effect.fn("orchestrationV2.notificationAccepted")(function* (
     command: Extract<OrchestrationV2Command, { type: "notification.delivery.accept" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    const projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const projection = yield* readNotificationAcceptance(command.threadId, command.messageId);
     const now = yield* DateTime.now;
     const parentRunId = yield* acceptDelegatedCompletionDelivery({
       command,
