@@ -459,7 +459,8 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
               aria-label={t("Amount")}
               // Base UI commits on blur but not on Enter; refocus so keyboard users stay put.
               onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+                  return;
                 const input = event.currentTarget;
                 input.blur();
                 input.focus();
