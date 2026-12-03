@@ -116,6 +116,18 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
       get: (target, property, receiver) => {
         const method = Reflect.get(target, property, receiver) as unknown;
         if (typeof method !== "function") return method;
+        if (property === contracts.WS_METHODS.vcsListRefs) {
+          return (input: { readonly cwd: string }) =>
+            input.cwd === "/workspace/render-43905"
+              ? Effect.succeed({
+                  refs: [{ name: "feature", current: true, isDefault: false, worktreePath: null }],
+                  isRepo: true,
+                  hasPrimaryRemote: false,
+                  nextCursor: null,
+                  totalCount: 1,
+                })
+              : method(input);
+        }
         if (property === contracts.WS_METHODS.subscribeVcsStatus) {
           return (input: { readonly cwd: string }) =>
             input.cwd === "/workspace/render-43905"
@@ -758,6 +770,38 @@ it("opening Settings without a page event closes the composer model picker and p
   await act(() => router.navigate({ to: "/settings" }));
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
+});
+
+it("opens the focused composer control and closes the existing branch popup", async () => {
+  using _drafts = isolateComposerDrafts();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  returningUserSettings();
+  const draftId = DraftId.make("composer-control-popup");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("composer-control-popup"),
+      worktreePath: "/workspace/render-43905",
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const branch = await vi.waitFor(() => {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      '[data-thread-details-panel] [aria-label^="Branch:"]:not(:disabled)',
+    );
+    expect(trigger).not.toBeNull();
+    return trigger!;
+  });
+  await act(() => branch.click());
+  const search = page.getByPlaceholder("Search refs...");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Shift>}a{/Shift}{/Control}");
+  await expect
+    .element(page.getByText("Allow commands and edits without prompts.").last())
+    .toBeVisible();
+  await expect.element(search).not.toBeInTheDocument();
 });
 
 it("a new thread on a branch with changes opens them from thread details", async () => {
