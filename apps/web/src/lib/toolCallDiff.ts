@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
@@ -64,7 +65,8 @@ function recordedText(value: string | undefined) {
 }
 
 export function toolCallDiff(
-  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr">,
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
+    Partial<Pick<FileChange, "status">>,
   workspaceRoot?: string,
 ) {
   const diff = recordedText(item.diffStr);
@@ -72,17 +74,43 @@ export function toolCallDiff(
   const emptyContent = diff.text === "" ? "" : undefined;
   const before = recordedText(item.oldStr ?? (operation === "delete" ? emptyContent : undefined));
   const after = recordedText(item.newStr ?? (operation === "add" ? emptyContent : undefined));
+  const truncated = diff.truncated || before.truncated || after.truncated;
+  const patch = toolCallPatch(
+    { ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) },
+    workspaceRoot,
+  );
+  const change = item.changes?.[0];
+  if (
+    !patch?.trim() &&
+    !truncated &&
+    item.status === "completed" &&
+    (item.changes?.length ?? 0) <= 1 &&
+    before.text !== undefined &&
+    after.text !== undefined &&
+    before.text !== after.text
+  ) {
+    const relative = (path: string) => workspaceRelativeFilePath(path, workspaceRoot) ?? path;
+    const recorded = structuredPatch(
+      operation === "add" ? "/dev/null" : relative(change?.oldPath ?? item.fileName),
+      operation === "delete" ? "/dev/null" : relative(change?.path ?? item.fileName),
+      before.text,
+      after.text,
+      undefined,
+      undefined,
+      { context: 3, maxEditLength: 1_000 },
+    );
+    if (recorded && recorded.hunks.length > 0) {
+      return { patch: formatPatch(recorded, FILE_HEADERS_ONLY), content: [], truncated };
+    }
+  }
   return {
-    patch: toolCallPatch(
-      { ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) },
-      workspaceRoot,
-    ),
+    patch,
     content: diff.text?.trim()
       ? []
       : [
           { label: "Recorded content before", text: before.text },
           { label: "Recorded content after", text: after.text },
         ].filter((entry): entry is { label: string; text: string } => entry.text !== undefined),
-    truncated: diff.truncated || before.truncated || after.truncated,
+    truncated,
   };
 }

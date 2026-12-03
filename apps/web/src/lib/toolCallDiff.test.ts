@@ -3,6 +3,24 @@ import { getDiffLineStat, getRenderablePatch, resolveFileDiffPath } from "./diff
 import { toolCallDiff } from "./toolCallDiff";
 
 describe("toolCallDiff", () => {
+  it("builds a diff from the before and after snippets of a completed edit", () => {
+    const { patch, content } = toolCallDiff(
+      {
+        fileName: "/workspace/src/file with spaces.ts",
+        oldStr: "  validateRetries();\n  return options;",
+        newStr: "  validateRetries();\n  validateAllowance();\n  return options;",
+        status: "completed",
+      },
+      "/workspace",
+    );
+    expect(content).toEqual([]);
+    const rendered = getRenderablePatch(patch);
+    expect(rendered?.kind).toBe("files");
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(resolveFileDiffPath(rendered.files[0]!)).toBe("src/file with spaces.ts");
+    expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
+  });
+
   it("renders recorded hunks without reading a repository, including renamed paths", () => {
     for (const changes of [
       undefined,
