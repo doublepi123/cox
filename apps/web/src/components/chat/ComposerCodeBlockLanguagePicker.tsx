@@ -21,6 +21,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 function LanguageIcon(props: { language: string; theme: "light" | "dark" }) {
@@ -76,7 +77,7 @@ export function ComposerCodeBlockLanguagePicker(props: {
           <span className="max-w-40 truncate">{codeLanguageLabel(props.language)}</span>
           <ChevronDownIcon className="opacity-60" />
         </ComboboxTrigger>
-        <ComboboxPopup align="start" width="sm">
+        <ComboboxPopup align="start" width="sm" {...composerFloatingLayerProps}>
           <ComboboxSearchInput
             aria-label={t("Search languages")}
             placeholder={t("Search languages")}
