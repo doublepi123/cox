@@ -2537,8 +2537,27 @@ const make = Effect.gen(function* () {
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
       ) {
-        // A plain project folder has no commit of its own; `HEAD` leaves each repository on its default branch.
-        workspaceStrategy = { type: "worktree", baseRef: "HEAD", startFromOrigin: false };
+        const repositories = yield* threadLaunch
+          .childWorktreeRepositories({
+            projectId: parent.thread.projectId,
+            parentWorktreePath: parent.thread.worktreePath,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "invalid_request",
+                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+              ),
+            ),
+          );
+        // A plain project folder has no commit of its own: each repository starts from the
+        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: parent.thread.branch ?? "HEAD",
+          startFromOrigin: false,
+          ...(repositories === undefined ? {} : { repositories }),
+        };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
