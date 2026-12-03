@@ -78,6 +78,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -299,30 +300,6 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
-      // Use one directory per process; shared cleanup could delete files another session still reads.
-      // Remove after the child dies, best-effort on Windows where handles may outlive the kill;
-      // the next driver start sweeps leftovers.
-      const runtimeTempDirectory = yield* Effect.acquireRelease(
-        fileSystem.makeTempDirectory({ directory: profile.tempDirectory, prefix: "run-" }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: "Could not create an Antigravity runtime temp directory.",
-                cause,
-              }),
-          ),
-        ),
-        (directory) =>
-          fileSystem
-            .remove(directory, { recursive: true, force: true })
-            .pipe(
-              Effect.catch(() =>
-                Effect.logWarning("Could not remove an Antigravity runtime temp directory."),
-              ),
-            ),
-      );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...input,
         authMethod: auth.authMethod,
@@ -333,7 +310,6 @@ export const AntigravityDriver: ProviderDriver<
           cwd: input.cwd,
           baseEnv: processEnvironment,
           auth,
-          runtimeTempDirectory,
         }),
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
@@ -521,11 +497,32 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const rememberedProviderStatus = yield* resolveProviderStatusCachePath({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+    }).pipe(
+      Effect.provideService(Path.Path, path),
+      Effect.flatMap((filePath) =>
+        readProviderStatusCache(filePath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const rememberedMetadata =
+      rememberedProviderStatus?.driver === DRIVER &&
+      rememberedProviderStatus.auth.type === auth.authMethod
+        ? {
+            version: rememberedProviderStatus.version,
+            slashCommands: rememberedProviderStatus.slashCommands,
+          }
+        : undefined;
     const provider = yield* makeAntigravityProvider(settings, {
       stampIdentity: classifyModels,
       probe,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
+      ...(rememberedMetadata ? { rememberedMetadata } : {}),
       rememberRuntimeModes: (modes) =>
         writeFileStringAtomically({
           filePath: runtimeModesPath,

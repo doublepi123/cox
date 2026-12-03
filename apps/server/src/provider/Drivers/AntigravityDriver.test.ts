@@ -24,7 +24,6 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -41,6 +40,11 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
@@ -68,6 +72,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
+    readonly cachedAuthType?: "oauth-personal" | "agent-platform";
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   } = {},
 ) {
@@ -99,6 +104,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     const directory = path.join(root, name);
     const executablePath = path.join(directory, "agy_acp_server.par");
     const harnessPath = path.join(directory, "localharness_external");
+    const tempEnvironmentPath = path.join(directory, "actual-temp-environment.txt");
     yield* fs.makeDirectory(directory, { recursive: true });
     const authorizationUrl =
       "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=fixture-state";
@@ -114,6 +120,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           : [
               `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
+        `printf '<%s>\\n' "$TEMP" "$TMP" "$TMPDIR" > ${shellQuote(tempEnvironmentPath)}`,
         `export T3_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
@@ -125,10 +132,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     return {
       executablePath,
       harnessPath,
+      tempEnvironmentPath,
       source: "managed",
       version: name,
       managedVersionDirectory: directory,
-    } satisfies AntigravityInstallation.AntigravityExecutable;
+    } satisfies AntigravityInstallation.AntigravityExecutable & { tempEnvironmentPath: string };
   });
 
   const first = yield* makeExecutable("runtime 'one");
@@ -147,7 +155,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
-    tempDirectory: string | undefined;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -204,35 +211,53 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        tempDirectory:
-          environment.ANTIGRAVITY_HARNESS_PATH === undefined ? undefined : env("TMPDIR"),
         handle,
       });
       return handle;
     }),
   );
-  const instance = yield* AntigravityDriver.create({
-    instanceId,
-    displayName: "Google test account",
-    enabled: options.enabled ?? true,
-    config: { ...AntigravityDriver.defaultConfig(), ...options.config },
-    environment: [
-      { name: "PATH", value: instancePath },
-      { name: "T3_ACP_ANTIGRAVITY", value: "1" },
-      { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
-      { name: "GEMINI_API_KEY", value: "must-not-be-used" },
-      { name: "google_api_key", value: "must-not-be-used" },
-      { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
-      { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
-      { name: "GEMINI_HOME", value: "/must-not-be-used" },
-      { name: "ANTIGRAVITY_HARNESS_PATH", value: "/must-not-be-used" },
-      { name: "BROWSER", value: "must-not-run" },
-      ...(options.environment ?? []),
-    ].map((variable) => ({ ...variable, sensitive: false })),
-  }).pipe(
-    Effect.provide(layerInstallation),
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
-  );
+  const createInstance = () =>
+    AntigravityDriver.create({
+      instanceId,
+      displayName: "Google test account",
+      enabled: options.enabled ?? true,
+      config: { ...AntigravityDriver.defaultConfig(), ...options.config },
+      environment: [
+        { name: "PATH", value: instancePath },
+        { name: "T3_ACP_ANTIGRAVITY", value: "1" },
+        { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
+        { name: "GEMINI_API_KEY", value: "must-not-be-used" },
+        { name: "google_api_key", value: "must-not-be-used" },
+        { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
+        { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
+        { name: "GEMINI_HOME", value: "/must-not-be-used" },
+        { name: "ANTIGRAVITY_HARNESS_PATH", value: "/must-not-be-used" },
+        { name: "BROWSER", value: "must-not-run" },
+        ...(options.environment ?? []),
+      ].map((variable) => ({ ...variable, sensitive: false })),
+    }).pipe(
+      Effect.provide(layerInstallation),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
+    );
+  let instance = yield* createInstance();
+  if (options.cachedAuthType !== undefined) {
+    const host = yield* ProviderHost.ProviderHost;
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    const filePath = yield* resolveProviderStatusCachePath({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+    });
+    yield* writeProviderStatusCache({
+      filePath,
+      provider: {
+        ...snapshot,
+        auth: { ...snapshot.auth, type: options.cachedAuthType },
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
+      },
+    });
+    instance = yield* createInstance();
+  }
   const refresh = instance.refreshModels;
   if (!refresh) return yield* Effect.die("Antigravity does not expose model refresh.");
   const readRequests = Effect.gen(function* () {
@@ -247,7 +272,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
-      if (launch.tempDirectory) expect(yield* fs.exists(launch.tempDirectory)).toBe(false);
     }
   });
   return {
@@ -259,6 +283,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     profileDirectory,
     directories,
     instancePath,
+    baseEnv,
     first,
     second,
     signedOut,
@@ -297,6 +322,24 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  for (const [cachedAuthType, matches] of [
+    ["oauth-personal", true],
+    ["agent-platform", false],
+  ] as const) {
+    it.effect(
+      `restores cached startup metadata only for the same auth method (${cachedAuthType})`,
+      () =>
+        Effect.gen(function* () {
+          const { instance, launches } = yield* makeHarness({ cachedAuthType });
+          const snapshot = yield* instance.snapshot.getSnapshot;
+          expect(snapshot.auth.type).toBe("oauth-personal");
+          expect(snapshot.version).toBe(matches ? "1.5.20" : null);
+          expect(snapshot.slashCommands).toEqual(matches ? [{ name: "compact" }] : []);
+          expect(launches).toEqual([]);
+        }),
+    );
+  }
+
   it.effect.skipIf(windowsHost)(
     "reports an incompatible managed runtime during a health check",
     () =>
@@ -391,6 +434,16 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
         expect(h.releases).toEqual([h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
+        for (const executable of [h.first, h.second]) {
+          const actualTempEnvironment = (yield* h.fs.readFileString(executable.tempEnvironmentPath))
+            .trimEnd()
+            .split(/\r?\n/u);
+          expect(actualTempEnvironment).toEqual([
+            `<${h.baseEnv.TEMP ?? ""}>`,
+            `<${h.baseEnv.TMP ?? ""}>`,
+            `<${h.baseEnv.TMPDIR ?? ""}>`,
+          ]);
+        }
         expect(requests.map((request) => request.method)).toEqual([
           "initialize",
           "auth/login",

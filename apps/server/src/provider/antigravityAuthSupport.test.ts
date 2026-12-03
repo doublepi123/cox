@@ -54,6 +54,7 @@ describe("Antigravity process environment", () => {
     const baseEnv = {
       HOME: "/home/developer",
       PATH: "/usr/bin",
+      TMPDIR: "/var/tmp",
       GEMINI_API_KEY: "do-not-use-api-billing",
       google_api_key: "case-insensitive-api-key",
       GOOGLE_CLOUD_PROJECT: "do-not-use-project",
@@ -91,6 +92,7 @@ describe("Antigravity process environment", () => {
       env: {
         HOME: "/home/developer",
         PATH: "/usr/bin",
+        TMPDIR: "/var/tmp",
         CUSTOM_SETTING: "keep-this",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
@@ -99,7 +101,6 @@ describe("Antigravity process environment", () => {
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
         ELECTRON_RUN_AS_NODE: "1",
-        TMPDIR: profile.tempDirectory,
       },
     });
   });
@@ -158,7 +159,7 @@ describe("Antigravity process environment", () => {
     expect(business.GOOGLE_API_KEY).toBeUndefined();
   });
 
-  it("isolates TEMP and TMP to the profile directory on Windows", () => {
+  it("preserves the host temp directories on Windows", () => {
     const windowsProfile: AntigravityProfile = {
       platform: "win32",
       geminiHome: "C:\\state\\providers\\antigravity\\profile",
@@ -174,17 +175,15 @@ describe("Antigravity process environment", () => {
       },
       profile: windowsProfile,
       cwd: "C:\\project",
-      baseEnv: { PATH: "C:\\Windows\\system32", TEMP: "C:\\Users\\user\\AppData\\Local\\Temp" },
+      baseEnv: {
+        PATH: "C:\\Windows\\system32",
+        TEMP: "C:\\Users\\user\\AppData\\Local\\Temp",
+        TMP: "D:\\host-tmp",
+      },
     };
     const shared = buildAntigravityAcpSpawnInput(input);
-    expect(shared.env?.TEMP).toBe(windowsProfile.tempDirectory);
-    expect(shared.env?.TMP).toBe(windowsProfile.tempDirectory);
-    const perRun = buildAntigravityAcpSpawnInput({
-      ...input,
-      runtimeTempDirectory: `${windowsProfile.tempDirectory}\\run-1`,
-    });
-    expect(perRun.env?.TEMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
-    expect(perRun.env?.TMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
+    expect(shared.env?.TEMP).toBe("C:\\Users\\user\\AppData\\Local\\Temp");
+    expect(shared.env?.TMP).toBe("D:\\host-tmp");
   });
 
   it.effect("keeps accounts separate even when instance IDs differ only by case", () =>

@@ -135,6 +135,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -152,6 +153,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
+      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
@@ -402,6 +404,20 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* restarted.initialize;
       expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
         supportedRuntimeModes: withAuto,
+      });
+    }),
+  );
+
+  it.effect("keeps the saved CLI version and commands while the runtime probe is pending", () =>
+    Effect.gen(function* () {
+      const rememberedMetadata = {
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
+      } satisfies Pick<ServerProvider, "version" | "slashCommands">;
+      const harness = yield* makeHarness({ rememberedMetadata });
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
       });
     }),
   );
