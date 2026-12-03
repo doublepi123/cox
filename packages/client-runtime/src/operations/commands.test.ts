@@ -46,6 +46,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
   archiveThread,
+  forkSideChat,
   interruptThreadTurn,
   moveThreadToProject,
   promoteQueuedRun,
@@ -745,6 +746,16 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
           queuedRunId: RunId.make("queued"),
           targetRunId: RunId.make("running"),
+        }),
+    },
+    {
+      name: "side chat fork",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        forkSideChat({
+          commandId,
+          sourceThreadId: v2ThreadId,
+          targetThreadId: ThreadId.make("side-chat"),
         }),
     },
   ] as const;

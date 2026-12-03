@@ -1,14 +1,15 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { CommandId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef } from "react";
 
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { waitForThreadShell } from "../../state/entities";
@@ -26,6 +27,12 @@ export function useSideChat(input: {
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
+  const unconfirmedFork = useRef<{
+    threadRef: ScopedThreadRef;
+    targetThreadId: ThreadId;
+    commandId: CommandId;
+    isolated: boolean;
+  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -44,16 +51,26 @@ export function useSideChat(input: {
     prompt: string | undefined,
     isolated: boolean,
   ) => {
-    const targetThreadId = newThreadId();
+    const previous = unconfirmedFork.current;
+    const { targetThreadId, commandId } =
+      previous?.threadRef.environmentId === threadRef.environmentId &&
+      previous.threadRef.threadId === threadRef.threadId &&
+      previous.isolated === isolated
+        ? previous
+        : { targetThreadId: newThreadId(), commandId: CommandId.make(randomUUID()) };
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
+        commandId,
         title: isolated ? "Computer task" : "Side chat",
         ...(isolated ? { isolated } : {}),
       },
     });
+    unconfirmedFork.current = isAtomCommandOutcomeUnknown(fork)
+      ? { threadRef, targetThreadId, commandId, isolated }
+      : null;
     if (fork._tag === "Failure") {
       reportFailure(fork, "Could not start a side chat.");
       return false;
