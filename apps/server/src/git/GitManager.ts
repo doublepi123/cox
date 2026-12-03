@@ -2569,14 +2569,25 @@ export const make = Effect.gen(function* () {
   const runPrStep = Effect.fn("runPrStep")(function* (
     settings: SourceControlTextGenerationSettings,
     cwd: string,
-    fallbackBranch: string | null,
+    expectedBranch: string | null,
     threadId: ThreadId | undefined,
     emit: GitActionProgressEmitter,
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
     const details = yield* gitCore.statusDetails(cwd);
-    const branch = details.branch ?? fallbackBranch;
+    const requireBranch = (checkedOut: string | null) =>
+      expectedBranch !== null && checkedOut !== expectedBranch
+        ? Effect.fail(
+            new GitManagerError({
+              operation: "runPrStep",
+              cwd,
+              detail: `${expectedBranch} is no longer checked out at ${cwd}. No pull request was created.`,
+            }),
+          )
+        : Effect.void;
+    yield* requireBranch(details.branch);
+    const branch = details.branch;
     if (!branch) {
       return yield* new GitManagerError({
         operation: "runPrStep",
@@ -2666,25 +2677,29 @@ export const make = Effect.gen(function* () {
       phase: "pr",
       label: `Creating ${terms.singular}...`,
     });
-    yield* provider
-      .createChangeRequest({
-        cwd,
-        baseRefName: baseBranch,
-        headSelector: headContext.preferredHeadSelector,
-        ...(provider.kind === "gitlab" &&
-        headContext.isCrossRepository &&
-        headContext.headRepositoryNameWithOwner
-          ? {
-              source: {
-                repository: headContext.headRepositoryNameWithOwner,
-                refName: headContext.headBranch,
-              },
-            }
-          : {}),
-        title: generated.title,
-        bodyFile,
-      })
-      .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
+    yield* gitCore.readCurrentBranch(cwd).pipe(
+      Effect.flatMap(requireBranch),
+      Effect.andThen(
+        provider.createChangeRequest({
+          cwd,
+          baseRefName: baseBranch,
+          headSelector: headContext.preferredHeadSelector,
+          ...(provider.kind === "gitlab" &&
+          headContext.isCrossRepository &&
+          headContext.headRepositoryNameWithOwner
+            ? {
+                source: {
+                  repository: headContext.headRepositoryNameWithOwner,
+                  refName: headContext.headBranch,
+                },
+              }
+            : {}),
+          title: generated.title,
+          bodyFile,
+        }),
+      ),
+      Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)),
+    );
 
     const created = yield* findOpenPr(cwd, headContext);
     if (!created) {
@@ -3611,7 +3626,8 @@ export const make = Effect.gen(function* () {
                   pushCurrentBranch(
                     input.cwd,
                     currentBranch,
-                    input.featureBranch ? undefined : input.expectedBranch,
+                    (input.featureBranch ? undefined : input.expectedBranch) ??
+                      (wantsPr ? (currentBranch ?? undefined) : undefined),
                   ),
                 ),
               )
