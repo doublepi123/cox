@@ -21,7 +21,11 @@ import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import {
+  classifyToolActivity,
+  collectToolFilePaths,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
@@ -115,6 +119,7 @@ export type ToolGroupAction =
   | "thread-create"
   | "browser"
   | "device"
+  | "file-search"
   | "code-search"
   | "search"
   | "other"
@@ -405,6 +410,12 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
       : typeof data.toolName === "string"
         ? data.toolName
         : entry.toolTitle;
+  const item = entry.structuredPayload;
+  if (item?.type === "file_search" && item.title && item.pattern) {
+    const label = formatSearchToolLabel({ globPattern: item.pattern });
+    if (label && (item.title === label || item.title.startsWith(label + " in ")))
+      return "file-search";
+  }
   const classified = classifyToolActivity({
     itemType:
       entry.itemType === "command_execution" ||
@@ -576,6 +587,8 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
       return `Used browser ${count} ${count === 1 ? "time" : "times"}`;
     case "search":
       return `Searched the web ${count} ${count === 1 ? "time" : "times"}`;
+    case "file-search":
+      return "Searched files";
     case "code-search":
       return `Searched code ${count} ${count === 1 ? "time" : "times"}`;
     case "other":

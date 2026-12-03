@@ -28,8 +28,7 @@ import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import { fileSearchInspectorShowsPattern, formatFileChangeLine } from "./V2ItemInspector.logic";
+import { fileChangeInspectorPaths, fileSearchInspectorShowsPattern } from "./V2ItemInspector.logic";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
@@ -51,6 +50,19 @@ interface V2ItemInspectorProps {
   readonly source?: TurnItemSource | undefined;
 }
 
+function jsonWithWrapPoints(text: string): ReactNode {
+  if (!/[,:]/u.test(text)) return text;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (const { index } of text.matchAll(/[,:](?!\s)/gu)) {
+    const end = index + 1;
+    parts.push(text.slice(start, end), <wbr key={end} />);
+    start = end;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
 function SyntaxTokens({
   text,
   language,
@@ -68,7 +80,7 @@ function SyntaxTokens({
     lineIndex > 0 ? "\n" : "",
     ...line.map((token) => (
       <span key={token.offset} style={{ color: token.color }}>
-        {token.content}
+        {language === "json" ? jsonWithWrapPoints(token.content) : token.content}
       </span>
     )),
   ]);
@@ -296,6 +308,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   );
   const item = fetched.item;
   const outputState = fetched.output;
+  const filePaths =
+    item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
@@ -332,12 +346,12 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         />
       ) : null}
 
-      {item.type === "file_change" ? (
+      {item.type === "file_change" && filePaths ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-muted-foreground">
-              {formatWorkspaceRelativePath(item.fileName, props.workspaceRoot)}
-            </span>
+            {filePaths.filePath ? (
+              <span className={cn("text-foreground", monoClassName)}>{filePaths.filePath}</span>
+            ) : null}
             {item.additions !== undefined || item.deletions !== undefined ? (
               <span>
                 <span className="text-diff-addition">+{formatDiffCount(item.additions ?? 0)}</span>{" "}
@@ -363,12 +377,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           {item.status === "failed" && item.diffStr?.trim() ? (
             <StructuredValue value={item.diffStr} />
           ) : null}
-          {item.changes !== undefined && item.changes.length > 0 ? (
-            <ul className="space-y-1 font-mono text-muted-foreground">
-              {item.changes.map((change) => (
-                <li key={JSON.stringify([change.operation, change.oldPath, change.path])}>
-                  {formatFileChangeLine(change, props.workspaceRoot)}
-                </li>
+          {filePaths.lines.length ? (
+            <ul className={cn("space-y-1 text-foreground", monoClassName)}>
+              {filePaths.lines.map(({ key, text }) => (
+                <li key={key}>{text}</li>
               ))}
             </ul>
           ) : null}

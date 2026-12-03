@@ -841,6 +841,7 @@ it.each(["/repo/apps/web", "/repo/apps/we\tb", '/repo/apps/we"b'])(
   async (root) => {
     await using _viewport = await viewportScope(1280, 800);
     using context = setup("origin/orphan");
+    state.diffFilesCollapsed = true;
     state.thread = { ...state.thread!, worktreePath: null };
     state.project = {
       ...state.project,
@@ -871,6 +872,9 @@ it.each(["/repo/apps/web", "/repo/apps/we\tb", '/repo/apps/we"b'])(
         </div>
       </RegistryContext.Provider>,
     );
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
+      .toHaveAttribute("aria-expanded", "true");
     await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
     await vi.waitFor(() =>
       expect(

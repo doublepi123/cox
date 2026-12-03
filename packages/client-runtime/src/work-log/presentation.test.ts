@@ -312,6 +312,23 @@ describe("workEntriesViewedImages", () => {
   });
 });
 
+it("distinguishes saved file globs from content searches in a tool group", () => {
+  const search = (pattern: string, title: string): WorkLogPresentationEntry => ({
+    id: pattern,
+    createdAt: "2026-09-08T00:00:00.000Z",
+    label: title,
+    tone: "tool",
+    itemType: "file_search",
+    structuredPayload: { ...commandItem(), type: "file_search", pattern, title },
+  });
+  const glob = search("**/*.ts", "Searched files **/*.ts in src");
+  const grep = search("files TODO", "Searched files TODO");
+
+  expect(toolGroupSummaryKind([glob])).toBe("file-search");
+  expect(toolGroupSummaryKind([grep])).toBe("code-search");
+  expect(summarizeToolGroup([glob, grep]).summary).toBe("Searched files and searched code 1 time");
+});
+
 describe("summarizeToolGroup read counts", () => {
   const read = (id: string, filePath: string, offset?: number): WorkLogPresentationEntry => ({
     id,
