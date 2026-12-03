@@ -3358,6 +3358,7 @@ export const zh = {
   Merge: "合并",
   "Usage limits": "用量限制",
   "Fork from this response": "从此回复分叉",
+  "{title} fork": "{title} 的分叉",
   Automation: "自动化",
   "Copy prompt link": "复制提示词链接",
   Steer: "引导",

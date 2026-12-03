@@ -3570,6 +3570,7 @@ export const en = {
   Merge: "Merge",
   "Usage limits": "Usage limits",
   "Fork from this response": "Fork from this response",
+  "{title} fork": "{title} fork",
   Automation: "Automation",
   "Copy prompt link": "Copy prompt link",
   Steer: "Steer",
