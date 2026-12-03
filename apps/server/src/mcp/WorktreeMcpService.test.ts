@@ -120,6 +120,8 @@ interface HarnessOptions {
   readonly removeWorktreeFails?: boolean;
   readonly deleteLocalBranchFails?: boolean;
   readonly createWorktreeGate?: Effect.Effect<void>;
+  /** What the project's task folder plan holds; `null` by default, a single checkout as before. */
+  readonly taskPlan?: TaskFolders.TaskFolderPlan | null;
 }
 
 const makeHarness = (options: HarnessOptions = {}) => {
@@ -332,7 +334,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
           runForThread,
         } satisfies Partial<ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]>),
         Layer.mock(TaskFolders.TaskFolders)({
-          plan: () => Effect.succeed(null),
+          plan: () => Effect.succeed(options.taskPlan ?? null),
           find: () => Effect.succeed(null),
         }),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
@@ -530,6 +532,32 @@ describe("cox_worktree_handoff", () => {
       const result = yield* runHandoff(harness, { branch: "feature/take" });
       expect(result.branch).toBe("feature/take");
       expect(harness.createWorktree).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.effect("refuses a handoff into a plain folder whose default plan holds no repository", () => {
+    // Nine tracked repositories exceed the default a worktree gets, so the plan chooses none.
+    const harness = makeHarness({
+      notARepo: true,
+      taskPlan: {
+        projectId,
+        projectRoot: project.workspaceRoot,
+        projectIsRepository: false,
+        anchor: project.workspaceRoot,
+        repositories: [],
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
+      },
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/none" }));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "invalid_request" });
+      const reason = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
+      expect((reason as { readonly error: { message: string } }).error.message).toContain(
+        "9 repositories",
+      );
+      expect(harness.createWorktree).not.toHaveBeenCalled();
+      expect(harness.fetchWorktreeBaseCommit).not.toHaveBeenCalled();
     });
   });
 
