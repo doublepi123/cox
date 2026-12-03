@@ -17,7 +17,8 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown }));
+const state = vi.hoisted(() => ({ restoredPreview: null as unknown, readPreview: vi.fn() }));
+vi.mock("~/state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.readPreview }));
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((atom: unknown) => ({
@@ -36,7 +37,8 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
 }));
 
 import { setLanguagePreference } from "~/i18n";
-import { render } from "../../../test/render";
+import { startDeferredChangeRequestLinkOpen } from "~/lib/openPullRequestLink";
+import { act, render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
 
 function renderPreview() {
@@ -113,3 +115,36 @@ it("shows when a pull request was opened in the active language", async () => {
   await expect.element(page.getByText("2天前开启", { exact: true })).toBeVisible();
   expect(page.getByText(/\bopened\b/i).query()).toBeNull();
 });
+
+it.each([false, true])(
+  "applies a resolved reference only while its click is current (%s)",
+  async (superseded) => {
+    let resolve!: (result: { readonly _tag: "Success"; readonly value: typeof known }) => void;
+    const pending = new Promise<unknown>((done) => {
+      resolve = done;
+    });
+    state.readPreview.mockReset().mockReturnValue(pending);
+    const opened = vi.fn(() => true);
+    await using screen = await render(
+      <>
+        <PullRequestLinkPreview
+          link={<a href={known.url}>Slow reference</a>}
+          originalUrl={known.url}
+          target={{
+            environmentId: EnvironmentId.make("environment"),
+            input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
+          }}
+          confirmBeforeOpen
+          startOpen={() => startDeferredChangeRequestLinkOpen()}
+          onOpenPullRequest={opened}
+        />
+        <button onClick={() => startDeferredChangeRequestLinkOpen()}>New selection</button>
+      </>,
+    );
+    await userEvent.click(screen.getByRole("link", { name: "Slow reference" }));
+    expect(state.readPreview).toHaveBeenCalledOnce();
+    if (superseded) await userEvent.click(screen.getByRole("button", { name: "New selection" }));
+    await act(async () => resolve({ _tag: "Success", value: known }));
+    expect(opened).toHaveBeenCalledTimes(superseded ? 0 : 1);
+  },
+);

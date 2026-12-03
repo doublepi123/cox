@@ -87,6 +87,7 @@ export function useOpenChangeRequestLink(
         lendHostProject: resolvedPanelRef !== undefined,
       });
       if (target === null) return false;
+      latestDeferredLinkOpen += 1;
       const { project, repository, number, host } = target;
       const pullRequestsSearch = {
         repository,
@@ -150,6 +151,7 @@ export function useOpenChangeRequestLink(
       event.preventDefault();
       event.stopPropagation();
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
+      const isCurrent = startDeferredChangeRequestLinkOpen(resolvedPanelRef ?? resolvedThreadRef);
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
@@ -166,6 +168,7 @@ export function useOpenChangeRequestLink(
       })
         .then((result) => {
           if (
+            !isCurrent() ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
@@ -222,6 +225,18 @@ export function useOpenChangeRequestLink(
     return true;
   };
 }
+let latestDeferredLinkOpen = 0;
+
+export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () => boolean {
+  const open = ++latestDeferredLinkOpen;
+  const location = window.location.href;
+  const revision = panel && useRightPanelStore.getState().getUserActionRevision(panel);
+  return () =>
+    open === latestDeferredLinkOpen &&
+    window.location.href === location &&
+    (!panel || useRightPanelStore.getState().getUserActionRevision(panel) === revision);
+}
+
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {
   const openChangeRequest = useOpenChangeRequestLink(threadRef);
   const openLink = useOpenLink(threadRef);
