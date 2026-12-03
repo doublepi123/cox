@@ -538,36 +538,38 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
 ) {}
 
 describe("orchestration v2 provider switching", () => {
-  it.effect("resends a stopped request the provider dropped once its session closed", () =>
+  it.effect("resends every stopped request that a closed session was carrying", () =>
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("stopped-request-dropped");
+      const cwd = yield* checkpointWorkspace("stopped-requests-session-closed");
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      let sessionOpen = true;
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
         makeTestAdapter({
           instanceId: CODEX_MODEL_SELECTION.instanceId,
           driver: CODEX_DRIVER,
           capabilities: CodexProviderCapabilitiesV2,
           modelSelection: CODEX_MODEL_SELECTION,
-          responseByRunOrdinal: { 1: "hello", 2: "", 3: "Answer." },
+          responseByRunOrdinal: { 1: "Morning summary.", 2: "", 3: "", 4: "Recovered." },
           capturedTurns,
-          interruptedRunOrdinals: new Set([2]),
-          // Stopped before its first checkpoint: the provider never kept run 2.
-          nativeTurnKept: (nativeTurnId) => !nativeTurnId.endsWith(":2"),
+          interruptedRunOrdinals: new Set([2, 3]),
+          nativeTurnKept: (nativeTurnId) =>
+            (!nativeTurnId.endsWith(":2") && !nativeTurnId.endsWith(":3")) ||
+            (sessionOpen && nativeTurnId.endsWith(":2")),
         }),
       ]);
 
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const testThreadId = ThreadId.make("thread:stopped-request-dropped");
+        const testThreadId = ThreadId.make("thread:stopped-requests-session-closed");
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("command:stopped-request-dropped:create"),
+          commandId: CommandId.make("command:stopped-requests-session-closed:create"),
           threadId: testThreadId,
           projectId,
-          title: "Stopped request dropped",
+          title: "Stopped requests, session closed",
           modelSelection: CODEX_MODEL_SELECTION,
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -582,9 +584,9 @@ describe("orchestration v2 provider switching", () => {
               type: "message.dispatch",
               createdBy: "user",
               creationSource: "web",
-              commandId: CommandId.make(`command:stopped-request-dropped:msg-${step}`),
+              commandId: CommandId.make(`command:stopped-requests-session-closed:msg-${step}`),
               threadId: testThreadId,
-              messageId: MessageId.make(`message:stopped-request-dropped:${step}`),
+              messageId: MessageId.make(`message:stopped-requests-session-closed:${step}`),
               text,
               attachments: [],
               modelSelection: CODEX_MODEL_SELECTION,
@@ -596,23 +598,29 @@ describe("orchestration v2 provider switching", () => {
             return yield* orchestrator.getThreadProjection(testThreadId);
           });
 
-        yield* send("Say hello");
-        const afterStop = yield* send("List every prime number below 300");
-        const stopped = afterStop.runs.find((run) => run.ordinal === 2)!;
-        assert.equal(stopped.status, "interrupted");
+        yield* send("Morning task");
+        yield* send("First stopped question");
+        const afterRun3 = yield* send("Second stopped question");
+        assert.notInclude((yield* Ref.get(capturedTurns)).at(-1)!.text, "First stopped question");
 
-        const afterNext = yield* send("Did I ask you anything about math?");
-        const nextTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
-        assert.include(nextTurn.text, "List every prime number below 300");
-        const stoppedTurn = afterNext.providerTurns.find(
-          (turn) => turn.runAttemptId === stopped.activeAttemptId,
-        );
-        assert.equal(stoppedTurn?.promptDropped, true);
+        sessionOpen = false;
+        const afterRun4 = yield* send("Resume");
+        const resumedText = (yield* Ref.get(capturedTurns)).at(-1)!.text;
+        assert.include(resumedText, "First stopped question");
+        assert.include(resumedText, "Second stopped question");
+        for (const ordinal of [2, 3]) {
+          const stoppedRun = afterRun3.runs.find((run) => run.ordinal === ordinal)!;
+          assert.equal(stoppedRun.status, "interrupted");
+          const stoppedTurn = afterRun4.providerTurns.find(
+            (turn) => turn.runAttemptId === stoppedRun.activeAttemptId,
+          );
+          assert.equal(stoppedTurn?.promptDropped, true);
+        }
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(
             {
-              name: "stopped-request-dropped",
+              name: "stopped-requests-session-closed",
               runtimePolicyOverride: {
                 cwd,
                 approvalPolicy: "never",
