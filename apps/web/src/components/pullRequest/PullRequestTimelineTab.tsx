@@ -22,7 +22,13 @@ import {
   MessageSquareIcon,
   MessageSquarePlusIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
+import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
 
 import { cn } from "~/lib/utils";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -68,6 +74,7 @@ import {
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 interface ReactionSurface {
+  readonly revealAnchor: string | null;
   readonly canReact: boolean;
 
   readonly onAddToChat?: ((comment: PullRequestComment) => void) | undefined;
@@ -266,7 +273,16 @@ function ConversationCard({
   };
 
   return (
-    <article className="group py-2">
+    <article
+      data-pr-link-target={
+        reactions.revealAnchor !== null &&
+        pullRequestAnchorMatchesUrl(reactions.revealAnchor, event.url)
+          ? "true"
+          : undefined
+      }
+      tabIndex={-1}
+      className="group py-2 outline-none data-[pr-link-target]:rounded-lg data-[pr-link-target]:ring-1 data-[pr-link-target]:ring-primary/40"
+    >
       <div className="px-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -361,7 +377,11 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(
+    () =>
+      reactions.revealAnchor !== null &&
+      events.some((event) => pullRequestAnchorMatchesUrl(reactions.revealAnchor!, event.url)),
+  );
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -434,7 +454,14 @@ function ReviewThreadEvent({
 }) {
   const { t } = useTranslation();
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
-  const [expanded, setExpanded] = useState(!thread.isResolved && !dismissed);
+  const [expanded, setExpanded] = useState(
+    () =>
+      (!thread.isResolved && !dismissed) ||
+      (reactions.revealAnchor !== null &&
+        [event, ...thread.replies].some((item) =>
+          pullRequestAnchorMatchesUrl(reactions.revealAnchor!, item.url),
+        )),
+  );
   const replyCount = thread.replies.length + thread.moreReplies;
 
   return (
@@ -608,7 +635,16 @@ function ReviewVerdictEvent({
   reactions: ReactionSurface;
 }) {
   return (
-    <div className="group relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div
+      data-pr-link-target={
+        reactions.revealAnchor !== null &&
+        pullRequestAnchorMatchesUrl(reactions.revealAnchor, event.url)
+          ? "true"
+          : undefined
+      }
+      tabIndex={-1}
+      className="group relative mb-5 pl-12 outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] data-[pr-link-target]:rounded-lg data-[pr-link-target]:ring-1 data-[pr-link-target]:ring-inset data-[pr-link-target]:ring-primary/40"
+    >
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
         className="top-6"
@@ -680,6 +716,8 @@ function ReviewVerdictEvent({
 }
 
 export function PullRequestTimelineTab({
+  revealUrl,
+  onRevealSettled,
   scrollerRef,
   detail,
   environmentId,
@@ -690,6 +728,8 @@ export function PullRequestTimelineTab({
   onAddToChat,
   onRefresh,
 }: {
+  revealUrl?: string | undefined;
+  onRevealSettled?: ((url: string) => void) | undefined;
   scrollerRef: (node: HTMLElement | null) => void;
   detail: PullRequestDetailView;
   environmentId: EnvironmentId;
@@ -701,9 +741,30 @@ export function PullRequestTimelineTab({
   onRefresh: () => void;
 }) {
   const events = buildPullRequestTimeline(detail);
+  const location = parsePullRequestAnchor(revealUrl);
+  const [linked, setLinked] = useState<{ anchor: string; count: number } | null>(() =>
+    location?.kind === "timeline" ? { anchor: location.anchor, count: 1 } : null,
+  );
+  const [seenReveal, setSeenReveal] = useState(revealUrl);
+  if (seenReveal !== revealUrl) {
+    setSeenReveal(revealUrl);
+    if (location?.kind === "timeline") {
+      setLinked({ anchor: location.anchor, count: (linked?.count ?? 0) + 1 });
+    }
+  }
+  const anchor = linked
+    ? resolvePullRequestReviewAnchor(linked.anchor, detail.comments, detail.reviewThreads)
+    : null;
+  const matches = (event: PullRequestTimelineEvent) =>
+    anchor !== null &&
+    (pullRequestAnchorMatchesUrl(anchor, event.url) ||
+      (event.thread?.replies.some((reply) => pullRequestAnchorMatchesUrl(anchor, reply.url)) ??
+        false));
+  const listRef = useRef<LegendListRef | null>(null);
   const term = sourceControlClients.get(detail.provider).changeRequest.singular;
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
   const reactions: ReactionSurface = {
+    revealAnchor: anchor,
     canReact: detail.capabilities.reactions === true,
     onAddToChat: onAddToChat && ((comment) => onAddToChat({ kind: "comment", comment })),
     environmentId,
@@ -721,18 +782,45 @@ export function PullRequestTimelineTab({
   );
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
+  const targetIndex = rows.findIndex((row) =>
+    row.kind === "comments" ? row.events.some(matches) : matches(row.event),
+  );
+  const stopHolding = useRef<(() => void) | null>(null);
+  const revealTimeline = useEffectEvent((signal: AbortSignal, url: string, index: number) => {
+    const list = listRef.current;
+    if (!list || location?.kind !== "timeline") return;
+    stopHolding.current?.();
+    void list.scrollToIndex({ index, viewPosition: 0, animated: false }).then(() => {
+      if (signal.aborted) return;
+      const scroller = list.getScrollableNode();
+      const node = scroller?.querySelector<HTMLElement>("[data-pr-link-target=true]");
+      if (scroller && node) stopHolding.current = holdLinkedNodeInView(node, scroller, () => 16);
+      onRevealSettled?.(url);
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the linked virtual row to mount
+  useEffect(() => {
+    if (revealUrl === undefined || targetIndex < 0) return;
+    const controller = new AbortController();
+    revealTimeline(controller.signal, revealUrl, targetIndex);
+    return () => controller.abort();
+  }, [revealUrl, targetIndex]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops DOM observation on unmount
+  useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
   };
 
   const rowKey = (row: PullRequestTimelineRow) => {
-    if (row.kind === "comments") return `comments:${row.events[0]?.id ?? "empty"}`;
+    if (row.kind === "comments")
+      return `comments:${row.events[0]?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
     const event = row.event;
+    const revealKey = matches(event) ? `:linked-${linked?.count ?? ""}` : "";
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
     return event.thread === undefined
-      ? event.id
-      : `thread:${event.id}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
+      ? `${event.id}${revealKey}`
+      : `thread:${event.id}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}${revealKey}`;
   };
   const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
     if (row.kind === "comments") {
@@ -796,7 +884,10 @@ export function PullRequestTimelineTab({
   // the page. The connector line is drawn by the content container, behind the rows.
   return (
     <LegendList<PullRequestTimelineRow>
-      ref={(list: LegendListRef | null) => scrollerRef(list?.getScrollableNode() ?? null)}
+      ref={(list: LegendListRef | null) => {
+        listRef.current = list;
+        scrollerRef(list?.getScrollableNode() ?? null);
+      }}
       data={rows}
       extraData={{ editable, reactions, newestCommitAt }}
       keyExtractor={rowKey}

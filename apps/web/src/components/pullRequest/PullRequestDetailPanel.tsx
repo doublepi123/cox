@@ -1,3 +1,10 @@
+import {
+  parsePullRequestAnchor,
+  pullRequestLinkCommit,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+  type PullRequestAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useMemo } from "react";
 import { useTranslation } from "../../i18n";
@@ -137,6 +144,7 @@ import {
   latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
+  buildPullRequestTimeline,
   isStackedPullRequestBase,
   pullRequestActionNeedsHostRefresh,
   pullRequestCheckoutCommand,
@@ -279,6 +287,22 @@ function pullRequestStackReference(
 
 const summaryCondensedByScopeKey = new Map<string, boolean>();
 
+function pullRequestLinkTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | null {
+  switch (anchor?.kind) {
+    case "code":
+    case "diff":
+      return "code";
+    case "commits":
+    case "timeline":
+      return "timeline";
+    case "checks":
+    case "summary":
+      return "summary";
+    default:
+      return null;
+  }
+}
+
 export function PullRequestDetailPanel({
   environmentId,
   shortcutsEnabled,
@@ -295,6 +319,8 @@ export function PullRequestDetailPanel({
   onBack,
   onSelectPullRequest,
   onGuideShown,
+  revealUrl,
+  onRevealSettled,
   initialTab = "summary",
   onTabChange,
 }: {
@@ -321,6 +347,8 @@ export function PullRequestDetailPanel({
   composerDraftTarget?: ScopedThreadRef | DraftId;
   onBack?: (() => void) | undefined;
   onGuideShown?: (() => void) | undefined;
+  revealUrl?: string | undefined;
+  onRevealSettled?: ((url: string) => void) | undefined;
   initialTab?: PullRequestDetailTab;
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
@@ -379,7 +407,10 @@ export function PullRequestDetailPanel({
     detail,
     observedAt,
   } = usePullRequestDetail(environmentId, reference, matchingListEntry);
-  const [selectedTab, setTab] = useState<PullRequestDetailTab>(initialTab);
+  const revealAnchor = parsePullRequestAnchor(revealUrl);
+  const [selectedTab, setTab] = useState<PullRequestDetailTab>(
+    () => pullRequestLinkTab(revealAnchor) ?? initialTab,
+  );
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
     (settings) => settings.reviewGuidesEnabled,
@@ -403,7 +434,7 @@ export function PullRequestDetailPanel({
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
-  }>(() => ({ pullRequestKey, oid: null }));
+  }>(() => ({ pullRequestKey, oid: pullRequestLinkCommit(revealUrl) }));
   const selectedCodeCommitOid =
     codeCommitScope.pullRequestKey === pullRequestKey ? codeCommitScope.oid : null;
   const selectCodeCommit = (oid: string | null) => {
@@ -428,6 +459,24 @@ export function PullRequestDetailPanel({
     void loadCodeTab();
     selectTab("code");
   };
+  const followPullRequestLink = useEffectEvent(() => {
+    if (revealUrl === undefined) return;
+    const next = pullRequestLinkTab(revealAnchor);
+    if (next === "code") {
+      selectCodeCommit(pullRequestLinkCommit(revealUrl));
+      void loadCodeTab();
+    }
+    if (next !== null) selectTab(next);
+    if (next === null || revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") {
+      onRevealSettled?.(revealUrl);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- selects the destination of a clicked PR link
+  useEffect(() => {
+    if (revealUrl === undefined) return;
+    const frame = requestAnimationFrame(() => followPullRequestLink());
+    return () => cancelAnimationFrame(frame);
+  }, [revealUrl]);
   const tabScopeKey = `${environmentId}:${pullRequestKey}`;
   const [tabMountState, setTabMountState] = useState(() => ({
     key: tabScopeKey,
@@ -663,14 +712,63 @@ export function PullRequestDetailPanel({
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const [isInvalidating, setIsInvalidating] = useState(false);
   const refreshing = isInvalidating || detailQuery.isPending;
-  const refreshFromHost = async () => {
+  const invalidateAndRefresh = async () => {
     setIsInvalidating(true);
     // Atom commands settle without throwing, so reset always runs.
-    await invalidate({ environmentId, input: { reference } });
+    const result = await invalidate({ environmentId, input: { reference } });
     refreshDetail();
     setRefreshToken((token) => token + 1);
     setIsInvalidating(false);
+    return result._tag === "Success";
   };
+  const refreshFromHost = async () => {
+    await invalidateAndRefresh();
+  };
+  const revealHostRead = useRef<{ url: string; after: number | null } | null>(null);
+  const timelineAnchor =
+    revealAnchor?.kind === "timeline" && detail
+      ? resolvePullRequestReviewAnchor(revealAnchor.anchor, detail.comments, detail.reviewThreads)
+      : null;
+  const missingTimelineTarget =
+    timelineAnchor !== null &&
+    detail !== null &&
+    !activityQuery.isPending &&
+    !buildPullRequestTimeline(detail).some(
+      (event) =>
+        pullRequestAnchorMatchesUrl(timelineAnchor, event.url) ||
+        event.thread?.replies.some((reply) =>
+          pullRequestAnchorMatchesUrl(timelineAnchor, reply.url),
+        ),
+    );
+  const refreshForLink = useEffectEvent((url: string, observed: number, hasError: boolean) => {
+    const read = revealHostRead.current;
+    if (read?.url === url) {
+      if (read.after !== null && (hasError || observed >= read.after)) onRevealSettled?.(url);
+      return;
+    }
+    const request = { url, after: null };
+    revealHostRead.current = request;
+    void invalidateAndRefresh().then((invalidated) => {
+      if (revealHostRead.current !== request) return;
+      if (invalidated) revealHostRead.current = { url, after: Date.now() };
+      else onRevealSettled?.(url);
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches activity once when the cached timeline lacks the linked item
+  useEffect(() => {
+    if (revealUrl === undefined || !missingTimelineTarget) return;
+    const frame = requestAnimationFrame(() =>
+      refreshForLink(revealUrl, activityQuery.dataUpdatedAt, activityQuery.error !== null),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [revealUrl, missingTimelineTarget, activityQuery.dataUpdatedAt, activityQuery.error]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a completed old refresh must not settle a new link
+  useEffect(() => {
+    if (revealUrl === undefined) return;
+    return () => {
+      if (revealHostRead.current?.url === revealUrl) revealHostRead.current = null;
+    };
+  }, [revealUrl]);
   const refreshFromHostOnRequest = useEffectEvent(() => void refreshFromHost());
   const appliedForcedToken = useRef(forcedRefreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new forced refresh token invalidates the host cache and refetches
@@ -1847,6 +1945,8 @@ export function PullRequestDetailPanel({
                   <PullRequestSummaryTab
                     observedAt={observedAt}
                     scrollerRef={scrollerRefs.summary}
+                    revealUrl={tab === "summary" ? revealUrl : undefined}
+                    onRevealSettled={onRevealSettled}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
@@ -1912,6 +2012,8 @@ export function PullRequestDetailPanel({
                   ) : (
                     <PullRequestTimelineTab
                       scrollerRef={scrollerRefs.timeline}
+                      revealUrl={tab === "timeline" ? revealUrl : undefined}
+                      onRevealSettled={onRevealSettled}
                       detail={detail}
                       environmentId={environmentId}
                       threadRef={threadRef}
@@ -1954,6 +2056,8 @@ export function PullRequestDetailPanel({
                       refreshToken={refreshToken}
                       backgroundRefreshToken={turnRefresh ?? 0}
                       revealRequest={codeRevealRequest}
+                      revealUrl={tab === "code" ? revealUrl : undefined}
+                      onRevealSettled={onRevealSettled}
                     />
                   </Suspense>
                 </div>

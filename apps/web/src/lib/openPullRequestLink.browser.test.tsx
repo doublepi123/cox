@@ -140,6 +140,23 @@ it.each(["system", "app"] as const)(
   },
 );
 
+it.each(["#issuecomment-28", "#note_123", "/files#diff-abcR57"])(
+  "carries %s into the PR detail panel",
+  async (target) => {
+    setup();
+    const url = `https://github.com/Effect-TS/effect/pull/1${target}`;
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <CommitLink url={url} />
+      </AppAtomRegistryProvider>,
+    );
+    await screen.getByRole("link", { name: "Commit" }).click();
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    expect(panel?.surfaces[0]).toMatchObject({ kind: "pull-request", number: 1, revealUrl: url });
+    expect(state.preview).not.toHaveBeenCalled();
+  },
+);
+
 it("opens an available commit in the closed Diff pane without the pane resetting it", async () => {
   setup();
   const sha = "a".repeat(40);

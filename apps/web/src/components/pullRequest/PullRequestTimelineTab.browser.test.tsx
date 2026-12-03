@@ -98,51 +98,67 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
 
-it("gives each comment and review a heading for screen reader navigation", async () => {
-  const commented: PullRequestDetailView = {
-    ...detail,
-    commits: [],
-    comments: [
-      {
-        id: "review",
-        kind: "review",
-        author: { login: "bob", name: null, avatarUrl: null },
-        body: "Looks good",
-        createdAt: "2026-10-01T00:00:00Z",
-        url: `${detail.url}#pullrequestreview-1`,
-        path: null,
-        reviewState: "APPROVED",
-      },
-      {
-        id: "comment",
-        kind: "issue-comment",
-        author: { login: "alice", name: null, avatarUrl: null },
-        body: "One question",
-        createdAt: "2026-10-01T00:01:00Z",
-        url: `${detail.url}#issuecomment-2`,
-        path: null,
-        reviewState: null,
-      },
-    ],
-  };
-  await using screen = await render(
-    <div style={{ height: 600 }}>
-      <PullRequestTimelineTab
-        scrollerRef={() => {}}
-        detail={commented}
-        environmentId={EnvironmentId.make("environment")}
-        reference={detail}
-        order="oldest"
-        onOpenCommit={() => {}}
-        onRefresh={() => {}}
-      />
-    </div>,
-  );
-  await expect.element(screen.getByRole("heading", { name: /bob approved/i })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
-  await expect.element(screen.getByText("One question", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("heading", { name: /alice commented/ })).toBeVisible();
-});
+it.each([undefined, "pullrequestreview-1", "issuecomment-2"])(
+  "preserves accessible headings and highlights the link target (%s)",
+  async (anchor) => {
+    const commented: PullRequestDetailView = {
+      ...detail,
+      commits: [],
+      comments: [
+        {
+          id: "review",
+          kind: "review",
+          author: { login: "bob", name: null, avatarUrl: null },
+          body: "Looks good",
+          createdAt: "2026-10-01T00:00:00Z",
+          url: `${detail.url}#pullrequestreview-1`,
+          path: null,
+          reviewState: "APPROVED",
+        },
+        {
+          id: "comment",
+          kind: "issue-comment",
+          author: { login: "alice", name: null, avatarUrl: null },
+          body: "One question",
+          createdAt: "2026-10-01T00:01:00Z",
+          url: `${detail.url}#issuecomment-2`,
+          path: null,
+          reviewState: null,
+        },
+      ],
+    };
+    await using screen = await render(
+      <div style={{ height: 600 }}>
+        <PullRequestTimelineTab
+          scrollerRef={() => {}}
+          detail={commented}
+          revealUrl={anchor ? `${commented.url}#${anchor}` : undefined}
+          environmentId={EnvironmentId.make("environment")}
+          reference={detail}
+          order="oldest"
+          onOpenCommit={() => {}}
+          onRefresh={() => {}}
+        />
+      </div>,
+    );
+    await expect.element(screen.getByRole("heading", { name: /bob approved/i })).toBeVisible();
+    if (anchor !== "issuecomment-2") {
+      await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
+    }
+    await expect.element(screen.getByText("One question", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: /alice commented/ })).toBeVisible();
+    if (anchor === undefined) {
+      expect(screen.container.querySelector("[data-pr-link-target=true]")).toBeNull();
+      return;
+    }
+    const heading = screen.getByRole("heading", {
+      name: anchor === "pullrequestreview-1" ? /bob approved/i : /alice commented/,
+    });
+    await vi.waitFor(() =>
+      expect(heading.element().closest("[data-pr-link-target=true]")).not.toBeNull(),
+    );
+  },
+);
 
 it("opens activity host links through the link-target setting", async () => {
   linkState.openLink.mockClear();

@@ -52,6 +52,7 @@ export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly selectedProjectId?: ProjectId | undefined;
   readonly selectedHost?: string | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
+  readonly selectedUrl?: string | undefined;
 }
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -151,6 +152,7 @@ export function usePullRequestScope(search: PullRequestsSearch) {
           number: search.number,
           projectId: selectedProject.id,
           ...(selectedHost ? { host: selectedHost } : {}),
+          ...(search.selectedUrl ? { revealUrl: search.selectedUrl } : {}),
         }
       : null;
   const expectedHosts = (() => {

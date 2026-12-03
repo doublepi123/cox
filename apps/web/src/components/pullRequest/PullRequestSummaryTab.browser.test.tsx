@@ -119,7 +119,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, revealUrl?: string, onRevealSettled?: (url: string) => void) => (
   <PullRequestSummaryTab
     observedAt={value.observedAt}
     scrollerRef={() => {}}
@@ -128,6 +128,8 @@ const tab = (value = detail) => (
     reference={value}
     detail={value}
     activityPending={false}
+    revealUrl={revealUrl}
+    onRevealSettled={onRevealSettled}
     activityError={null}
     onRefresh={state.refresh}
   />
@@ -149,6 +151,26 @@ async function render(value = detail) {
     visibleText: () => container.innerText,
   });
 }
+
+it("reveals SHA-like and note-like headings and opens Checks for a checks link", async () => {
+  setup();
+  const sha = "a".repeat(40);
+  const value = { ...detail, body: `## ${sha}\n\nBody.\n\n## note_123\n\nMore.` };
+  const settled = vi.fn();
+  const first = `${value.url}#${sha}`;
+  await using screen = await renderUi(tab(value, first, settled));
+  await expect.element(screen.getByRole("heading", { name: sha })).toBeVisible();
+  await vi.waitFor(() => expect(settled).toHaveBeenLastCalledWith(first));
+  const note = `${value.url}#note_123`;
+  await screen.rerender(tab(value, note, settled));
+  await vi.waitFor(() => expect(settled).toHaveBeenLastCalledWith(note));
+  const checks = `${value.url}/checks`;
+  await screen.rerender(tab(value, checks, settled));
+  await expect
+    .element(screen.getByRole("button", { name: "Checks" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await vi.waitFor(() => expect(settled).toHaveBeenLastCalledWith(checks));
+});
 
 it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
   setup();

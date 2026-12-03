@@ -214,6 +214,7 @@ const tab = (
   refreshToken: number,
   revealRequest: { readonly path: string; readonly nonce: number } | null = null,
   withViewed = false,
+  revealUrl?: string,
 ) => (
   <PullRequestCodeTab
     scrollerRef={() => {}}
@@ -232,6 +233,7 @@ const tab = (
     onRefresh={() => {}}
     refreshToken={refreshToken}
     revealRequest={revealRequest}
+    revealUrl={revealUrl}
   />
 );
 
@@ -511,6 +513,14 @@ it("pages forward to a file asked for that is not loaded yet, then scrolls to it
   await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
 });
 
+it("pages forward and opens a file targeted by a PR diff link", async () => {
+  setup({ paged: true });
+  const container = pagedContainer();
+  const url = `${detail.url}/files#diff-9463d44334045076ca77b68ac6743a022c4dff2aaa3f1b2d1b619682563b6328`;
+  await using screen = await render(tab(0, null, false, url), { container });
+  await expectFileHeaderShown(screen, container, "late.ts");
+});
+
 it("never requests the diff of a selected commit the pull request no longer has", async () => {
   setup({ paged: false });
   const container = document.createElement("div");
@@ -552,11 +562,11 @@ it("hands panel focus from the loading diff to the diff once the diff workers st
   const started = new Promise<void>((resolve) => {
     start = resolve;
   });
-  using isInitialized = vi
+  using _isInitialized = vi
     .spyOn(WorkerPoolManager.prototype, "isInitialized")
     .mockImplementation(() => ready);
   using initialize = vi.spyOn(WorkerPoolManager.prototype, "initialize").mockReturnValue(started);
-  using isWorking = vi.spyOn(WorkerPoolManager.prototype, "isWorkingPool").mockReturnValue(true);
+  using _isWorking = vi.spyOn(WorkerPoolManager.prototype, "isWorkingPool").mockReturnValue(true);
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   // A conversation off the diff puts a panel where the loading body was, which could reuse its node.

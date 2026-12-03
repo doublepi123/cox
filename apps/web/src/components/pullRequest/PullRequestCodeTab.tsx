@@ -1,3 +1,9 @@
+import {
+  parsePullRequestAnchor,
+  pullRequestDiffPathMatches,
+  pullRequestLinkCommit,
+  resolvePullRequestAnchorRange,
+} from "@t3tools/shared/pullRequestAnchor";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
@@ -5,7 +11,12 @@ import {
   capitalizeTerm,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import type { CodeViewItem, DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import type {
+  CodeViewItem,
+  DiffLineAnnotation,
+  FileDiffMetadata,
+  SelectedLineRange,
+} from "@pierre/diffs";
 import type { CodeViewAnnotationArgs, CodeViewDiffItem } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
@@ -364,6 +375,18 @@ export interface PullRequestAgentSelectionInput {
   readonly request: string;
 }
 
+function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
+  return fileDiff.hunks.some((hunk) => {
+    let next = hunk.deletionStart;
+    return hunk.hunkContent.some((content) => {
+      const count = content.type === "context" ? content.lines : content.deletions;
+      const removed = content.type === "change" && oldLine >= next && oldLine < next + count;
+      next += count;
+      return removed;
+    });
+  });
+}
+
 function PullRequestCodeTab({
   scrollerRef,
   environmentId,
@@ -381,6 +404,8 @@ function PullRequestCodeTab({
   refreshToken = 0,
   backgroundRefreshToken = 0,
   revealRequest = null,
+  revealUrl,
+  onRevealSettled,
 }: {
   scrollerRef: (node: HTMLDivElement | null) => void;
   environmentId: EnvironmentId;
@@ -398,6 +423,8 @@ function PullRequestCodeTab({
   onRefresh: () => void;
   refreshToken?: number;
   backgroundRefreshToken?: number;
+  revealUrl?: string | undefined;
+  onRevealSettled?: ((url: string) => void) | undefined;
   revealRequest?: {
     readonly path: string;
     readonly nonce: number;
@@ -626,10 +653,20 @@ function PullRequestCodeTab({
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
   // A requested file stays visible so a jump to a hidden test still lands.
+  const linkAnchor = parsePullRequestAnchor(revealUrl);
+  const linkedFile =
+    linkAnchor?.kind === "diff"
+      ? loadedFiles.find((file) =>
+          pullRequestDiffPathMatches(linkAnchor.digest, resolveFileDiffPath(file)),
+        )
+      : undefined;
+  const pendingLinkPath = linkedFile ? resolveFileDiffPath(linkedFile) : null;
+  const [revealedLink, setRevealedLink] = useState<{ scope: string; path: string } | null>(null);
+  const linkPath = pendingLinkPath ?? (revealedLink?.scope === scopeKey ? revealedLink.path : null);
   const filesWithTestsFilter = hideTestFiles
     ? loadedFiles.filter((file) => {
         const path = resolveFileDiffPath(file);
-        return path === revealRequest?.path || !isTestChangedFile(path);
+        return path === revealRequest?.path || path === linkPath || !isTestChangedFile(path);
       })
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - filesWithTestsFilter.length;
@@ -640,6 +677,7 @@ function PullRequestCodeTab({
         return (
           !isFileViewed(path) ||
           path === revealRequest?.path ||
+          path === linkPath ||
           keptViewedPaths.has(path) ||
           buildFileDiffIdentityKey(file) === draft?.identityKey
         );
@@ -1596,6 +1634,60 @@ function PullRequestCodeTab({
     answerReveal();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-checked as pages load until the requested file arrives.
   }, [canLoadNextSlice, items, revealRequest]);
+  const answeredLink = useRef<string | null>(null);
+  const revealLinkedDiff = useEffectEvent(() => {
+    if (revealUrl === undefined) answeredLink.current = null;
+    if (revealUrl === undefined || linkAnchor?.kind !== "diff") return;
+    const linkCommit = pullRequestLinkCommit(revealUrl);
+    if ((detail.commits.some((entry) => entry.oid === linkCommit) ? linkCommit : null) !== commit)
+      return;
+    const linkKey = `${scopeKey}:${revealUrl}`;
+    if (answeredLink.current === linkKey) return;
+    if (pendingLinkPath === null) {
+      if (canLoadNextSlice) loadNextSlice();
+      else if (loadedSlices.length > 0 && nextCursor === null) {
+        answeredLink.current = linkKey;
+        onRevealSettled?.(revealUrl);
+      }
+      return;
+    }
+    if (!items.some((item) => resolveFileDiffPath(item.fileDiff) === pendingLinkPath)) return;
+    answeredLink.current = linkKey;
+    setRevealedLink({ scope: scopeKey, path: pendingLinkPath });
+    const range =
+      linkAnchor.range &&
+      resolvePullRequestAnchorRange(
+        linkAnchor.range,
+        (line) => linkedFile !== undefined && isRemovedLine(linkedFile, line),
+      );
+    revealFile(
+      pendingLinkPath,
+      range
+        ? {
+            start: range.start,
+            end: range.end,
+            side: toViewerSide(range.side),
+            endSide: toViewerSide(range.endSide),
+          }
+        : undefined,
+    );
+    onRevealSettled?.(revealUrl);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the linked file as diff pages load
+  useEffect(() => {
+    if (revealUrl === undefined) {
+      answeredLink.current = null;
+      return;
+    }
+    if (
+      pendingLinkPath === null &&
+      !canLoadNextSlice &&
+      (loadedSlices.length === 0 || nextCursor !== null)
+    )
+      return;
+    const frame = requestAnimationFrame(() => revealLinkedDiff());
+    return () => cancelAnimationFrame(frame);
+  }, [revealUrl, pendingLinkPath, canLoadNextSlice, loadedSlices.length, nextCursor]);
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}

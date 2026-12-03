@@ -25,7 +25,16 @@ import {
   UsersIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
 import { observeResize } from "~/lib/observeResize";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -375,16 +384,25 @@ function Section({
   title,
   defaultOpen = true,
   keepMounted = false,
+  revealCount = 0,
+  checks = false,
   actions,
   children,
 }: {
   title: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
+  revealCount?: number;
+  checks?: boolean;
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || revealCount > 0);
+  const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
+  if (revealCount !== seenRevealCount) {
+    setSeenRevealCount(revealCount);
+    setOpen(true);
+  }
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -410,6 +428,7 @@ function Section({
       onOpenChange={setOpenWithScrollAnchor}
       render={<section aria-label={title} />}
       data-pull-request-summary-section
+      data-pr-checks={checks ? "" : undefined}
     >
       <div
         ref={headingRef}
@@ -476,6 +495,8 @@ const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Sche
 const DEFAULT_COMMENT_FILTER: typeof CommentFilterSchema.Type = { bots: false, resolved: false };
 
 export function PullRequestSummaryTab({
+  revealUrl,
+  onRevealSettled,
   scrollerRef,
   environmentId,
   threadRef,
@@ -493,6 +514,8 @@ export function PullRequestSummaryTab({
   onRefresh,
   onRefreshChecks = onRefresh,
 }: {
+  revealUrl?: string | undefined;
+  onRevealSettled?: ((url: string) => void) | undefined;
   scrollerRef: (node: HTMLDivElement | null) => void;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
@@ -822,6 +845,54 @@ export function PullRequestSummaryTab({
       restoringScroll.current = false;
     });
   }, [viewKey]);
+  const [seenReveal, setSeenReveal] = useState<string | undefined>(undefined);
+  const [revealCounts, setRevealCounts] = useState(() => ({ checks: 0, description: 0 }));
+  const anchor = parsePullRequestAnchor(revealUrl);
+  if (seenReveal !== revealUrl) {
+    setSeenReveal(revealUrl);
+    if (anchor?.kind === "checks")
+      setRevealCounts((counts) => ({ ...counts, checks: counts.checks + 1 }));
+    if (anchor?.kind === "summary")
+      setRevealCounts((counts) => ({ ...counts, description: counts.description + 1 }));
+  }
+  const stopHolding = useRef<(() => void) | null>(null);
+  const revealSummary = useEffectEvent((url: string, descriptionEditing: boolean) => {
+    const root = scrollRef.current;
+    if (root === null || (descriptionEditing && anchor?.kind === "summary")) return;
+    if (anchor?.kind === "summary" && anchor.anchor === "top") {
+      stopHolding.current?.();
+      root.scrollTop = 0;
+      onRevealSettled?.(url);
+      return;
+    }
+    const target =
+      anchor?.kind === "checks"
+        ? root.querySelector<HTMLElement>("[data-pr-checks]")
+        : anchor?.kind === "summary"
+          ? /^issue-\d+$/.test(anchor.anchor)
+            ? root.querySelector<HTMLElement>("[data-pr-description]")
+            : Array.from(root.querySelectorAll<HTMLElement>("[data-pr-description] [id]")).find(
+                (node) => node.id === anchor.anchor || node.id === `user-content-${anchor.anchor}`,
+              )
+          : undefined;
+    if (!target || target.closest("[hidden]")) return;
+    stopHolding.current?.();
+    const heading =
+      anchor?.kind === "summary"
+        ? target.closest("[data-pull-request-summary-section]")?.firstElementChild
+        : null;
+    stopHolding.current = holdLinkedNodeInView(target, root, () =>
+      heading ? heading.getBoundingClientRect().height + 8 : 0,
+    );
+    onRevealSettled?.(url);
+  });
+  const descriptionEditing = bodyScope?.url === detail.url;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the linked summary content to render
+  useEffect(() => {
+    if (revealUrl !== undefined) revealSummary(revealUrl, descriptionEditing);
+  }, [revealUrl, descriptionEditing]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops DOM observations on unmount
+  useEffect(() => () => stopHolding.current?.(), []);
 
   return (
     <div
@@ -951,7 +1022,12 @@ export function PullRequestSummaryTab({
         />
       </section>
 
-      <Section key={`description:${detail.url}`} title={t("Description")} keepMounted>
+      <Section
+        key={`description:${detail.url}`}
+        title={t("Description")}
+        keepMounted
+        revealCount={revealCounts.description}
+      >
         <div className="group">
           {bodyScope?.url === detail.url ? (
             <PullRequestMarkdownEditor
@@ -968,7 +1044,7 @@ export function PullRequestSummaryTab({
               onCancel={() => setBodyScope(null)}
             />
           ) : (
-            <div className="flex items-start gap-1">
+            <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
                 className="min-w-0 flex-1"
                 text={description.trim().length > 0 ? description : "_No description provided._"}
@@ -988,7 +1064,13 @@ export function PullRequestSummaryTab({
         </div>
       </Section>
 
-      <Section key={`checks:${detail.url}`} title={t("Checks")} defaultOpen={false}>
+      <Section
+        key={`checks:${detail.url}`}
+        title={t("Checks")}
+        defaultOpen={false}
+        revealCount={revealCounts.checks}
+        checks
+      >
         {checksStale ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>Check details are out of date.</span>

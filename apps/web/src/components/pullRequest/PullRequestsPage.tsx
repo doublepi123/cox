@@ -1043,10 +1043,12 @@ export function PullRequestsPage() {
     }
   };
   const onGuideShown = () => setMaximized(true);
+  const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked pull request in the right panel store
   useEffect(() => {
     if (!pullRequestsSupported || rightPanelRef === null || linkedSelection === null) return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, linkedSelection);
+    if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
   }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
@@ -1531,6 +1533,14 @@ export function PullRequestsPage() {
               getShortcutContext={getShortcutContext}
               shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
               key={renderedPullRequestSurface.id}
+              revealUrl={renderedPullRequestSurface.revealUrl}
+              onRevealSettled={(url) => {
+                if (rightPanelRef !== null) {
+                  useRightPanelStore
+                    .getState()
+                    .settlePullRequestReveal(rightPanelRef, renderedPullRequestSurface.id, url);
+                }
+              }}
               environmentId={panelEnvironmentId}
               onGuideShown={onGuideShown}
               onSelectPullRequest={(reference) => {
