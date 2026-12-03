@@ -387,6 +387,7 @@ export function useComposerAttachmentIntake(input: {
       removeComposerImageFromDraft(imageId);
       return;
     }
+    const editor = composerEditorRef.current;
     const confirmation = requestConfirmDialog(
       `Remove ${image?.name ?? "this image"} from the message?\nIt is referenced in your text; removing it also removes every reference.`,
       { variant: "destructive" },
@@ -396,7 +397,9 @@ export function useComposerAttachmentIntake(input: {
       return;
     }
     void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId);
+      if (!confirmed) return;
+      removeComposerImageFromDraft(imageId);
+      if (composerEditorRef.current === editor) editor?.focus();
     });
   };
 
