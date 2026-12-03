@@ -1,4 +1,11 @@
-import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+  type PullRequestRef,
+} from "@t3tools/contracts";
+import { Cause } from "effect";
 import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
@@ -10,8 +17,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { ToastProvider } from "../ui/toast";
-import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
+import { ToastProvider, toastManager } from "../ui/toast";
+import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import {
+  usePullRequestActionRunner,
+  usePullRequestCloseBatch,
+  usePullRequestHandoffs,
+} from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
   runAction: vi.fn(),
@@ -261,4 +273,72 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
   expect(state.newThread).toHaveBeenCalledTimes(1);
+});
+
+function batchPullRequestEntry(number: number): EnvironmentPullRequestEntry {
+  return {
+    environmentId: EnvironmentId.make("environment"),
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    projectId: ProjectId.make("project"),
+    projectTitle: "repo",
+    repository: "owner/repo",
+    number,
+    title: `Pull request ${number}`,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    author: { login: "octocat", name: null, avatarUrl: null },
+    headBranch: `pr-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 1,
+    deletions: 0,
+    createdAt: "2026-07-01T00:00:00Z",
+    updatedAt: "2026-07-02T00:00:00Z",
+    viewerReviewRequested: false,
+    labels: [],
+  };
+}
+
+function BatchCloseButton({ entries }: { entries: readonly EnvironmentPullRequestEntry[] }) {
+  const { close } = usePullRequestCloseBatch(() => {});
+  return (
+    <button type="button" onClick={() => void close(entries)}>
+      Close batch
+    </button>
+  );
+}
+
+it("uses singular wording when a single-entry batch close fails and plural for multi-entry batches", async () => {
+  setup();
+  state.runAction
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Permission denied")),
+    })
+    .mockResolvedValueOnce({ _tag: "Success", value: undefined })
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Permission denied")),
+    });
+
+  using notify = vi.spyOn(toastManager, "add").mockReturnValue("batch-close-toast");
+  await using screen = await render(<BatchCloseButton entries={[batchPullRequestEntry(1)]} />);
+  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
+  await vi.waitFor(() => {
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "error", title: "Closed 0 of 1 pull request" }),
+    );
+  });
+
+  await screen.rerender(
+    <BatchCloseButton entries={[batchPullRequestEntry(2), batchPullRequestEntry(3)]} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
+  await vi.waitFor(() => {
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "error", title: "Closed 1 of 2 pull requests" }),
+    );
+  });
 });

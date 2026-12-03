@@ -242,7 +242,7 @@ export function usePullRequestCloseBatch(
       type: failures.length > 0 ? "error" : "success",
       title:
         failures.length > 0
-          ? `Closed ${closed} of ${batch.length} pull requests`
+          ? `Closed ${closed} of ${batch.length} pull request${batch.length === 1 ? "" : "s"}`
           : `Closed ${closed} pull request${closed === 1 ? "" : "s"}`,
       ...(failures.length > 0 ? { description: failures.slice(0, 3).join("\n") } : {}),
     });
