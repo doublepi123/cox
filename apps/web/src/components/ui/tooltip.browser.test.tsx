@@ -111,7 +111,7 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
           <ComboboxList>
             <div className="h-20" />
             <ComboboxItem value="project">
-              <SharedTooltipTrigger render={<span />} label="Project path" holdPositionOnExit>
+              <SharedTooltipTrigger render={<span />} label="Project path">
                 Project
               </SharedTooltipTrigger>
             </ComboboxItem>
