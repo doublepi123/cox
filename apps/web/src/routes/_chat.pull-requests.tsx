@@ -40,8 +40,8 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   return labels.length === 0 ? undefined : labels;
 }
 
-export const Route = createFileRoute("/_chat/pull-requests")({
-  validateSearch: (raw: Record<string, unknown>): PullRequestsSearch => ({
+export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRequestsSearch {
+  return {
     ...(typeof raw.selectedUrl === "string" ? { selectedUrl: raw.selectedUrl.slice(0, 4096) } : {}),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
@@ -76,6 +76,10 @@ export const Route = createFileRoute("/_chat/pull-requests")({
         ? sliceSearchText(raw.author.trim())
         : undefined,
     labels: pullRequestSearchLabels(raw.labels),
-  }),
+  };
+}
+
+export const Route = createFileRoute("/_chat/pull-requests")({
+  validateSearch: validatePullRequestsSearch,
   component: PullRequestsPage,
 });

@@ -169,7 +169,6 @@ export function PullRequestsPage() {
     queryEnvironmentIds,
     environmentQueries,
     assignmentKey,
-    linkedSelection,
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search);
@@ -1044,12 +1043,40 @@ export function PullRequestsPage() {
   };
   const onGuideShown = () => setMaximized(true);
   const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
+  const { repository: linkedRepository, number: linkedNumber, selectedUrl } = search;
+  const linkedHost = search.selectedHost ?? search.host;
+  const linkedProjectId = selectedProject?.id;
+  const linkedEnvironmentId = selectedProject?.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked pull request in the right panel store
   useEffect(() => {
-    if (!pullRequestsSupported || rightPanelRef === null || linkedSelection === null) return;
-    useRightPanelStore.getState().openPullRequest(rightPanelRef, linkedSelection);
-    if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
-  }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
+    if (
+      !pullRequestsSupported ||
+      rightPanelRef === null ||
+      !linkedRepository ||
+      !linkedNumber ||
+      !linkedProjectId ||
+      !linkedEnvironmentId
+    )
+      return;
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      environmentId: linkedEnvironmentId,
+      projectId: linkedProjectId,
+      repository: linkedRepository,
+      number: linkedNumber,
+      ...(linkedHost ? { host: linkedHost } : {}),
+      ...(selectedUrl ? { revealUrl: selectedUrl } : {}),
+    });
+    if (selectedUrl) consumeLinkedUrl();
+  }, [
+    linkedRepository,
+    linkedNumber,
+    linkedProjectId,
+    linkedEnvironmentId,
+    linkedHost,
+    selectedUrl,
+    pullRequestsSupported,
+    rightPanelRef,
+  ]);
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
       ? {

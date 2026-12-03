@@ -144,17 +144,6 @@ export function usePullRequestScope(search: PullRequestsSearch) {
   const assignmentKey = environmentQueries
     .map(({ environmentId, projectIds }) => `${environmentId}#${projectIds?.join("+") ?? "*"}`)
     .join("|");
-  const linkedSelection =
-    search.repository && search.number && selectedProject
-      ? {
-          environmentId: selectedProject.environmentId,
-          repository: search.repository,
-          number: search.number,
-          projectId: selectedProject.id,
-          ...(selectedHost ? { host: selectedHost } : {}),
-          ...(search.selectedUrl ? { revealUrl: search.selectedUrl } : {}),
-        }
-      : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost>();
     for (const project of projects) {
@@ -181,7 +170,6 @@ export function usePullRequestScope(search: PullRequestsSearch) {
     queryEnvironmentIds,
     environmentQueries,
     assignmentKey,
-    linkedSelection,
     expectedHosts,
     projectsKnown,
   };

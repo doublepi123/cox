@@ -7,6 +7,13 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { expect, it, vi } from "vite-plus/test";
 import appCss from "~/index.css?inline";
@@ -18,6 +25,44 @@ const { command, permissions, shown } = vi.hoisted(() => ({
   command: vi.fn(),
   shown: { detail: null as PullRequestDetailView | null },
   permissions: { checkout: true, operate: true },
+}));
+
+const emptyList = {
+  data: null,
+  error: null,
+  isPending: false,
+  observations: [],
+  refresh: () => {},
+  retry: () => {},
+};
+const emptyStats = { stats: null, isPending: false, refresh: () => {} };
+vi.mock(import("~/state/pullRequests"), async (original) => ({
+  ...(await original()),
+  usePullRequestList: () => emptyList as never,
+  usePullRequestListStats: () => emptyStats as never,
+  usePullRequestTurnRefreshes: () => [],
+  useSharedPullRequestSummary: () => null,
+}));
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironments: () =>
+    ({
+      environments: [
+        {
+          environmentId,
+          label: "Local",
+          connection: { phase: "connected" },
+          serverConfig: {
+            environment: { capabilities: { pullRequests: true }, platform: { machine: "linux" } },
+          },
+        },
+      ],
+    }) as never,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: () => [linkedProject] as never,
+  useAllEnvironmentShellsBootstrapped: () => true,
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
@@ -63,6 +108,9 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+import { PullRequestsPage } from "./PullRequestsPage";
+import { validatePullRequestsSearch } from "../../routes/_chat.pull-requests";
+import { useRightPanelStore } from "../../rightPanelStore";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -118,6 +166,23 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
+const linkedProject = {
+  id: detail.projectId,
+  environmentId,
+  name: "repo",
+  workspaceRoot: "/workspace",
+  isScratch: false,
+  repositoryIdentity: {
+    provider: "github",
+    canonicalKey: "github.com/owner/repo",
+    displayName: "owner/repo",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "https://github.com/owner/repo.git",
+    },
+  },
+};
 const panel = (attach = false) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
@@ -157,6 +222,44 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
     await expect.element(resolve).toBeDisabled();
   },
 );
+
+it("opens checks from a standalone pull-request URL at phone width", async () => {
+  setup();
+  const panels = useRightPanelStore.getState();
+  using _restore = { [Symbol.dispose]: () => useRightPanelStore.setState(panels, true) };
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(390, 844);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+  const root = createRootRoute();
+  const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+  const pullRequests = createRoute({
+    getParentRoute: () => chat,
+    path: "pull-requests",
+    validateSearch: validatePullRequestsSearch,
+    component: PullRequestsPage,
+  });
+  const qs = new URLSearchParams({
+    repository: detail.repository,
+    number: String(detail.number),
+    selectedProjectId: detail.projectId,
+    selectedEnvironmentId: environmentId,
+    selectedHost: "github.com",
+    selectedUrl: `${detail.url}/checks`,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([chat.addChildren([pullRequests])]),
+    history: createMemoryHistory({ initialEntries: [`/pull-requests?${qs}`] }),
+    disableGlobalCatchBoundary: true,
+  });
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect
+    .element(screen.getByRole("button", { name: "Checks", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("Unit tests", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(router.state.location.search).not.toHaveProperty("selectedUrl"));
+});
 
 it("can still add conflict resolution to an existing composer without checkout scopes", async () => {
   setup();
