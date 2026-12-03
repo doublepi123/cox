@@ -992,7 +992,7 @@ const land = workflow(
     return Option.match(standing, { onNone: () => "gave up", onSome: (at) => at.checks });
   }),
 );
-const pullRequestAt = (number: number, createdAt: string) =>
+const pullRequestAt = (number: number, createdAt: string, updatedAt = createdAt) =>
   decodePullRequest({
     projectId: "project-1",
     projectTitle: "app",
@@ -1011,7 +1011,7 @@ const pullRequestAt = (number: number, createdAt: string) =>
     additions: 0,
     deletions: 0,
     createdAt,
-    updatedAt: createdAt,
+    updatedAt,
     viewerReviewRequested: false,
     labels: [],
   });
@@ -1061,10 +1061,19 @@ const fakeForge = () => {
             ),
             Effect.map((read) => read as never),
           ),
-        list: (query) =>
+        list: (query) => asTheServerReads(() => open.slice(0, query.limit)),
+        listPage: (query) =>
           asTheServerReads(() => {
             asked.push(query);
-            return open;
+            const from = Number(query.cursors?.["me/app"] ?? 0);
+            const to = from + (query.limit ?? 30);
+            const sorted = open.toSorted(
+              (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+            );
+            return {
+              entries: sorted.slice(from, to),
+              cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+            };
           }),
         comment: (address, body) =>
           asTheServerReads(
@@ -2587,6 +2596,11 @@ it.effect(
           // One the workflow turns down comes first, and does not hold back the one after it.
           forge.open.push({ ...pullRequestAt(4, "1970-01-01T00:00:30.000Z"), title: 5 } as never);
           forge.open.push(pullRequestAt(2, "1970-01-01T00:01:00.000Z"));
+          for (let number = 10; number < 130; number++) {
+            forge.open.push(
+              pullRequestAt(number, "1969-12-31T23:00:00.000Z", "1970-01-01T00:01:30.000Z"),
+            );
+          }
           yield* workflows.sweep;
           yield* TestClock.adjust("2 minutes");
           yield* workflows.sweep;
@@ -2615,12 +2629,15 @@ it.effect(
           yield* TestClock.adjust("2 minutes");
           yield* workflows.sweep;
           assert.deepStrictEqual(starts.slice(before), []);
-          assert.deepStrictEqual(forge.asked.at(-1), {
-            project: PROJECT,
-            state: "all",
-            limit: 100,
-            query: "bug",
-          });
+          assert.isTrue(
+            forge.asked.some(
+              (query) =>
+                query.project === PROJECT &&
+                query.state === "all" &&
+                query.limit === 100 &&
+                query.query === "bug",
+            ),
+          );
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

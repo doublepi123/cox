@@ -2,6 +2,7 @@
 import {
   type PullRequestAction,
   type PullRequestDetail,
+  type PullRequestListCursors,
   PullRequestListEntry,
   type PullRequestListState,
   type PullRequestMergeMethod,
@@ -241,6 +242,15 @@ export class WorkflowForge extends Context.Service<
       readonly list: (
         query: PullRequestQuery,
       ) => Effect.Effect<ReadonlyArray<PullRequest>, WorkflowForgeError>;
+      readonly listPage: (
+        query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
+      ) => Effect.Effect<
+        {
+          readonly entries: ReadonlyArray<PullRequest>;
+          readonly cursors: PullRequestListCursors | undefined;
+        },
+        WorkflowForgeError
+      >;
       readonly read: (
         pullRequest: PullRequestAddress,
       ) => Effect.Effect<PullRequestDetail, WorkflowForgeError>;
@@ -274,6 +284,7 @@ const missing = (what: string) => () =>
 export const unavailable = WorkflowForge.of({
   pullRequests: {
     list: missing("Pull requests"),
+    listPage: missing("Pull requests"),
     read: missing("Pull requests"),
     comment: missing("Pull requests"),
     act: missing("Pull requests"),
@@ -331,25 +342,36 @@ export const layer = Layer.effect(
     const pullRequestTouched = (ref: PullRequestRef, seen: PullRequestSeen) =>
       noteReference(pullRequestReferenceOf(ref, seen));
 
+    const listPage = Effect.fn("WorkflowForge.pullRequests.listPage")(function* (
+      query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
+      requireComplete: boolean,
+    ) {
+      const result = yield* pullRequests
+        .list({
+          projectId: yield* projectIdOf(query.project),
+          state: query.state ?? "open",
+          ...(query.query === undefined ? {} : { query: query.query }),
+          ...(query.limit === undefined ? {} : { limit: query.limit }),
+          ...(query.cursors === undefined ? {} : { cursors: query.cursors }),
+        })
+        .pipe(Effect.mapError(failed("Could not list pull requests")));
+      const problem = result.errors[0];
+      if (problem !== undefined && (requireComplete || result.entries.length === 0)) {
+        return yield* new WorkflowForgeError({
+          reason: `Could not list pull requests: ${problem.message}`,
+        });
+      }
+
+      return {
+        entries: result.entries,
+        cursors: Object.keys(result.nextCursors).length > 0 ? result.nextCursors : undefined,
+      };
+    });
+
     return WorkflowForge.of({
       pullRequests: {
-        list: Effect.fn("WorkflowForge.pullRequests.list")(function* (query) {
-          const result = yield* pullRequests
-            .list({
-              projectId: yield* projectIdOf(query.project),
-              state: query.state ?? "open",
-              ...(query.query === undefined ? {} : { query: query.query }),
-              ...(query.limit === undefined ? {} : { limit: query.limit }),
-            })
-            .pipe(Effect.mapError(failed("Could not list pull requests")));
-          const problem = result.errors[0];
-          if (result.entries.length === 0 && problem !== undefined) {
-            return yield* new WorkflowForgeError({
-              reason: `Could not list pull requests: ${problem.message}`,
-            });
-          }
-          return result.entries;
-        }),
+        list: (query) => Effect.map(listPage(query, false), (page) => page.entries),
+        listPage: (query) => listPage(query, true),
         read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
           const ref = yield* pullRequestRef(pullRequest);
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.

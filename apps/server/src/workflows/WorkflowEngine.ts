@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type PullRequestListCursors,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
 } from "@t3tools/contracts";
@@ -63,6 +64,7 @@ import {
   standingOf,
   unavailable,
   WorkflowForge,
+  WorkflowForgeError,
 } from "./WorkflowForge.ts";
 import {
   hookId as hookIdOf,
@@ -132,6 +134,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const forge = WorkflowForge.of({
     pullRequests: {
       list: plain(trackers.pullRequests.list),
+      listPage: plain(trackers.pullRequests.listPage),
       read: plain(trackers.pullRequests.read),
       comment: plain(trackers.pullRequests.comment),
       act: plain(trackers.pullRequests.act),
@@ -458,6 +461,43 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const millisOf = (at: string) =>
     Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
   const openedPoll = yield* Semaphore.make(1);
+  const newlyOpenedPullRequests = Effect.fnUntraced(function* (
+    trigger: { readonly project: string; readonly query?: string | undefined },
+    since: number,
+  ) {
+    const fresh: PullRequest[] = [];
+    let cursors: PullRequestListCursors | undefined;
+    const seen = new Set<string>();
+    do {
+      const page = yield* forge.pullRequests.listPage({
+        project: trigger.project,
+        state: "all",
+        limit: LOOK_AT_MOST,
+        query: trigger.query,
+        ...(cursors === undefined ? {} : { cursors }),
+      });
+      fresh.push(
+        ...page.entries.filter((entry) => (millisOf(entry.createdAt) ?? -Infinity) >= since),
+      );
+      if (
+        page.entries.length > 0 &&
+        page.entries.every((entry) => (millisOf(entry.updatedAt) ?? Infinity) < since)
+      )
+        break;
+      cursors = page.cursors;
+      if (cursors !== undefined) {
+        const key = WorkflowStore.jsonText(
+          Object.entries(cursors).toSorted(([left], [right]) => left.localeCompare(right)),
+        );
+        if (seen.has(key))
+          return yield* new WorkflowForgeError({
+            reason: "Pull request listing repeated a page cursor.",
+          });
+        seen.add(key);
+      }
+    } while (cursors !== undefined);
+    return fresh;
+  });
   /**
    * Start a run for each pull request opened since the trigger last looked. The first
    * look only notes the time, so a workflow never starts on everything that was already there.
@@ -477,13 +517,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const at = DateTime.toEpochMillis(now);
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
-        const found = forge.pullRequests.list({
-          project: trigger.project,
-          state: "all",
-          limit: LOOK_AT_MOST,
-          query: trigger.query,
-        });
         const sinceMillis = millisOf(since) ?? at;
+        const found = newlyOpenedPullRequests(trigger, sinceMillis);
         yield* found.pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* (entries: ReadonlyArray<PullRequest>) {
@@ -495,12 +530,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   return created === undefined || created < sinceMillis ? [] : [{ entry, created }];
                 })
                 .toSorted((a, b) => a.created - b.created);
-              if (entries.length >= LOOK_AT_MOST && fresh.length === entries.length) {
-                yield* Effect.logWarning(
-                  "More new items than one look reads; older ones among them start no run",
-                  { trigger: id, read: entries.length },
-                );
-              }
               for (const { entry, created } of fresh) {
                 // The key is the address, so a pull request seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
