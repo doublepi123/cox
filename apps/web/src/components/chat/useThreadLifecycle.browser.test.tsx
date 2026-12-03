@@ -39,6 +39,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -238,3 +239,38 @@ it.each(["thread.settle", "thread.pin"] as const)(
     expect(confirmAndUnpinThread).not.toHaveBeenCalled();
   },
 );
+
+it("leaves settle and pin shortcuts to the open menu", async () => {
+  setup();
+  const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  state.threadActions = { settleThread, pinThread };
+  const thread = threadInput("thread:a", "main");
+  let shortcuts: Shortcuts | undefined;
+  await using screen = await render(
+    <>
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        shell={makeThreadFixture({ id: thread.activeThreadId, environmentId })}
+        onShortcuts={(latest) => (shortcuts = latest)}
+      />
+      <Menu>
+        <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>Item</MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>,
+  );
+  await screen.getByRole("button", { name: "Actions" }).click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  for (const command of ["thread.settle", "thread.pin"] as const) {
+    const event = new KeyboardEvent("keydown");
+    expect(shortcuts![command]({ event, terminalFocusOwner: null })).toBe(false);
+  }
+  expect(settleThread).not.toHaveBeenCalled();
+  expect(pinThread).not.toHaveBeenCalled();
+});
