@@ -1252,7 +1252,8 @@ function claudeTranscriptHasUnseenMessages(
     if (
       field(entry, "isSidechain") === true ||
       field(entry, "isMeta") === true ||
-      field(entry, "isCompactSummary") === true
+      field(entry, "isCompactSummary") === true ||
+      field(entry, "isQueuedCommand") === true
     ) {
       continue;
     }

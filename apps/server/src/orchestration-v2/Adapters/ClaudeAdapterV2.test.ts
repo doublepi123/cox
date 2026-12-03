@@ -3873,6 +3873,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             30,
           ),
       },
+      {
+        name: "only an absorbed steer and an abort follow Cox's reply",
+        transcript: (promptUuid: string) =>
+          coxTurn(promptUuid) +
+          entry("user", "queued-steer", secondReply, "Also check the tests", {
+            isQueuedCommand: true,
+          }) +
+          entry("user", "stop-after-steer", secondReply, "[Request interrupted by user]"),
+      },
       { name: "there is no transcript", transcript: null },
       {
         name: "a pinned head decides where to resume",
