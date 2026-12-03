@@ -7,10 +7,53 @@ import {
   immediateThreadRelationships,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
   threadRelationshipRowStatus,
 } from "./threadRelationships.ts";
 
 describe("thread relationships", () => {
+  it("selects each child's newest task while keeping running work ahead of a queued follow-up", () => {
+    const childA = ThreadId.make("thread-child-followup");
+    const childB = ThreadId.make("thread-child-running");
+    const earlier = DateTime.makeUnsafe("2026-06-01T10:00:00.000Z");
+    const later = DateTime.makeUnsafe("2026-06-01T10:05:00.000Z");
+    const selected = selectLatestSubagentsByChildThread([
+      {
+        id: "pending-after-completed",
+        childThreadId: childA,
+        status: "pending",
+        startedAt: null,
+        updatedAt: later,
+      },
+      {
+        id: "completed-older",
+        childThreadId: childA,
+        status: "completed",
+        startedAt: earlier,
+        updatedAt: earlier,
+      },
+      {
+        id: "queued-behind-running",
+        childThreadId: childB,
+        status: "pending",
+        startedAt: later,
+        updatedAt: later,
+      },
+      {
+        id: "still-running",
+        childThreadId: childB,
+        status: "running",
+        startedAt: earlier,
+        updatedAt: earlier,
+      },
+    ]);
+
+    expect([...selected].map(([threadId, subagent]) => [threadId, subagent.id])).toEqual([
+      [childA, "pending-after-completed"],
+      [childB, "still-running"],
+    ]);
+  });
+
   it.each([
     ["running", "completed"],
     ["completed", "running"],

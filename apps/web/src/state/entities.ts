@@ -20,12 +20,14 @@ import {
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  NodeId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
@@ -459,4 +461,31 @@ export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+}
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const reopened = new Set<NodeId>();
+    const seen = new Set<string>();
+    const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
+    for (const task of tasks.toReversed()) {
+      const child = task.remoteChild;
+      if (child === undefined || seen.has(threadKey(child))) continue;
+      seen.add(threadKey(child));
+      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (
+        task.completedAt !== null &&
+        shell?.connectionPhase === "connected" &&
+        delegatedChildIsWorking(shell.source)
+      ) {
+        reopened.add(task.id);
+      }
+    }
+    return reopened;
+  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
+});
+
+export function useReopenedRemoteTasks(ref: ScopedThreadRef): ReadonlySet<NodeId> {
+  return useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(ref)));
 }

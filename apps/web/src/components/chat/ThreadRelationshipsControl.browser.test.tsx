@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
+  reopenedRemoteTaskIds: new Set<string>(),
   family: null as OrchestrationV2ThreadFamily | null,
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
 }));
@@ -42,6 +43,7 @@ vi.mock(import("../../state/entities"), () => ({
     state.projection === null
       ? []
       : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
+  useReopenedRemoteTasks: (() => state.reopenedRemoteTaskIds) as never,
   useProjects: (() => []) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -113,6 +115,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
 function setup() {
   state.commandSucceeds = false;
   state.relatedShells = [];
+  state.reopenedRemoteTaskIds.clear();
   state.family = null;
   state.providers.clear();
   state.projection = {
@@ -357,6 +360,58 @@ it("shows how long a running remote subagent has been running, as a local one do
   // Assert synchronously: expect.element polls on timers this test fakes.
   const row = screen.getByRole("button", { name: new RegExp(remoteTitle) });
   expect(row.element().textContent).toContain("12m");
+});
+
+it("shows a reopened remote child as running after its task completed", async () => {
+  setup();
+  const remoteTitle = "Remote child running again";
+  const remoteAgentId = NodeId.make("remote-agent-reopened");
+  const remoteChild = {
+    environmentId: EnvironmentId.make("remote-env"),
+    threadId: ThreadId.make("remote-thread"),
+    label: "127x05",
+  };
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    subagents: [
+      {
+        id: remoteAgentId,
+        threadId,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "remote",
+        providerInstanceId: ProviderInstanceId.make("provider"),
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Run remote task",
+        title: remoteTitle,
+        model: null,
+        status: "completed",
+        result: null,
+        startedAt: DateTime.makeUnsafe("2026-11-23T12:00:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-23T12:01:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-11-23T12:01:00.000Z"),
+        remoteChild,
+      },
+    ],
+  };
+  state.reopenedRemoteTaskIds.add(remoteAgentId);
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+  await expect.element(screen.getByText("Lineage · 1 running", { exact: true })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: new RegExp(remoteTitle) }).element().textContent,
+  ).toContain("Running");
 });
 
 it("shares the hover delay between adjacent lineage rows", async () => {

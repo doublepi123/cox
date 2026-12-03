@@ -1,7 +1,12 @@
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import type { ComponentProps } from "react";
@@ -11,7 +16,7 @@ import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { ThreadPullRequestBadgeControl } from "../ThreadStatusIndicators";
 import { InlineButton } from "../ui/button";
-import { SortableThreadRow } from "./SidebarThreadRow";
+import { SortableThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
 
 const access = vi.hoisted(() => ({ canOperate: true }));
 vi.mock(import("../../state/session"), async (original) => ({
@@ -116,6 +121,42 @@ it.each(["card", "folder-multiline"] as const)(
     await expect.element(screen.getByText("feature", { exact: true })).not.toBeInTheDocument();
   },
 );
+
+it("shows the current provider with the two most recent providers in sidebar rows", async () => {
+  const oldest = ProviderInstanceId.make("provider-oldest");
+  const previous = ProviderInstanceId.make("provider-previous");
+  const recent = ProviderInstanceId.make("provider-recent");
+  const current = ProviderInstanceId.make("provider-current");
+  const entry = (
+    instanceId: ProviderInstanceId,
+    displayName: string,
+    accentColor: string,
+  ): SidebarProviderEntry => ({
+    instanceId,
+    driverKind: ProviderDriverKind.make("codex"),
+    enabled: true,
+    displayName,
+    accentColor,
+    models: [],
+  });
+  const f = fixture("card");
+  const thread = {
+    ...f.props.thread,
+    modelSelection: { ...f.props.thread.modelSelection, instanceId: current },
+    providerInstanceHistory: [oldest, previous, recent],
+  };
+  const providers = new Map([
+    [oldest, entry(oldest, "Oldest", "#101010")],
+    [previous, entry(previous, "Previous", "#202020")],
+    [recent, entry(recent, "Recent", "#303030")],
+    [current, entry(current, "Current", "#404040")],
+  ]);
+  await using screen = await render(f.element({ thread, providerEntryByInstanceId: providers }));
+  expect(screen.container.querySelector('[data-provider-accent-color="#101010"]')).toBeNull();
+  expect(screen.container.querySelector('[data-provider-accent-color="#202020"]')).not.toBeNull();
+  expect(screen.container.querySelector('[data-provider-accent-color="#303030"]')).not.toBeNull();
+  expect(screen.container.querySelector('[data-provider-accent-color="#404040"]')).not.toBeNull();
+});
 
 it("renders the pull request number in the compact tabular badge", async () => {
   const url = "https://github.com/acme/demo/pull/124";
