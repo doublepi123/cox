@@ -123,18 +123,22 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
 // indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
 // an unclosed fence above them would run to the end and silently drop their context.
-function fencedCodeRanges(markdown: string) {
+function codeRanges(markdown: string, includeInline = false) {
   const ranges: Array<{ start: number; end: number }> = [];
-  if (!markdown.includes("```") && !markdown.includes("~~~")) return ranges;
+  if (!markdown.includes(includeInline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
-    if (node.type === "code") {
+    if (node.type === "code" || (includeInline && node.type === "inlineCode")) {
       const parserStart = node.position?.start.offset;
       const parserEnd = node.position?.end.offset;
       if (parserStart === undefined || parserEnd === undefined) return;
       const start = parserStart + sourceOffset;
       const end = parserEnd + sourceOffset;
+      if (node.type === "inlineCode") {
+        ranges.push({ start, end });
+        return;
+      }
       const source = markdown.slice(start, end);
       const opener = FENCE_OPENER.exec(source)?.[0];
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
@@ -161,7 +165,7 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = fencedCodeRanges(text);
+  const fences = codeRanges(text);
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
@@ -389,17 +393,22 @@ export function projectComposerContextForProvider(input: {
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
+  const code = codeRanges(input.text, true);
+  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
+    !recordsById.has(contextId) && code.some((range) => range.start <= start && end <= range.end);
   const body = replaceComposerContextReferences(input.text, (occurrence) =>
-    formatComposerContextProviderMarker(
-      recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-      occurrence.label,
-      occurrence.contextId,
-    ),
+    isExample(occurrence)
+      ? occurrence.source
+      : formatComposerContextProviderMarker(
+          recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+          occurrence.label,
+          occurrence.contextId,
+        ),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
   for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId)) continue;
+    if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     const entry = formatEnvelopeEntry(
