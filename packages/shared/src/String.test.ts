@@ -23,6 +23,12 @@ describe("truncate", () => {
     expect(truncate("\u26A0\uFE0F\u26A0\uFE0F", 3)).toBe("\u26A0\uFE0F...");
   });
 
+  it("keeps Thai and Lao AM vowels with their consonant", () => {
+    expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
+  });
+
   it("moves the cut back so flag emoji stay whole", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");

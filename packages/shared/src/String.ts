@@ -6,7 +6,7 @@ export function truncate(text: string, maxLength = 50): string {
   }
 
   let end = Math.trunc(maxLength);
-  while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) {
+  while (end > 0 && /[\p{M}\u0e33\u0eb3]/u.test(characters[end] ?? "")) {
     end -= 1;
   }
   // Regional indicators pair up from the start of their run, so an odd count
