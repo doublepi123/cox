@@ -3225,26 +3225,27 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((result) => canonicalizeExistingPath(result.stdout.replace(/\n$/, ""))),
         );
 
-      const ensureExistingWorktreeUpstream = Effect.fn("ensureExistingWorktreeUpstream")(function* (
-        worktreePath: string,
-      ) {
-        const details = yield* gitCore.statusDetails(worktreePath);
-        yield* configurePullRequestHeadUpstream(
-          worktreePath,
-          {
-            ...pullRequest,
-            ...toPullRequestHeadRemoteInfo(pullRequestSummary),
-          },
-          details.branch ?? pullRequest.headBranch,
-        );
-      });
-
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
       const localPullRequestBranch =
         resolvePullRequestWorktreeLocalBranchName(pullRequestWithRemoteInfo);
+      const recordedHead = pullRequestSummary.headSha;
+      const settledHead =
+        pullRequest.state !== "open" &&
+        recordedHead !== undefined &&
+        /^[0-9a-f]{7,64}$/i.test(recordedHead)
+          ? recordedHead
+          : null;
+
+      const isRecordedCheckout = Effect.fnUntraced(function* (cwd: string, commitSha: string) {
+        if ((yield* gitCore.readCurrentBranch(cwd)) !== localPullRequestBranch) return false;
+        const { commitSha: head } = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" });
+        return (
+          head === commitSha && (yield* gitCore.readCurrentBranch(cwd)) === localPullRequestBranch
+        );
+      });
 
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
@@ -3271,11 +3272,19 @@ export const make = Effect.gen(function* () {
         // following it would move the checkout onto main and call that the pull request.
         const refreshed = yield* changeRequestHeadRef(worktreePath, pullRequest.number).pipe(
           Effect.flatMap((ref) => gitCore.fetchRefCommit({ cwd: worktreePath, ref })),
+          Effect.map((target) => ({ target, confirmOnly: false })),
           // A host that publishes no head ref leaves the remote-tracking branch,
           // taken only where it is the head branch's own rather than whatever the checkout
           // happened to be cut from.
           Effect.catch(() =>
             Effect.gen(function* () {
+              if (pullRequest.state !== "open") {
+                const target =
+                  settledHead === null
+                    ? null
+                    : yield* gitCore.resolveCommit({ cwd: worktreePath, revision: settledHead });
+                return { target, confirmOnly: !runSetupAfterRefresh };
+              }
               const details = yield* gitCore.statusDetails(worktreePath);
               if (
                 details.upstreamRef === null ||
@@ -3287,20 +3296,27 @@ export const make = Effect.gen(function* () {
                   detail: "The pull request head could not be resolved for this checkout.",
                 });
               }
-              return yield* gitCore.resolveCommit({
+              const target = yield* gitCore.resolveCommit({
                 cwd: worktreePath,
                 revision: details.upstreamRef,
               });
+              return { target, confirmOnly: false };
             }),
           ),
-          Effect.flatMap((target) =>
-            gitCore.refreshCheckedOutBranch({
+          Effect.flatMap(({ target, confirmOnly }) => {
+            if (target === null) return Effect.succeed({ moved: false, onTarget: false });
+            if (confirmOnly) {
+              return isRecordedCheckout(worktreePath, target.commitSha).pipe(
+                Effect.map((onTarget) => ({ moved: false, onTarget })),
+              );
+            }
+            return gitCore.refreshCheckedOutBranch({
               cwd: worktreePath,
               branch: localPullRequestBranch,
               targetCommit: target.commitSha,
               resetWhenHeadCommit: upstreamCommitBeforeFetch,
-            }),
-          ),
+            });
+          }),
           Effect.catch((error) =>
             Effect.logWarning(
               "GitManager.preparePullRequestThread reused worktree refresh failed",
@@ -3362,13 +3378,6 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      const recordedHead = pullRequestSummary.headSha;
-      const settledHead =
-        pullRequest.state !== "open" &&
-        recordedHead !== undefined &&
-        /^[0-9a-f]{7,64}$/i.test(recordedHead)
-          ? recordedHead
-          : null;
       const settledCheckout =
         existingBranchBeforeFetch === null && settledHead !== null
           ? yield* resolveSettledPullRequestHead(input.cwd, pullRequestWithRemoteInfo, settledHead)
@@ -3434,7 +3443,11 @@ export const make = Effect.gen(function* () {
         },
       );
       if (existingBranchBeforeFetch === null) {
-        yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
+        yield* configurePullRequestHeadUpstream(
+          worktree.worktree.path,
+          pullRequestWithRemoteInfo,
+          worktree.worktree.refName,
+        );
       }
       yield* maybeRunSetupScript(worktree.worktree.path);
 
@@ -3445,16 +3458,9 @@ export const make = Effect.gen(function* () {
         isOnPullRequestHead:
           settledCheckout === null
             ? yield* Ref.get(isOnPullRequestHead)
-            : yield* gitCore
-                .refreshCheckedOutBranch({
-                  cwd: worktree.worktree.path,
-                  branch: worktree.worktree.refName,
-                  targetCommit: settledCheckout.commitSha,
-                })
-                .pipe(
-                  Effect.map((result) => result.onTarget),
-                  Effect.orElseSucceed(() => false),
-                ),
+            : yield* isRecordedCheckout(worktree.worktree.path, settledCheckout.commitSha).pipe(
+                Effect.orElseSucceed(() => false),
+              ),
       };
     }).pipe(Effect.ensuring(invalidateStatus(input.cwd)));
   }, asUserAction);
