@@ -1,15 +1,23 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import {
+  applyHistoryRangeMeta,
+  EMPTY_THREAD_HISTORY_META,
+  type ThreadHistoryMeta,
+} from "./threadHistoryMeta.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 
-function row(index: number): OrchestrationV2ProjectedTurnItem {
+function row(index: number) {
   const id = `item-${index}` as never;
   return {
     position: index,
@@ -36,10 +44,81 @@ function row(index: number): OrchestrationV2ProjectedTurnItem {
       completedAt: NOW,
       updatedAt: NOW,
     },
-  };
+  } satisfies OrchestrationV2ProjectedTurnItem;
 }
 
 describe("threadHistoryMerge", () => {
+  it("places pages beside gaps by ordinal and tracks what each leaves unloaded", () => {
+    const rows = (first: number, last: number) =>
+      Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));
+    let projection: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: [],
+      visibleTurnItems: rows(90, 99),
+    };
+    let history: ThreadHistoryMeta = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-90",
+      hasMoreHistory: true,
+    };
+    const land = (page: Parameters<typeof applyHistoryRangeMeta>[2], requestCursor: string) => {
+      history = applyHistoryRangeMeta(history, projection.visibleTurnItems, page, requestCursor);
+      projection = mergeOlderHistoryIntoProjection(projection, page.items, undefined, true);
+      return projection.visibleTurnItems.map((entry) => entry.item.ordinal - 1);
+    };
+    const page = (first: number, last: number, detached?: true) => ({
+      items: rows(first, last),
+      nextCursor: first === 0 ? null : `before-${first}`,
+      hasMoreHistory: first > 0,
+      ...(detached ? { detached } : {}),
+    });
+
+    // A jump far back: the page around the target, and a gap down to the rows held.
+    expect(land(page(10, 19, true), "before-90")).toEqual([
+      ...rows(10, 19).map((entry) => entry.position),
+      ...rows(90, 99).map((entry) => entry.position),
+    ]);
+    expect(history).toMatchObject({
+      historyCursor: "before-10",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 20, ordinal: 91 }],
+    });
+
+    // A second jump inside that gap splits it in two.
+    land(page(50, 59, true), "before-90");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-90", seamItemId: "item-90", afterOrdinal: 60, ordinal: 91 },
+    ]);
+
+    // Filling the lower gap moves its seam up, then closes it once a page reaches held rows.
+    land(page(70, 89), "before-90");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-70", seamItemId: "item-70", ordinal: 71, afterOrdinal: 60 },
+    ]);
+    land(page(58, 69), "before-70");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+    ]);
+
+    // A fill that runs past the stretch above it closes that gap and loads on above it.
+    const filled = land(page(5, 49), "before-50");
+    expect(filled).toEqual(rows(5, 99).map((entry) => entry.position));
+    expect(history.gaps).toBeUndefined();
+    expect(history).toMatchObject({ historyCursor: "before-5", hasMoreHistory: true });
+
+    // The stop request a page carries from outside its range says nothing of where it starts.
+    const request = { ...row(2), item: { ...row(2).item, type: "run_interrupt_request" } };
+    projection = { ...projection, visibleTurnItems: rows(90, 99) };
+    history = { ...EMPTY_THREAD_HISTORY_META, historyCursor: "before-90", hasMoreHistory: true };
+    land({ ...page(40, 49, true), items: [request as never, ...rows(40, 49)] }, "before-90");
+    expect(history).toMatchObject({
+      historyCursor: "before-40",
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
+    });
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];

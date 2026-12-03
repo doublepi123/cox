@@ -140,7 +140,7 @@ function MobileChatComposerFixture() {
           activeThreadId={threadRef.threadId}
           activeThread={undefined}
           activeThreadShell={null}
-          promptHistoryMessages={[]}
+          readPromptHistory={() => ({ entries: [], earlier: null })}
           forceExpandedOnMobile
           projectSelectionRequired={false}
           phase="ready"

@@ -3221,6 +3221,8 @@ export const en = {
   "Expand diagram": "Expand diagram",
   "Send a message to start the conversation.": "Send a message to start the conversation.",
   "Load earlier turns": "Load earlier turns",
+  "Load skipped turns": "Load skipped turns",
+  "Loading skipped turns…": "Loading skipped turns…",
   "Loading work history": "Loading work history",
   "Cut off by a steer": "Cut off by a steer",
   "Comment on selected text": "Comment on selected text",

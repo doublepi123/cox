@@ -3015,6 +3015,8 @@ export const zh = {
   "Expand diagram": "展开图表",
   "Send a message to start the conversation.": "发送消息以开始对话。",
   "Load earlier turns": "加载更早的轮次",
+  "Load skipped turns": "加载跳过的轮次",
+  "Loading skipped turns…": "正在加载跳过的轮次…",
   "Loading work history": "正在加载工作记录",
   "Cut off by a steer": "已被即时引导打断",
   "Comment on selected text": "评论选中文本",

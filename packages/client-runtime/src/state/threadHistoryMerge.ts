@@ -4,40 +4,8 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 
-export type ThreadHistoryMeta = {
-  readonly historyCursor: string | null;
-  readonly hasMoreHistory: boolean;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly expanded: boolean;
-  readonly latestLocalTurnOrdinal: number | null;
-};
-
-export const EMPTY_THREAD_HISTORY_META: ThreadHistoryMeta = {
-  historyCursor: null,
-  hasMoreHistory: false,
-  loading: false,
-  error: null,
-  expanded: false,
-  latestLocalTurnOrdinal: null,
-};
-
-export function isActiveHistoryRequestCursor(
-  requestCursor: string,
-  history: { readonly historyCursor: string | null },
-): boolean {
-  return history.historyCursor === requestCursor;
-}
-
-export function clearActiveHistoryLoading(
-  requestCursor: string,
-  history: ThreadHistoryMeta,
-): ThreadHistoryMeta {
-  if (!isActiveHistoryRequestCursor(requestCursor, history) || !history.loading) {
-    return history;
-  }
-  return { ...history, loading: false };
-}
+// Kept under its original module for importers written before gaps split the history cursor.
+export { isActiveHistoryRequestCursor } from "./threadHistoryMeta.ts";
 
 function projectedItemKey(row: OrchestrationV2ProjectedTurnItem): string {
   return `${row.sourceThreadId}:${row.sourceItemId}`;
@@ -49,10 +17,30 @@ function renumberVisible(
   return rows.map((row, position) => (row.position === position ? row : { ...row, position }));
 }
 
+// A page that can land between rows the timeline holds goes where its ordinals say.
+function placeByOrdinal(
+  current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): OrchestrationV2ProjectedTurnItem[] {
+  const held = new Set(current.map(projectedItemKey));
+  const fresh = page.filter((row) => !held.has(projectedItemKey(row)));
+  const merged: OrchestrationV2ProjectedTurnItem[] = [];
+  let next = 0;
+  for (const row of current) {
+    while (next < fresh.length && fresh[next]!.item.ordinal < row.item.ordinal)
+      merged.push(fresh[next++]!);
+    merged.push(row);
+  }
+  merged.push(...fresh.slice(next));
+  return merged;
+}
+
 export function mergeOlderHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   work?: { readonly anchorId: string; readonly nextCursor: string | null },
+  /** The page may sit between rows already held, as one beside a gap does. */
+  detached = false,
 ): OrchestrationV2ThreadProjection {
   if (olderItems.length === 0 && work === undefined) {
     return projection;
@@ -147,10 +135,12 @@ export function mergeOlderHistoryIntoProjection(
     ];
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
-    visible = [
-      ...page,
-      ...projection.visibleTurnItems.filter((row) => !pageKeys.has(projectedItemKey(row))),
-    ];
+    visible = detached
+      ? placeByOrdinal(projection.visibleTurnItems, page)
+      : [
+          ...page,
+          ...projection.visibleTurnItems.filter((row) => !pageKeys.has(projectedItemKey(row))),
+        ];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
@@ -162,25 +152,4 @@ export function mergeOlderHistoryIntoProjection(
     turnItems: [...turnItemById.values()],
     visibleTurnItems: renumberVisible(visible),
   };
-}
-
-export function applyHistoryPageMeta(
-  current: ThreadHistoryMeta,
-  page: {
-    readonly nextCursor: string | null;
-    readonly hasMoreHistory: boolean;
-  },
-): ThreadHistoryMeta {
-  return {
-    historyCursor: page.nextCursor,
-    hasMoreHistory: page.hasMoreHistory,
-    loading: false,
-    error: null,
-    expanded: true,
-    latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
-  };
-}
-
-export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolean {
-  return history.hasMoreHistory || history.error !== null;
 }
