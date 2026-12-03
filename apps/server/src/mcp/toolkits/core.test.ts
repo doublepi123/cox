@@ -1242,13 +1242,12 @@ it.effect(
 );
 
 it.effect(
-  "cox_background_wait marks work from a turn a capable provider started before Cox started its run",
+  "cox_background_wait marks provider work and reports missing tasks as task_not_found",
   () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
-      const result = yield* server
-        .callTool({ name: "cox_background_wait", arguments: { taskIds: ["checks"] } })
-        .pipe(
+      const wait = (taskIds: string[]) =>
+        server.callTool({ name: "cox_background_wait", arguments: { taskIds } }).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             ...scope,
             capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -1258,7 +1257,10 @@ it.effect(
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+      const result = yield* wait(["checks"]);
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
+      const missing = yield* wait(["missing"]);
+      expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
     }).pipe(
       Effect.provide(
         layerOrchestratorToolkit.pipe(
@@ -1268,8 +1270,15 @@ it.effect(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
                 Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })),
-              awaitBackgroundTasks: ({ taskIds }) =>
-                Effect.succeed({ matched: taskIds, unmatched: [] }),
+              awaitBackgroundTasks: ({ threadId, taskIds }) =>
+                taskIds.includes("checks")
+                  ? Effect.succeed({ matched: taskIds, unmatched: [] })
+                  : Effect.fail(
+                      new ThreadManagement.ThreadManagementBackgroundWaitError({
+                        threadId,
+                        reason: "unmatched",
+                      }),
+                    ),
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),

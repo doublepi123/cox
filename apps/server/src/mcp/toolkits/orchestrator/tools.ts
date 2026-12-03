@@ -123,7 +123,7 @@ const WorkflowStopTool = Tool.make("cox_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("cox_background_wait", {
   description:
-    "Keep this thread in Working while background work runs. Pass its task ID after starting it. Not for work left running (dev server, watcher). `waiting=false` clears. Does not stop the task.",
+    "Keep this thread Working for a background shell or Monitor. Pass `taskIds` after starting it. Excludes persistent services and subagents. `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -142,6 +142,7 @@ const BackgroundWaitTool = Tool.make("cox_background_wait", {
   .annotate(Tool.Title, "Wait on background work")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
 
 const ScheduleTaskTool = Tool.make("schedule_task", {

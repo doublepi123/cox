@@ -119,6 +119,11 @@ it.effect("agent context matches the committed budget", () =>
     expect(names).toContain("cox_thread_move");
     expect(names).toContain("cox_thread_read");
     expect(names).toContain("cox_project_create");
+    expect(
+      mcp.tools.find(({ tool }) => tool.name === "cox_background_wait")?.tool._meta,
+    ).toMatchObject({
+      "anthropic/alwaysLoad": true,
+    });
     for (const { tool } of mcp.tools) {
       expect(tool.description, tool.name).not.toMatch(/\bt3_[a-z_]+/);
     }
