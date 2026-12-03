@@ -30,6 +30,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import { ChildProcessSpawner } from "effect/process";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -38,6 +41,8 @@ import { TestClock } from "effect/testing";
 import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
@@ -1276,6 +1281,71 @@ describe("PullRequestSyncReactor", () => {
           yield* startAndSweep(fixture);
           const read = (yield* Ref.get(fixture.summaryCalls)).map((ref) => ref.number);
           assert.include(read, 50);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
+  it.effect("leaves all four foreground forge slots open during a PR sweep", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const started = yield* Queue.unbounded<string>();
+        const release = yield* Deferred.make<void>();
+        const process = yield* VcsProcess.make.pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: ({ args }) =>
+              Effect.gen(function* () {
+                yield* Queue.offer(started, args[0] ?? "unknown");
+                yield* Deferred.await(release);
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        );
+        const read = (kind: string) =>
+          process.run({
+            operation: "forge.read",
+            command: "glab",
+            args: [kind],
+            cwd: "/workspace",
+          });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot(
+            Array.from({ length: 8 }, (_, index) =>
+              makeThread(`thread-${index + 1}`, { pullRequests: [makeLink(index + 1)] }),
+            ),
+          ),
+          batchesReads: () => false,
+          summary: (input) =>
+            read("sweep").pipe(Effect.orDie, Effect.as(makeSummary(input, { stack: null }))),
+        });
+        yield* Effect.gen(function* () {
+          const reactor = yield* PullRequestSyncReactor.PullRequestSyncReactor;
+          yield* reactor.start();
+          yield* Deferred.succeed(fixture.activation, undefined);
+          assert.deepStrictEqual(yield* Queue.takeN(started, 3), ["sweep", "sweep", "sweep"]);
+          const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+            read("panel").pipe(Effect.forkChild({ startImmediately: true })),
+          );
+          const remaining = yield* Queue.takeN(started, 4).pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* TestClock.adjust("1 second");
+          const result = yield* Fiber.join(remaining);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.joinAll(foreground);
+          yield* reactor.drain;
+          assert.deepStrictEqual(Option.getOrNull(result), ["panel", "panel", "panel", "panel"]);
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
