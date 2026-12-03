@@ -19,6 +19,7 @@ import {
   buildTiptapContent,
   caretTakesMarksBefore,
   ComposerBlockExtensions,
+  ComposerBoldExtension,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   ComposerCodeExtension,
@@ -1033,7 +1034,8 @@ describe("inline code entry", () => {
     const editor = new Editor({
       element: null,
       extensions: [
-        StarterKit.configure({ code: false, codeBlock: false, trailingNode: false }),
+        StarterKit.configure({ bold: false, code: false, codeBlock: false, trailingNode: false }),
+        ComposerBoldExtension,
         ComposerCodeExtension,
         ComposerCodeBlockExtension,
         stubAtom("composer-mention", { path: { default: "" }, source: { default: "" } }),
@@ -1057,6 +1059,25 @@ describe("inline code entry", () => {
       if (!handled) editor.view.dispatch(insert());
     }
   }
+
+  it.each(["use __dirname and __filename", "open __init__.py now"])(
+    "keeps typed double underscores literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+      expect(editor.state.doc.firstChild?.firstChild?.marks).toEqual([]);
+    },
+  );
+
+  it("still formats typed asterisks as bold", () => {
+    const editor = editorFor();
+    type(editor, "**bold**");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("**bold**");
+    expect(editor.state.doc.firstChild?.firstChild?.marks.map((mark) => mark.type.name)).toEqual([
+      "bold",
+    ]);
+  });
 
   it.each(["", "this is a "])(
     "formats code after %j when the opening backtick is typed last",

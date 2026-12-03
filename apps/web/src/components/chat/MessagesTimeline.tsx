@@ -1421,6 +1421,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               maintainScrollAtEndThreshold={1}
               onScroll={handleScroll}
               onItemSizeChanged={handleItemSizeChanged}
+              showsHorizontalScrollIndicator={false}
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                 topFadeEnabled && "topbar-scroll-fade",
@@ -1475,7 +1476,7 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
           </button>
         ) : null}
         {props.error !== null ? (
-          <p role="status" className="text-center text-muted-foreground text-xs">
+          <p role="status" className="wrap-anywhere text-center text-muted-foreground text-xs">
             {props.error}
           </p>
         ) : null}

@@ -693,6 +693,48 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("wraps long history errors inside the chat lane without horizontal timeline overflow", async () => {
+    setup();
+    const props = baseProps();
+    const longCursor =
+      "eyJ2IjoxLCJzZXEiOjEwMDAyMDEwLCJzdCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNpIjoidHVybi1pdGVtOnByb3ZpZGVyOmV4YW1wbGU6bmF0aXZlLWl0ZW06cHJvdmlkZXItaW5zdGFuY2UlM0FleGFtcGxlJTNBMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDEyJTNBdHVybiUzQTg0JTNBam9iJTNBMTcyIiwicCI6Mn0";
+    const error = `Remote environment endpoint http://127.0.0.1:3783/api/orchestration/threads/00000000-0000-4000-8000-000000000001/history?cursor=${longCursor}&deferWork=1&compactIds=1 timed out after 6000ms.`;
+    await using screen = await renderElement(
+      <div
+        data-chat-canvas
+        style={{ display: "flex", flexDirection: "column", height: 420, width: 920 }}
+        className="[--chat-lane-inset-end:240px]"
+      >
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[message("Latest turn")]}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error,
+            onLoadEarlier: () => {},
+          }}
+        />
+      </div>,
+    );
+
+    const status = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLElement>(
+        '.chat-content-lane > p[role="status"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const lane = status.closest<HTMLElement>(".chat-content-lane")!;
+    const viewport = props.listRef.current!.getScrollableNode()!;
+
+    await vi.waitFor(() => {
+      expect(getComputedStyle(viewport).overflowX).toBe("hidden");
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      expect(status.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    });
+  });
+
   it("keeps minimap marks apart in a thread with many user messages", async () => {
     setup();
     const entries = Array.from({ length: 400 }, (_, index) =>
