@@ -12,6 +12,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ChatCanvasContext } from "../chat/ChatCanvasContext";
+import { ComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { resolveChatCanvasLayout } from "../chat/chatCanvasLayout";
 import {
   browserMiniPlayerSource,
@@ -104,6 +105,41 @@ function Player() {
     </ChatCanvasContext>
   );
 }
+
+it("keeps composer suggestions clickable over a floating browser preview", async () => {
+  await page.viewport(390, 844);
+  const composer = document.createElement("div");
+  composer.style.cssText =
+    "position:fixed;left:0;right:0;bottom:0;height:80px;--chat-composer-drawer-inset:0";
+  document.body.append(composer);
+  try {
+    await using screen = await render(
+      <>
+        <Player />
+        <ComposerCommandMenuLayer anchor={composer}>
+          <button type="button" className="h-[600px]">
+            Insert file
+          </button>
+        </ComposerCommandMenuLayer>
+      </>,
+      { router: false },
+    );
+    const player = screen.container.querySelector<HTMLElement>("[data-preview-mini-player]");
+    if (!player) throw new Error("Expected floating browser preview");
+    const target = page.getByRole("button", { name: "Insert file" }).element();
+    const playerBox = player.getBoundingClientRect();
+    const targetBox = target.getBoundingClientRect();
+    const x =
+      (Math.max(playerBox.left, targetBox.left) + Math.min(playerBox.right, targetBox.right)) / 2;
+    const y =
+      (Math.max(playerBox.top, targetBox.top) + Math.min(playerBox.bottom, targetBox.bottom)) / 2;
+    expect(x).toBeLessThan(Math.min(playerBox.right, targetBox.right));
+    expect(y).toBeLessThan(Math.min(playerBox.bottom, targetBox.bottom));
+    expect(target.contains(document.elementFromPoint(x, y))).toBe(true);
+  } finally {
+    composer.remove();
+  }
+});
 
 describe("mobile floating browser preview", () => {
   it("renders the load failure over the floating browser surface", async () => {
