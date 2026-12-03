@@ -13,7 +13,10 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
-import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
+import {
+  shouldTypeToFocusComposer,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
@@ -30,6 +33,7 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
+const PANEL_SHORTCUT_BLOCKING_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-workspace-right-panel])`;
 
 interface ChatShortcutsInput {
   readonly enabled: boolean;
@@ -103,6 +107,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (
+      (command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        command === "terminal.toggle") &&
+      document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER)
+    )
+      return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??

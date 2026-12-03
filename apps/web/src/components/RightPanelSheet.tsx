@@ -32,6 +32,7 @@ export function RightPanelSheet(props: {
         showCloseButton={false}
         keepMounted
         variant="right-panel"
+        data-workspace-right-panel=""
       >
         <div className="sr-only">
           <SheetTitle>Workspace panel</SheetTitle>
