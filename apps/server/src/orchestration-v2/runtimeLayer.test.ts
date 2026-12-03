@@ -9604,6 +9604,32 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
       );
       assert.isUndefined(after.thread.pullRequests?.[0]?.watch);
       assert.isDefined(after.thread.pullRequests?.[0]?.endedWatch);
+      const endedWatch = after.thread.pullRequests?.[0]?.endedWatch;
+      assert.isDefined(endedWatch);
+      yield* orchestrator
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("runtime-layer-move-pr-stale-read"),
+          threadId,
+          host: "github.com",
+          repository: "example/source",
+          number: 7,
+          startedAt: endedWatch!.startedAt,
+          watch: null,
+          wake: {
+            messageId: MessageId.make("runtime-layer-move-pr-stale-wake"),
+            text: "This pull request merged in the previous project.",
+            notification: {
+              source: { kind: "monitor" },
+              outcome: "completed",
+              summary: "PR merged",
+            },
+          },
+        })
+        .pipe(Effect.flip);
+      const afterRead = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(afterRead.messages, after.messages);
+      assert.deepEqual(afterRead.runs, after.runs);
       const detached = moved.storedEvents.flatMap((stored) =>
         stored.event.type === "provider-session.detached" ? [stored.event] : [],
       )[0];
