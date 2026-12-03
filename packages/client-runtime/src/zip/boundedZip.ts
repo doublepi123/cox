@@ -39,8 +39,11 @@ export async function boundedZip(
     markupLimit?: number;
     password?: string | undefined;
     maxEntries?: number;
+    signal?: AbortSignal | undefined;
   } = {},
 ) {
+  const { signal } = limits;
+  signal?.throwIfAborted();
   if (bytes.byteLength > ARCHIVE_MAX_BYTES)
     throw new Error("Preview limited to files under 50 MB.");
   const maxEntries = limits.maxEntries ?? ARCHIVE_MAX_ENTRIES;
@@ -56,11 +59,12 @@ export async function boundedZip(
       ),
       xmlLimit: limits.xmlLimit ?? 8 * 1024 * 1024,
       markupLimit: limits.markupLimit,
-      signal: undefined,
+      signal,
       decodeFileName,
     });
   }
   const zip = await JSZip.loadAsync(bytes, { decodeFileName });
+  signal?.throwIfAborted();
   const entries = Object.values(zip.files);
   if (entries.length > maxEntries)
     throw new Error("This archive contains more than 2,048 entries.");
@@ -81,8 +85,13 @@ export async function boundedZip(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
+      const stop = (cause: unknown) => {
+        stream.pause();
+        reject(cause);
+      };
       stream
         .on("data", (chunk) => {
+          if (signal?.aborted) return stop(signal.reason);
           total += chunk.length;
           length += chunk.length;
           // Word relationship targets can use arbitrary extensions, so count every part.
@@ -96,18 +105,18 @@ export async function boundedZip(
             length > entryLimit ||
             (isXmlEntry && length > (limits.xmlLimit ?? 8 * 1024 * 1024))
           ) {
-            stream.pause();
-            reject(
+            stop(
               new Error(
                 "The expanded archive exceeds the preview size or compression ratio limit.",
               ),
             );
           } else chunks.push(chunk);
         })
-        .on("error", reject)
+        .on("error", (cause) => stop(signal?.aborted ? signal.reason : cause))
         .on("end", resolve)
         .resume();
     });
+    signal?.throwIfAborted();
     const content = new Uint8Array(length);
     let offset = 0;
     for (const chunk of chunks) {
