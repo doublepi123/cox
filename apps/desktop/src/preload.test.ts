@@ -75,6 +75,14 @@ describe("desktop preload connection roles", () => {
     expect(bridge.applyBackendUpdate).toBeUndefined();
   });
 
+  it("exposes the native menu language to local windows", () => {
+    const args = ["--cox-window-kind=main", "--cox-system-language=zh-CN"];
+    const { bridge } = loadBridge(args);
+    expect(bridge.getSystemLanguage).toBeTypeOf("function");
+    expect((bridge.getSystemLanguage as () => string)()).toBe("zh-CN");
+    expect(loadBridge([...args, "--cox-remote=true"]).bridge.getSystemLanguage).toBeUndefined();
+  });
+
   it("retains separate settings roles and update methods for the local primary", () => {
     const { bridge } = loadBridge(["--cox-window-kind=main"]);
     expect(bridge.windowKind).toBe("main");

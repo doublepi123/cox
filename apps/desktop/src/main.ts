@@ -499,6 +499,7 @@ function createDesktopWindow(
       partition,
       additionalArguments: [
         "--cox-window-kind=" + kind,
+        ...(!remote ? ["--cox-system-language=" + systemLocale()] : []),
         ...(remote ? ["--cox-remote=true"] : []),
         ...(satellite ? ["--cox-satellite=true"] : []),
       ],

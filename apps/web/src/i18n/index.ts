@@ -31,7 +31,9 @@ function deviceLanguages(): readonly string[] {
 }
 
 export function getLanguage(): Language {
-  return resolveLanguage(preference, deviceLanguages());
+  const systemLanguage =
+    typeof window === "undefined" ? undefined : window.coxDesktop?.getSystemLanguage?.();
+  return resolveLanguage(preference, deviceLanguages(), systemLanguage);
 }
 
 export function getFormattingLocale() {

@@ -426,6 +426,9 @@ describe("desktop connection manager windows", () => {
     fixture.locale = "en-GB";
     await start();
     expect(primary().webContents.session.setSpellCheckerLanguages).toHaveBeenCalledWith(["en-GB"]);
+    expect(primary().options.webPreferences?.additionalArguments).toContain(
+      "--cox-system-language=en-GB",
+    );
   });
 
   it("uses the PATH from a login shell that needs more than five seconds", async () => {

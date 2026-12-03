@@ -55,6 +55,10 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
   ? shellBridge
   : {
       ...shellBridge,
+      getSystemLanguage: () => {
+        const prefix = "--cox-system-language=";
+        return process.argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
+      },
       ...(process.platform === "darwin" || process.platform === "win32"
         ? {
             startBrowserLink: (threadId: string) =>

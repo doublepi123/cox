@@ -21,8 +21,11 @@ export function detectDeviceLanguage(languages: readonly string[]): Language {
 export function resolveLanguage(
   preference: LanguagePreference,
   languages: readonly string[],
+  systemLanguage?: string,
 ): Language {
-  return preference === "system" ? detectDeviceLanguage(languages) : preference;
+  return preference === "system"
+    ? detectDeviceLanguage(systemLanguage ? [systemLanguage] : languages)
+    : preference;
 }
 
 export function resolveFormattingLocale(

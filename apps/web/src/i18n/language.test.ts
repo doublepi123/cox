@@ -45,6 +45,13 @@ describe("device language", () => {
     expect(resolveLanguage("system", ["zh-CN"])).toBe("zh");
   });
 
+  it("resolves the desktop system preference from the locale used by native menus", () => {
+    expect(resolveLanguage("system", ["en-US"], "zh-CN")).toBe("zh");
+    expect(resolveLanguage("system", ["zh-CN"], "fr-FR")).toBe("en");
+    expect(resolveLanguage("system", ["zh-CN"])).toBe("zh");
+    expect(resolveLanguage("en", ["en-US"], "zh-CN")).toBe("en");
+  });
+
   it.each([null, undefined, "", "fr", "ZH", {}, 1])("ignores malformed preference %j", (value) => {
     expect(parseLanguagePreference(value)).toBe("system");
   });
