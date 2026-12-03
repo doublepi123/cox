@@ -34,6 +34,10 @@ describe("textDirection", () => {
     ["a tie, by its first word", "React مكتبة", "ltr"],
     ["a tie that opens in Arabic", "مكتبة React", "rtl"],
     ["Arabic around numbers and punctuation", "عدّل السطر 42، ثم شغّل الاختبارات (3)", "rtl"],
+    ["sentences split by fullwidth question marks", "שלום! This is English？ مرحبا", "rtl"],
+    ["sentences split by fullwidth exclamation marks", "שלום! This is English！ مرحبا", "rtl"],
+    ["sentences split by fullwidth full stops", "שלום! This is English． مرحبا", "rtl"],
+    ["an abbreviation with fullwidth dots", "שלום! Try an Arabic greeting, i．e． مرحبا", "ltr"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });
