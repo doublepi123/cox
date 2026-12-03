@@ -3,9 +3,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon } from "lucide-react";
 import { Maximize2, Minimize2 } from "lucide";
 import { MorphIcon } from "~/components/MorphIcon";
-import { memo, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
@@ -50,6 +51,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleThreadPanel,
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
+  const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle
       pressed={threadPanelOpen}
@@ -124,7 +126,18 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             pressed={rightPanelOpen}
-            onPressedChange={onToggleRightPanel}
+            onPointerDown={() => {
+              closeFromPanelByPointer.current =
+                rightPanelOpen &&
+                document.activeElement?.closest('[data-workspace-area="panel"]') != null;
+            }}
+            onPressedChange={(_pressed, { event }) => {
+              const focusContent =
+                event instanceof MouseEvent && event.detail > 0 && closeFromPanelByPointer.current;
+              closeFromPanelByPointer.current = false;
+              onToggleRightPanel();
+              if (focusContent) requestWorkspaceContentFocus();
+            }}
             aria-label="Toggle right panel"
             data-right-panel-toggle
             variant="ghost"

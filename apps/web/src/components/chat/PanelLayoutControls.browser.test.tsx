@@ -1,9 +1,11 @@
-import { page } from "vite-plus/test/browser";
+import { useState } from "react";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "../../lib/workspaceFocus";
 import { PopoverCreateHandle } from "../ui/popover";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./PanelLayoutControls";
 
@@ -77,5 +79,75 @@ describe("panel layout controls", () => {
     }
     expect(rectangles[0]!.right).toBeLessThanOrEqual(rectangles[1]!.left);
     expect(rectangles[1]!.right).toBeLessThanOrEqual(rectangles[2]!.left);
+  });
+});
+
+function Workspace() {
+  const [open, setOpen] = useState(true);
+  return (
+    <div>
+      <div data-workspace-area="composer">
+        <input aria-label="Message main thread" />
+      </div>
+      <PanelLayoutControls
+        showThreadPanelControl={false}
+        showTerminalControl={false}
+        terminalAvailable={false}
+        terminalOpen={false}
+        terminalShortcutLabel={null}
+        threadPanelOpen={false}
+        threadPanelPresentation="inline"
+        threadPanelShortcutLabel={null}
+        rightPanelAvailable
+        rightPanelOpen={open}
+        rightPanelShortcutLabel={null}
+        onToggleTerminal={() => {}}
+        onToggleThreadPanel={() => {}}
+        onToggleRightPanel={() => setOpen((value) => !value)}
+      />
+      {open ? (
+        <div data-workspace-area="panel">
+          <input aria-label="Message side chat" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+describe("PanelLayoutControls right panel toggle", () => {
+  it("focuses the chat composer when a click closes the panel from inside it", async () => {
+    await using screen = await render(<Workspace />);
+    if (!screen.router) throw new Error("Expected a workspace router");
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(screen.router) };
+    await userEvent.click(screen.getByRole("textbox", { name: "Message side chat" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Message main thread" }))
+      .toHaveFocus();
+  });
+
+  it("keeps focus on the toggle when a keyboard close follows a press released off it", async () => {
+    await using screen = await render(<Workspace />);
+    if (!screen.router) throw new Error("Expected a workspace router");
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(screen.router) };
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    await userEvent.click(screen.getByRole("textbox", { name: "Message side chat" }));
+    await act(() =>
+      toggle.element().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })),
+    );
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(toggle).toHaveFocus();
+
+    const focusRequests = getWorkspaceFocusRequestVersion();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Message side chat" }))
+      .not.toBeInTheDocument();
+    expect(getWorkspaceFocusRequestVersion()).toBe(focusRequests);
+    await expect.element(toggle).toHaveFocus();
   });
 });
