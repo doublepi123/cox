@@ -216,6 +216,7 @@ function setup(failedBaseRef: string | null) {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
       keepSelectionOnOpenThreadKey: null,
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
@@ -1354,4 +1355,69 @@ it("shows the checked-out branch changes when Changes becomes visible", async ()
   await expect
     .element(screen.getByRole("option", { name: "next.txt", exact: true }))
     .toBeInTheDocument();
+});
+
+it("keeps a selected commit in its repository when Diff is remounted", async () => {
+  using context = setup("origin/orphan");
+  const repository = cwd + "/api";
+  state.project = { ...state.project, trackedFolders: [{ name: "api", path: repository }] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+      },
+    }),
+  );
+  state.commits = Atom.make(
+    AsyncResult.success({
+      commits: [
+        { sha: "abc123", subject: "Add API notes", committedAt: "2026-11-10T00:00:00.000Z" },
+      ],
+      truncated: false,
+    }),
+  );
+  const base = preview();
+  state.previews.set(
+    null,
+    Atom.make(
+      AsyncResult.success({
+        ...base,
+        sources: [
+          ...base.sources,
+          {
+            ...base.sources[0]!,
+            kind: "commit" as const,
+            headRef: "abc123",
+            commitSubject: "Add API notes",
+            files: [{ path: "api-notes.txt", previousPath: null, additions: 1, deletions: 0 }],
+          },
+        ],
+      }),
+    ),
+  );
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+  const panel = (show: boolean) => (
+    <RegistryContext.Provider value={context.registry}>
+      {show && (
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      )}
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(panel(true));
+  await userEvent.click(screen.getByRole("button", { name: /^Repository:/ }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "api", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "Commits", exact: true }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: /Add API notes/ }));
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Add API notes" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+  await screen.rerender(panel(false));
+  await screen.rerender(panel(true));
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Add API notes" }))
+    .toBeVisible();
 });

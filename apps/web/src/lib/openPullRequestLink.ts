@@ -188,7 +188,9 @@ export function useOpenChangeRequestLink(
                 useRightPanelStore.getState().byThreadKey,
                 resolvedThreadRef,
               ) === "diff";
-            useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha, !diffOpen);
+            useDiffPanelStore
+              .getState()
+              .selectCommit(resolvedThreadRef, commit.sha, null, !diffOpen);
             useRightPanelStore.getState().open(resolvedThreadRef, "diff");
             return;
           }
