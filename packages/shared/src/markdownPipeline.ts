@@ -10,6 +10,7 @@ import type {
 } from "mdast";
 import { isLocalEditorFileUrl } from "@t3tools/contracts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
+import { rehypePreserveImageSourceMeta } from "./markdownHast.ts";
 import { type PluggableList, type Processor, unified } from "unified";
 import remarkParse from "remark-parse";
 import type { Transformer } from "unified";
@@ -36,7 +37,6 @@ import {
   remarkCodexDirectives,
 } from "./codexMarkdownDirectives.ts";
 import {
-  isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
   parseMarkdownSandboxFileLink,
   SCRIPT_PUNCTUATION,
@@ -51,44 +51,6 @@ type MarkdownImageHastNode = {
   properties?: Record<string, unknown>;
   children?: MarkdownImageHastNode[];
 };
-
-function meaningfulHastChildren(node: MarkdownImageHastNode): MarkdownImageHastNode[] {
-  return (node.children ?? []).filter(
-    (child) => !(child.type === "text" && (child as { value?: string }).value?.trim() === ""),
-  );
-}
-
-const STANDALONE_IMAGE_BLOCKS = new Set([
-  "p",
-  "div",
-  "li",
-  "td",
-  "th",
-  "figure",
-  "center",
-  "blockquote",
-]);
-
-function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode | undefined {
-  const children = meaningfulHastChildren(node);
-  if (children.length !== 1) return undefined;
-  const only = children[0];
-  if (only?.type !== "element") return undefined;
-  if (only.tagName === "img") return only;
-  return only.tagName === "a" || only.tagName === "strong" || only.tagName === "em"
-    ? soleImageDescendant(only)
-    : undefined;
-}
-
-function markStandaloneImages(node: MarkdownImageHastNode) {
-  if (node.type === "root" || (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName))) {
-    const image = soleImageDescendant(node);
-    if (image) image.properties = { ...image.properties, dataStandalone: true };
-  }
-  node.children?.forEach((child) => {
-    if (child.type === "element") markStandaloneImages(child);
-  });
-}
 
 function rehypePreserveBareAnchorPlaceholders() {
   return (tree: MarkdownImageHastNode) => {
@@ -136,67 +98,8 @@ function rehypePreserveBareAnchorPlaceholders() {
   };
 }
 
-const COLOR_SCHEME_MEDIA = /^\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/i;
-const FIRST_SRCSET_URL = /^[\t\n\f\r ]*([^\t\n\f\r ]+)/;
-
-/**
- * The renderer resolves an `<img>`'s `src` (workspace files, host media) but never a `<source>`'s
- * `srcset`, which would load unresolved whenever its media matched. A color-scheme source moves
- * onto the `<img>` for the renderer to pick by theme; every source is then dropped.
- */
-function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
-  if (!picture.children) return;
-  const image = picture.children.find((child) => child.tagName === "img");
-  for (const source of picture.children) {
-    if (source.tagName !== "source" || !image) continue;
-    const media = source.properties?.media;
-    const scheme = typeof media === "string" ? COLOR_SCHEME_MEDIA.exec(media)?.[1] : undefined;
-    const srcSet = source.properties?.srcSet;
-    const candidate = Array.isArray(srcSet) ? srcSet[0] : srcSet;
-    const url =
-      typeof candidate === "string"
-        ? (FIRST_SRCSET_URL.exec(candidate)?.[1]?.replace(/,+$/, "") ?? "")
-        : "";
-    const key = scheme?.toLowerCase() === "dark" ? "dataDarkSrc" : "dataLightSrc";
-    // As in a browser, the first source that matches a scheme is the one shown.
-    if (scheme && url && image.properties?.[key] === undefined) {
-      // The sanitizer reads a drive letter as a protocol; as a file URL it resolves to the same path.
-      const value = isWindowsDrivePathHref(url) ? `file:///${url.replaceAll("\\", "/")}` : url;
-      image.properties = { ...image.properties, [key]: value };
-    }
-  }
-  picture.children = picture.children.filter((child) => child.tagName !== "source");
-}
-
 function normalizeHttpScheme(url: string): string {
   return url.replace(/^(?:https?|file):/i, (scheme) => scheme.toLowerCase());
-}
-
-function rehypePreserveImageSourceMeta() {
-  return (tree: MarkdownImageHastNode) => {
-    const visit = (node: MarkdownImageHastNode) => {
-      const src = node.properties?.src;
-      const title = node.properties?.title;
-      if (node.type === "element" && node.tagName === "picture") {
-        moveColorSchemeSourcesToImage(node);
-      }
-      if (node.type === "element" && node.tagName === "img") {
-        node.properties = {
-          ...node.properties,
-          ...(typeof src === "string" && isWindowsDrivePathHref(src) ? { dataLocalSrc: src } : {}),
-          ...(typeof title === "string" ? { dataMarkdownTitle: title } : {}),
-        };
-        for (const key of ["src", "dataDarkSrc", "dataLightSrc"]) {
-          const value = node.properties[key];
-          if (typeof value === "string") node.properties[key] = normalizeHttpScheme(value);
-        }
-      }
-      node.children?.forEach(visit);
-    };
-
-    visit(tree);
-    markStandaloneImages(tree);
-  };
 }
 
 function rehypeNormalizeLocalFileLinks() {

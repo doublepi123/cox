@@ -210,6 +210,31 @@ it("loads a host image through the page's own route when there is no environment
   );
 });
 
+it("keeps a frame for a failed standalone picture but not for an inline picture", async () => {
+  setup();
+  await using screen = await render(
+    <HostImageUrlContext value={() => "data:image/png;base64,broken"}>
+      <ChatMarkdown
+        cwd={undefined}
+        parseRawHtml
+        text={[
+          "## Preview",
+          "",
+          "<picture>",
+          '<img src="/work/standalone.png" alt="Standalone">',
+          "</picture>",
+          "",
+          'Inline <picture><img src="/work/inline.png" alt="Inline"></picture> caption.',
+        ].join("\n")}
+      />
+    </HostImageUrlContext>,
+  );
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Image unavailable · Standalone");
+  await expect.element(screen.getByText("Image unavailable · Inline")).toBeVisible();
+});
+
 it("sizes a raw HTML image by width and height written with px units", async () => {
   setup();
   const largeImage = `data:image/svg+xml,${encodeURIComponent(
