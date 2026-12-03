@@ -271,8 +271,7 @@ export function useThreadFindNavigation({
       entries.some((entry) => entry.id === match.entryId)
     )
       return;
-    if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
-      return;
+    if (!historyControls?.hasMoreHistory || historyControls.loading) return;
     const cursor = entries[0]?.id ?? "first";
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);

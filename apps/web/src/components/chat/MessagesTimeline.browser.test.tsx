@@ -1938,6 +1938,62 @@ describe("MessagesTimeline thread find", () => {
   }
   const released = { source: "command", releasesFollow: true };
 
+  it("requests a later unloaded match after an earlier history request fails", async () => {
+    setup();
+    const base = baseProps();
+    const first = message("Needle first", {}, "find-first");
+    const second = message("Needle second", {}, "find-second");
+    const third = message("Needle third", {}, "find-third");
+    const latest = message("Latest loaded turn", {}, "find-latest");
+    const requests: string[] = [];
+
+    function Timeline() {
+      const [selected, setSelected] = useState(0);
+      const [error, setError] = useState<string | null>(null);
+      const [loaded, setLoaded] = useState(false);
+      const matches = [first, second, third];
+      const active = matches[selected]!;
+      return (
+        <>
+          <button type="button" onClick={() => setSelected((value) => Math.min(value + 1, 2))}>
+            Next unloaded match
+          </button>
+          <MessagesTimeline
+            {...base}
+            timelineEntries={loaded ? [first, second, third, latest] : [first, latest]}
+            liveFollowEnabled={false}
+            findOpen
+            findExpanded
+            findQuery="Needle"
+            findNavigationId={selected + 1}
+            activeFindMatch={{ entryId: active.id, runId: null, occurrence: 0 }}
+            historyControls={{
+              hasMoreHistory: true,
+              loading: false,
+              error,
+              onLoadEarlier: (target) => {
+                if (target) requests.push(target);
+                if (target === second.id) setError("History page failed");
+                if (target === third.id) {
+                  setLoaded(true);
+                  setError(null);
+                }
+              },
+            }}
+          />
+        </>
+      );
+    }
+
+    await using screen = await renderElement(<Timeline />);
+    await click(screen.button("Next unloaded match"));
+    await vi.waitFor(() => expect(requests).toEqual([second.id]));
+    await expect.element(screen.getByText("History page failed")).toBeVisible();
+    await click(screen.button("Next unloaded match"));
+    await vi.waitFor(() => expect(requests).toEqual([second.id, third.id]));
+    await expect.element(screen.getByText("Needle third", { exact: true })).toBeVisible();
+  });
+
   it("reveals the previous match in a table without scrolling a sibling table", async () => {
     setup();
     const columns = Array.from({ length: 12 }, (_, index) => `DiagnosticsColumn${index}`);
