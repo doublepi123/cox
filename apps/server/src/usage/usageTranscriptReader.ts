@@ -111,7 +111,7 @@ export async function listTranscriptFiles(
     for (const [index, path] of queue) {
       try {
         const stats = await NodeFSP.stat(path);
-        if (stats.mtimeMs >= sinceMs) {
+        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
       } catch (error) {

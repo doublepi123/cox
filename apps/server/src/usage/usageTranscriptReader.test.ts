@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
+import { execFileSync } from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -77,6 +78,21 @@ function codexUsageLine(outputTokens: number, secondsOffset: number): string {
 }
 
 describe("compressed transcripts", () => {
+  it.skipIf(process.platform === "win32")(
+    "lists regular files without queuing a named pipe",
+    async () => {
+      const ordinary = NodePath.join(dir, "ordinary.jsonl");
+      await NodeFSP.writeFile(ordinary, claudeLine(1, 5));
+      execFileSync("mkfifo", [NodePath.join(dir, "session.jsonl")]);
+      const listed = await listTranscriptFiles(dir, 0);
+      assert.deepStrictEqual(
+        listed.files.map((file) => file.path),
+        [ordinary],
+      );
+      assert.strictEqual(listed.failedPaths, 0);
+    },
+  );
+
   it("discovers nested plain and zstd JSONL files within the requested window", async () => {
     const nested = NodePath.join(dir, "nested");
     await NodeFSP.mkdir(nested);
