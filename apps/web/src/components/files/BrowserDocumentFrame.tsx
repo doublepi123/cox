@@ -113,7 +113,7 @@ function PdfDocumentRevision(props: {
   ) : (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
-        src={src}
+        src={props.src}
         title={props.title}
         initialView={props.initialView}
         onViewChange={props.onViewChange}

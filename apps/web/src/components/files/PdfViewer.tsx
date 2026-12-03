@@ -252,6 +252,13 @@ export default function PdfViewer(props: {
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [revision, setRevision] = useState(0);
+  const [src, setSrc] = useState(props.src);
+  const [retrying, setRetrying] = useState(false);
+  if (retrying && src !== props.src) {
+    setSrc(props.src);
+    setError(null);
+    setPdf(null);
+  }
   const [ratios, setRatios] = useState<number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -279,13 +286,14 @@ export default function PdfViewer(props: {
       }, 30_000);
     let timeout = startTimeout();
     void readBoundedDocument(
-      props.src,
+      src,
       controller.signal,
       50 * 1024 * 1024,
       revision > 0 ? "reload" : "default",
     )
       .then(async (bytes) => {
         controller.signal.throwIfAborted();
+        setRetrying(false);
         task = openPdf(bytes);
         task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
           if (controller.signal.aborted) return;
@@ -329,7 +337,7 @@ export default function PdfViewer(props: {
       clearTimeout(timeout);
       void task?.destroy();
     };
-  }, [props.src, revision, initialPage]);
+  }, [src, revision, initialPage]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the PDF viewport before paint and observe resizes for fit-width sizing and visible-page selection.
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -584,6 +592,7 @@ export default function PdfViewer(props: {
             onRetry={() => {
               setError(null);
               setPdf(null);
+              setRetrying(true);
               setRevision((value) => value + 1);
             }}
           />
