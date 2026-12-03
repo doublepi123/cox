@@ -198,3 +198,34 @@ describe("preview stream agent pointer", () => {
     });
   });
 });
+
+describe("preview stream host setup", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([false, true])("reports the setup command with a text frame (%s)", (hasFrame) => {
+    const onHostSetup = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onHostSetup,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    const command = "sudo /opt/cox/bin/cox browser setup --base-dir /srv/a-long-server-home/.cox";
+    const fallback = "sudo npx cox browser setup";
+    const socket = FakeSocket.current;
+    if (hasFrame) socket.message(JSON.stringify({ type: "hostSetup", need: "libraries", command }));
+    socket.dispatchEvent(
+      Object.assign(new Event("close"), {
+        code: 4503,
+        reason: JSON.stringify({ need: "libraries", command: fallback }),
+      }),
+    );
+    expect(onHostSetup).toHaveBeenCalledExactlyOnceWith({
+      need: "libraries",
+      command: hasFrame ? command : fallback,
+    });
+    client.stop();
+  });
+});

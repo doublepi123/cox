@@ -265,6 +265,7 @@ export function createPreviewStreamClient(
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
+    let hostSetup: PreviewStreamHostSetup | undefined;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
@@ -309,7 +310,9 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
       } = message as Record<string, unknown>;
-      if (
+      if (type === "hostSetup") {
+        hostSetup = decodeHostSetup(message) ?? hostSetup;
+      } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
         typeof multiple === "boolean" &&
@@ -407,7 +410,7 @@ export function createPreviewStreamClient(
       }
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
-        events.onHostSetup?.(decodeHostSetup(event.reason));
+        events.onHostSetup?.(hostSetup ?? decodeHostSetupCloseReason(event.reason));
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
@@ -494,18 +497,22 @@ export function createPreviewFramePainter(
   };
 }
 
-const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
+function decodeHostSetup(message: unknown): PreviewStreamHostSetup | undefined {
+  if (typeof message !== "object" || message === null) return undefined;
+  const { need, command } = message as Record<string, unknown>;
+  if ((need === "sandbox" || need === "libraries") && typeof command === "string") {
+    return { need, command };
+  }
+  return undefined;
+}
+
+function decodeHostSetupCloseReason(reason: string): PreviewStreamHostSetup {
   try {
-    const value = JSON.parse(reason) as Partial<PreviewStreamHostSetup>;
-    if (
-      (value.need === "sandbox" || value.need === "libraries") &&
-      typeof value.command === "string"
-    ) {
-      return { need: value.need, command: value.command };
-    }
+    const setup = decodeHostSetup(JSON.parse(reason));
+    if (setup) return setup;
   } catch {}
-  return { need: "sandbox", command: "sudo npx t3 browser setup" };
-};
+  return { need: "sandbox", command: "sudo npx cox browser setup" };
+}
 
 export const previewStreamHostSetupMessage = (setup: PreviewStreamHostSetup) =>
   setup.need === "sandbox"
