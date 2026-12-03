@@ -504,13 +504,13 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("names the agents using the most CPU while work waits for one", () =>
     Effect.gen(function* () {
-      setup();
+      setup(1);
       const hostResources = yield* HostResources.HostResources;
       const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("5200 millis");
       const [first, second] = yield* Fiber.join(samples);
       expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
       // One reading cannot tell CPU use; the next one, 15 s of CPU in 5 s, can.
@@ -519,6 +519,38 @@ describe("HostResources pressure on Linux", () => {
         { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 3 },
       ]);
     }).pipe(Effect.provide(pressured({}))),
+  );
+
+  it.effect.each([
+    { name: "an unrelated quota", at: null, expected: "none" },
+    { name: "its own quota", at: cgroup, expected: "severe" },
+    { name: "an ancestor quota", at: "/sys/fs/cgroup/t3.slice", expected: "severe" },
+  ] as const)("grades CPU PSI while waiting on $name", ({ at, expected }) =>
+    Effect.gen(function* () {
+      setup(0.05);
+      const service = yield* HostResources.HostResources;
+      const first = yield* Effect.forkChild(service.readPressure);
+      yield* TestClock.adjust("200 millis");
+      expect((yield* Fiber.join(first)).cpu).toBe(expected);
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.readPressure).cpu).toBe(expected);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          ...unlimitedCgroup,
+          ...(at === null
+            ? {}
+            : {
+                [`${at}/cpu.max`]: ["200000 100000\n"],
+                [`${at}/cpu.stat`]: [
+                  "usage_usec 0\n",
+                  "usage_usec 400000\n",
+                  "usage_usec 10400000\n",
+                ],
+              }),
+        }),
+      ),
+    ),
   );
 
   it.effect("reports a nearly full disk with its free space", () =>
