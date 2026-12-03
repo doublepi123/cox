@@ -822,6 +822,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       const report = { html: `<table>${rows.join("")}</table>`, title: "Revenue", height: 240 };
       const failed = { ...report, html: "<p>Revenue</p>" };
       const errored = { ...report, html: "<p>Revenue error</p>" };
+      const editError = "target content not found in the file";
       const adapter = yield* makeAntigravityAdapterV2({
         profileDirectory,
         instanceId,
@@ -858,6 +859,31 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                             update,
                           }),
                         );
+                  for (const hasContent of [true, false]) {
+                    const toolCallId = hasContent ? "failed-edit-content" : "failed-edit";
+                    yield* send({
+                      sessionUpdate: "tool_call",
+                      toolCallId,
+                      kind: "edit",
+                      title: "File example.py",
+                      status: "in_progress",
+                      locations: [{ path: "/project/example.py" }],
+                      rawInput: { Path: "/project/example.py", Target: "old", Replacement: "new" },
+                    });
+                    yield* send({
+                      sessionUpdate: "tool_call_update",
+                      toolCallId,
+                      status: "failed",
+                      rawOutput: editError,
+                      ...(hasContent
+                        ? {
+                            content: [
+                              { type: "content", content: { type: "text", text: editError } },
+                            ],
+                          }
+                        : {}),
+                    });
+                  }
                   const calls = [
                     ["published", report],
                     ["unpublished", { ...report, html: "<p>Costs</p>" }],
@@ -1012,6 +1038,18 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           Stream.runCollect,
         ),
       );
+      for (const nativeId of ["failed-edit-content", "failed-edit"]) {
+        const event = events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === nativeId,
+        );
+        if (event?.type !== "turn_item.updated") throw new Error("Missing failed edit event");
+        const item = event.turnItem;
+        assert.equal(item.type, "file_change");
+        assert.equal(item.status, "failed");
+        assert.equal(item.type === "file_change" ? item.diffStr : undefined, editError);
+      }
       const completed = events.findLast(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
