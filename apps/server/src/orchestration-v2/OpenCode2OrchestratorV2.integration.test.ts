@@ -60,13 +60,25 @@ const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry
 });
 const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntry =>
   entry.type === "runtime_exit" ? entry : { ...entry, label };
+const mcpServerNames = new Map([
+  ["opencode2-model-switch-message", "cox-604156c36d113463"],
+  ["opencode2-model-switch-thread-settings", "cox-0aa8dc9909220b3d"],
+  ["opencode2-mode-change", "cox-5004375af7d141b9"],
+  ["opencode2-plan-rules", "cox-71b6429aeca43705"],
+  ["opencode2-queued-cancel", "cox-a0d367aacc7075cd"],
+]);
+
 /** MCP rules are last-match-wins; allow this thread after denying all T3 servers. */
-const mcpRules = (name: string) => [
-  { action: "t3-code-*", resource: "*", effect: "deny" },
-  { action: "cox-*", resource: "*", effect: "deny" },
-  { action: `cox-thread_${name}_*`, resource: "*", effect: "allow" },
-  { action: "coxu-*", resource: "*", effect: "deny" },
-];
+const mcpRules = (name: string) => {
+  const serverName = mcpServerNames.get(name);
+  assert.isDefined(serverName, name);
+  return [
+    { action: "t3-code-*", resource: "*", effect: "deny" },
+    { action: "cox-*", resource: "*", effect: "deny" },
+    { action: `${serverName}_*`, resource: "*", effect: "allow" },
+    { action: "coxu-*", resource: "*", effect: "deny" },
+  ];
+};
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
 const t3Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];

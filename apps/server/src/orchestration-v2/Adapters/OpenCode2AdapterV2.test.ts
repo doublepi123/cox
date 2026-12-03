@@ -1,4 +1,5 @@
 import * as NodeURL from "node:url";
+import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -94,7 +95,7 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "cox-*", resource: "*", effect: "deny" },
-  { action: "cox-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
+  { action: "cox-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "coxu-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
@@ -4011,7 +4012,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         browserToolsAvailable: false,
       });
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-      const server = "cox-thread_opencode2-adapter";
+      const server = "cox-c26f2f1fb6fbbcc2";
       const add = out("mcp.add", {
         server,
         "location[directory]": WORK,
@@ -4189,13 +4190,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         `${project}:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5`,
         "thread:delegated-task:command%3Amcp%3A48bef2bf-6d0e-4f7a-9c3b-2e5d8a1f7c40%3Adelegate-task%3Around1",
         "thread:delegated-task:command%3Amcp%3A48bef2bf-6d0e-4f7a-9c3b-2e5d8a1f7c40%3Adelegate-task%3Around2",
+        "d4ecfe87-382d-47a5-80cc-e86859fc985e",
       ];
       const names = yield* Effect.forEach(ids, t3McpServerName);
-      for (const name of names) assert.match(name, /^cox-[A-Za-z0-9_-]{1,56}$/);
+      for (const name of names) {
+        for (const tool of T3_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
+      }
       assert.equal(new Set(names).size, ids.length);
       assert.deepEqual(yield* Effect.forEach(ids, t3McpServerName), names);
       assert.equal(names[0], "cox-63abb5df2b188bdd");
-      assert.equal(yield* t3McpServerName(threadId), "cox-thread_opencode2-adapter");
+      assert.equal(yield* t3McpServerName(threadId), "cox-c26f2f1fb6fbbcc2");
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
@@ -5548,7 +5552,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "cox-*", resource: "*", effect: "deny" },
-            { action: "cox-thread_opencode2-adapter_fork_*", resource: "*", effect: "allow" },
+            { action: "cox-7c81f4ba96860743_*", resource: "*", effect: "allow" },
             { action: "coxu-*", resource: "*", effect: "deny" },
           ],
         }),
