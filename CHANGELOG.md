@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore the standalone Cursor provider with Cursor SDK 1.5.4. Existing Cursor instances can use their saved settings and resume conversations.
+
 ## 0.2.62 — 2026-12-04
 
 - Keep queued and newly sent prompts visible as replies arrive. Loading older history reconciles the original prompt, including messages from older Cox versions.

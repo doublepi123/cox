@@ -1894,7 +1894,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("retires Cursor SDK and Grok ACP without deleting settings, secrets or history", () =>
+  it.effect("restores saved Cursor SDK instances while keeping legacy Grok ACP read-only", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
@@ -1926,14 +1926,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* recordProviderUsage("cursor", cursor);
       yield* recordProviderUsage("grok", grok);
       const initial = yield* service.getSettings;
-      assert.isFalse(resolveProviderInstanceEnabled(initial.providerInstances[cursor]!));
+      assert.isTrue(resolveProviderInstanceEnabled(initial.providerInstances[cursor]!));
       assert.isFalse(resolveProviderInstanceEnabled(initial.providerInstances[grok]!));
       assert.isTrue(resolveProviderInstanceEnabled(initial.providerInstances[cli]!));
       const oldClientPatch = yield* service.updateSettings({
-        providerInstances: { [cli]: initial.providerInstances[cli]! },
+        providerInstances: {
+          [cursor]: { ...initial.providerInstances[cursor]!, displayName: "Work Cursor" },
+          [cli]: initial.providerInstances[cli]!,
+        },
       });
       assert.deepEqual(oldClientPatch.providerInstances[cursor], {
         ...initial.providerInstances[cursor]!,
+        displayName: "Work Cursor",
         environment: [
           { name: "CURSOR_API_KEY", sensitive: true, value: "synthetic-sdk", valueRedacted: true },
         ],
@@ -1946,7 +1950,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const terminal = yield* resolveProviderInstanceTerminalEnvironment({
         serverSettings: service,
         path: yield* Path.Path,
-        rawProviderInstanceId: cursor,
+        rawProviderInstanceId: grok,
         env: {},
       }).pipe(Effect.flip);
       assert.equal(terminal._tag, "TerminalProviderInstanceNotFoundError");
@@ -1961,7 +1965,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const rebound = yield* service
         .updateProviderInstance({
           operation: "upsert",
-          instanceId: cursor,
+          instanceId: grok,
           instance: { driver: ProviderDriverKind.make("cursorCli"), enabled: true },
         })
         .pipe(Effect.flip);

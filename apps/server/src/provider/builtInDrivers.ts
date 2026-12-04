@@ -5,6 +5,7 @@ import {
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
 import { CursorCliDriver, type CursorCliDriverEnv } from "@t3tools/provider-cursor-cli/server";
 import { DshDriver, type DshDriverEnv } from "@t3tools/provider-dsh/server";
 import { FxDriver, type FxDriverEnv } from "@t3tools/provider-fx/server";
@@ -23,6 +24,7 @@ export type BuiltInDriversEnv =
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
+  | CursorDriverEnv
   | CursorCliDriverEnv
   | DshDriverEnv
   | FxDriverEnv
@@ -35,6 +37,7 @@ export type BuiltInDriversEnv =
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
   CodexDriver,
   ClaudeDriver,
+  CursorDriver,
   CursorCliDriver,
   DshDriver,
   FxDriver,
@@ -52,6 +55,7 @@ export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof CodexDriver>
   | ProviderUsageReaderEnv<typeof OpenCodeDriver>
   | ProviderUsageReaderEnv<typeof AntigravityDriver>
+  | ProviderUsageReaderEnv<typeof CursorDriver>
   | ProviderUsageReaderEnv<typeof PiDriver>
   | ProviderUsageReaderEnv<typeof MuseDriver>
   | ProviderUsageReaderEnv<typeof OmoDriver>
@@ -70,5 +74,6 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   OpenCodeDriver,
   MuseDriver,
   AntigravityDriver,
+  CursorDriver,
   DshDriver,
 ];

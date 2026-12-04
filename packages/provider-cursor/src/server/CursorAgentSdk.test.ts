@@ -1,3 +1,4 @@
+import type { SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
@@ -70,7 +71,9 @@ const cursorSdkMock = vi.hoisted(() => {
     summarize,
     close: agentClose,
   }));
+  const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
   const resume = vi.fn(async () => ({
+    resumeTurn,
     agentId: "agent-cursor-agent-sdk-test",
     send,
     summarize,
@@ -100,6 +103,7 @@ const cursorSdkMock = vi.hoisted(() => {
     prewarmLocalWorkspace,
     prewarmRelease,
     listRuns,
+    resumeTurn,
     resume,
     runOperations,
     runCancel,
@@ -367,7 +371,7 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("retries a resumed send after cancelling its abandoned local run", () =>
+  it.effect("delegates resume conflicts to the SDK and recovers abandoned ordinary sends", () =>
     Effect.gen(function* () {
       cursorSdkMock.runOperations.length = 0;
       cursorSdkMock.listRuns.mockClear();
@@ -384,6 +388,11 @@ describe("CursorAgentSdkRunner", () => {
           "provider-session-cursor-agent-sdk-stale-run-test",
         ),
       });
+      assert.deepStrictEqual(cursorSdkMock.runOperations, []);
+      const busy = new Error("Agent agent-cursor-agent-sdk-test already has active run");
+      cursorSdkMock.resumeTurn.mockRejectedValueOnce(busy);
+      const failure = yield* session.send({ message: "", resume: true }).pipe(Effect.flip);
+      assert.strictEqual(failure.cause, busy);
       assert.deepStrictEqual(cursorSdkMock.runOperations, []);
       const run = yield* session.send({ message: "continue" });
       yield* run.wait;

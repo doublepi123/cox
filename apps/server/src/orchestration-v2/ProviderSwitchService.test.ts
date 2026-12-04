@@ -195,12 +195,12 @@ function deadNativeThreadProjection(
 }
 
 it.effect.each(["cursor", "grok"])(
-  "starts a fresh Grok Build session with handoff for a retired %s native thread",
-  (retiredKind) =>
+  "hands off the saved %s thread when explicitly switching to Grok Build",
+  (sourceKind) =>
     Effect.gen(function* () {
       const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-      const legacyInstanceId = ProviderInstanceId.make(`${retiredKind}_legacy`);
-      const legacyDriver = ProviderDriverKind.make(retiredKind);
+      const legacyInstanceId = ProviderInstanceId.make(`${sourceKind}_legacy`);
+      const legacyDriver = ProviderDriverKind.make(sourceKind);
       const grokBuildInstanceId = ProviderInstanceId.make("cursorCli");
       const original = deadNativeThreadProjection("stopped");
       const legacySelection = { instanceId: legacyInstanceId, model: "legacy-model" };
@@ -218,10 +218,15 @@ it.effect.each(["cursor", "grok"])(
           nativeThreadRef: { ...thread.nativeThreadRef!, driver: legacyDriver },
         })),
       };
-      const automaticallyResumeLegacy = yield* service
-        .plan({ projection: legacyProjection, targetModelSelection: legacySelection })
-        .pipe(Effect.flip);
-      assert.equal(automaticallyResumeLegacy.targetProviderInstanceId, legacyInstanceId);
+      const resume = service.plan({
+        projection: legacyProjection,
+        targetModelSelection: legacySelection,
+      });
+      if (sourceKind === "cursor") {
+        assert.equal((yield* resume).transition.type, "reuse");
+      } else {
+        assert.equal((yield* Effect.flip(resume)).targetProviderInstanceId, legacyInstanceId);
+      }
       const explicitSwitch = yield* service.plan({
         projection: legacyProjection,
         targetModelSelection: { instanceId: grokBuildInstanceId, model: "new-model" },
@@ -236,6 +241,10 @@ it.effect.each(["cursor", "grok"])(
     }).pipe(
       Effect.provide(
         layerTest({
+          cursor_legacy: {
+            driver: ProviderDriverKind.make("cursor"),
+            continuationKey: "cursor:legacy",
+          },
           cursorCli: {
             driver: ProviderDriverKind.make("cursorCli"),
             continuationKey: "cursorCli:account:retained",

@@ -179,40 +179,43 @@ describe("deriveProviderInstanceConfigMap", () => {
     expect(deriveProviderInstanceConfigMap(settingsWith({ providerInstances: {} }))).toEqual({});
   });
 
-  it("hydrates an unconfigured built-in default that a project explicitly enables", () => {
-    const cursor = ProviderInstanceId.make("cursorCli");
-    const settings = settingsWith({
-      providerInstances: {},
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [cursor]: { enabled: true } } },
-      },
-    });
+  it.each(["cursor", "cursorCli"])(
+    "hydrates the %s default when a project enables it",
+    (driver) => {
+      const instance = ProviderInstanceId.make(driver);
+      const settings = settingsWith({
+        providerInstances: {},
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [instance]: { enabled: true } } },
+        },
+      });
 
-    expect(deriveProviderInstanceConfigMap(settings)).toEqual({
-      [cursor]: { driver: ProviderDriverKind.make("cursorCli"), enabled: true },
-    });
-  });
+      expect(deriveProviderInstanceConfigMap(settings)).toEqual({
+        [instance]: { driver: ProviderDriverKind.make(driver), enabled: true },
+      });
+    },
+  );
 
   it("retains configured retired instances as disabled and never revives retired defaults", () => {
-    const savedCursor = ProviderInstanceId.make("cursor_work");
+    const savedGrok = ProviderInstanceId.make("grok_work");
     const defaultGrok = ProviderInstanceId.make("grok");
     const existing = {
-      driver: ProviderDriverKind.make("cursor"),
+      driver: ProviderDriverKind.make("grok"),
       enabled: true,
       config: { binaryPath: "/configured" },
     };
     const settings = settingsWith({
-      providerInstances: { [savedCursor]: existing },
+      providerInstances: { [savedGrok]: existing },
       projectSettingsOverrides: {
         [projectId]: {
-          providerInstances: { [savedCursor]: { enabled: true }, [defaultGrok]: { enabled: true } },
+          providerInstances: { [savedGrok]: { enabled: true }, [defaultGrok]: { enabled: true } },
         },
       },
     });
     expect(deriveProviderInstanceConfigMap(settings)).toEqual({
-      [savedCursor]: { ...existing, enabled: false },
+      [savedGrok]: { ...existing, enabled: false },
     });
-    expect(settings.providerInstances[savedCursor]).toBe(existing);
+    expect(settings.providerInstances[savedGrok]).toBe(existing);
   });
 });
 

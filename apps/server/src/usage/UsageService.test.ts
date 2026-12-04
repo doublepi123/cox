@@ -270,6 +270,9 @@ function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens
   return summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
 }
 
+const CURSOR_NOW = Date.parse("2026-08-02T12:00:00Z");
+const HOUR_MS = 60 * 60 * 1000;
+
 function makeFakeCursor() {
   const state = {
     accountKey: "account-a",
@@ -317,6 +320,10 @@ function makeFakeCursor() {
 
 function cursorSource(summary: { readonly sources: readonly UsageSource[] }) {
   return summary.sources.find((source) => source.fingerprint.provider === "cursor");
+}
+
+function cursorSources(summary: { readonly sources: readonly UsageSource[] }) {
+  return summary.sources.filter((source) => source.fingerprint.provider === "cursor");
 }
 
 const seedCodexHistory = (input: {
@@ -1961,28 +1968,140 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("does not scan an already approved retired Cursor SDK account", () =>
+  it.live("restores the Cursor account cache after a restart", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
-      const cursor = makeFakeCursor();
-      const summary = yield* Effect.gen(function* () {
-        const service = yield* makeWithCursor(cursor.read);
-        return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+      yield* TestClock.setTime(CURSOR_NOW);
+      const before = makeFakeCursor();
+      before.state.events = [
+        { timestampMs: CURSOR_NOW - 30 * HOUR_MS, outputTokens: 5 },
+        { timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 7 },
+      ];
+      yield* Effect.gen(function* () {
+        const first = yield* makeWithCursor(before.read);
+        const original = yield* first.readSummary({ ...WINDOW, awaitRefresh: true });
+        yield* first.awaitPersisted;
+
+        const after = makeFakeCursor();
+        after.state.events = before.state.events;
+        const restarted = yield* makeWithCursor(after.read);
+        const restored = yield* restarted.readSummary(WINDOW);
+        assert.isUndefined(cursorSource(restored)?.refreshing);
+        assert.deepStrictEqual(restored.buckets, original.buckets);
+        assert.deepStrictEqual(cursorSource(restored), cursorSource(original));
+        assert.strictEqual(after.state.calls.length, 0);
+
+        yield* TestClock.adjust(Duration.minutes(2));
+        const refreshed = yield* restarted.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.deepStrictEqual(refreshed.buckets, original.buckets);
+        assert.deepStrictEqual(after.state.calls, [
+          { sinceMs: CURSOR_NOW - HOUR_MS, untilMs: CURSOR_NOW + 2 * 60 * 1000 },
+        ]);
       }).pipe(
         Effect.provide(
           layerService({
-            prefix: "usage-service-retired-cursor",
+            prefix: "usage-service-cursor-restart",
             home,
             settings: withDefaultInstances(settings, "cursor"),
-            environment: { CURSOR_API_KEY: "synthetic-retired-key" },
+            environment: { CURSOR_API_KEY: "test-key" },
           }),
         ),
       );
-      assert.deepEqual(cursor.state.credentials, []);
-      assert.isUndefined(cursorSource(summary));
-      assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "cursor"));
-      assert.isFalse((summary.accessRequests ?? []).some((request) => request.driver === "cursor"));
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.live("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const signIn = new TextEncoder().encode(
+        encodeUnknownJsonString({
+          version: 1,
+          backendUrl: "https://api2.cursor.sh",
+          apiKey: "signed-in-key",
+          createdAtMs: 0,
+        }),
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(home, ".cursor"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(home, ".cursor", "auth.json"),
+          '{"accessToken":"stale-cli-token"}',
+        );
+      });
+      for (const [index, testCase] of [
+        { environment: { CURSOR_API_KEY: "environment-key" }, stored: Option.none() },
+        { environment: {}, stored: Option.some(signIn) },
+        { environment: {}, stored: Option.none() },
+      ].entries()) {
+        const cursor = makeFakeCursor();
+        const summary = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(cursor.read);
+          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: `usage-service-cursor-api-key-${index}`,
+              home,
+              settings: withDefaultInstances(settings, "cursor"),
+              platform: "darwin",
+              environment: testCase.environment,
+              secretStore: { get: () => Effect.succeed(testCase.stored) },
+            }),
+          ),
+        );
+        if (index === 2) {
+          assert.deepStrictEqual(cursor.state.credentials, []);
+          assert.isUndefined(cursorSource(summary));
+          continue;
+        }
+        assert.deepStrictEqual(cursor.state.credentials, [
+          { kind: "apiKey", apiKey: index === 0 ? "environment-key" : "signed-in-key" },
+        ]);
+        assert.strictEqual(cursorSource(summary)?.status, "ok");
+      }
     }).pipe(Effect.scoped),
+  );
+
+  it.live("does not show a previous Cursor account's history after the API key changes", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      let apiKey = "first-account-key";
+      const signIn = () =>
+        Option.some(
+          new TextEncoder().encode(
+            encodeUnknownJsonString({
+              version: 1,
+              backendUrl: "https://api2.cursor.sh",
+              apiKey,
+              createdAtMs: 0,
+            }),
+          ),
+        );
+      const cursor = makeFakeCursor();
+      cursor.state.events = [{ timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 7 }];
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        const first = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.isTrue(first.buckets.some((bucket) => bucket.provider === "cursor"));
+
+        apiKey = "second-account-key";
+        cursor.state.error = "Cursor account usage could not be read.";
+        const second = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.isFalse(second.buckets.some((bucket) => bucket.provider === "cursor"));
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cursor-key-change",
+            home,
+            settings: withDefaultInstances(settings, "cursor"),
+            platform: "darwin",
+            environment: {},
+            secretStore: { get: () => Effect.sync(signIn) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.live("keeps a new Cursor key's refresh visible beside a failing key", () =>
@@ -2070,65 +2189,128 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("includes OpenCode history without using retired Cursor desktop usage", () =>
+  it.live("reports one Cursor source when two API keys belong to the same account", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
-      const root = NodePath.join(home, "opencode");
-      const message = encodeUnknownJsonString({
-        id: "msg_1",
-        sessionID: "session-1",
-        role: "assistant",
-        modelID: "example-model",
-        time: { created: Date.parse("2026-08-01T10:00:00Z") },
-        tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 20, write: 3 } },
-      });
-      const bubble = encodeUnknownJsonString({
-        type: 2,
-        createdAt: "2026-08-01T10:00:00Z",
-        modelInfo: { modelName: "example-model" },
-        tokenCount: { inputTokens: 100, outputTokens: 20 },
-      });
-      yield* Effect.promise(async () => {
-        const directory = NodePath.join(root, "storage", "message", "session-1");
-        await NodeFSP.mkdir(directory, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(directory, "msg_1.json"), message);
-        const desktop = NodePath.join(home, "config", "Cursor", "User", "globalStorage");
-        await NodeFSP.mkdir(desktop, { recursive: true });
-        const db = new NodeSqlite.DatabaseSync(NodePath.join(desktop, "state.vscdb"));
-        try {
-          db.exec("CREATE TABLE cursorDiskKV (key TEXT, value TEXT)");
-          db.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run(
-            "bubbleId:session:assistant",
-            bubble,
-          );
-        } finally {
-          db.close();
-        }
-      });
-      const service = yield* UsageService.make.pipe(
+      yield* TestClock.setTime(CURSOR_NOW);
+      const cursor = makeFakeCursor();
+      cursor.state.events = [{ timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 7 }];
+      let revoked = false;
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor((credential, sinceMs, untilMs) =>
+          revoked && (credential as { apiKey?: string }).apiKey === "second-key"
+            ? Effect.succeed({
+                accountKey: null,
+                records: [],
+                missing: false,
+                error: "Cursor account usage could not be read.",
+              })
+            : cursor.read(credential, sinceMs, untilMs),
+        );
+        const first = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.strictEqual(cursor.state.credentials.length, 2);
+        assert.deepStrictEqual(
+          cursorSources(first).map((source) => source.distinctSessions),
+          [1],
+        );
+
+        revoked = true;
+        cursor.state.events.push({ timestampMs: CURSOR_NOW + 60 * 1000, outputTokens: 5 });
+        yield* TestClock.adjust(Duration.minutes(2));
+        const second = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.deepStrictEqual(
+          cursorSources(second).map((source) => source.status),
+          ["ok"],
+        );
+        assert.strictEqual(totalOutputTokens(second), 12);
+      }).pipe(
         Effect.provide(
           layerService({
-            prefix: "usage-service-opencode",
+            prefix: "usage-service-cursor-shared-account",
             home,
-            settings: withDefaultInstances(settings, "opencode", "cursor"),
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("cursor")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  environment: [{ name: "CURSOR_API_KEY", value: "first-key", sensitive: true }],
+                },
+                [ProviderInstanceId.make("cursor-work")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  environment: [{ name: "CURSOR_API_KEY", value: "second-key", sensitive: true }],
+                },
+              },
+            },
+            platform: "darwin",
+            environment: {},
           }),
         ),
       );
-      const summary = yield* service.readSummary(WINDOW);
-      assert.strictEqual(summary.buckets[0]?.provider, "opencode");
-      assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "cursor"));
-      assert.isFalse(summary.sources.some((source) => source.fingerprint.provider === "cursor"));
-      assert.strictEqual(
-        summary.buckets[0]?.sourcePath,
-        yield* Effect.promise(() => NodeFSP.realpath(root)),
-      );
-      assert.strictEqual(summary.buckets[0]?.totals.outputTokens, 7);
-      assert.strictEqual(
-        summary.sources.find((source) => source.fingerprint.provider === "opencode")
-          ?.distinctSessions,
-        1,
-      );
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.live(
+    "includes OpenCode history but does not substitute desktop usage for an unavailable Cursor account",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const root = NodePath.join(home, "opencode");
+        const message = encodeUnknownJsonString({
+          id: "msg_1",
+          sessionID: "session-1",
+          role: "assistant",
+          modelID: "example-model",
+          time: { created: Date.parse("2026-08-01T10:00:00Z") },
+          tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 20, write: 3 } },
+        });
+        const bubble = encodeUnknownJsonString({
+          type: 2,
+          createdAt: "2026-08-01T10:00:00Z",
+          modelInfo: { modelName: "example-model" },
+          tokenCount: { inputTokens: 100, outputTokens: 20 },
+        });
+        yield* Effect.promise(async () => {
+          const directory = NodePath.join(root, "storage", "message", "session-1");
+          await NodeFSP.mkdir(directory, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(directory, "msg_1.json"), message);
+          const desktop = NodePath.join(home, "config", "Cursor", "User", "globalStorage");
+          await NodeFSP.mkdir(desktop, { recursive: true });
+          const db = new NodeSqlite.DatabaseSync(NodePath.join(desktop, "state.vscdb"));
+          try {
+            db.exec("CREATE TABLE cursorDiskKV (key TEXT, value TEXT)");
+            db.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run(
+              "bubbleId:session:assistant",
+              bubble,
+            );
+          } finally {
+            db.close();
+          }
+        });
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-opencode",
+              home,
+              settings: withDefaultInstances(settings, "opencode", "cursor"),
+            }),
+          ),
+        );
+        const summary = yield* service.readSummary(WINDOW);
+        assert.strictEqual(summary.buckets[0]?.provider, "opencode");
+        assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "cursor"));
+        assert.isFalse(summary.sources.some((source) => source.fingerprint.provider === "cursor"));
+        assert.strictEqual(
+          summary.buckets[0]?.sourcePath,
+          yield* Effect.promise(() => NodeFSP.realpath(root)),
+        );
+        assert.strictEqual(summary.buckets[0]?.totals.outputTokens, 7);
+        assert.strictEqual(
+          summary.sources.find((source) => source.fingerprint.provider === "opencode")
+            ?.distinctSessions,
+          1,
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.live("includes host and merged OpenCode instance histories once across list aliases", () =>

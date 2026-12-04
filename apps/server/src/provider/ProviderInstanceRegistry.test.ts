@@ -940,7 +940,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.gen(function* () {
         const codexId = ProviderInstanceId.make("codex_main");
         const ghostId = ProviderInstanceId.make("ghost_main");
-        const legacyId = ProviderInstanceId.make("sdk_work");
+        const legacyId = ProviderInstanceId.make("grok_work");
 
         const configMap: ProviderInstanceConfigMap = {
           [codexId]: {
@@ -955,8 +955,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             config: { arbitrary: "payload", preserved: true },
           },
           [legacyId]: {
-            driver: ProviderDriverKind.make("cursor"),
-            displayName: "Saved Cursor SDK",
+            driver: ProviderDriverKind.make("grok"),
+            displayName: "Saved Grok ACP",
             enabled: true,
           },
         };
@@ -979,8 +979,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
         expect(yield* registry.getInstance(legacyId)).toBeUndefined();
         expect(unavailable.find((item) => item.instanceId === legacyId)).toMatchObject({
-          driver: "cursor",
-          displayName: "Saved Cursor SDK",
+          driver: "grok",
+          displayName: "Saved Grok ACP",
           enabled: false,
           availability: "unavailable",
           unavailableReason: expect.stringContaining("retired"),

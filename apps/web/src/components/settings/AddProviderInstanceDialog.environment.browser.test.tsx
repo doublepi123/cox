@@ -201,6 +201,21 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("adds Cursor SDK alongside Grok Build with its own driver identity", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    expect(radio("Grok Build")).toBeDefined();
+    await chooseDriver("Cursor");
+    await click("Next");
+    await click("Next");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "cursor",
+      instance: { driver: "cursor", enabled: true, displayName: "Cursor" },
+    });
+  });
+
   it("restores the codex id after its default instance was deleted", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

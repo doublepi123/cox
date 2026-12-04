@@ -541,7 +541,7 @@ describe("resolveProjectProviderInstanceEnabled", () => {
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
   });
 
-  it("cannot enable a retired driver or a retired implicit default from a project", () => {
+  it("allows project overrides for Cursor SDK and Grok Build while keeping legacy Grok retired", () => {
     const cursor = ProviderInstanceId.make("old_work_cursor");
     const grok = ProviderInstanceId.make("grok");
     const cli = ProviderInstanceId.make("cursorCli");
@@ -557,7 +557,7 @@ describe("resolveProjectProviderInstanceEnabled", () => {
         },
       },
     };
-    expect(resolveProjectProviderInstanceEnabled(settings, projectId, cursor)).toBe(false);
+    expect(resolveProjectProviderInstanceEnabled(settings, projectId, cursor)).toBe(true);
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, grok)).toBe(false);
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, cli)).toBe(true);
   });

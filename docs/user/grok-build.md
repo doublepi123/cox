@@ -12,6 +12,8 @@ Grok Build uses the official Grok Build 2.x CLI over ACP. In **Settings → Prov
 
 The existing Cursor CLI provider keeps its Cox instance ID, configuration, model selections and conversation history. Grok Build uses a new CLI, so an old CLI credential or a native session that the new runtime cannot open does not transfer automatically. If you cannot resume, use a provider switch or a follow-up conversation with the carried-over context instead of changing or deleting the original thread.
 
-The standalone Cursor SDK and legacy Grok ACP providers no longer start new work. Their old conversations are still readable. To continue one, explicitly choose Grok Build or another supported provider; this starts a new native session instead of trying to reuse an incompatible session ID.
+Select **Cursor** in **Settings → Providers** to use the standalone Cursor SDK. Its existing instances keep their Cursor credentials and conversation history.
+
+Legacy Grok ACP conversations remain readable. To continue one, choose Grok Build or another supported provider to start a new native session with the carried-over context.
 
 See the [official Grok Build upgrade guide](https://docs.grok.com/build/whats-new) for separately managed command-line installations.
