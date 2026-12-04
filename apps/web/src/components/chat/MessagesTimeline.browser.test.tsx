@@ -2326,6 +2326,59 @@ describe("compact reasoning math", () => {
   });
 });
 
+it("keeps a prompt before its reply when the confirmed row replaces it", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const prompt = fixture.visibleTurnItems[3]!;
+  const assistant = fixture.visibleTurnItems[5]!;
+  if (prompt.item.type !== "user_message" || assistant.item.type !== "assistant_message") {
+    throw new Error("Expected streaming fixture messages");
+  }
+  const promptText = "Prompt waiting for confirmation";
+  const replyText = "Reply arrived first";
+  const userRow = { ...prompt, item: { ...prompt.item, text: promptText } };
+  const assistantRow = {
+    ...assistant,
+    item: { ...assistant.item, text: replyText, streaming: false, status: "completed" as const },
+  };
+  const props = baseProps();
+  const ui = (confirmed: boolean) => (
+    <MessagesTimeline
+      {...props}
+      timelineEntries={deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: confirmed ? [userRow, assistantRow] : [assistantRow],
+        optimisticMessages: [
+          {
+            id: userRow.item.messageId,
+            role: "user",
+            runId: fixture.runId,
+            text: promptText,
+            streaming: false,
+            createdAt: fixture.time(9),
+            updatedAt: fixture.time(9),
+          },
+        ],
+      })}
+    />
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+  await using screen = await render(ui(false), { container });
+  const assertOrder = async () => {
+    const user = screen.getByText(promptText, { exact: true });
+    const reply = screen.getByText(replyText, { exact: true });
+    await expect.element(user).toBeVisible();
+    await expect.element(reply).toBeVisible();
+    expect(user.elements()).toHaveLength(1);
+    expect(
+      user.element().compareDocumentPosition(reply.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  };
+  await assertOrder();
+  await screen.rerender(ui(true));
+  await assertOrder();
+});
+
 it("renders automatic compaction as one live divider that finishes with its reason and token delta", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();

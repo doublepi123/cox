@@ -41,7 +41,11 @@ const run = {
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
 
-function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
+function commandItem(
+  id: string,
+  output = "done",
+  ordinal = 1,
+): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
   return {
     id: TurnItemId.make(id),
     threadId,
@@ -420,6 +424,92 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         occurredAt: now,
         payload,
       }) as OrchestrationV2DomainEvent;
+
+    it.each([1, 2])("moves %i queued prompts into the timeline on start", (count) => {
+      const active = { ...run, status: "running" as const, completedAt: null };
+      const queue = Array.from({ length: count }, (_, index) => ({
+        ...queuedRun,
+        id: RunId.make(`queued-${index}`),
+        ordinal: index + 2,
+        userMessageId: MessageId.make(`prompt-${index}`),
+        startedAt: null,
+        completedAt: null,
+      }));
+      const previousReply = runItem("previous-reply", runId, 1_000_002);
+      let projection = windowOf([active, ...queue], [previousReply]);
+      const apply = (event: OrchestrationV2DomainEvent) => {
+        projection = applyOrchestrationV2ProjectionEvent(projection, event, {
+          partialTimeline: true,
+          latestLocalTurnOrdinal: projection.visibleTurnItems.at(-1)?.item.ordinal ?? null,
+        })!;
+      };
+      for (const queued of queue) {
+        apply({
+          ...runEvent(queued),
+          type: "message.updated",
+          payload: {
+            id: queued.userMessageId,
+            threadId,
+            runId: queued.id,
+            nodeId: null,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "same text on purpose",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        } as OrchestrationV2DomainEvent);
+      }
+
+      expect(projection.visibleTurnItems.map((row) => row.item)).toEqual([previousReply]);
+      apply(runEvent({ ...active, status: "completed", completedAt: now }));
+      const expected = [previousReply.id];
+      for (const [index, queued] of queue.entries()) {
+        const promptId = TurnItemId.make(`turn-item:message:${queued.userMessageId}`);
+        const prompt: OrchestrationV2TurnItem = {
+          ...commandItem(promptId, "", queued.ordinal * 1_000_000 + 1),
+          runId: queued.id,
+          type: "user_message",
+          messageId: queued.userMessageId,
+          inputIntent: "queued_turn",
+          createdBy: "user",
+          creationSource: "web",
+          text: "same text on purpose",
+          attachments: [],
+        };
+        const reply: OrchestrationV2TurnItem = {
+          ...commandItem(`reply-${index}`, "", prompt.ordinal + 1),
+          runId: queued.id,
+          type: "assistant_message",
+          messageId: MessageId.make(`reply-${index}`),
+          text: "Streaming reply",
+          streaming: true,
+          status: "running",
+        };
+        if (index === 0 && count === 1) apply(itemEvent(prompt));
+        expect(projection.visibleTurnItems.map((row) => row.item.id)).toEqual(expected);
+        apply(runEvent({ ...queued, status: "starting" }));
+        expected.push(prompt.id);
+        expect(projection.visibleTurnItems.map((row) => row.item.id)).toEqual(expected);
+        apply(itemEvent(reply));
+        expected.push(reply.id);
+        expect(projection.visibleTurnItems.map((row) => row.item.id)).toEqual(expected);
+        const confirmed = {
+          ...prompt,
+          id: index === 1 ? TurnItemId.make(`legacy-${prompt.id}`) : prompt.id,
+          title: "Confirmed",
+        };
+        expected[expected.length - 2] = confirmed.id;
+        apply(itemEvent(confirmed));
+        apply(itemEvent(confirmed));
+        expect(projection.visibleTurnItems.map((row) => row.item.id)).toEqual(expected);
+        expect(projection.visibleTurnItems.at(-2)?.item.title).toBe("Confirmed");
+        apply(runEvent({ ...queued, status: "completed", startedAt: now, completedAt: now }));
+      }
+    });
 
     it("shows a queued run that starts after a newer steer raised the watermark", () => {
       const steerItems = [

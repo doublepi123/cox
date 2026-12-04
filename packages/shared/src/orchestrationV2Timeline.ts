@@ -1,9 +1,17 @@
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserMessageInputIntent,
+import {
+  TurnItemId,
+  type MessageId,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
+
+export const TURN_ITEM_RUN_ORDINAL_STRIDE = 1_000_000;
+
+export function userMessageTurnItemId(messageId: MessageId): TurnItemId {
+  return TurnItemId.make(`turn-item:message:${encodeURIComponent(messageId)}`);
+}
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;

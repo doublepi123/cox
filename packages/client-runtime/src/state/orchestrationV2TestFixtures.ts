@@ -104,7 +104,7 @@ export const v2Projection: OrchestrationV2ThreadProjection = {
   updatedAt: v2Now,
 };
 
-export function v2MessageRow(text: string, ordinal: number): OrchestrationV2ProjectedTurnItem {
+export function v2MessageRow(text: string, ordinal: number) {
   const itemId = TurnItemId.make(text);
   return {
     position: 0,
@@ -134,7 +134,7 @@ export function v2MessageRow(text: string, ordinal: number): OrchestrationV2Proj
       text,
       attachments: [],
     },
-  };
+  } satisfies OrchestrationV2ProjectedTurnItem;
 }
 
 export const v2ShellSnapshot: OrchestrationV2ShellSnapshot = {

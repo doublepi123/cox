@@ -362,7 +362,7 @@ import {
 } from "./chat/draftHeroTransition";
 import {
   buildLocalDraftThread,
-  deriveCommittedServerUserMessageIds,
+  deriveAcknowledgedServerUserMessageIds,
   deriveTimelineWorking,
   dismissBranchMismatchForSession,
   shouldShowPlanFollowUpPrompt,
@@ -664,16 +664,10 @@ export default function ChatView(props: ChatViewProps) {
         }),
     };
   })() as MessagesTimelineHistoryControls | undefined;
-  const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
+  const serverAcknowledgedUserMessageIds = deriveAcknowledgedServerUserMessageIds(
+    serverVisibleTurnItems,
+    serverProjection,
+  );
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -1086,7 +1080,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
   const activeMessageCount = isServerThread
-    ? Math.max(committedServerMessageIds.size, serverProjection?.messages.length ?? 0)
+    ? Math.max(serverAcknowledgedUserMessageIds.size, serverProjection?.messages.length ?? 0)
     : 0;
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: activeThread?.environmentId ?? null,
@@ -1701,7 +1695,18 @@ export default function ChatView(props: ChatViewProps) {
         ],
   );
   const timelineEntriesInput = {
-    optimisticMessages: optimisticUserMessages,
+    optimisticMessages:
+      serverProjection === null || optimisticUserMessages.length === 0
+        ? optimisticUserMessages
+        : optimisticUserMessages.map((message) => {
+            const run = serverProjection.runs.findLast(
+              (candidate) =>
+                candidate.userMessageId === message.id &&
+                candidate.status !== "queued" &&
+                candidate.status !== "rolled_back",
+            );
+            return run === undefined ? message : { ...message, runId: run.id };
+          }),
     anchoredMessages: anchoredTimelineMessages,
     attachmentUrlById: timelineAttachmentUrlById,
     ...(serverProjection === null
