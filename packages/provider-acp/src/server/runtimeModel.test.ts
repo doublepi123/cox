@@ -1801,6 +1801,102 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+  // regression: #33667 OMP mounts MCP tools as xd:// devices and calls them through `write`.
+  it("recovers T3 identity from OMP xd:// device writes but not its doc reads", () => {
+    const args = {
+      html: '<svg width="320" height="120"><rect width="300" height="100" fill="#4f46e5"/></svg>',
+      title: "Static SVG",
+    };
+    const result = {
+      htmlRender: { attachmentId: "synthetic-attachment-html", title: "Static SVG", height: 136 },
+      message: "Shown to the reader above your reply.",
+    };
+    const text = JSON.stringify(result);
+    const created = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_015ATZG99gw99Rrp4htieLux",
+      title: "Rendering static SVG",
+      kind: "execute",
+      status: "pending",
+      rawInput: { path: "xd://mcp__t3_code_html_render", content: JSON.stringify(args) },
+    });
+    const completed = mergeToolCallState(
+      created,
+      toolCallFromUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "toolu_015ATZG99gw99Rrp4htieLux",
+        status: "completed",
+        rawOutput: {
+          content: [{ type: "text", text }],
+          details: {
+            xdev: {
+              tool: "mcp__t3_code_html_render",
+              mode: "execute",
+              args,
+              tier: "write",
+              inner: {
+                serverName: "t3-code",
+                mcpToolName: "html_render",
+                rawContent: [{ type: "text", text }],
+                provider: "acp",
+                providerName: "ACP Client",
+                structuredContent: result,
+              },
+            },
+          },
+        },
+        content: [{ type: "content", content: { type: "text", text } }],
+      }),
+    );
+    const docRead = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_read",
+      title: "Reading html_render schema",
+      kind: "read",
+      status: "pending",
+      rawInput: { path: "xd://mcp__t3_code_html_render" },
+    });
+
+    const expected = { server: "t3-code", tool: "html_render", input: args };
+    expect(extractMcpToolCallIdentity(created), "pending write").toEqual(expected);
+    expect(extractMcpToolCallIdentity(completed), "completed write").toEqual(expected);
+    expect(extractMcpToolCallIdentity(docRead), "doc read").toBeUndefined();
+  });
+
+  // regression: #48623 omp 19.1 replaced xd:// devices with tool commands run through `bash`.
+  it("recovers T3 identity from OMP tool commands run through bash", () => {
+    const command = 'mcp__t3_code_html_render "clean-call probe" 80 --path /tmp/probe/probe.html';
+    const text = JSON.stringify({
+      htmlRender: {
+        attachmentId: "synthetic-attachment-html",
+        title: "clean-call probe",
+        height: 80,
+      },
+      message: "Shown to the reader above your reply.",
+    });
+    const created = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+      title: command,
+      kind: "execute",
+      status: "pending",
+      rawInput: { command },
+    });
+    const completed = mergeToolCallState(
+      created,
+      toolCallFromUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text } }],
+      }),
+    );
+
+    const expected = { server: "t3-code", tool: "html_render" };
+    expect(extractMcpToolCallIdentity(created), "pending call").toMatchObject(expected);
+    expect(extractMcpToolCallIdentity(completed), "completed call").toMatchObject(expected);
+  });
+
   it("does not claim an agent's own tool that shares a T3 tool name", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",

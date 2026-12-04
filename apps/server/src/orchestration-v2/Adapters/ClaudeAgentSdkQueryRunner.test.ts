@@ -786,7 +786,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
               process.kill(launcherPid!, "SIGCONT");
             } catch {}
             try {
-              signalProcessGroup(child.pid ?? 0, "SIGKILL");
+              signalProcessGroup(cliPid ?? 0, "SIGKILL");
             } catch {}
             NodeFS.rmSync(dir, { recursive: true, force: true });
           }),

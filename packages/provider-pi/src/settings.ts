@@ -57,7 +57,7 @@ export const PiSettings = makeProviderSettingsSchema(
     sessionDir: Schema.optionalKey(TrimmedString).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
-    launchArgs: TrimmedString.pipe(
+    launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",

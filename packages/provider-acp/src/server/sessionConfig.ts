@@ -24,11 +24,13 @@ export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEn
   "_",
 );
 
-const choiceId = (value: string): string | undefined => {
-  if (value === "") return ACP_EMPTY_OPTION_VALUE;
-  if (value === ACP_EMPTY_OPTION_VALUE) return ACP_LITERAL_EMPTY_OPTION_VALUE;
-  return boundedOpaqueValue(value, MAX_TEXT_LENGTH);
-};
+/** The T3 choice ID for an ACP select value, or undefined when T3 cannot offer it. */
+export const acpChoiceId = (value: string): string | undefined =>
+  value === ""
+    ? ACP_EMPTY_OPTION_VALUE
+    : value === ACP_EMPTY_OPTION_VALUE
+      ? ACP_LITERAL_EMPTY_OPTION_VALUE
+      : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
@@ -46,7 +48,7 @@ function selectChoices(
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
   for (const candidate of candidates) {
-    const id = choiceId(candidate.value);
+    const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
@@ -103,7 +105,7 @@ export function acpProviderOptionDescriptors(input: {
     if (option.category === "thought_level") {
       mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
     }
-    const currentValue = choiceId(option.currentValue);
+    const currentValue = acpChoiceId(option.currentValue);
     descriptors.push({
       ...base,
       type: "select",
@@ -129,7 +131,7 @@ export function acpProviderOptionDescriptors(input: {
         description: mode.description,
       })),
     );
-    const currentValue = choiceId(modeState.currentModeId);
+    const currentValue = acpChoiceId(modeState.currentModeId);
     // Some agents duplicate modes in config options; show each control once.
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
       (choiceIds) =>

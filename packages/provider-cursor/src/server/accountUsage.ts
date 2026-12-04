@@ -48,7 +48,13 @@ const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidErr
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const pageRequestBody = (page: number, pageSize: number, sinceMs: number, endDate: number) =>
-  JSON.stringify({ page, pageSize, startDate: String(sinceMs), endDate: String(endDate) });
+  JSON.stringify({
+    page,
+    pageSize,
+    // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+    startDate: String(Math.floor(sinceMs)),
+    endDate: String(Math.ceil(endDate)),
+  });
 
 const billedEventIdentity = (...fields: readonly unknown[]) => JSON.stringify(fields);
 

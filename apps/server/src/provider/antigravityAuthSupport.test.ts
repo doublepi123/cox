@@ -4,14 +4,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -750,6 +755,35 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  // Windows copies these files instead; the copy test below covers that path.
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
+    "links the user's global MCP config over the CLI's empty placeholder only",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const userMcpConfig = path.join(userHome, ".gemini", "config", "mcp_config.json");
+        const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(userMcpConfig), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
+        yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
+        yield* fs.writeFileString(profileMcpConfig, "");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
+
+        yield* fs.remove(profileMcpConfig);
+        yield* fs.writeFileString(profileMcpConfig, '{"mcpServers":{"own":{"command":"x"}}}');
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileMcpConfig)).toBe(
+          '{"mcpServers":{"own":{"command":"x"}}}',
+        );
+      }),
+  );
+
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -767,8 +801,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
       yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+      const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+      yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
+      yield* fs.writeFileString(profileMcpConfig, "");
+      yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
 
       yield* prepare;
+      expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
       expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
       expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
       expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
@@ -819,6 +858,93 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  const preflightHelper = (exitDelay: Effect.Effect<void>) => {
+    const spawns = { count: 0 };
+    const started = Deferred.makeUnsafe<void>();
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.sync(() => {
+        spawns.count += 1;
+        const exitCode = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(exitDelay),
+          Effect.as(ChildProcessSpawner.ExitCode(0)),
+        );
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode,
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.encodeText(
+            Stream.make(
+              `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"https://example.invalid/t3-antigravity-browser-preflight"\n`,
+            ),
+          ),
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+    return { spawner, spawns, started };
+  };
+
+  const prepareWithHelper = Effect.fn("prepareWithHelper")(function* (
+    runtimeExecutablePath: string,
+    spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    return yield* prepareAntigravityProfile({
+      profileDirectory: path.join(directory, "profile"),
+      userHome: path.join(directory, "home"),
+      runtimeExecutablePath,
+      platform: "linux",
+      baseEnv: {},
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  });
+
+  it.effect("allows a browser preflight that takes longer than five seconds", () =>
+    Effect.gen(function* () {
+      const helper = preflightHelper(Effect.sleep("20 seconds"));
+      const fiber = yield* prepareWithHelper("/fake/slow-node", helper.spawner).pipe(
+        Effect.forkChild,
+      );
+      yield* Deferred.await(helper.started);
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(fiber);
+
+      expect(helper.spawns.count).toBe(1);
+    }),
+  );
+
+  it.effect("fails a hung preflight after 30 seconds and verifies again on the next open", () =>
+    Effect.gen(function* () {
+      const hung = preflightHelper(Effect.never);
+      const fiber = yield* prepareWithHelper("/fake/hung-node", hung.spawner).pipe(
+        Effect.result,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(hung.started);
+      yield* TestClock.adjust("29 seconds");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      const result = yield* Fiber.join(fiber);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "AcpTransportError",
+          detail: "Antigravity browser suppression verification timed out.",
+        });
+      }
+
+      const recovered = preflightHelper(Effect.void);
+      yield* prepareWithHelper("/fake/hung-node", recovered.spawner);
+      expect(recovered.spawns.count).toBe(1);
+    }),
+  );
   it.effect("rejects Python BROWSER delimiter collisions before starting a helper", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
