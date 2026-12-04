@@ -1424,7 +1424,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
-        const modelSelection = { instanceId, model: "gemini-3.7-flash-low" };
+        const modelSelection = { instanceId, model: "gemini-test-low" };
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
