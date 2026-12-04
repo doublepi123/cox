@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { userMessageTurnItemId } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -279,7 +280,7 @@ export const derive: IdAllocatorV2Derive = {
   rootNode: (input) => NodeId.make(joinId("node", "run", input.runId, "root")),
   rootNodeAttempt: (input) =>
     NodeId.make(joinId("node", "run", input.runId, "attempt", input.attemptOrdinal, "root")),
-  userTurnItem: (input) => TurnItemId.make(joinId("turn-item", "message", input.messageId)),
+  userTurnItem: (input) => userMessageTurnItemId(input.messageId),
   runSignalTurnItem: (input) =>
     TurnItemId.make(joinId("turn-item", "run", input.runId, "signal", input.signal)),
   providerThread: deriveProviderThread,

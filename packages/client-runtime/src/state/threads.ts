@@ -5,11 +5,13 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { userMessageTurnItemId } from "@t3tools/shared/orchestrationV2Timeline";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -35,7 +37,9 @@ import { request, subscribeDynamicWithInput, subscriptionRetryDelay } from "../r
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
+  reconcileMissingRunUserInput,
   restoreCachedProjectionVisibility,
+  runHasVisibleUserInput,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -296,6 +300,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
+  const scope = yield* Scope.Scope;
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
@@ -525,6 +530,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     OrchestrationV2ThreadStreamItem,
     { kind: "event" | "unknown-event" }
   >;
+  const requestedUserItems = new Set<OrchestrationV2Run["id"]>();
+  const recoverRunUserInput = (run: OrchestrationV2Run) => {
+    const fromAttempt = attempt;
+    return request(ORCHESTRATION_V2_WS_METHODS.getTurnItem, {
+      threadId,
+      itemId: userMessageTurnItemId(run.userMessageId),
+    }).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.map((result) => result.item),
+      Effect.orElseSucceed(() => null),
+      Effect.flatMap((item) =>
+        item === null
+          ? Effect.void
+          : applyLock.withPermits(1)(
+              Effect.gen(function* () {
+                if (attempt !== fromAttempt) return;
+                const current = yield* SubscriptionRef.get(state);
+                if (current.status === "deleted" || Option.isNone(current.data)) return;
+                const projection = reconcileMissingRunUserInput(current.data.value, run.id, item);
+                if (projection === current.data.value) return;
+                yield* setThread(projection);
+                yield* remember;
+              }),
+            ),
+      ),
+      Effect.forkIn(scope),
+    );
+  };
   const applyEventsLocked = Effect.fnUntraced(function* (items: ReadonlyArray<SequencedItem>) {
     const appliedSequence = yield* SubscriptionRef.get(lastSequence);
     let sequence = appliedSequence;
@@ -546,10 +579,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
     }
     if (sequence === appliedSequence) return;
+    attemptEventSequence = sequence;
     yield* SubscriptionRef.set(lastSequence, sequence);
     if (fresh.length === 0) return;
 
     const waiting = yield* Ref.get(awaitingCompletion);
+    const checkUserInput = new Set<OrchestrationV2Run["id"]>();
     // Apply against the latest projection/history in one update so a concurrent
     // loadEarlier merge (or history-meta patch) cannot be clobbered by a stale
     // get-then-set rebuild.
@@ -596,6 +631,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return [{ _tag: "noop" }, current];
       }
 
+      const event = item.event;
+      if (
+        event.type === "run.updated" &&
+        event.payload.status === "starting" &&
+        current.data.value.runs.some(
+          (run) => run.id === event.payload.id && run.status === "queued",
+        )
+      ) {
+        checkUserInput.add(event.payload.id);
+      } else if (
+        event.type === "turn-item.updated" &&
+        event.payload.type === "assistant_message" &&
+        event.payload.runId !== null &&
+        current.data.value.turnItems.findLast((candidate) => candidate.id === event.payload.id) ===
+          undefined
+      ) {
+        checkUserInput.add(event.payload.runId);
+      }
+
       let history = current.history;
       if (partial !== undefined && item.event.type === "turn-item.updated") {
         const ordinal = item.event.payload.ordinal;
@@ -634,6 +688,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return;
     }
+    if (result._tag === "applied") {
+      for (const id of checkUserInput) {
+        if (requestedUserItems.has(id)) continue;
+        const run = result.projection.runs.find((candidate) => candidate.id === id);
+        if (
+          run === undefined ||
+          run.status === "queued" ||
+          run.status === "rolled_back" ||
+          (run.status === "cancelled" && run.startedAt === null) ||
+          runHasVisibleUserInput(result.projection, run)
+        )
+          continue;
+        requestedUserItems.add(id);
+        yield* recoverRunUserInput(run);
+      }
+    }
     if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
@@ -664,6 +734,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      if (attemptEventSequence !== null && item.snapshotSequence < attemptEventSequence) return;
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -687,10 +758,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let attemptEventSequence: number | null = null;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
       attempt = undefined;
+      attemptEventSequence = null;
+      requestedUserItems.clear();
       catchUp = [];
     }),
   );
@@ -990,7 +1064,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
 
   if (Option.isSome(historyController)) {
-    const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
       loadEarlier: (throughEntryId, workAnchorId, range) =>
         loadEarlier(throughEntryId, workAnchorId, range).pipe(

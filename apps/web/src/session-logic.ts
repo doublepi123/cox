@@ -836,12 +836,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   for (const message of input.optimisticMessages) {
     if (message.inputIntent !== "queued_turn" && !retainedMessageIds.has(message.id)) {
       retainedMessageIds.add(message.id);
-      entries.push({
+      const entry: TimelineEntry = {
         id: message.id,
         kind: "message",
         createdAt: message.createdAt,
         message,
-      });
+      };
+      const beforeReply =
+        message.runId === null
+          ? -1
+          : entries.findIndex(
+              (candidate) =>
+                candidate.kind === "message" &&
+                candidate.message.role === "assistant" &&
+                candidate.message.runId === message.runId,
+            );
+      if (beforeReply === -1) entries.push(entry);
+      else entries.splice(beforeReply, 0, entry);
     }
   }
 

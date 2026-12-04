@@ -1058,16 +1058,27 @@ export function createLocalDispatchSnapshot(
   };
 }
 
-/** Projection messages can precede visible turn items by one event; evict optimistic rows only when
- * visible. */
-export function deriveCommittedServerUserMessageIds(
+/** A message record alone does not replace an optimistic timeline row. */
+export function deriveAcknowledgedServerUserMessageIds(
   visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
+  projection?: Pick<ThreadStructure, "runs" | "messages"> | null,
 ): ReadonlySet<ChatMessage["id"]> {
-  return new Set(
+  const ids = new Set(
     visibleTurnItems.flatMap((row) =>
-      row.item.type === "user_message" ? [row.item.messageId] : [],
+      row.item.type === "user_message" && row.item.status !== "pending" ? [row.item.messageId] : [],
     ),
   );
+  const savedUserIds = new Set(
+    projection?.messages.flatMap((message) => (message.role === "user" ? [message.id] : [])),
+  );
+  for (const run of projection?.runs ?? []) {
+    if (
+      (run.status === "queued" || (run.status === "cancelled" && run.startedAt === null)) &&
+      savedUserIds.has(run.userMessageId)
+    )
+      ids.add(run.userMessageId);
+  }
+  return ids;
 }
 
 export function hasServerAcknowledgedLocalDispatch(input: {

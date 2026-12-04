@@ -14,6 +14,8 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
+  TURN_ITEM_RUN_ORDINAL_STRIDE,
+  userMessageTurnItemId,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
@@ -79,6 +81,20 @@ function removeVisibleItem(
   const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
+}
+
+function matchesVisibleTurnItem(
+  row: OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  item: OrchestrationV2TurnItem,
+): boolean {
+  return (
+    row.sourceItemId === item.id ||
+    (item.type === "user_message" &&
+      row.visibility === "local" &&
+      row.sourceThreadId === item.threadId &&
+      row.item.type === "user_message" &&
+      row.item.messageId === item.messageId)
+  );
 }
 
 function renumberVisibleItems(
@@ -147,7 +163,7 @@ function shouldDropMissingPartialTurnItem(
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
 ): boolean {
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+  if (projection.visibleTurnItems.some((row) => matchesVisibleTurnItem(row, item))) {
     return false;
   }
   if (item.runId === null) {
@@ -198,10 +214,8 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
   let index = rows.length - 1;
-  while (index >= 0 && rows[index]!.sourceItemId !== item.id) index -= 1;
+  while (index >= 0 && !matchesVisibleTurnItem(rows[index]!, item)) index -= 1;
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -263,14 +277,13 @@ function upsertVisibleTurnItem(
 // items never received stay absent.
 function restoreQueuedUserItems(
   projection: OrchestrationV2ThreadProjection,
-  runId?: OrchestrationV2Run["id"],
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   let visibleTurnItems = projection.visibleTurnItems;
   for (const item of projection.turnItems) {
     if (
-      (runId !== undefined && item.runId !== runId) ||
       item.type !== "user_message" ||
-      item.inputIntent !== "queued_turn"
+      item.inputIntent !== "queued_turn" ||
+      item.status === "pending"
     )
       continue;
     if (!shouldShowLocalTurnItem(projection, item)) continue;
@@ -282,6 +295,105 @@ function restoreQueuedUserItems(
     );
   }
   return visibleTurnItems;
+}
+
+export function runHasVisibleUserInput(
+  projection: OrchestrationV2ThreadProjection,
+  run: OrchestrationV2Run,
+): boolean {
+  return projection.visibleTurnItems.some(
+    ({ item, visibility }) =>
+      visibility === "local" &&
+      item.runId === run.id &&
+      ((item.type === "user_message" &&
+        item.messageId === run.userMessageId &&
+        item.status !== "pending") ||
+        item.type === "notification"),
+  );
+}
+
+export function reconcileMissingRunUserInput(
+  projection: OrchestrationV2ThreadProjection,
+  runId: OrchestrationV2Run["id"],
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2ThreadProjection {
+  const run = projection.runs.find((candidate) => candidate.id === runId);
+  if (
+    run === undefined ||
+    item.threadId !== projection.thread.id ||
+    item.runId !== runId ||
+    item.status === "pending" ||
+    (item.type !== "notification" &&
+      (item.type !== "user_message" || item.messageId !== run.userMessageId)) ||
+    run.status === "queued" ||
+    !shouldShowLocalTurnItem(projection, item) ||
+    runHasVisibleUserInput(projection, run)
+  )
+    return projection;
+  return {
+    ...projection,
+    turnItems: upsertEntity(projection.turnItems, item),
+    visibleTurnItems: upsertVisibleTurnItem(projection, item, false, null),
+  };
+}
+
+function showRunUserInput(
+  projection: OrchestrationV2ThreadProjection,
+  run: OrchestrationV2Run,
+  inputIntent: "queued_turn" | "turn_start",
+): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  const rows = projection.visibleTurnItems;
+  if (
+    run.status === "queued" ||
+    run.status === "rolled_back" ||
+    ((run.status === "cancelled" || run.status === "failed") && run.startedAt === null) ||
+    runHasVisibleUserInput(projection, run)
+  )
+    return rows;
+  const retained = projection.turnItems.findLast(
+    (item) =>
+      item.runId === run.id && item.type === "user_message" && item.messageId === run.userMessageId,
+  );
+  if (retained !== undefined && retained.status !== "pending")
+    return upsertVisibleTurnItem(projection, retained, false, null);
+
+  const message = projection.messages.findLast((entry) => entry.id === run.userMessageId);
+  if (
+    message?.role !== "user" ||
+    message.notification !== undefined ||
+    message.delegatedCompletion !== undefined
+  )
+    return rows;
+  const time = run.startedAt ?? projection.updatedAt;
+  const item: OrchestrationV2TurnItem = {
+    id: retained?.id ?? userMessageTurnItemId(message.id),
+    threadId: run.threadId,
+    runId: run.id,
+    nodeId: run.rootNodeId,
+    providerThreadId: run.providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: run.ordinal * TURN_ITEM_RUN_ORDINAL_STRIDE,
+    type: "user_message",
+    status: "completed",
+    title: null,
+    startedAt: time,
+    completedAt: time,
+    updatedAt: time,
+    messageId: message.id,
+    inputIntent: retained?.type === "user_message" ? retained.inputIntent : inputIntent,
+    text: message.text,
+    attachments: message.attachments,
+    createdBy: message.createdBy,
+    creationSource: message.creationSource,
+    ...(message.context === undefined ? {} : { context: message.context }),
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(message.scheduledTaskId === undefined ? {} : { scheduledTaskId: message.scheduledTaskId }),
+    ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
+    ...(run.freshContext === true ? { freshContext: true } : {}),
+  };
+  return upsertVisibleTurnItem(projection, item, false, null);
 }
 
 // Older caches can retain delivered queued input hidden by the former visibility rule.
@@ -351,7 +463,10 @@ export function applyOrchestrationV2ProjectionEvent(
           ? { ...event.payload, output: known.output }
           : event.payload;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
-      return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
+      const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
+      return known?.status === "queued" && run.status !== "queued"
+        ? { ...visible, visibleTurnItems: showRunUserInput(visible, run, "queued_turn") }
+        : visible;
     }
     case "run.background-work-cancelled":
       return {
@@ -464,12 +579,22 @@ export function applyOrchestrationV2ProjectionEvent(
         payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }
           : next;
-      return {
+      const projected = {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
           ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
+      if (itemIndex === -1 && payload.type === "assistant_message") {
+        const run = projected.runs.find((candidate) => candidate.id === payload.runId);
+        if (run !== undefined && UNFINISHED_RUN_STATUSES.has(run.status)) {
+          return {
+            ...projected,
+            visibleTurnItems: showRunUserInput(projected, run, "turn_start"),
+          };
+        }
+      }
+      return projected;
     }
     case "checkpoint-scope.created":
       return { ...base, checkpointScopes: upsertEntity(base.checkpointScopes, event.payload) };

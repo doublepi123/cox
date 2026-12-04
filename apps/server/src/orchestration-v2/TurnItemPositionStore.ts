@@ -1,4 +1,5 @@
 import { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { TURN_ITEM_RUN_ORDINAL_STRIDE } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -72,8 +73,8 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
                 LIMIT 1
               `;
           const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
-          const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
-          const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
+          const lowerBound = runOrdinal === null ? 0 : runOrdinal * TURN_ITEM_RUN_ORDINAL_STRIDE;
+          const upperBound = lowerBound + TURN_ITEM_RUN_ORDINAL_STRIDE - 1;
           if (
             current !== undefined &&
             !moveToEnd &&

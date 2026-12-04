@@ -56,8 +56,13 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentThreadDetails } from "../state/threads";
 
 import type { Thread } from "../types";
-import { derivePhase } from "../session-logic";
+import { derivePhase, deriveTimelineEntriesFromVisibleTurnItems } from "../session-logic";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
+import {
+  applyOptimisticUserMessagesAction,
+  emptyOptimisticUserMessages,
+  reconcileOptimisticUserMessages,
+} from "./chat/optimisticUserMessages";
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
@@ -70,7 +75,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
   createLocalDispatchSnapshot,
-  deriveCommittedServerUserMessageIds,
+  deriveAcknowledgedServerUserMessageIds,
   deriveComposerSendState,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
@@ -319,7 +324,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 });
 
-describe("deriveCommittedServerUserMessageIds", () => {
+describe("deriveAcknowledgedServerUserMessageIds", () => {
   it("tracks only committed user turn items, not assistant rows or projection-only messages", () => {
     const turnStartId = MessageId.make("message-turn-start");
     const steerId = MessageId.make("message-steer");
@@ -413,9 +418,71 @@ describe("deriveCommittedServerUserMessageIds", () => {
       },
     ];
 
-    expect(deriveCommittedServerUserMessageIds(visibleTurnItems)).toEqual(
+    expect(deriveAcknowledgedServerUserMessageIds(visibleTurnItems)).toEqual(
       new Set([turnStartId, steerId]),
     );
+
+    let optimistic = applyOptimisticUserMessagesAction(
+      emptyOptimisticUserMessages(threadId),
+      threadId,
+      [
+        {
+          id: turnStartId,
+          role: "user",
+          runId,
+          text: "local prompt",
+          createdAt: now,
+          updatedAt: now,
+          streaming: false,
+        },
+      ],
+    );
+    const projection = {
+      runs: [],
+      messages: [
+        {
+          id: turnStartId,
+          role: "user",
+          runId,
+          threadId,
+          nodeId: null,
+          createdBy: "user",
+          creationSource: "web",
+          text: "saved prompt",
+          attachments: [],
+          streaming: false,
+          createdAt: committedAt,
+          updatedAt: committedAt,
+        },
+      ],
+    } as const;
+    const render = (
+      visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+      server: typeof projection | null,
+    ) => {
+      optimistic = reconcileOptimisticUserMessages(
+        optimistic,
+        threadId,
+        deriveAcknowledgedServerUserMessageIds(visible, server),
+      );
+      return deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: visible,
+        optimisticMessages: optimistic.messages,
+      }).map((entry) => [entry.id, entry.kind === "message" && entry.message.text]);
+    };
+
+    expect(render([], null)).toEqual([[turnStartId, "local prompt"]]);
+    expect(render([], projection)).toEqual([[turnStartId, "local prompt"]]);
+    expect(render([], null)).toEqual([[turnStartId, "local prompt"]]);
+    expect(render(visibleTurnItems.slice(1, 2), projection)).toEqual([
+      [turnStartId, "local prompt"],
+      [assistantId, "working"],
+    ]);
+    expect(render(visibleTurnItems.slice(0, 2), projection)).toEqual([
+      [turnStartId, "start"],
+      [assistantId, "working"],
+    ]);
+    expect(optimistic.messages).toEqual([]);
   });
 });
 

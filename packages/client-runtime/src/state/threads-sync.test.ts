@@ -11,6 +11,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -34,6 +35,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { userMessageTurnItemId } from "@t3tools/shared/orchestrationV2Timeline";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
@@ -425,6 +427,97 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
+  it.effect("recovers a missing queued prompt once, without rolling the live turn back", () =>
+    Effect.gen(function* () {
+      const messageId = MessageId.make("queued prompt");
+      const run: OrchestrationV2Run = {
+        id: RunId.make("queued-run"),
+        threadId: THREAD_ID,
+        ordinal: 1,
+        providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+        modelSelection: BASE_PROJECTION.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: messageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "queued",
+        requestedAt: v2Now,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const queuedProjection = { ...BASE_PROJECTION, runs: [run] };
+      const prompt = {
+        ...v2MessageRow(messageId, 1_000_001).item,
+        id: userMessageTurnItemId(messageId),
+        runId: run.id,
+        inputIntent: "queued_turn",
+      } as OrchestrationV2TurnItem;
+      const reply = {
+        ...v2MessageRow("reply", 1_000_002).item,
+        runId: run.id,
+        type: "assistant_message",
+        messageId: MessageId.make("reply"),
+        text: "First chunk",
+        streaming: true,
+        status: "running",
+      } as const satisfies OrchestrationV2TurnItem;
+      const requested = yield* Ref.make<TurnItemId[]>([]);
+      const lookup = yield* Deferred.make<OrchestrationV2TurnItem>();
+      const h = yield* makeHarness({
+        cached: queuedProjection,
+        getTurnItem: ({ itemId }) =>
+          Ref.update(requested, (ids) => [...ids, itemId]).pipe(
+            Effect.andThen(Deferred.await(lookup)),
+            Effect.map((item) => ({ item })),
+          ),
+      });
+      const streamItem = (payload: OrchestrationV2TurnItem, sequence: number) =>
+        ({
+          kind: "event",
+          sequence,
+          event: {
+            id: EventId.make(`prompt-recovery-${sequence}`),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: v2Now,
+            payload,
+          },
+        }) as const satisfies OrchestrationV2ThreadStreamItem;
+      yield* Queue.offer(h.inputs, {
+        kind: "event",
+        sequence: 8,
+        event: {
+          id: EventId.make("queue-start"),
+          type: "run.updated",
+          threadId: THREAD_ID,
+          occurredAt: v2Now,
+          payload: { ...run, status: "starting" },
+        },
+      });
+      yield* Queue.offer(h.inputs, streamItem(reply, 9));
+      yield* awaitThreadState(h.observed, (state) => state.sequence === 9);
+      yield* Queue.offer(h.inputs, snapshot(queuedProjection, 7));
+      yield* Queue.offer(h.inputs, streamItem({ ...reply, text: "Second chunk" }, 10));
+      const live = yield* awaitThreadState(h.observed, (state) => state.sequence === 10);
+      expect(Option.getOrThrow(live.data).runs[0]?.status).toBe("starting");
+      expect(Option.getOrThrow(live.data).visibleTurnItems.map((row) => row.item.id)).toEqual([
+        reply.id,
+      ]);
+
+      yield* Deferred.succeed(lookup, prompt);
+      const recovered = yield* awaitThreadState(h.observed, (state) =>
+        Option.exists(state.data, (projection) => projection.visibleTurnItems.length === 2),
+      );
+      expect(Option.getOrThrow(recovered.data).visibleTurnItems.map((row) => row.item.id)).toEqual([
+        prompt.id,
+        reply.id,
+      ]);
+      expect(yield* Ref.get(requested)).toEqual([prompt.id]);
+    }),
+  );
+
   it.effect.each(["disk", "retained"] as const)(
     "shows a delivered queued message that an older %s cache hid",
     (cacheKind) =>
