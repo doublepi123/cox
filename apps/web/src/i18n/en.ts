@@ -1,4 +1,11 @@
 export const en = {
+  "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
+    "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.",
+  "Legacy Cursor endpoint retained for migration.":
+    "Legacy Cursor endpoint retained for migration.",
+  "xAI API key": "xAI API key",
+  "Optional. Overrides the Grok Build login for this provider.":
+    "Optional. Overrides the Grok Build login for this provider.",
   "Use Cox-managed Grok Build": "Use Cox-managed Grok Build",
   "Retired provider": "Retired provider",
   "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.":

@@ -1,4 +1,10 @@
 export const zh = {
+  "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
+    "Grok Build 2.x 可执行文件的路径。留空可由 Cox 管理运行时。",
+  "Legacy Cursor endpoint retained for migration.": "保留旧版 Cursor 端点供迁移参考。",
+  "xAI API key": "xAI API 密钥",
+  "Optional. Overrides the Grok Build login for this provider.":
+    "可选。为此提供商配置后，将使用该密钥而非 Grok Build 账号登录。",
   "Use Cox-managed Grok Build": "使用 Cox 管理的 Grok Build",
   "Retired provider": "已停用的提供商",
   "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.":
