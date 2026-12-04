@@ -1,7 +1,6 @@
 import {
   readWorkflowQuestion,
   type WorkflowRunNode,
-  workflowReferenceIssue,
   workflowReferenceLabel,
   workflowReferencePullRequest,
   workflowReferenceThreadId,
@@ -175,7 +174,6 @@ export interface WorkflowInboxLinks {
 }
 
 const opensInApp = (reference: WorkflowRunSubject) =>
-  workflowReferenceIssue(reference) !== null ||
   workflowReferencePullRequest(reference) !== null ||
   workflowReferenceThreadId(reference) !== null;
 

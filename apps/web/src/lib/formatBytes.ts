@@ -1,4 +1,4 @@
-import { getFormattingLocale } from "../i18n/runtime";
+import { getFormattingLocale } from "../i18n";
 
 const formats = new Map<string, Intl.NumberFormat>();
 
