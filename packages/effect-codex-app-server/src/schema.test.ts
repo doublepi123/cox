@@ -239,3 +239,26 @@ it("accepts account plan slugs newer than the pinned protocol", () => {
     assert.equal(isGetAccountResponse(accountResponse), true);
   }
 });
+
+it("accepts Codex model-request hook runs", () => {
+  for (const eventName of ["preModelRequest", "postModelRequest"]) {
+    const notification = {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      run: {
+        id: `hook-${eventName}`,
+        eventName,
+        executionMode: "sync",
+        handlerType: "command",
+        scope: "turn",
+        sourcePath: "/tmp/project/.codex/hooks.json",
+        startedAt: 1,
+        status: "stopped",
+        displayOrder: 0,
+        entries: [{ kind: "stop", text: "Stop reason supplied by hook" }],
+      },
+    };
+    assert.equal(isHookStartedNotification(notification), true);
+    assert.equal(isHookCompletedNotification(notification), true);
+  }
+});

@@ -544,6 +544,226 @@ describe("project identity reset", () => {
       },
     ]);
   });
+
+  it("refreshes a saved checkout's icon when a later checkout update fails", async () => {
+    setup();
+    state.projects = state.projects.map((project) => ({ ...project, faviconPath: "logo.png" }));
+    let iconExists = false;
+    const iconUrl = Atom.make(() =>
+      AsyncResult.success({
+        expiresAt: 4_000_000_000_000,
+        relativeUrl: iconExists ? "/restored-icon.svg" : "/project-favicon-missing",
+      }),
+    );
+    using _mount = { [Symbol.dispose]: appAtomRegistry.mount(iconUrl) };
+    const createUrl = assetEnvironment.createUrl;
+    using _createUrl = vi
+      .spyOn(assetEnvironment, "createUrl")
+      .mockImplementation((target) =>
+        target.environmentId === primaryId ? iconUrl : createUrl(target),
+      );
+    state.update
+      .mockResolvedValueOnce(AsyncResult.success(undefined))
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
+    await using screen = await mountPanel();
+    expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/project-favicon-missing");
+
+    iconExists = true;
+    await userEvent.click(resetButton(screen, "project icon")!);
+
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/restored-icon.svg"),
+    );
+    expect(state.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Failed to update project icon on remote" }),
+    );
+  });
+});
+
+it("opens the fallback search target across all environments from a checkout", async () => {
+  setup();
+  const root = createRootRoute();
+  const settings = createRoute({
+    getParentRoute: () => root,
+    path: "settings",
+    validateSearch: validateSettingsRouteSearch,
+    search: { middlewares: [retainSettingsScope] },
+  });
+  const threads = createRoute({
+    getParentRoute: () => settings,
+    path: "threads",
+    component: () => (
+      <SettingsScopeProvider search={settings.useSearch()} onChange={() => {}}>
+        <SettingsScopeNotice target="all" targetId="fallback-model">
+          Choose all environments to edit the fallback model.
+        </SettingsScopeNotice>
+      </SettingsScopeProvider>
+    ),
+  });
+  const query = new URLSearchParams({
+    project: projectKey(),
+    machine: primaryId,
+    checkout: "primary:/work/primary",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([settings.addChildren([threads])]),
+    history: createMemoryHistory({ initialEntries: [`/settings/threads?${query}#fallback-model`] }),
+  });
+  await router.load();
+  // This route needs the real scope-retention middleware used by settings search.
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <RouterProvider router={router} />
+    </RegistryContext.Provider>,
+    { router: false },
+  );
+  await userEvent.click(page.getByRole("button", { name: "Open all environments" }));
+  await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
+  expect(router.state.location.hash).toBe("fallback-model");
+});
+
+describe("project settings scope", () => {
+  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
+  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
+  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
+
+  it("offers every environment while no project is selected", async () => {
+    setup();
+    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
+    await using _screen = await mountSettings({});
+
+    await userEvent.click(environmentMenu());
+    await expect.element(primaryOption()).toBeVisible();
+    await expect.element(remoteOption()).toBeVisible();
+  });
+
+  it("shows the machine-wide Actions while no project is selected", async () => {
+    setup();
+    await using _screen = await mountSettings({});
+
+    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
+  });
+
+  it("lists only the selected environment's projects and keeps it when one is opened", async () => {
+    setup();
+    const [primaryProject, remoteProject] = state.projects;
+    state.projects = [
+      primaryProject!,
+      {
+        ...remoteProject!,
+        title: "Remote only",
+        repositoryIdentity: null,
+      },
+    ];
+    await using screen = await mountSettings({ machine: primaryId });
+
+    await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: /^Remote only/ }))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({
+        project: projectKey(),
+        machine: primaryId,
+      }),
+    );
+  });
+
+  it("offers only the selected project's checkout environments", async () => {
+    setup();
+    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
+    await using _screen = await mountSettings({ project: projectKey() });
+
+    await expect.element(page.getByRole("textbox", { name: "Project name" })).toBeVisible();
+    await userEvent.click(environmentMenu());
+    await expect.element(primaryOption()).toBeVisible();
+    await expect.element(remoteOption()).not.toBeInTheDocument();
+  });
+
+  it("reaches each checkout on one environment and returns to all of them", async () => {
+    setup();
+    const [first] = state.projects;
+    state.projects = [
+      { ...first!, id: ProjectId.make("clone-a"), workspaceRoot: "/work/clone-a" },
+      { ...first!, id: ProjectId.make("clone-b"), workspaceRoot: "/work/clone-b" },
+    ];
+    const key = projectKey();
+    await using screen = await mountSettings({ project: key, machine: primaryId });
+
+    await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
+
+    await expect
+      .element(page.getByRole("button", { name: "Checkout scope: clone-b" }))
+      .toBeVisible();
+    expect(screen.router.state.location.search).toMatchObject({
+      project: key,
+      machine: primaryId,
+      checkout: expect.stringContaining("clone-b"),
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Checkout scope: clone-b" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "All checkouts" }));
+
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
+    );
+  });
+
+  it("keeps an unknown project recoverable from any environment", async () => {
+    setup();
+    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
+    await using screen = await mountSettings({ project: "removed-project" });
+
+    await userEvent.click(environmentMenu());
+    await expect.element(primaryOption()).toBeVisible();
+    await expect.element(remoteOption()).toBeVisible();
+    await userEvent.click(remoteOption());
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({
+        project: "removed-project",
+        machine: remoteId,
+      }),
+    );
+  });
+
+  it.each([
+    [undefined, "This project has no checkout on this environment."],
+    [
+      "removed-checkout",
+      "This checkout is no longer available in the selected project and environment.",
+    ],
+  ])("recovers a stale environment link with checkout %s", async (checkout, message) => {
+    setup();
+    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
+    const key = projectKey();
+    await using screen = await mountSettings({
+      project: key,
+      machine: remoteId,
+      ...(checkout ? { checkout } : {}),
+    });
+
+    await expect.element(page.getByText(message, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Environment scope: remote" }))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
+
+    await expect
+      .element(page.getByRole("textbox", { name: "Project name" }))
+      .toHaveValue("Shared repo");
+    expect(screen.router.state.location.search).toEqual({ project: key });
+    await expect
+      .element(page.getByRole("button", { name: "Environment scope: All environments" }))
+      .toBeVisible();
+    await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Remove project", exact: true }))
+      .toBeEnabled();
+  });
 });
 
 it("returns to the project overview after removal, clearing the selection but keeping the environment", async () => {

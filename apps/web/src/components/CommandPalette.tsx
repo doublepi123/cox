@@ -250,6 +250,7 @@ const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const latestDraftProjectOpen = new Map<DraftId, symbol>();
 const NEW_THREAD_IN_GROUP = "projects";
+const latestDraftProjectOpen = new Map<DraftId, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(intent: CommandPaletteOpenIntent | null): CommandPaletteView | null {
@@ -1886,6 +1887,44 @@ function OpenCommandPaletteDialog(props: {
 
   const handleAddProject = async (rawCwd: string, closeProjectView?: () => void) => {
     if (!browseEnvironmentId) return;
+    if (workspaceFolder !== null) {
+      if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
+      const path = resolveProjectPathForDispatch(
+        rawCwd,
+        currentProjectCwdForBrowse,
+        browseEnvironmentPlatform,
+      );
+      if (path.length === 0) return;
+      const close = closeProjectView ?? captureProjectViewClose();
+      workspaceFolderSubmitting.current = true;
+      setWorkspaceFolderPending(true);
+      setWorkspaceFolderError(null);
+      const result = await moveWorkspace({
+        environmentId: workspaceFolder.thread.environmentId,
+        input: {
+          threadId: workspaceFolder.thread.threadId,
+          target: { type: workspaceFolder.mode, path },
+        },
+      });
+      workspaceFolderSubmitting.current = false;
+      setWorkspaceFolderPending(false);
+      if (result._tag === "Failure") {
+        setWorkspaceFolderError(
+          thrownErrorMessage(squashAtomCommandFailure(result), t) ??
+            t("Could not change the workspace."),
+        );
+        return;
+      }
+      toastManager.add({
+        type: "success",
+        title:
+          workspaceFolder.mode === "project-directory"
+            ? t("Project folder updated")
+            : t("Thread workspace updated"),
+      });
+      close();
+      return;
+    }
     await handleAddProjectForEnvironment(
       {
         environmentId: browseEnvironmentId,

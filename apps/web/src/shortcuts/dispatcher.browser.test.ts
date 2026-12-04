@@ -152,4 +152,42 @@ describe("command dispatcher", () => {
     expect(command).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
   });
+
+  it("skips capture scopes for keydowns inside a keybinding recorder", () => {
+    const command = vi.fn((event: KeyboardEvent) => {
+      event.preventDefault();
+    });
+    const recorder = document.createElement("div");
+    recorder.setAttribute("data-keybinding-capture", "");
+    const target = document.createElement("button");
+    recorder.append(target);
+    document.body.append(recorder);
+    using stack = new DisposableStack();
+    stack.defer(() => recorder.remove());
+    stack.defer(registerCommands({ "chat.new": command }, { keybindings, capture: true }));
+
+    const event = new KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true });
+    target.dispatchEvent(event);
+
+    expect(command).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+
+    press("k");
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it("routes a menu action to its newest handler", () => {
+    const older = vi.fn();
+    const newer = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(registerMenuAction("test-action", older));
+    const unregisterNewer = registerMenuAction("test-action", newer);
+
+    dispatchMenuAction("test-action");
+    unregisterNewer();
+    dispatchMenuAction("test-action");
+
+    expect(newer).toHaveBeenCalledOnce();
+    expect(older).toHaveBeenCalledOnce();
+  });
 });

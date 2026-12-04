@@ -45,6 +45,7 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
     modelPickerOpen: isModelPickerOpen(),
   };
 }
+
 export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 }

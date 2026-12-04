@@ -56,6 +56,8 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 import { toastManager } from "../ui/toast";
 import {
+  formatCpuTime,
+  formatSamplingStatus,
   processIdentityKey,
   resourceHistoryBarHeight,
   resourceHistoryCpuScaleMax,

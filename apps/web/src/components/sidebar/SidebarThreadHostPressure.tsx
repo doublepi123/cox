@@ -13,7 +13,7 @@ import { hostPressureAgentUsage } from "./SidebarHostPressureWarning";
 
 /** Selects primitives and the server's own agent object, so only culprit rows re-render. */
 function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: ThreadId) {
-  const { t: gt } = useTranslation();
+  const { t: t } = useTranslation();
   const agent = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
     hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
   );
@@ -26,12 +26,12 @@ function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: Threa
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
   if (agent === null || !connected) return null;
-  const usage = hostPressureAgentUsage(gt, agent, rankedBy);
+  const usage = hostPressureAgentUsage(t, agent, rankedBy);
   return rankedBy === "memory"
-    ? gt("Using {usage} while memory is slowing agents down. Stopping it helps the rest.", {
+    ? t("Using {usage} while memory is slowing agents down. Stopping it helps the rest.", {
         usage,
       })
-    : gt("Using {usage} while this machine is overloaded. Stopping it helps the rest.", {
+    : t("Using {usage} while this machine is overloaded. Stopping it helps the rest.", {
         usage,
       });
 }

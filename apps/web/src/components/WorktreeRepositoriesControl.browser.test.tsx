@@ -32,6 +32,29 @@ const project = {
   scripts: [],
 } satisfies EnvironmentProject;
 
+it("focuses the repository filter when the menu opens from the keyboard", async () => {
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+
+  screen
+    .getByRole("button", { name: /^Repositories in the new worktree/ })
+    .element()
+    .focus();
+  await userEvent.keyboard("{Enter}");
+  const filter = page.getByPlaceholder("Filter repositories");
+  await expect.element(filter).toHaveFocus();
+  // A repository may have had its first commit since the folders were read.
+  expect(refresh).toHaveBeenCalledOnce();
+  await userEvent.keyboard("repo-9");
+  await expect.element(filter).toHaveValue("repo-9");
+  await expect.element(page.getByRole("menuitemcheckbox")).toHaveTextContent("repo-9");
+});
+
 it("keeps Unicode whitespace in the base branch while trimming ASCII padding", async () => {
   setWorktreeBaseBranch(project, "");
   await using screen = await render(

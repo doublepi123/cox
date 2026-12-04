@@ -517,6 +517,7 @@ export function threadPullRequestLinkToSummary(
     repository: link.repository,
     number: link.number,
     url: link.url,
+    // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
   };
 }

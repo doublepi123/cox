@@ -298,6 +298,74 @@ describe("ThemeEditorPanel", () => {
     await expect.poll(() => (panel.element() as HTMLElement).style.left).toBe("700px");
   });
 
+  it("restores the colors from before the picker opened when Escape closes it", async () => {
+    await using _view = await renderPanel();
+    const hex = page.getByRole("textbox", { name: "Accent hex value" });
+    const original = (hex.element() as HTMLInputElement).value;
+    await userEvent.click(page.getByRole("button", { name: "Choose Accent color" }));
+    const hue = page.getByRole("slider", { name: "Accent hue" });
+    await expect.element(hue).toBeInTheDocument();
+    const hueSlider = hue.element() as HTMLElement;
+
+    await act(async () => {
+      pointerAt(hueSlider, "pointerdown", 0.5);
+      pointerAt(hueSlider, "pointerup", 0.5);
+    });
+    await expect.element(hex).not.toHaveValue(original);
+    const edited = (hex.element() as HTMLInputElement).value;
+
+    const pickerHex = page.getByRole("textbox", { name: "Accent picker hex value" });
+    await act(() =>
+      pickerHex.element().dispatchEvent(new KeyboardEvent("keydown", IME_ESCAPE_229)),
+    );
+    await expect.element(hue).toBeInTheDocument();
+    expect((hex.element() as HTMLInputElement).value).toBe(edited);
+
+    await act(async () => {
+      pointerAt(hueSlider, "pointerdown", 0.25);
+      hueSlider.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+      // The drag keeps going while the picker animates out.
+      pointerAt(hueSlider, "pointermove", 0.75);
+      pointerAt(hueSlider, "pointerup", 0.75);
+    });
+    expect((hex.element() as HTMLInputElement).value).toBe(original);
+  });
+
+  it("keeps the typed text while backspacing the background hex past valid shorthand", async () => {
+    await using _view = await renderPanel();
+    const hex = page.getByRole("textbox", { name: "Background hex value" });
+    await userEvent.fill(hex, "#222222");
+    await expect.element(hex).toHaveValue("#222222");
+
+    // Four- and three-digit prefixes are valid shorthand; the guided palette must not rewrite them.
+    for (const expected of ["#22222", "#2222", "#222", "#22", "#2", "#", ""]) {
+      await userEvent.keyboard("{Backspace}");
+      await expect.element(hex).toHaveValue(expected);
+    }
+
+    await userEvent.keyboard("#3366cc");
+    await expect.element(hex).toHaveValue("#3366cc");
+    await act(async () => (hex.element() as HTMLInputElement).blur());
+    await expect.element(hex).toHaveValue("#3366cc");
+  });
+
+  it("commits a typed shorthand hex when inspecting an advanced color switches modes", async () => {
+    await using _view = await renderPanel(<div className="bg-sidebar" data-testid="app-sidebar" />);
+    await userEvent.click(page.getByRole("button", { name: "Inspect app colors" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Background hex value" }), "#abc");
+
+    // Inspect mode cancels the pointerdown, so the hex field keeps focus while it unmounts.
+    const sidebar = page.getByTestId("app-sidebar").element() as HTMLElement;
+    await act(async () => pointerAt(sidebar, "pointerdown", 0.5));
+
+    await expect
+      .element(page.getByRole("switch", { name: "Use advanced theme colors" }))
+      .toBeChecked();
+    await expect
+      .element(page.getByRole("textbox", { name: "Background hex value" }))
+      .toHaveValue("#aabbcc");
+  });
+
   it("closes on Escape without closing Settings", async () => {
     await using view = await renderBesideSettings();
     const input = await editorElement("input");
