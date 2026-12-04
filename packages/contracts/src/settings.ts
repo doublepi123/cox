@@ -47,6 +47,7 @@ import {
   PreviewZoomFactor,
 } from "./preview.ts";
 import {
+  isRetiredProviderDriver,
   ProviderInstanceConfig,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -1332,6 +1333,7 @@ export const ServerSettings = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  cursorCliDisplayNameMigrated: Schema.optionalKey(Schema.Literal(true)),
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
@@ -1507,6 +1509,7 @@ const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
 export const resolveProviderInstanceEnabled = (
   instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
 ): boolean => {
+  if (isRetiredProviderDriver(instance.driver)) return false;
   const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
   if (instance.enabled === false || configEnabled === false) {
     return false;
@@ -1519,14 +1522,15 @@ export const resolveProjectProviderInstanceEnabled = (
   projectId: ProjectId | null,
   instanceId: ProviderInstanceId,
 ): boolean => {
+  const instanceConfig = Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId]
+    : undefined;
+  if (isRetiredProviderDriver(instanceConfig?.driver ?? instanceId)) return false;
   const override =
     projectId === null
       ? undefined
       : settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled;
   if (override !== undefined) return override;
-  const instanceConfig = Object.hasOwn(settings.providerInstances, instanceId)
-    ? settings.providerInstances[instanceId]
-    : undefined;
   return instanceConfig !== undefined && resolveProviderInstanceEnabled(instanceConfig);
 };
 
@@ -1583,6 +1587,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
   "create-provider-instance",
+  "retired-provider-instance",
   "read-file",
   "read-provider-history",
   "read-project-settings",
@@ -1607,6 +1612,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "retired-provider-instance") {
+      return `Provider ${this.providerInstanceId ?? "instance"} is retired. Its saved configuration is read-only; choose Grok Build or another provider for new sessions.`;
+    }
     const provider =
       this.providerInstanceId === undefined ? "" : ` for provider ${this.providerInstanceId}`;
     const variable =

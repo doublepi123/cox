@@ -17,7 +17,7 @@ if (
 ) {
   const command = process.argv[2];
   // Guard sockets before either dispatch path can load outbound-capable modules.
-  // Fast paths such as the Cursor SDK worker never reach runCli, so they need these here too.
+  // Fast paths never reach runCli, so they need these here too.
   const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } =
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
@@ -43,12 +43,6 @@ if (
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
-  } else if (command === "__cursor-sdk-worker") {
-    const [NodeServices, { runCursorSdkWorker }] = await Promise.all([
-      import("@effect/platform-node/NodeServices"),
-      import("@t3tools/provider-cursor/server/worker"),
-    ]);
-    await runCursorSdkWorker(NodeServices.layer);
   } else {
     enableCliCompileCache();
     const { runCli } = await import("./binCli.ts");

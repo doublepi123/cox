@@ -1878,20 +1878,162 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const next = yield* serverSettings.updateSettings({
         providerInstances: {
-          [ProviderInstanceId.make("grok")]: {
-            driver: ProviderDriverKind.make("grok"),
+          [ProviderInstanceId.make("cursorCli")]: {
+            driver: ProviderDriverKind.make("cursorCli"),
             config: {},
           },
         },
       });
 
-      const grok = next.providerInstances[ProviderInstanceId.make("grok")];
-      assert.isDefined(grok);
-      assert.isFalse(resolveProviderInstanceEnabled(grok));
+      const cli = next.providerInstances[ProviderInstanceId.make("cursorCli")];
+      assert.isDefined(cli);
+      assert.isFalse(resolveProviderInstanceEnabled(cli));
       const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
       assert.isUndefined(persisted.providers);
-      assert.isUndefined(persisted.providerInstances.grok.enabled);
+      assert.isUndefined(persisted.providerInstances.cursorCli.enabled);
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("retires Cursor SDK and Grok ACP without deleting settings, secrets or history", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      const cursor = ProviderInstanceId.make("sdk_work");
+      const grok = ProviderInstanceId.make("grok");
+      const grokNew = ProviderInstanceId.make("grok_new");
+      const cli = ProviderInstanceId.make("cursorCli");
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            [cursor]: {
+              driver: "cursor",
+              enabled: true,
+              displayName: "Historic SDK",
+              environment: [{ name: "CURSOR_API_KEY", sensitive: true, value: "synthetic-sdk" }],
+            },
+            [grok]: {
+              driver: "grok",
+              enabled: true,
+              config: { binaryPath: "/old-grok" },
+            },
+            [cli]: { driver: "cursorCli", enabled: true },
+          },
+        }),
+      );
+      yield* recordProviderUsage("cursor", cursor);
+      yield* recordProviderUsage("grok", grok);
+      const initial = yield* service.getSettings;
+      assert.isFalse(resolveProviderInstanceEnabled(initial.providerInstances[cursor]!));
+      assert.isFalse(resolveProviderInstanceEnabled(initial.providerInstances[grok]!));
+      assert.isTrue(resolveProviderInstanceEnabled(initial.providerInstances[cli]!));
+      const oldClientPatch = yield* service.updateSettings({
+        providerInstances: { [cli]: initial.providerInstances[cli]! },
+      });
+      assert.deepEqual(oldClientPatch.providerInstances[cursor], {
+        ...initial.providerInstances[cursor]!,
+        environment: [
+          { name: "CURSOR_API_KEY", sensitive: true, value: "synthetic-sdk", valueRedacted: true },
+        ],
+      });
+      assert.notInclude(
+        JSON.stringify(ServerSettingsModule.redactServerSettingsForClient(oldClientPatch)),
+        "synthetic-sdk",
+      );
+      assert.deepEqual(oldClientPatch.providerInstances[grok], initial.providerInstances[grok]);
+      const terminal = yield* resolveProviderInstanceTerminalEnvironment({
+        serverSettings: service,
+        path: yield* Path.Path,
+        rawProviderInstanceId: cursor,
+        env: {},
+      }).pipe(Effect.flip);
+      assert.equal(terminal._tag, "TerminalProviderInstanceNotFoundError");
+      const newLegacy = yield* service
+        .updateProviderInstance({
+          operation: "create",
+          instanceId: grokNew,
+          instance: { driver: ProviderDriverKind.make("grok"), enabled: true },
+        })
+        .pipe(Effect.flip);
+      assert.equal(newLegacy.operation, "retired-provider-instance");
+      const rebound = yield* service
+        .updateProviderInstance({
+          operation: "upsert",
+          instanceId: cursor,
+          instance: { driver: ProviderDriverKind.make("cursorCli"), enabled: true },
+        })
+        .pipe(Effect.flip);
+      assert.equal(rebound.operation, "retired-provider-instance");
+      const legacyFromPatch = yield* service
+        .updateSettings({
+          providerInstances: {
+            [grokNew]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(legacyFromPatch.operation, "retired-provider-instance");
+      const rows = yield* sql<{ readonly provider: string }>`
+        SELECT provider_name AS provider FROM projection_thread_sessions ORDER BY provider_name
+      `;
+      assert.deepEqual(
+        rows.map((row) => row.provider),
+        ["cursor", "grok"],
+      );
+      assert.notInclude(yield* fs.readFileString(config.settingsPath), "synthetic-sdk");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "renames the existing Cursor CLI default once without changing its identity or config",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const cli = ProviderInstanceId.make("custom_cli_instance");
+        const custom = ProviderInstanceId.make("team_agent");
+        const binaryConfig = { binaryPath: "/configured/cursor-agent" };
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            providerInstances: {
+              [cli]: {
+                driver: "cursorCli",
+                displayName: "Cursor CLI",
+                enabled: true,
+                config: binaryConfig,
+              },
+              [custom]: { driver: "cursorCli", displayName: "Team agent", config: binaryConfig },
+            },
+          }),
+        );
+        const migrated = yield* service.getSettings;
+        assert.deepEqual(migrated.providerInstances[cli], {
+          driver: ProviderDriverKind.make("cursorCli"),
+          displayName: "Grok Build",
+          enabled: true,
+          config: binaryConfig,
+        });
+        assert.equal(migrated.providerInstances[custom]?.displayName, "Team agent");
+        const rewritten = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: cli,
+          instance: { ...migrated.providerInstances[cli]!, displayName: "Cursor CLI" },
+        });
+        assert.equal(rewritten.providerInstances[cli]?.displayName, "Cursor CLI");
+        const restarted = yield* Effect.gen(function* () {
+          return yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(Layer.provide(ServerSecretStore.layer)),
+          ),
+        );
+        assert.equal(restarted.providerInstances[cli]?.displayName, "Cursor CLI");
+        assert.equal(restarted.providerInstances[custom]?.displayName, "Team agent");
+        assert.isTrue(restarted.cursorCliDisplayNameMigrated);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("folds a legacy in-config enabled flag into the envelope on load", () =>

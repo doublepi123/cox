@@ -1,4 +1,25 @@
 export const en = {
+  "Use Cox-managed Grok Build": "Use Cox-managed Grok Build",
+  "Retired provider": "Retired provider",
+  "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.":
+    "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.",
+  "Preparing Grok Build setup…": "Preparing Grok Build setup…",
+  "Installing Grok Build…": "Installing Grok Build…",
+  "Grok Build {version} is installed.": "Grok Build {version} is installed.",
+  "Install the official Grok Build 2.x CLI.": "Install the official Grok Build 2.x CLI.",
+  "Enable Grok Build": "Enable Grok Build",
+  "Update Grok Build": "Update Grok Build",
+  "Install Grok Build": "Install Grok Build",
+  "Uses the custom Grok Build binary path below.": "Uses the custom Grok Build binary path below.",
+  "Using your existing Grok Build.": "Using your existing Grok Build.",
+  "Cox installs Grok Build in its own tools directory.":
+    "Cox installs Grok Build in its own tools directory.",
+  "Grok Build account": "Grok Build account",
+  "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.":
+    "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.",
+  "Automatically update Grok Build": "Automatically update Grok Build",
+  "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.":
+    "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.",
   "Agent tasks": "Agent tasks",
   "Agents keep waiting while the system frees up memory.":
     "Agents keep waiting while the system frees up memory.",

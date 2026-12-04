@@ -1,43 +1,52 @@
 import { assert, describe, it } from "@effect/vitest";
+import { AcpRequestError } from "effect-acp/errors";
 
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
   cursorCliAcpArgs,
   cursorCliLaunchRuntimeMode,
+  grokBuildEnvironment,
+  explainGrokBuildResumeFailure,
   resolveCursorCliModelId,
 } from "./acpSupport.ts";
-import { parseCursorCliLoginUrl } from "./auth.ts";
+import { parseGrokBuildDeviceLogin } from "./auth.ts";
 import {
   cursorAskQuestions,
   cursorPlanMarkdown,
   makeCursorAskQuestionResponse,
   type CursorAskQuestionRequest,
 } from "./extensions.ts";
-import {
-  cursorCliDownloadUrl,
-  isSafeCursorCliArchiveEntry,
-  parseCursorCliInstallScriptVersion,
-  parseCursorCliVersion,
-} from "./installation.ts";
-
 describe("Cursor CLI launch", () => {
   it.each([
-    [undefined, ["acp"]],
-    ["approval-required", ["acp"]],
-    ["auto", ["--auto-review", "acp"]],
-    ["full-access", ["--force", "acp"]],
+    [undefined, ["--permission-mode", "default", "agent", "stdio"]],
+    ["approval-required", ["--permission-mode", "default", "agent", "stdio"]],
+    ["auto", ["--permission-mode", "auto", "agent", "stdio"]],
+    ["full-access", ["--permission-mode", "bypassPermissions", "agent", "stdio"]],
   ] as const)("maps runtime mode %s to CLI flags", (runtimeMode, expected) => {
     assert.deepStrictEqual(cursorCliAcpArgs({ apiEndpoint: "" }, runtimeMode), expected);
   });
 
-  it("passes a configured endpoint before the ACP command", () => {
-    assert.deepStrictEqual(cursorCliAcpArgs({ apiEndpoint: "https://api2.cursor.sh" }, "auto"), [
-      "--endpoint",
-      "https://api2.cursor.sh",
-      "--auto-review",
-      "acp",
-    ]);
+  it("does not forward the legacy endpoint or credentials to Grok Build", () => {
+    const args = cursorCliAcpArgs({ apiEndpoint: "https://legacy.example" }, "auto");
+    assert.deepStrictEqual(args, ["--permission-mode", "auto", "agent", "stdio"]);
+    const environment = grokBuildEnvironment({
+      cursor_api_key: "legacy-secret",
+      CURSOR_API_ENDPOINT: "https://legacy.example",
+      CURSOR_ACCESS_TOKEN: "old-token",
+      GROK_AUTH: "old-grok-token",
+      XAI_API_KEY: "current",
+      GROK_MODELS_BASE_URL: "https://new.example",
+      GROK_AUTO_UPDATE: "true",
+    });
+    assert.isUndefined(environment.cursor_api_key);
+    assert.isUndefined(environment.CURSOR_API_ENDPOINT);
+    assert.isUndefined(environment.CURSOR_ACCESS_TOKEN);
+    assert.isUndefined(environment.GROK_AUTH);
+    assert.equal(environment.XAI_API_KEY, "current");
+    assert.equal(environment.GROK_MODELS_BASE_URL, "https://new.example");
+    assert.isUndefined(environment.GROK_AUTO_UPDATE);
+    assert.equal(environment.GROK_DISABLE_AUTOUPDATER, "1");
   });
 
   it("launches supervised when an explicit approval policy overrides full access", () => {
@@ -141,49 +150,60 @@ describe("cursor/create_plan", () => {
   });
 });
 
-describe("Cursor CLI installation", () => {
-  it("reads the release from the official install script", () => {
-    assert.equal(
-      parseCursorCliInstallScriptVersion(
-        'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.22-e9042b2/${OS}/${ARCH}/agent-cli-package.tar.gz"',
+describe("Grok Build sign-in", () => {
+  it("extracts the official device URL and code", () => {
+    assert.deepStrictEqual(
+      parseGrokBuildDeviceLogin(
+        "Visit https://accounts.spacexsi.com/device and enter the code ABCD-1234\n",
       ),
-      "2026.11.22-e9042b2",
+      { url: "https://accounts.spacexsi.com/device", userCode: "ABCD-1234" },
     );
-    assert.equal(parseCursorCliVersion("2026.11.19-f005e9d\n"), "2026.11.19-f005e9d");
+    assert.deepStrictEqual(
+      parseGrokBuildDeviceLogin("Open https://accounts.x.ai/oauth/device?user_code=ABCD-1234"),
+      { url: "https://accounts.x.ai/oauth/device?user_code=ABCD-1234", userCode: "ABCD-1234" },
+    );
   });
 
   it.each([
-    ["linux", "x64", "https://downloads.cursor.com/lab/v/linux/x64/agent-cli-package.tar.gz"],
-    ["darwin", "arm64", "https://downloads.cursor.com/lab/v/darwin/arm64/agent-cli-package.tar.gz"],
-    ["win32", "x64", "https://downloads.cursor.com/lab/v/windows/x64/agent-cli-package.zip"],
-    ["freebsd", "x64", undefined],
-  ] as const)("builds the %s-%s download", (platform, arch, expected) => {
-    assert.equal(cursorCliDownloadUrl("v", platform, arch), expected);
-  });
-
-  it.each([
-    ["dist-package/", true],
-    ["dist-package/cursor-agent", true],
-    ["dist-package/../evil", false],
-    ["/etc/passwd", false],
-    ["other/file", false],
-    ["dist-package\\x", false],
-  ] as const)("treats archive entry %s as safe=%s", (entry, safe) => {
-    assert.equal(isSafeCursorCliArchiveEntry(entry), safe);
+    "https://accounts.spacexsi.com.evil.example/device",
+    "https://example.com/device",
+    "http://accounts.x.ai/device",
+    "https://user@accounts.x.ai/device",
+    "https://accounts.x.ai/not-device",
+  ])("rejects a non-device or untrusted URL %s", (url) => {
+    assert.isUndefined(parseGrokBuildDeviceLogin(`Open ${url} and enter ABCD-1234`));
   });
 });
 
-describe("Cursor CLI sign-in", () => {
-  it("finds the login link in `agent login` output", () => {
-    assert.equal(
-      parseCursorCliLoginUrl(
-        "Waiting for browser authentication...\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc&uuid=1&mode=login\n",
-      ),
-      "https://cursor.com/loginDeepControl?challenge=abc&uuid=1&mode=login",
-    );
+describe("Grok Build resume errors", () => {
+  it("explains a missing native session, preserving ACP classification", () => {
+    const error = new AcpRequestError({
+      code: -32603,
+      method: "session/load",
+      errorMessage: "Path not found.",
+      data: { code: "FS_NOT_FOUND" },
+    });
+    const actual = explainGrokBuildResumeFailure(error);
+    assert.instanceOf(actual, AcpRequestError);
+    assert.equal((actual as AcpRequestError).code, error.code);
+    assert.equal((actual as AcpRequestError).method, error.method);
+    assert.deepStrictEqual((actual as AcpRequestError).data, error.data);
+    assert.include(actual.message, "Cox conversation is still available");
   });
 
-  it("ignores links outside Cursor", () => {
-    assert.equal(parseCursorCliLoginUrl("visit https://example.com/login now"), undefined);
+  it("does not relabel missing workspace or authentication errors", () => {
+    const missingWorkspace = new AcpRequestError({
+      code: -32603,
+      method: "session/new",
+      errorMessage: "Path not found.",
+      data: { code: "FS_NOT_FOUND" },
+    });
+    const authRequired = new AcpRequestError({
+      code: -32000,
+      method: "session/load",
+      errorMessage: "Authentication required",
+    });
+    assert.strictEqual(explainGrokBuildResumeFailure(missingWorkspace), missingWorkspace);
+    assert.strictEqual(explainGrokBuildResumeFailure(authRequired), authRequired);
   });
 });

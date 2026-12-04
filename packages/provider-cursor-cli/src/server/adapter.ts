@@ -38,6 +38,8 @@ import {
   makeCursorCliAcpRuntime,
   resolveCursorCliModelId,
 } from "./acpSupport.ts";
+import { withoutAmbientGrokSettings } from "./grokEnvironment.ts";
+import { leaseGrokRuntime } from "./grokRuntimeLifecycle.ts";
 import { registerCursorCliAcpExtensions } from "./extensions.ts";
 import {
   hasCursorSkillMention,
@@ -96,7 +98,7 @@ export function makeCursorCliAcpAdapterFlavor(
 ): AcpAdapterV2Flavor {
   return {
     driver: CURSOR_CLI_DRIVER_KIND,
-    runtimeHarness: "Cursor CLI",
+    runtimeHarness: "Grok Build",
     capabilities: CursorCliProviderCapabilitiesV2,
     clientCapabilitiesMeta: CURSOR_CLI_CLIENT_CAPABILITIES_META,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
@@ -118,12 +120,25 @@ export function makeCursorCliAcpAdapterFlavor(
     makeRuntime:
       options.makeRuntime ??
       (({ runtimePolicy, processEnvironment, ...input }) =>
-        makeCursorCliAcpRuntime({
-          ...input,
-          settings: options.settings,
-          environment: { ...options.environment, ...processEnvironment },
-          runtimeMode: cursorCliLaunchRuntimeMode(runtimePolicy),
-        })),
+        leaseGrokRuntime.pipe(
+          Effect.andThen(
+            makeCursorCliAcpRuntime({
+              ...input,
+              settings: options.settings,
+              environment: {
+                ...options.environment,
+                ...processEnvironment,
+                ...(options.environment.GROK_HOME === undefined
+                  ? {}
+                  : { GROK_HOME: options.environment.GROK_HOME }),
+                ...(options.environment.GROK_AUTH_PATH === undefined
+                  ? {}
+                  : { GROK_AUTH_PATH: options.environment.GROK_AUTH_PATH }),
+              },
+              runtimeMode: cursorCliLaunchRuntimeMode(runtimePolicy),
+            }),
+          ),
+        )),
     permissionDisposition: (policy, request) =>
       cursorCliLaunchRuntimeMode(policy) === "auto"
         ? "ask"
@@ -174,7 +189,10 @@ export const CursorCliAdapterV2Driver: ProviderAdapterDriver<
       return yield* makeCursorCliAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* mergeProviderInstanceEnvironment(
+          input.environment,
+          withoutAmbientGrokSettings(hostEnvironment),
+        ),
         selfInvocation,
         nativeLogging: (threadId) =>
           makeNativeLogger({
@@ -191,7 +209,7 @@ export const CursorCliAdapterV2Driver: ProviderAdapterDriver<
             new ProviderAdapterDriverCreateError({
               driver: CURSOR_CLI_DRIVER_KIND,
               instanceId: input.instanceId,
-              detail: "Failed to create the Cursor CLI ACP adapter.",
+              detail: "Failed to create the Grok Build ACP adapter.",
               cause,
             }),
         ),

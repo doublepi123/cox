@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  isRetiredProviderDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
@@ -55,6 +56,10 @@ export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
 ): ProviderInstanceConfigMap => {
   const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+  for (const [instanceId, instance] of Object.entries(merged)) {
+    if (isRetiredProviderDriver(instance.driver))
+      merged[instanceId] = { ...instance, enabled: false };
+  }
   const deletedDefaults = new Set(settings.deletedDefaultProviderInstances);
   for (const instanceId of deletedDefaults) {
     delete merged[instanceId];
@@ -81,7 +86,9 @@ export const deriveProviderInstanceConfigMap = (
         }
         continue;
       }
-      if (resolveProviderInstanceEnabled(existing)) continue;
+      if (isRetiredProviderDriver(existing.driver) || resolveProviderInstanceEnabled(existing)) {
+        continue;
+      }
       merged[instanceId] = {
         ...existing,
         enabled: true,

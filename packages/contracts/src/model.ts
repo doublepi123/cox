@@ -209,7 +209,7 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [CODEX_DRIVER_KIND]: "Codex",
   [CLAUDE_DRIVER_KIND]: "Claude",
   [CURSOR_DRIVER_KIND]: "Cursor",
-  [CURSOR_CLI_DRIVER_KIND]: "Cursor CLI",
+  [CURSOR_CLI_DRIVER_KIND]: "Grok Build",
   [DSH_DRIVER_KIND]: "DeepSeek Harness",
   [GROK_DRIVER_KIND]: "Grok",
   [FX_DRIVER_KIND]: "fx",

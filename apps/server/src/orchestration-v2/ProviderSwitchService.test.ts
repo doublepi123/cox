@@ -66,7 +66,7 @@ function deadSessionRecord(
 }
 
 function layerTest(
-  metadata: Readonly<Record<string, { continuationKey: string }>>,
+  metadata: Readonly<Record<string, { continuationKey: string; driver?: ProviderDriverKind }>>,
   planSelectionTransition: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"] = () =>
     Effect.succeed({ type: "restart_session" }),
 ) {
@@ -74,7 +74,7 @@ function layerTest(
     instanceId: ProviderInstanceId,
   ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
-    driver,
+    driver: metadata[instanceId]?.driver ?? driver,
     getCapabilities: () => Effect.succeed(capabilitiesWithoutModelSwitch),
     planSelectionTransition,
     openSession: () => Effect.die("ProviderSwitchService tests do not open sessions."),
@@ -94,7 +94,7 @@ function layerTest(
             new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
           )
         : Effect.succeed({
-            driver,
+            driver: value.driver ?? driver,
             continuationKey: value.continuationKey,
             enabled: true,
             capabilities: capabilitiesWithoutModelSwitch,
@@ -193,6 +193,57 @@ function deadNativeThreadProjection(
     ],
   } as OrchestrationV2ThreadProjection;
 }
+
+it.effect.each(["cursor", "grok"])(
+  "starts a fresh Grok Build session with handoff for a retired %s native thread",
+  (retiredKind) =>
+    Effect.gen(function* () {
+      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+      const legacyInstanceId = ProviderInstanceId.make(`${retiredKind}_legacy`);
+      const legacyDriver = ProviderDriverKind.make(retiredKind);
+      const grokBuildInstanceId = ProviderInstanceId.make("cursorCli");
+      const original = deadNativeThreadProjection("stopped");
+      const legacySelection = { instanceId: legacyInstanceId, model: "legacy-model" };
+      const legacyProjection = {
+        thread: { ...original.thread, modelSelection: legacySelection },
+        providerSessions: original.providerSessions.map((session) => ({
+          ...session,
+          driver: legacyDriver,
+          providerInstanceId: legacyInstanceId,
+        })),
+        providerThreads: original.providerThreads.map((thread) => ({
+          ...thread,
+          driver: legacyDriver,
+          providerInstanceId: legacyInstanceId,
+          nativeThreadRef: { ...thread.nativeThreadRef!, driver: legacyDriver },
+        })),
+      };
+      const automaticallyResumeLegacy = yield* service
+        .plan({ projection: legacyProjection, targetModelSelection: legacySelection })
+        .pipe(Effect.flip);
+      assert.equal(automaticallyResumeLegacy.targetProviderInstanceId, legacyInstanceId);
+      const explicitSwitch = yield* service.plan({
+        projection: legacyProjection,
+        targetModelSelection: { instanceId: grokBuildInstanceId, model: "new-model" },
+      });
+      assert.isTrue(explicitSwitch.instanceChanged);
+      assert.equal(explicitSwitch.transition.type, "create_with_handoff");
+      assert.deepEqual(explicitSwitch.releaseProviderSessionIds, []);
+      assert.equal(
+        legacyProjection.providerThreads[0]?.nativeThreadRef.nativeId,
+        "native-thread:abc",
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          cursorCli: {
+            driver: ProviderDriverKind.make("cursorCli"),
+            continuationKey: "cursorCli:account:retained",
+          },
+        }),
+      ),
+    ),
+);
 
 it.effect("falls back to the native provider thread when every recorded session is dead", () =>
   Effect.gen(function* () {

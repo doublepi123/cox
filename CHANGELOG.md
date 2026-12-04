@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.61 — 2026-12-04
+
+- Run official Grok Build 2.x through the existing Cursor CLI provider identity, with verified Cox-managed installation, optional automatic updates, and protection for live sessions.
+- Retire the standalone Cursor SDK and legacy Grok ACP providers without deleting their saved settings or conversation history. See [Grok Build in Cox](docs/user/grok-build.md).
+
 ## 0.2.60 — 2026-12-03
 
 - Find compatible official Codex packages beyond the first GitHub Releases page and report rate limits separately from network errors.

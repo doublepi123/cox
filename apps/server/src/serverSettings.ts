@@ -11,6 +11,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
+  isRetiredProviderDriver,
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -153,6 +154,31 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+const cursorCliDriver = ProviderDriverKind.make("cursorCli");
+
+function recordCursorCliDisplayNameMigration(
+  settings: ServerSettings,
+  migrateExistingName: boolean,
+): ServerSettings {
+  if (settings.cursorCliDisplayNameMigrated) return settings;
+  const entries = Object.entries(settings.providerInstances);
+  if (!entries.some(([, instance]) => instance.driver === cursorCliDriver)) return settings;
+  return {
+    ...settings,
+    cursorCliDisplayNameMigrated: true,
+    providerInstances: Object.fromEntries(
+      entries.map(([id, instance]) => [
+        id,
+        migrateExistingName &&
+        instance.driver === cursorCliDriver &&
+        instance.displayName === "Cursor CLI"
+          ? { ...instance, displayName: "Grok Build" }
+          : instance,
+      ]),
+    ),
+  };
+}
+
 const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
@@ -166,6 +192,7 @@ const normalizeServerSettings = (
         : Effect.succeed(next);
     }),
     Effect.map(foldProviderInstanceEnabledFlags),
+    Effect.map((next) => recordCursorCliDisplayNameMigration(next, false)),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
@@ -344,7 +371,27 @@ const applyModelServiceSettingsPatch = Effect.fn("applyModelServiceSettingsPatch
     ),
   );
   yield* ensureModelServiceWritesAllowed(current, resolvedPatch, settingsPath);
-  const next = applyServerSettingsPatch(current, resolvedPatch);
+  const providerInstances = resolvedPatch.providerInstances;
+  const preserved = providerInstances === undefined ? undefined : { ...providerInstances };
+  if (preserved) {
+    for (const [id, instance] of Object.entries(preserved)) {
+      const previous = current.providerInstances[ProviderInstanceId.make(id)];
+      if (
+        (isRetiredProviderDriver(previous?.driver ?? id) && previous?.driver !== instance.driver) ||
+        (isRetiredProviderDriver(instance.driver) && previous?.driver !== instance.driver)
+      ) {
+        return yield* retiredProviderInstanceError(settingsPath, id);
+      }
+    }
+    for (const [id, instance] of Object.entries(current.providerInstances)) {
+      if (isRetiredProviderDriver(instance.driver))
+        preserved[ProviderInstanceId.make(id)] = instance;
+    }
+  }
+  const next = applyServerSettingsPatch(
+    current,
+    preserved === undefined ? resolvedPatch : { ...resolvedPatch, providerInstances: preserved },
+  );
   const split = resolvedPatch.splitModelService;
   if (!split) return next;
   const service = (yield* materialize(current)).modelServices[split.serviceId];
@@ -359,11 +406,26 @@ const applyModelServiceSettingsPatch = Effect.fn("applyModelServiceSettingsPatch
   );
 });
 
+const retiredProviderInstanceError = (settingsPath: string, providerInstanceId: string) =>
+  new ServerSettingsError({
+    settingsPath,
+    operation: "retired-provider-instance",
+    providerInstanceId,
+  });
+
 function ensureProviderInstanceMutationAllowed(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
+  const previous = settings.providerInstances[mutation.instanceId];
+  if (
+    isRetiredProviderDriver(previous?.driver ?? mutation.instanceId) ||
+    ((mutation.operation === "create" || mutation.operation === "upsert") &&
+      isRetiredProviderDriver(mutation.instance.driver))
+  ) {
+    return Effect.fail(retiredProviderInstanceError(settingsPath, mutation.instanceId));
+  }
   if (
     mutation.operation === "create" &&
     Object.hasOwn(settings.providerInstances, mutation.instanceId)
@@ -1137,9 +1199,12 @@ const make = Effect.gen(function* () {
       ),
     );
     const folded = settingsFileTrusted
-      ? migrateIgnoredModelServiceModels(
-          migrateSingleModelServices(foldLegacyProjectSettings(loaded, legacyProjectRows)),
-          legacyModelServices ?? {},
+      ? recordCursorCliDisplayNameMigration(
+          migrateIgnoredModelServiceModels(
+            migrateSingleModelServices(foldLegacyProjectSettings(loaded, legacyProjectRows)),
+            legacyModelServices ?? {},
+          ),
+          true,
         )
       : loaded;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.

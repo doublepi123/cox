@@ -1,4 +1,5 @@
 import {
+  isRetiredProviderDriver,
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   type ProviderInstanceConfig,
@@ -238,6 +239,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const { driversById, parentScope, instanceId, rawInstanceId, entry, deferSecrets } = input;
   const driver = driversById.get(entry.driver);
   if (!driver) {
+    const retired = isRetiredProviderDriver(entry.driver);
     return {
       kind: "unavailable" as const,
       snapshot: yield* buildUnavailableProviderSnapshot({
@@ -245,7 +247,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
-        reason: `Driver '${entry.driver}' is not registered in this build.`,
+        reason: retired
+          ? "This provider has been retired. Choose Grok Build or another provider to continue in a new agent session."
+          : `Driver '${entry.driver}' is not registered in this build.`,
       }),
     };
   }

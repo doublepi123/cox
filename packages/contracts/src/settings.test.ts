@@ -406,9 +406,9 @@ describe("ClientSettings quit confirmation", () => {
 
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
-    const grok = ProviderDriverKind.make("grok");
+    const optional = ProviderDriverKind.make("cursorCli");
     const codex = ProviderDriverKind.make("codex");
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: {} })).toBe(false);
+    expect(resolveProviderInstanceEnabled({ driver: optional, config: {} })).toBe(false);
     expect(
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("omo"), config: {} }),
     ).toBe(false);
@@ -426,13 +426,21 @@ describe("provider enabled defaults", () => {
     expect(
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("ollama"), config: {} }),
     ).toBe(true);
-    expect(resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: {} })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: optional, enabled: true, config: {} })).toBe(
+      true,
+    );
     expect(resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: {} })).toBe(
       false,
     );
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: { enabled: true } })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: optional, config: { enabled: true } })).toBe(
+      true,
+    );
     expect(
-      resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: { enabled: false } }),
+      resolveProviderInstanceEnabled({
+        driver: optional,
+        enabled: true,
+        config: { enabled: false },
+      }),
     ).toBe(false);
     expect(
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
@@ -531,6 +539,27 @@ describe("resolveProjectProviderInstanceEnabled", () => {
       },
     };
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
+  });
+
+  it("cannot enable a retired driver or a retired implicit default from a project", () => {
+    const cursor = ProviderInstanceId.make("old_work_cursor");
+    const grok = ProviderInstanceId.make("grok");
+    const cli = ProviderInstanceId.make("cursorCli");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [cursor]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+        [cli]: { driver: ProviderDriverKind.make("cursorCli"), enabled: true },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: { [cursor]: { enabled: true }, [grok]: { enabled: true } },
+        },
+      },
+    };
+    expect(resolveProjectProviderInstanceEnabled(settings, projectId, cursor)).toBe(false);
+    expect(resolveProjectProviderInstanceEnabled(settings, projectId, grok)).toBe(false);
+    expect(resolveProjectProviderInstanceEnabled(settings, projectId, cli)).toBe(true);
   });
 });
 

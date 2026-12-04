@@ -12,21 +12,31 @@ import {
   checkCursorCliProviderStatus,
   cursorCliModelsFromAvailableModels,
   parseCursorCliAbout,
+  parseGrokBuildWhoami,
 } from "./status.ts";
 
 const mockAgent = `#!/usr/bin/env node
 const args = process.argv.slice(2);
 const signedIn = process.env.MOCK_CURSOR_SIGNED_IN === "1";
+const version = process.env.MOCK_GROK_VERSION;
+if (args.includes("--version")) {
+  console.log("grok " + version + " (test) [unified]");
+  process.exit(0);
+}
+if (args.includes("whoami")) {
+  console.log(JSON.stringify({isAuthenticated: signedIn}));
+  process.exit(0);
+}
 if (args.includes("about")) {
   console.log(JSON.stringify({
-    cliVersion: "2026.11.19-f005e9d",
+    cliVersion: version,
     latestVersion: "2026.11.22-e9042b2",
     subscriptionTier: signedIn ? "Pro" : null,
     userEmail: signedIn ? "dev@example.com" : null,
   }, null, 2));
   process.exit(0);
 }
-if (args[args.length - 1] !== "acp") process.exit(2);
+if (args.slice(-2).join(" ") !== "agent stdio") process.exit(2);
 let picker = false;
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
@@ -37,7 +47,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return reply({ result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: "cursor_login", name: "Cursor Login" }] } });
   }
   if (method === "cursor/list_available_models") {
-    if (!signedIn) return reply({ error: { code: -32000, message: "Authentication required" } });
+    if (!signedIn) return reply({ result: { models: [{value: "default", name: "Auto"}] } });
     if (!picker) return reply({ error: { code: -32602, message: "parameterized picker not requested" } });
     return reply({ result: { models: [
       { value: "default", name: "Auto", configOptions: [] },
@@ -54,18 +64,23 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 
 const decodeSettings = Schema.decodeEffect(CursorCliSettings);
 
-const check = (signedIn: boolean) =>
+const check = (signedIn: boolean, version = "2.0.9") =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cox-cursor-cli-" });
-    const binaryPath = path.join(directory, "cursor-agent");
+    const binaryPath = path.join(directory, "grok");
     yield* fileSystem.writeFileString(binaryPath, mockAgent);
     yield* fileSystem.chmod(binaryPath, 0o755);
     const settings = yield* decodeSettings({ enabled: true, binaryPath });
     return yield* checkCursorCliProviderStatus(
       settings,
-      { ...process.env, MOCK_CURSOR_SIGNED_IN: signedIn ? "1" : "0" },
+      {
+        ...process.env,
+        XAI_API_KEY: undefined,
+        MOCK_CURSOR_SIGNED_IN: signedIn ? "1" : "0",
+        MOCK_GROK_VERSION: version,
+      },
       directory,
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
@@ -75,7 +90,7 @@ describe("checkCursorCliProviderStatus", () => {
     Effect.gen(function* () {
       const draft = yield* check(true);
       assert.equal(draft.status, "ready");
-      assert.equal(draft.version, "2026.11.19-f005e9d");
+      assert.equal(draft.version, "2.0.9");
       assert.deepStrictEqual(
         { status: draft.auth.status, email: draft.auth.email },
         { status: "authenticated", email: "dev@example.com" },
@@ -93,7 +108,16 @@ describe("checkCursorCliProviderStatus", () => {
       assert.equal(draft.status, "error");
       assert.equal(draft.installed, true);
       assert.equal(draft.auth.status, "unauthenticated");
-      assert.include(draft.message ?? "", "cursor-agent login");
+      assert.include(draft.message ?? "", "grok login");
+    }),
+  );
+
+  it.effect("rejects a legacy Grok binary even when about succeeds", () =>
+    Effect.gen(function* () {
+      const draft = yield* check(true, "1.0.100");
+      assert.equal(draft.installed, false);
+      assert.equal(draft.status, "error");
+      assert.include(draft.message ?? "", "Grok Build 2.x");
     }),
   );
 
@@ -110,7 +134,12 @@ describe("checkCursorCliProviderStatus", () => {
   );
 });
 
-describe("Cursor CLI status parsing", () => {
+describe("Grok Build status parsing", () => {
+  it("reads the explicit browser authentication status from whoami", () => {
+    assert.equal(parseGrokBuildWhoami('{"isAuthenticated":false}'), false);
+    assert.equal(parseGrokBuildWhoami('{"isAuthenticated":true}'), true);
+    assert.isUndefined(parseGrokBuildWhoami('{"userEmail":"dev@example.com"}'));
+  });
   it("reads version and account from `about --format json`", () => {
     assert.deepStrictEqual(
       parseCursorCliAbout(

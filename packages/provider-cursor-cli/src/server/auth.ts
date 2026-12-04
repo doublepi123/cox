@@ -4,24 +4,40 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import type { CursorCliSettings } from "../settings.ts";
-import { cursorCliCommand, cursorCliGlobalArgs } from "./acpSupport.ts";
-import { parseCursorCliAbout } from "./status.ts";
+import { cursorCliCommand, grokBuildEnvironment, probeGrokBuildVersion } from "./acpSupport.ts";
+import { parseGrokBuildWhoami } from "./status.ts";
 
-const LOGIN_METHOD_ID = "cursor-login";
+const LOGIN_METHOD_ID = "grok-build-device-code";
+// Official sign-in hosts, including transition and legacy Cursor accounts.
+// https://docs.grok.com/x-subscription/sign-in-domains
+const DEVICE_LOGIN_HOSTS = new Set([
+  "accounts.spacexsi.com",
+  "accounts.x.ai",
+  "authenticator.cursor.sh",
+  "grok.com",
+  "auth.grok.com",
+  "cursor.com",
+]);
+const DEVICE_USER_CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/u;
 
-export function parseCursorCliLoginUrl(output: string): string | undefined {
+export function parseGrokBuildDeviceLogin(
+  output: string,
+): { readonly url: string; readonly userCode: string } | undefined {
   const text = output.replace(/\x1b\[[0-9;]*[A-Za-z]/gu, "");
   for (const [candidate] of text.matchAll(/https:\/\/[^\s<>"']+/gu)) {
     try {
-      const url = new URL(candidate);
-      if (url.username || url.password) continue;
-      if (url.hostname !== "cursor.com" && !url.hostname.endsWith(".cursor.com")) continue;
-      if (!url.pathname.toLowerCase().includes("login")) continue;
-      return url.href;
+      const url = new URL(candidate.replace(/[.,);]+$/u, ""));
+      if (url.username || url.password || url.port || !DEVICE_LOGIN_HOSTS.has(url.hostname))
+        continue;
+      if (!/(?:^|\/)(?:device|device-auth|activate)(?:\/|$)/iu.test(url.pathname)) continue;
+      const userCode =
+        url.searchParams.get("user_code") ?? text.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u)?.[0];
+      if (userCode && DEVICE_USER_CODE.test(userCode)) return { url: url.href, userCode };
     } catch {
       continue;
     }
@@ -40,26 +56,23 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment: NodeJS.ProcessEnv = {
-    ...options.environment,
-    NO_COLOR: "1",
-    NO_OPEN_BROWSER: "1",
+    ...grokBuildEnvironment(options.environment),
+    BROWSER: "false",
   };
-  const usesApiKey = Boolean(environment.CURSOR_API_KEY?.trim());
-  const configHome =
-    environment.XDG_CONFIG_HOME?.trim() ||
+  const usesApiKey = Boolean(environment.XAI_API_KEY?.trim());
+  const grokHome =
+    environment.GROK_HOME?.trim() ||
     path.join(
       environment.HOME || environment.USERPROFILE || (yield* HostProcess.HomeDirectory),
-      ".config",
+      ".grok",
     );
   const failure = (operation: string, detail: string) =>
     new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   const command = Effect.fn("CursorCliAuth.command")(
     function* (args: ReadonlyArray<string>, onOutput?: (text: string) => Effect.Effect<void>) {
-      const resolved = yield* resolveSpawnCommand(
-        cursorCliCommand(options.settings),
-        [...cursorCliGlobalArgs(options.settings), ...args],
-        { env: environment },
-      );
+      const resolved = yield* resolveSpawnCommand(cursorCliCommand(options.settings), [...args], {
+        env: environment,
+      });
       const child = yield* spawner.spawn(
         ChildProcess.make(resolved.command, resolved.args, {
           env: environment,
@@ -83,7 +96,7 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
       if (code !== 0)
         return yield* failure(
           "auth",
-          "Cursor CLI sign-in command failed. Check the CLI installation and try again.",
+          "Grok Build sign-in command failed. Check the CLI installation and try again.",
         );
       return output;
     },
@@ -91,7 +104,7 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
     Effect.mapError(() =>
       failure(
         "auth",
-        "Cursor CLI sign-in command failed. Check the CLI installation and try again.",
+        "Grok Build sign-in command failed. Check the CLI installation and try again.",
       ),
     ),
   );
@@ -99,17 +112,27 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
     if (usesApiKey)
       return yield* failure(
         "auth",
-        "This instance uses CURSOR_API_KEY. Remove it from the provider environment to sign in with a Cursor account.",
+        "This instance uses XAI_API_KEY. Remove it from the provider environment to use browser sign-in.",
       );
-    if (!options.enabled) return yield* failure("auth", "Enable Cursor CLI before signing in.");
+    if (!options.enabled) return yield* failure("auth", "Enable Grok Build before signing in.");
     if (!(yield* options.canStart))
-      return yield* failure("auth", "Finish Cursor CLI installation before signing in.");
+      return yield* failure("auth", "Finish Grok Build installation before signing in.");
+    const version = yield* probeGrokBuildVersion(
+      cursorCliCommand(options.settings),
+      environment,
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.timeoutOption("10 seconds"),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (Option.isNone(version) || !version.value)
+      return yield* failure("auth", "Install Grok Build 2.x before signing in.");
   });
   return yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: {
       owner: "provider",
-      key: `cursorCli:${path.resolve(configHome, "cursor")}`,
+      key: `grok-build:${path.resolve(environment.GROK_AUTH_PATH?.trim() || path.join(grokHome, "auth.json"))}`,
     },
     methods: Effect.succeed(
       usesApiKey
@@ -117,7 +140,7 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
         : [
             {
               id: LOGIN_METHOD_ID,
-              name: "Cursor account",
+              name: "Grok Build account",
               description: null,
               type: "agent" as const,
             },
@@ -127,31 +150,26 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
     authenticate: Effect.fn("CursorCliAuth.authenticate")(function* (_method, context) {
       yield* requireAvailable;
       let previous: string | undefined;
-      yield* command(["login"], (output) => {
-        const url = parseCursorCliLoginUrl(output);
-        if (url === undefined || url === previous) return Effect.void;
-        previous = url;
-        return context.setInteraction({
-          type: "browser",
-          id: LOGIN_METHOD_ID,
-          url,
-          requiresConsent: false,
-        });
+      yield* command(["login", "--device-auth"], (output) => {
+        const login = parseGrokBuildDeviceLogin(output);
+        if (login === undefined || login.userCode === previous) return Effect.void;
+        previous = login.userCode;
+        return context.setInteraction({ type: "deviceCode", id: LOGIN_METHOD_ID, ...login });
       });
       yield* context.verifying;
-      const about = yield* command(["about", "--format", "json"]).pipe(
+      const status = yield* command(["whoami", "--format", "json"]).pipe(
         Effect.timeout("20 seconds"),
-        Effect.mapError(() => failure("auth", "Could not verify Cursor CLI sign-in. Try again.")),
+        Effect.mapError(() => failure("auth", "Could not verify Grok Build sign-in. Try again.")),
       );
-      if (parseCursorCliAbout(about)?.email === undefined)
-        return yield* failure("auth", "Cursor CLI did not confirm sign-in. Start sign-in again.");
+      if (parseGrokBuildWhoami(status) !== true)
+        return yield* failure("auth", "Grok Build did not confirm sign-in. Start sign-in again.");
       yield* options.onChanged;
     }),
     logout: Effect.gen(function* () {
       yield* requireAvailable;
       yield* command(["logout"]).pipe(
         Effect.timeout("20 seconds"),
-        Effect.mapError(() => failure("logout", "Could not sign out of Cursor CLI. Try again.")),
+        Effect.mapError(() => failure("logout", "Could not sign out of Grok Build. Try again.")),
       );
       yield* options.onChanged;
     }),

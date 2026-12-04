@@ -39,6 +39,7 @@ import {
   type TerminalWriteInput,
   ClaudeSettings,
   CodexSettings,
+  isRetiredProviderDriver,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
@@ -1769,7 +1770,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     () => import("../provider/ProviderInstanceRegistryHydration.ts"),
   );
   const instance = deriveProviderInstanceConfigMap(settings)[providerInstanceId];
-  if (instance === undefined) {
+  if (instance === undefined || isRetiredProviderDriver(instance.driver)) {
     return yield* new TerminalProviderInstanceNotFoundError({ providerInstanceId });
   }
 

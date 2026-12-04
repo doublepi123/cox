@@ -1,4 +1,25 @@
 export const zh = {
+  "Use Cox-managed Grok Build": "使用 Cox 管理的 Grok Build",
+  "Retired provider": "已停用的提供商",
+  "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.":
+    "配置和历史已保留。要继续会话，请切换到 Grok Build 或其他提供商。",
+  "Preparing Grok Build setup…": "正在准备 Grok Build 接入…",
+  "Installing Grok Build…": "正在安装 Grok Build…",
+  "Grok Build {version} is installed.": "已安装 Grok Build {version}。",
+  "Install the official Grok Build 2.x CLI.": "安装官方 Grok Build 2.x CLI。",
+  "Enable Grok Build": "启用 Grok Build",
+  "Update Grok Build": "更新 Grok Build",
+  "Install Grok Build": "安装 Grok Build",
+  "Uses the custom Grok Build binary path below.": "使用下方配置的 Grok Build 可执行文件。",
+  "Using your existing Grok Build.": "正在使用本机已有的 Grok Build。",
+  "Cox installs Grok Build in its own tools directory.":
+    "Cox 会将 Grok Build 安装到自己的工具目录。",
+  "Grok Build account": "Grok Build 账号",
+  "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.":
+    "当前实例使用 XAI_API_KEY。如需登录 Grok Build 账号，请先从此提供商的环境变量中移除它。",
+  "Automatically update Grok Build": "自动更新 Grok Build",
+  "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.":
+    "有新版且没有正在运行的 Grok Build 会话时，自动更新 Cox 管理的运行时，不修改全局或自定义安装。",
   "Machine load": "机器负载",
   "{count} CPU": "{count} 个 CPU",
   "{count} CPUs": "{count} 个 CPU",

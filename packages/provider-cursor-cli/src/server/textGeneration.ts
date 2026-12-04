@@ -9,6 +9,7 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type { CursorCliSettings } from "../settings.ts";
+import { leaseGrokRuntime } from "./grokRuntimeLifecycle.ts";
 import { makeCursorCliAcpRuntime, resolveCursorCliModelId } from "./acpSupport.ts";
 
 const CURSOR_CLI_TEXT_TIMEOUT_MS = 180_000;
@@ -25,6 +26,7 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
       const output = yield* Ref.make("");
+      yield* leaseGrokRuntime;
       const runtime = yield* makeCursorCliAcpRuntime({
         settings,
         environment,
@@ -53,7 +55,7 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
           Option.match({
             onNone: () =>
               Effect.fail(
-                new TextGenerationError({ operation, detail: "Cursor CLI request timed out." }),
+                new TextGenerationError({ operation, detail: "Grok Build request timed out." }),
               ),
             onSome: Effect.succeed,
           }),
@@ -61,7 +63,7 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
         Effect.mapError((cause: EffectAcpErrors.AcpError | TextGenerationError) =>
           isTextGenerationError(cause)
             ? cause
-            : new TextGenerationError({ operation, detail: "Cursor CLI request failed.", cause }),
+            : new TextGenerationError({ operation, detail: "Grok Build request failed.", cause }),
         ),
       );
       const text = (yield* Ref.get(output)).trim();
@@ -70,11 +72,11 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
           operation,
           detail:
             result.stopReason === "cancelled"
-              ? "Cursor CLI request was cancelled."
-              : "Cursor CLI returned empty output.",
+              ? "Grok Build request was cancelled."
+              : "Grok Build returned empty output.",
         });
       }
-      return yield* TextGenerationOperations.decodeJsonReply(request, "Cursor CLI", text);
+      return yield* TextGenerationOperations.decodeJsonReply(request, "Grok Build", text);
     },
     (effect, request) =>
       effect.pipe(
@@ -83,7 +85,7 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "Cursor CLI text generation failed.",
+                detail: "Grok Build text generation failed.",
                 cause,
               }),
         ),
@@ -93,6 +95,6 @@ export const makeCursorCliTextGeneration = Effect.fn("makeCursorCliTextGeneratio
 
   return TextGenerationOperations.fromRunner(
     "CursorCliTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Cursor CLI", run),
+    TextGenerationOperations.withoutInvestigation("Grok Build", run),
   );
 });

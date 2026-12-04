@@ -32,12 +32,13 @@ import {
   CURSOR_CLI_DRIVER_KIND,
   CURSOR_CLI_SUPPORTED_RUNTIME_MODES,
   cursorCliCommand,
-  cursorCliGlobalArgs,
+  grokBuildEnvironment,
+  isGrokBuild2Version,
   makeCursorCliAcpRuntime,
 } from "./acpSupport.ts";
 
 const CURSOR_CLI_PRESENTATION = {
-  displayName: "Cursor CLI",
+  displayName: "Grok Build",
   showInteractionModeToggle: true,
   supportedRuntimeModes: CURSOR_CLI_SUPPORTED_RUNTIME_MODES,
 } as const;
@@ -46,7 +47,7 @@ const DISCOVERY_TIMEOUT = "30 seconds";
 const ABOUT_TIMEOUT_MS = 15_000;
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const SIGN_IN_MESSAGE =
-  "Sign in to Cursor CLI from Cox, run `cursor-agent login`, or set CURSOR_API_KEY for this provider.";
+  "Sign in to Grok Build from Cox, run `grok login`, or set XAI_API_KEY for this provider.";
 
 const AboutPayload = Schema.fromJsonString(
   Schema.Struct({
@@ -56,6 +57,17 @@ const AboutPayload = Schema.fromJsonString(
   }),
 );
 const decodeAboutPayload = Schema.decodeUnknownOption(AboutPayload);
+const decodeWhoamiPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ isAuthenticated: Schema.Boolean })),
+);
+
+export function parseGrokBuildWhoami(stdout: string): boolean | undefined {
+  const start = stdout.indexOf("{");
+  if (start === -1) return undefined;
+  return Option.getOrUndefined(
+    Option.map(decodeWhoamiPayload(stdout.slice(start)), (value) => value.isAuthenticated),
+  );
+}
 
 const CursorConfigOptionBase = {
   id: Schema.String,
@@ -177,22 +189,23 @@ export const buildInitialCursorCliProviderSnapshot = (
       status: "warning",
       auth: { status: "unknown" },
       message: settings.enabled
-        ? "Checking Cursor CLI availability..."
-        : "Cursor CLI is disabled in Cox settings.",
+        ? "Checking Grok Build availability..."
+        : "Grok Build is disabled in Cox settings.",
     }),
   );
 
-const runAbout = Effect.fn("runCursorCliAbout")(function* (
+const runStatusCommand = Effect.fn("runGrokBuildStatusCommand")(function* (
   settings: CursorCliSettings,
   environment: NodeJS.ProcessEnv,
+  operation: "about" | "whoami",
 ) {
   const command = cursorCliCommand(settings);
-  const args = [...cursorCliGlobalArgs(settings), "about", "--format", "json"];
+  const args = [operation, "--format", "json"];
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-      env: { ...environment, NO_COLOR: "1", NO_OPEN_BROWSER: "1" },
+      env: grokBuildEnvironment(environment),
       shell: spawnCommand.shell,
       stdin: "ignore",
     }),
@@ -222,6 +235,14 @@ export const discoverCursorCliModels = Effect.fn("discoverCursorCliModels")(func
       authenticateOnAuthRequired: false,
     });
     yield* runtime.initialize();
+    if (environment.XAI_API_KEY?.trim()) {
+      // A signed-out binary can return the fallback catalog. Exercise the explicit
+      // key auth route before treating discovery as usable; it does not spend tokens.
+      yield* runtime.request("authenticate", {
+        methodId: "xai.api_key",
+        _meta: { headless: true },
+      });
+    }
     return yield* runtime.request("cursor/list_available_models", {});
   }).pipe(Effect.timeoutOption(DISCOVERY_TIMEOUT), Effect.result);
   if (Result.isFailure(result)) {
@@ -231,11 +252,11 @@ export const discoverCursorCliModels = Effect.fn("discoverCursorCliModels")(func
       _tag: "Failed",
       detail: isAcpRequestError(failure)
         ? failure.errorMessage
-        : "The Cursor CLI ACP server failed.",
+        : "The Grok Build ACP server failed.",
     };
   }
   if (Option.isNone(result.success)) {
-    return { _tag: "Failed", detail: "Cursor CLI model discovery timed out." };
+    return { _tag: "Failed", detail: "Grok Build model discovery timed out." };
   }
   return { _tag: "Discovered", models: cursorCliModelsFromAvailableModels(result.success.value) };
 });
@@ -244,9 +265,9 @@ function authFromAbout(about: CursorCliAbout | undefined, usesApiKey: boolean): 
   return {
     status: "authenticated",
     ...(usesApiKey
-      ? { type: "apiKey", label: "Cursor API key" }
+      ? { type: "apiKey", label: "xAI API key" }
       : about?.subscriptionTier
-        ? { type: about.subscriptionTier, label: `Cursor ${about.subscriptionTier}` }
+        ? { type: about.subscriptionTier, label: `Grok Build ${about.subscriptionTier}` }
         : {}),
     ...(about?.email ? { email: about.email } : {}),
   };
@@ -290,8 +311,8 @@ function snapshotFromDiscovery(
             ? authFromAbout(about, false)
             : { status: "unknown" },
         message: usesApiKey
-          ? `Cursor CLI rejected the configured CURSOR_API_KEY or could not start (${discovery.detail}).`
-          : `Cursor CLI model discovery failed (${discovery.detail}). Model options may be incomplete.`,
+          ? `Grok Build could not use the configured XAI_API_KEY or could not start (${discovery.detail}).`
+          : `Grok Build model discovery failed (${discovery.detail}). Model options may be incomplete.`,
       });
   }
 }
@@ -312,11 +333,11 @@ export const checkCursorCliProviderStatus = Effect.fn("checkCursorCliProviderSta
       version: null,
       status: "warning",
       auth: { status: "unknown" },
-      message: "Cursor CLI is disabled in Cox settings.",
+      message: "Grok Build is disabled in Cox settings.",
     });
   }
 
-  const aboutResult = yield* runAbout(settings, environment).pipe(
+  const aboutResult = yield* runStatusCommand(settings, environment, "about").pipe(
     Effect.timeoutOption(ABOUT_TIMEOUT_MS),
     Effect.result,
   );
@@ -328,8 +349,8 @@ export const checkCursorCliProviderStatus = Effect.fn("checkCursorCliProviderSta
       status: "error",
       auth: { status: "unknown" },
       message: missing
-        ? "Cursor CLI is not installed. Install it from Cox or see https://cursor.com/docs/cli/installation."
-        : "Failed to run `cursor-agent about`.",
+        ? "Grok Build 2.x is not installed. Install it from Cox or see https://docs.grok.com/build/overview."
+        : "Failed to run `grok about`.",
     });
   }
   const aboutOutput = aboutResult.success.value;
@@ -340,11 +361,41 @@ export const checkCursorCliProviderStatus = Effect.fn("checkCursorCliProviderSta
       version: about?.version ?? null,
       status: "error",
       auth: { status: "unknown" },
-      message: "Cursor CLI is installed but `cursor-agent about` failed.",
+      message: "Grok Build could not report its version. Install Grok Build 2.x and try again.",
     });
   }
 
-  const usesApiKey = Boolean(environment.CURSOR_API_KEY?.trim());
+  if (!isGrokBuild2Version(about.version)) {
+    return snapshot(settings, checkedAt, {
+      installed: false,
+      version: about.version,
+      status: "error",
+      auth: { status: "unknown" },
+      message: "Cox requires Grok Build 2.x. Install it or configure the new grok executable.",
+    });
+  }
+  const usesApiKey = Boolean(environment.XAI_API_KEY?.trim());
+  if (!usesApiKey) {
+    const whoami = yield* runStatusCommand(settings, environment, "whoami").pipe(
+      Effect.timeoutOption(ABOUT_TIMEOUT_MS),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    const authenticated = Option.flatMap(whoami, (output) =>
+      Option.fromNullishOr(parseGrokBuildWhoami(output.stdout)),
+    );
+    if (Option.contains(authenticated, false)) {
+      return snapshotFromDiscovery(settings, checkedAt, about, false, { _tag: "Unauthenticated" });
+    }
+    if (Option.isNone(authenticated) && about.email === undefined) {
+      return snapshot(settings, checkedAt, {
+        installed: true,
+        version: about.version,
+        status: "warning",
+        auth: { status: "unknown" },
+        message: "Could not verify Grok Build sign-in. Check the installation and refresh.",
+      });
+    }
+  }
   const discovery = yield* discoverCursorCliModels(settings, environment, cwd).pipe(Effect.scoped);
   return snapshotFromDiscovery(settings, checkedAt, about, usesApiKey, discovery);
 });

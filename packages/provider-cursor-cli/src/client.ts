@@ -6,13 +6,13 @@ import { CursorCliSettings } from "./settings.ts";
 
 export const cursorCliClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("cursorCli"),
-  label: "Cursor CLI",
+  label: "Grok Build",
   settingsSchema: CursorCliSettings,
   environmentFields: [
     {
-      name: "CURSOR_API_KEY",
-      label: "Cursor API key",
-      description: "Optional. Overrides the Cursor CLI login for this provider.",
+      name: "XAI_API_KEY",
+      label: "xAI API key",
+      description: "Optional. Overrides the Grok Build login for this provider.",
       placeholder: "Paste API key",
       sensitive: true,
     },

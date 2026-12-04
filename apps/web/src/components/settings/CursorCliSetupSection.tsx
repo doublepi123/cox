@@ -24,9 +24,9 @@ export function CursorCliSetupSection(props: {
 }) {
   const { t } = useTranslation();
   if (props.readOnly)
-    return <SettingsRow title="Cursor CLI" description={t("Provider setup is read-only.")} />;
+    return <SettingsRow title="Grok Build" description={t("Provider setup is read-only.")} />;
   if (!props.provider?.setup)
-    return <SettingsRow title="Cursor CLI" description={t("Preparing Cursor CLI setup…")} />;
+    return <SettingsRow title="Grok Build" description={t("Preparing Grok Build setup…")} />;
   return (
     <CursorCliSetupActions
       key={`${props.environmentId}:${props.instanceId}`}
@@ -71,16 +71,17 @@ function CursorCliSetupActions({
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
   const installed = provider.installed || installation?.installedVersion != null;
   const retryInstallation = installation?.phase === "failed" || installation?.phase === "cancelled";
+  const canUseManaged = installation?.source === "local";
   const canUpdate =
     installation?.source === "managed" && provider.versionAdvisory?.status === "behind_latest";
   const version = provider.version ?? installation?.installedVersion;
   const description = installing
     ? installation?.phase === "verifying"
       ? t("Checking the downloaded runtime.")
-      : t("Installing Cursor CLI…")
+      : t("Installing Grok Build…")
     : installed
-      ? t("Cursor CLI {version} is installed.", { version: version ?? "" })
-      : t("Install the official Cursor CLI to run Cursor agents over ACP.");
+      ? t("Grok Build {version} is installed.", { version: version ?? "" })
+      : t("Install the official Grok Build 2.x CLI.");
   const queryError = installationQuery.error ?? authQuery.error;
   const disabled = pending || queryError !== null || authenticating;
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
@@ -103,9 +104,9 @@ function CursorCliSetupActions({
     setPending(false);
   }
   return (
-    <section aria-label={t("Cursor CLI setup")} className="divide-y divide-border/50 text-xs">
+    <section aria-label={t("Grok Build setup")} className="divide-y divide-border/50 text-xs">
       <SettingsRow
-        title={t("Cursor CLI")}
+        title={t("Grok Build")}
         description={<span role="status">{description}</span>}
         status={
           error || queryError || installation?.phase === "failed" ? (
@@ -126,7 +127,7 @@ function CursorCliSetupActions({
                 disabled={pending || installing || authenticating}
                 onClick={onEnable}
               >
-                {t("Enable Cursor CLI")}
+                {t("Enable Grok Build")}
               </Button>
             ) : null}
             {installing && installation?.operationId ? (
@@ -145,7 +146,8 @@ function CursorCliSetupActions({
               >
                 {t("Cancel installation")}
               </Button>
-            ) : provider.setup?.canInstall && (!installed || retryInstallation || canUpdate) ? (
+            ) : provider.setup?.canInstall &&
+              (!installed || retryInstallation || canUpdate || canUseManaged) ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -155,16 +157,20 @@ function CursorCliSetupActions({
                 {t(
                   retryInstallation
                     ? "Retry installation"
-                    : installed
-                      ? "Update Cursor CLI"
-                      : "Install Cursor CLI",
+                    : canUseManaged
+                      ? "Use Cox-managed Grok Build"
+                      : installed
+                        ? "Update Grok Build"
+                        : "Install Grok Build",
                 )}
               </Button>
             ) : null}
             <Button
               size="sm"
               variant="ghost-muted"
-              render={<a href="https://cursor.com/docs/cli/acp" target="_blank" rel="noreferrer" />}
+              render={
+                <a href="https://docs.grok.com/build/overview" target="_blank" rel="noreferrer" />
+              }
             >
               {t("Open docs")}
             </Button>
@@ -174,10 +180,10 @@ function CursorCliSetupActions({
         <p className="text-muted-foreground [overflow-wrap:anywhere]">
           {t(
             provider.setup?.canInstall === false
-              ? "Uses the custom Cursor CLI binary path below."
+              ? "Uses the custom Grok Build binary path below."
               : installation?.source === "local"
-                ? "Using your existing Cursor CLI."
-                : "Cox installs Cursor CLI in its own tools directory.",
+                ? "Using your existing Grok Build."
+                : "Cox installs Grok Build in its own tools directory.",
           )}
         </p>
         {installation?.executablePath ? (
@@ -196,9 +202,9 @@ function CursorCliSetupActions({
         />
       ) : (
         <SettingsRow
-          title={t("Cursor account")}
+          title={t("Grok Build account")}
           description={t(
-            "This instance uses CURSOR_API_KEY. Remove it from the provider environment to sign in with a Cursor account.",
+            "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.",
           )}
         />
       )}

@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   defaultInstanceIdForDriver,
+  isRetiredProviderDriver,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
@@ -99,7 +100,6 @@ import { useSecretSources } from "./SecretSourceInput";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
-import { GrokSetupSection } from "./GrokSetupSection";
 import { CursorCliSetupSection } from "./CursorCliSetupSection";
 import { PiSetupSection, OmoSetupSection } from "./PiSetupSection";
 import { OpenCodeSetupSection } from "./OpenCodeSetupSection";
@@ -1254,7 +1254,7 @@ function ProviderInstanceRow({
   onMove,
   canMoveUp,
   canMoveDown,
-  readOnly,
+  readOnly: scopeReadOnly,
   canWriteSettings,
   liveProvider,
   isUpdateDispatching,
@@ -1299,6 +1299,8 @@ function ProviderInstanceRow({
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const instance = explicitInstance ?? { driver };
+  const retired = isRetiredProviderDriver(driver);
+  const readOnly = scopeReadOnly || retired;
   const driverOption = providerClients.get(driver);
   const updateCandidate =
     liveProvider !== undefined &&
@@ -1314,14 +1316,15 @@ function ProviderInstanceRow({
     favorite.provider === instanceId ? Result.succeed(favorite.model) : Result.failVoid,
   );
   const resetLabel = driverOption?.label ?? String(driver);
-  const projectOverride = showProjectOverride
-    ? {
-        value: projectOverrideValue,
-        effectiveEnabled: projectOverrideEffectiveEnabled,
-        onChange: (next: boolean) => actions.writeProjectOverride(instanceId, next),
-        onReset: () => actions.writeProjectOverride(instanceId, undefined),
-      }
-    : undefined;
+  const projectOverride =
+    showProjectOverride && !retired
+      ? {
+          value: projectOverrideValue,
+          effectiveEnabled: projectOverrideEffectiveEnabled,
+          onChange: (next: boolean) => actions.writeProjectOverride(instanceId, next),
+          onReset: () => actions.writeProjectOverride(instanceId, undefined),
+        }
+      : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
@@ -1363,7 +1366,7 @@ function ProviderInstanceRow({
       canWriteSettings={canWriteSettings}
       setup={
         <>
-          {mode === "editor" ? (
+          {mode === "editor" && !retired ? (
             <ModelServiceBindingSection
               key={instanceId}
               environmentId={environmentId}
@@ -1372,7 +1375,14 @@ function ProviderInstanceRow({
               onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
             />
           ) : null}
-          {mode === "editor" && driver === "antigravity" ? (
+          {mode === "editor" && retired ? (
+            <SettingsRow
+              title={translateUi("Retired provider")}
+              description={translateUi(
+                "Configuration and history are kept. To continue in Cox, switch to Grok Build or another provider.",
+              )}
+            />
+          ) : mode === "editor" && driver === "antigravity" ? (
             <ProviderSetupSection
               environmentId={environmentId}
               environmentLabel={environmentLabel}
@@ -1380,16 +1390,6 @@ function ProviderInstanceRow({
               provider={liveProvider}
               binaryPath={configuredString(instance.config, "binaryPath")}
               authMethod={readAntigravityAuthMethod(instance.config)}
-              enabled={resolveProviderInstanceEnabled(instance)}
-              readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
-            />
-          ) : mode === "editor" && driver === "grok" ? (
-            <GrokSetupSection
-              environmentId={environmentId}
-              environmentLabel={environmentLabel}
-              instanceId={instanceId}
-              provider={liveProvider}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
               onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
@@ -1491,9 +1491,13 @@ function ProviderInstanceRow({
         </>
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
-      onDelete={mode === "editor" ? () => actions.deleteInstance(instanceId, instance) : undefined}
+      onDelete={
+        mode === "editor" && !retired
+          ? () => actions.deleteInstance(instanceId, instance)
+          : undefined
+      }
       headerAction={
-        mode === "editor" && isDefault && isDirty ? (
+        mode === "editor" && !retired && isDefault && isDirty ? (
           <SettingResetButton
             label={translateUi("{name} provider settings", { name: resetLabel })}
             onClick={() => actions.resetDefaultInstance(driver)}

@@ -180,7 +180,7 @@ describe("deriveProviderInstanceConfigMap", () => {
   });
 
   it("hydrates an unconfigured built-in default that a project explicitly enables", () => {
-    const cursor = ProviderInstanceId.make("cursor");
+    const cursor = ProviderInstanceId.make("cursorCli");
     const settings = settingsWith({
       providerInstances: {},
       projectSettingsOverrides: {
@@ -189,8 +189,30 @@ describe("deriveProviderInstanceConfigMap", () => {
     });
 
     expect(deriveProviderInstanceConfigMap(settings)).toEqual({
-      [cursor]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+      [cursor]: { driver: ProviderDriverKind.make("cursorCli"), enabled: true },
     });
+  });
+
+  it("retains configured retired instances as disabled and never revives retired defaults", () => {
+    const savedCursor = ProviderInstanceId.make("cursor_work");
+    const defaultGrok = ProviderInstanceId.make("grok");
+    const existing = {
+      driver: ProviderDriverKind.make("cursor"),
+      enabled: true,
+      config: { binaryPath: "/configured" },
+    };
+    const settings = settingsWith({
+      providerInstances: { [savedCursor]: existing },
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: { [savedCursor]: { enabled: true }, [defaultGrok]: { enabled: true } },
+        },
+      },
+    });
+    expect(deriveProviderInstanceConfigMap(settings)).toEqual({
+      [savedCursor]: { ...existing, enabled: false },
+    });
+    expect(settings.providerInstances[savedCursor]).toBe(existing);
   });
 });
 

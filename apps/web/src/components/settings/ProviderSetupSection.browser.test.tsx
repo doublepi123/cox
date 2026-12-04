@@ -79,7 +79,7 @@ vi.mock(import("../../localApi"), async (original) => ({
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
-import { GrokSetupSection } from "./GrokSetupSection";
+import { CursorCliSetupSection } from "./CursorCliSetupSection";
 import { PiSetupSection, OmoSetupSection } from "./PiSetupSection";
 import { OpenCodeSetupSection } from "./OpenCodeSetupSection";
 import { ClaudeSetupSection } from "./ClaudeSetupSection";
@@ -187,11 +187,11 @@ function resetSetup() {
 
 function grokSection(patch: Partial<ServerProvider> = {}, readOnly = false) {
   return (
-    <GrokSetupSection
+    <CursorCliSetupSection
       environmentId={environmentId}
       environmentLabel="Local machine"
       instanceId={instanceId}
-      provider={{ ...provider, driver: ProviderDriverKind.make("grok"), ...patch }}
+      provider={{ ...provider, driver: ProviderDriverKind.make("cursorCli"), ...patch }}
       enabled
       readOnly={readOnly}
       onEnable={vi.fn()}
@@ -208,7 +208,7 @@ describe("Grok Build setup", () => {
     await expect
       .element(screen.getByRole("button", { name: "Sign in", exact: true }))
       .toBeDisabled();
-    await screen.getByRole("button", { name: "Install Grok", exact: true }).click();
+    await screen.getByRole("button", { name: "Install Grok Build", exact: true }).click();
     expect(setup.startInstall).toHaveBeenCalledWith({ environmentId, input: { instanceId } });
   });
 
@@ -217,7 +217,7 @@ describe("Grok Build setup", () => {
     setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
     setup.installation = {
       ...setup.installation!,
-      driver: ProviderDriverKind.make("grok"),
+      driver: ProviderDriverKind.make("cursorCli"),
       phase: "downloading",
       operationId: "grok-install-1",
     };
@@ -233,7 +233,7 @@ describe("Grok Build setup", () => {
     setup.installation = {
       ...setup.installation!,
       phase: "succeeded",
-      installedVersion: "1.2.3",
+      installedVersion: "2.0.9",
       source: "managed",
     };
     await publish();
@@ -287,21 +287,21 @@ describe("Grok Build setup", () => {
     setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
     setup.installation = {
       ...setup.installation!,
-      driver: ProviderDriverKind.make("grok"),
-      installedVersion: "1.0.70",
+      driver: ProviderDriverKind.make("cursorCli"),
+      installedVersion: "2.0.8",
       source: "managed",
     };
     const advisory = {
       status: "behind_latest" as const,
-      currentVersion: "1.0.70",
-      latestVersion: "1.0.71",
+      currentVersion: "2.0.8",
+      latestVersion: "2.0.9",
       updateCommand: null,
       canUpdate: false,
       checkedAt: "2026-11-03T00:00:00.000Z",
       message: null,
     };
-    await using screen = await render(grokSection({ version: "1.0.70" }));
-    const update = screen.getByRole("button", { name: "Update Grok", exact: true });
+    await using screen = await render(grokSection({ version: "2.0.8" }));
+    const update = screen.getByRole("button", { name: "Update Grok Build", exact: true });
     await expect.element(update).not.toBeInTheDocument();
     await screen.rerender(
       grokSection({ versionAdvisory: { ...advisory, status: "unknown", latestVersion: null } }),
@@ -313,8 +313,8 @@ describe("Grok Build setup", () => {
     expect(setup.startInstall).toHaveBeenCalledWith({ environmentId, input: { instanceId } });
     await screen.rerender(
       grokSection({
-        version: "1.0.71",
-        versionAdvisory: { ...advisory, status: "current", currentVersion: "1.0.71" },
+        version: "2.0.9",
+        versionAdvisory: { ...advisory, status: "current", currentVersion: "2.0.9" },
       }),
     );
     await expect.element(update).not.toBeInTheDocument();
@@ -332,7 +332,7 @@ describe("Grok Build setup", () => {
     await screen.rerender(grokSection({}, true));
     expect(screen.container.textContent).toContain("Provider setup is read-only.");
     await expect
-      .element(screen.getByRole("button", { name: "Install Grok", exact: true }))
+      .element(screen.getByRole("button", { name: "Install Grok Build", exact: true }))
       .not.toBeInTheDocument();
   });
 });

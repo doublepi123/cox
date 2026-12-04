@@ -940,6 +940,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.gen(function* () {
         const codexId = ProviderInstanceId.make("codex_main");
         const ghostId = ProviderInstanceId.make("ghost_main");
+        const legacyId = ProviderInstanceId.make("sdk_work");
 
         const configMap: ProviderInstanceConfigMap = {
           [codexId]: {
@@ -953,6 +954,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             enabled: false,
             config: { arbitrary: "payload", preserved: true },
           },
+          [legacyId]: {
+            driver: ProviderDriverKind.make("cursor"),
+            displayName: "Saved Cursor SDK",
+            enabled: true,
+          },
         };
 
         const { registry } = yield* makeProviderInstanceRegistry<CodexDriverEnv>({
@@ -965,12 +971,20 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(instances[0]!.instanceId).toBe(codexId);
 
         const unavailable = yield* registry.listUnavailable;
-        expect(unavailable).toHaveLength(1);
-        const ghost = unavailable[0]!;
+        expect(unavailable).toHaveLength(2);
+        const ghost = unavailable.find((item) => item.instanceId === ghostId)!;
         expect(ghost.instanceId).toBe(ghostId);
         expect(ghost.driver).toBe("ghostDriver");
         expect(ghost.availability).toBe("unavailable");
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
+        expect(yield* registry.getInstance(legacyId)).toBeUndefined();
+        expect(unavailable.find((item) => item.instanceId === legacyId)).toMatchObject({
+          driver: "cursor",
+          displayName: "Saved Cursor SDK",
+          enabled: false,
+          availability: "unavailable",
+          unavailableReason: expect.stringContaining("retired"),
+        });
       }).pipe(Effect.provide(layerTest)),
   );
 });

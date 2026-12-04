@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+import { createHash } from "node:crypto";
+
 import {
   ProviderDriverKind,
   ProviderSetupError,
@@ -5,7 +8,6 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { providerArchiveTarCommand } from "@t3tools/shared/providerArchive";
 import {
   CommandResolutionCache,
   resolveCommandPath,
@@ -32,58 +34,26 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import { CURSOR_CLI_DEFAULT_COMMAND } from "./acpSupport.ts";
+import {
+  GROK_BUILD_STABLE_FEEDS,
+  compareGrokBuildVersions,
+  grokBuildArtifactNames,
+  parseGrokBuildSha256,
+  parseGrokBuildStableVersion,
+  parseGrokBuildVersion,
+  windowsGrokBuildSignatureAccepted,
+} from "./grokBuildArtifacts.ts";
+import { withGrokRuntimeActivation } from "./grokRuntimeLifecycle.ts";
+
+export { compareGrokBuildVersions, parseGrokBuildVersion } from "./grokBuildArtifacts.ts";
 
 const DRIVER = ProviderDriverKind.make("cursorCli");
 const isProviderSetupError = Schema.is(ProviderSetupError);
-export const CURSOR_CLI_INSTALL_SCRIPT_URL = "https://cursor.com/install";
-const MAX_INSTALL_SCRIPT_BYTES = 1024 * 1024;
-const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES = 20_000;
+const MAX_METADATA_BYTES = 4096;
+const MAX_BINARY_BYTES = 1024 * 1024 * 1024;
 const KEPT_VERSIONS = 2;
-const VERSION_PATTERN = /\b(\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40})\b/u;
-
-export function parseCursorCliVersion(output: string): string | undefined {
-  return VERSION_PATTERN.exec(output)?.[1];
-}
-
-export function parseCursorCliInstallScriptVersion(script: string): string | undefined {
-  return /https:\/\/downloads\.cursor\.com\/lab\/(\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40})\//u.exec(
-    script,
-  )?.[1];
-}
-
-export function cursorCliDownloadUrl(
-  version: string,
-  platform: NodeJS.Platform,
-  arch: NodeJS.Architecture,
-): string | undefined {
-  const os =
-    platform === "darwin"
-      ? "darwin"
-      : platform === "linux"
-        ? "linux"
-        : platform === "win32"
-          ? "windows"
-          : undefined;
-  const cpu = arch === "x64" ? "x64" : arch === "arm64" ? "arm64" : undefined;
-  if (os === undefined || cpu === undefined) return undefined;
-  const extension = os === "windows" ? "zip" : "tar.gz";
-  return `https://downloads.cursor.com/lab/${version}/${os}/${cpu}/agent-cli-package.${extension}`;
-}
-
-export function isSafeCursorCliArchiveEntry(entry: string): boolean {
-  const normalized = entry.replace(/\/$/u, "");
-  const parts = normalized.split("/");
-  return (
-    normalized.length > 0 &&
-    !entry.includes("\\") &&
-    !entry.startsWith("/") &&
-    parts[0] === "dist-package" &&
-    parts.every((part) => part !== "" && part !== "." && part !== ".." && !part.includes(":"))
-  );
-}
-
+// Every configured instance on the same Cox host uses the same managed installation.
+const activeInstalls = new Map<string, symbol>();
 export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
   function* (options: {
     readonly instanceId: ProviderInstanceId;
@@ -91,6 +61,7 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
     readonly binaryPath?: string;
     readonly environment: NodeJS.ProcessEnv;
     readonly onChanged: Effect.Effect<void>;
+    readonly canActivate?: Effect.Effect<boolean>;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -100,21 +71,26 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
     const scope = yield* Scope.Scope;
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
-    const directory = path.join(options.baseDir, "tools", "cursor-cli");
+    const hostEnvironment = yield* HostProcess.Environment;
+    const systemRoot = Object.entries(hostEnvironment).find(
+      ([key]) => key.toUpperCase() === "SYSTEMROOT",
+    )?.[1];
+    const directory = path.join(options.baseDir, "tools", "grok-build");
     const versionsDirectory = path.join(directory, "versions");
     const binDirectory = path.join(directory, "bin");
-    const executableName = platform === "win32" ? "cursor-agent.cmd" : "cursor-agent";
+    const executableName = platform === "win32" ? "grok.exe" : "grok";
     const executablePath = path.join(binDirectory, executableName);
     const pathKey =
       Object.keys(options.environment).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
     const environment: NodeJS.ProcessEnv = {
       ...options.environment,
-      [pathKey]: [options.environment[pathKey], binDirectory]
+      GROK_DISABLE_AUTOUPDATER: "1",
+      [pathKey]: [binDirectory, options.environment[pathKey]]
         .filter(Boolean)
         .join(platform === "win32" ? ";" : ":"),
     };
     const customBinary = Boolean(
-      options.binaryPath && options.binaryPath !== CURSOR_CLI_DEFAULT_COMMAND,
+      options.binaryPath && options.binaryPath !== "grok" && options.binaryPath !== "cursor-agent",
     );
     const error = (operation: string, detail: string) =>
       new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
@@ -137,11 +113,12 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
       binary: string,
       args: ReadonlyArray<string>,
       failureDetail: string,
+      overrides: NodeJS.ProcessEnv = {},
     ) {
       const resolved = yield* resolveSpawnCommand(binary, args, { env: environment });
       const child = yield* spawner.spawn(
         ChildProcess.make(resolved.command, resolved.args, {
-          env: { ...environment, NO_COLOR: "1", NO_OPEN_BROWSER: "1" },
+          env: { ...environment, ...overrides, NO_COLOR: "1", NO_OPEN_BROWSER: "1" },
           shell: resolved.shell,
           stdin: "ignore",
         }),
@@ -158,88 +135,135 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
       return stdout.text;
     }, Effect.scoped);
 
-    const inspect = Effect.gen(function* () {
-      const resolved = yield* resolveCommandPath(options.binaryPath || CURSOR_CLI_DEFAULT_COMMAND, {
+    const resolveExecutable = Effect.suspend(() =>
+      resolveCommandPath(customBinary ? options.binaryPath! : "grok", {
         env: environment,
-      }).pipe(Effect.provideService(CommandResolutionCache, new Map()));
-      if (!resolved) return;
-      const version = yield* command(resolved, ["--version"], "Cursor CLI did not start.").pipe(
-        Effect.map(parseCursorCliVersion),
-        Effect.timeout("15 seconds"),
-        Effect.orElseSucceed(() => undefined),
-      );
-      if (!version) return;
-      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-        ...current,
-        installedVersion: version,
-        executablePath: resolved,
-        source: path.resolve(resolved) === path.resolve(executablePath) ? "managed" : "local",
-      }));
-    }).pipe(
+      }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+    const readExecutableVersion = (binary: string) =>
+      command(binary, ["--version"], "Grok Build did not start.").pipe(
+        Effect.map(parseGrokBuildVersion),
+        Effect.timeout("15 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      );
+    const isManaged = (binary: string) => path.resolve(binary) === path.resolve(executablePath);
+    const managedVersion = Effect.gen(function* () {
+      if (customBinary) return undefined;
+      const binary = yield* resolveExecutable;
+      return binary && isManaged(binary) ? yield* readExecutableVersion(binary) : undefined;
+    });
+    const inspect = Effect.gen(function* () {
+      const resolved = yield* resolveExecutable;
+      const version = resolved ? yield* readExecutableVersion(resolved) : undefined;
+      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
+        ...current,
+        installedVersion: version ?? null,
+        executablePath: version ? (resolved ?? null) : null,
+        ...(version && resolved ? { source: isManaged(resolved) ? "managed" : "local" } : {}),
+      }));
+    });
 
-    const latestVersion = Effect.gen(function* () {
-      const response = yield* http
-        .execute(HttpClientRequest.get(CURSOR_CLI_INSTALL_SCRIPT_URL))
-        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-      const script = yield* collectUint8StreamText({
-        stream: response.stream,
-        maxBytes: MAX_INSTALL_SCRIPT_BYTES,
-      });
-      const version = parseCursorCliInstallScriptVersion(script.text);
-      if (version === undefined)
-        return yield* error("install", "Could not read the latest Cursor CLI version from Cursor.");
-      return version;
-    }).pipe(Effect.timeout("30 seconds"));
+    const readText = (url: string) =>
+      http.execute(HttpClientRequest.get(url)).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) =>
+          collectUint8StreamText({ stream: response.stream, maxBytes: MAX_METADATA_BYTES }),
+        ),
+        Effect.map(({ text, truncated, invalidUtf8 }) => (truncated || invalidUtf8 ? "" : text)),
+        Effect.timeout("15 seconds"),
+      );
 
-    const pruneVersions = Effect.fn("CursorCliInstallation.pruneVersions")(
+    const latestArtifact = Effect.gen(function* () {
+      const pointer = platform === "win32" ? "latest-windows" : "latest";
+      for (const base of GROK_BUILD_STABLE_FEEDS) {
+        const version = yield* readText(`${base}/${pointer}`).pipe(
+          Effect.map(parseGrokBuildStableVersion),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (version) return { version, base };
+      }
+      return yield* error("install", "Could not read the latest official Grok Build 2.x release.");
+    });
+
+    const selectArtifact = Effect.fn("GrokBuildInstallation.selectArtifact")(function* (
+      version: string,
+      base: string,
+    ) {
+      const names = grokBuildArtifactNames(version, platform, arch);
+      if (!names.length)
+        return yield* error(
+          "install",
+          `Grok Build does not publish a CLI for ${platform}-${arch}.`,
+        );
+      for (const name of names) {
+        for (const feed of [base, ...GROK_BUILD_STABLE_FEEDS.filter((entry) => entry !== base)]) {
+          const url = `${feed}/${name}`;
+          const digest = yield* readText(`${url}.sha256`).pipe(
+            Effect.map(parseGrokBuildSha256),
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (digest) return { url, digest };
+        }
+      }
+      return yield* error(
+        "verify",
+        "No verified official Grok Build artifact was found for this computer.",
+      );
+    });
+
+    const pruneVersions = Effect.fn("GrokBuildInstallation.pruneVersions")(
       function* (keep: string) {
         const entries = yield* fs.readDirectory(versionsDirectory);
         const stale = entries
-          .filter((entry) => entry !== keep && parseCursorCliVersion(entry) === entry)
-          .sort()
-          .reverse()
+          .filter((entry) => entry !== keep && parseGrokBuildStableVersion(entry) === entry)
+          .sort((left, right) => compareGrokBuildVersions(right, left))
           .slice(KEPT_VERSIONS - 1);
         yield* Effect.forEach(stale, (entry) =>
           fs.remove(path.join(versionsDirectory, entry), { recursive: true }),
         );
       },
-      Effect.catch((cause) => Effect.logWarning("Could not remove old Cursor CLI versions", cause)),
+      Effect.catch((cause) => Effect.logWarning("Could not remove old Grok Build versions", cause)),
     );
 
-    const activate = Effect.fn("CursorCliInstallation.activate")(function* (version: string) {
-      yield* fs.makeDirectory(binDirectory, { recursive: true });
-      const temporary = path.join(binDirectory, `.${executableName}-${yield* random.uuidV4()}`);
-      const target = path.join(versionsDirectory, version, executableName);
-      if (platform === "win32") {
-        yield* fs.writeFileString(temporary, `@echo off\r\n"${target}" %*\r\n`);
-      } else {
-        yield* fs.symlink(target, temporary);
-      }
-      yield* fs.rename(temporary, executablePath);
+    const ensureIdle = Effect.gen(function* () {
+      if (options.canActivate && !(yield* options.canActivate))
+        return yield* error(
+          "update",
+          "Wait for running Grok Build sessions to stop, then retry the update.",
+        );
     });
 
+    const rename = (from: string, to: string) => {
+      const move = fs.rename(from, to);
+      return platform === "win32"
+        ? move.pipe(Effect.retry({ times: 10, schedule: Schedule.spaced("100 millis") }))
+        : move;
+    };
+
     const install = Effect.gen(function* () {
-      const version = yield* latestVersion;
-      const url = cursorCliDownloadUrl(version, platform, arch);
-      if (url === undefined)
-        return yield* error(
-          "install",
-          `Cursor does not publish the CLI for ${platform}-${arch}. Install it manually.`,
-        );
+      const { version, base } = yield* latestArtifact;
+      const installed = yield* resolveExecutable;
+      if (installed) {
+        const installedVersion = yield* readExecutableVersion(installed);
+        const relative = installedVersion && compareGrokBuildVersions(installedVersion, version);
+        if (installedVersion && (relative === 1 || (relative === 0 && isManaged(installed)))) {
+          return { version: installedVersion, executablePath: installed };
+        }
+      }
+      const { url, digest } = yield* selectArtifact(version, base);
       yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
         ...current,
         version,
-        message: "Downloading Cursor CLI.",
+        message: "Downloading Grok Build.",
       }));
-      yield* fs.makeDirectory(versionsDirectory, { recursive: true });
+      yield* fs.makeDirectory(versionsDirectory, { recursive: true, mode: 0o700 });
       const staging = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".install-" });
-      const archivePath = path.join(
-        staging,
-        platform === "win32" ? "agent-cli-package.zip" : "agent-cli-package.tar.gz",
-      );
+      const packageDir = path.join(staging, "verified");
+      yield* fs.makeDirectory(packageDir, { mode: 0o700 });
+      const staged = path.join(packageDir, executableName);
       const response = yield* http
         .execute(HttpClientRequest.get(url))
         .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
@@ -249,18 +273,19 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
           Option.filter((value) => Number.isSafeInteger(value) && value > 0),
         ),
       );
-      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-        ...current,
-        totalBytes,
-      }));
+      if (totalBytes !== null && totalBytes > MAX_BINARY_BYTES)
+        return yield* error("download", "The Grok Build download is larger than expected.");
+      yield* SubscriptionRef.update(state, (current) => ({ ...current, totalBytes }));
+      const hash = createHash("sha256");
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
       yield* response.stream.pipe(
         Stream.tap((chunk) =>
           Effect.gen(function* () {
             downloadedBytes += chunk.byteLength;
-            if (downloadedBytes > MAX_ARCHIVE_BYTES)
-              return yield* error("download", "The Cursor CLI download is larger than expected.");
+            if (downloadedBytes > MAX_BINARY_BYTES)
+              return yield* error("download", "The Grok Build download is larger than expected.");
+            hash.update(chunk);
             const now = yield* Clock.currentTimeMillis;
             if (now - lastProgressAt >= 250) {
               lastProgressAt = now;
@@ -268,102 +293,124 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
             }
           }),
         ),
-        Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
+        Stream.run(fs.sink(staged, { flag: "wx", mode: 0o600 })),
       );
-      if (totalBytes !== null && downloadedBytes !== totalBytes)
+      if (!downloadedBytes || (totalBytes !== null && downloadedBytes !== totalBytes))
         return yield* error(
           "download",
-          "The Cursor CLI download was incomplete. Retry installation.",
+          "The Grok Build download was incomplete. Retry installation.",
         );
       yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
         ...current,
         downloadedBytes,
-        phase: "extracting",
-        message: "Extracting Cursor CLI.",
-      }));
-      const tar = providerArchiveTarCommand(platform, environment);
-      const archiveError = "The Cursor CLI archive could not be read.";
-      const entries = (yield* command(tar, ["-tf", archivePath], archiveError))
-        .trim()
-        .split(/\r?\n/u);
-      const types = (yield* command(tar, ["-tvf", archivePath], archiveError))
-        .trim()
-        .split(/\r?\n/u);
-      if (
-        entries.length > MAX_ARCHIVE_ENTRIES ||
-        entries.length !== types.length ||
-        types.some((line) => !["-", "d"].includes(line[0] ?? "")) ||
-        !entries.every(isSafeCursorCliArchiveEntry)
-      )
-        return yield* error("extract", "The Cursor CLI archive contains unexpected entries.");
-      const extracted = path.join(staging, "extracted");
-      yield* fs.makeDirectory(extracted);
-      yield* command(tar, ["-xf", archivePath, "-C", extracted], archiveError);
-      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-        ...current,
         phase: "verifying",
-        message: "Checking Cursor CLI.",
+        message: "Checking Grok Build.",
       }));
-      const stagedPackage = path.join(extracted, "dist-package");
-      const stagedVersion = parseCursorCliVersion(
-        yield* command(
-          path.join(stagedPackage, executableName),
-          ["--version"],
-          "The downloaded Cursor CLI did not start.",
-        ).pipe(Effect.timeout("60 seconds")),
-      );
-      if (stagedVersion !== version)
+      if (hash.digest("hex") !== digest)
         return yield* error(
           "verify",
-          "The downloaded Cursor CLI reported an unexpected version. Retry installation.",
+          "The downloaded Grok Build checksum did not match the official release.",
         );
+      if (platform === "win32") {
+        const verifier =
+          "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
+          "$s = Get-AuthenticodeSignature -LiteralPath $env:COX_GROK_VERIFY_PATH; " +
+          "[Console]::WriteLine([string]$s.Status); " +
+          "[Console]::WriteLine([string]($null -ne $s.TimeStamperCertificate)); " +
+          "[Console]::WriteLine($s.SignerCertificate.Subject)";
+        if (!systemRoot || !path.isAbsolute(systemRoot))
+          return yield* error("verify", "Unable to locate the Windows trust verifier.");
+        const report = yield* command(
+          path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+          [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            Buffer.from(verifier, "utf16le").toString("base64"),
+          ],
+          "Windows could not verify the Grok Build publisher.",
+          { COX_GROK_VERIFY_PATH: staged },
+        ).pipe(Effect.timeout("60 seconds"));
+        if (!windowsGrokBuildSignatureAccepted(report))
+          return yield* error(
+            "verify",
+            "The Windows Grok Build artifact is not timestamp-signed by the official publisher.",
+          );
+      } else {
+        yield* fs.chmod(staged, 0o700);
+      }
+      const stagedVersion = parseGrokBuildVersion(
+        yield* command(staged, ["--version"], "The downloaded Grok Build did not start.", {
+          GROK_HOME: path.join(staging, "grok-home"),
+          GROK_AUTH_PATH: path.join(staging, "grok-home", "auth.json"),
+          XAI_API_KEY: undefined,
+          CURSOR_API_KEY: undefined,
+          GROK_AUTH: undefined,
+        }).pipe(Effect.timeout("60 seconds")),
+      );
+      if (stagedVersion !== version)
+        return yield* error("verify", "The downloaded Grok Build reported an unexpected version.");
+      // Prepare copies before reserving the runtime activation gate. Existing provider
+      // binaries are untouched until the last atomic rename.
       const destination = path.join(versionsDirectory, version);
-      if (yield* fs.exists(destination)) yield* fs.remove(destination, { recursive: true });
-      const move = fs.rename(stagedPackage, destination);
-      yield* platform === "win32"
-        ? move.pipe(Effect.retry({ times: 10, schedule: Schedule.spaced("100 millis") }))
-        : move;
-      yield* activate(version).pipe(Effect.uninterruptible);
-      yield* pruneVersions(version);
-      return version;
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.scoped,
-      Effect.timeout("45 minutes"),
-    );
-
-    const runInstallation = Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const result = yield* restore(install).pipe(Effect.exit);
-        if (Exit.isSuccess(result)) yield* options.onChanged;
-        running = undefined;
-        const failure = Exit.isFailure(result)
-          ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
-          : undefined;
-        yield* SubscriptionRef.update(state, (current): ProviderInstallState =>
-          Exit.isSuccess(result)
-            ? {
-                ...current,
-                phase: "succeeded",
-                version: result.value,
-                installedVersion: result.value,
-                executablePath,
-                source: "managed",
-                message: null,
-              }
-            : {
-                ...current,
-                phase: Cause.hasInterruptsOnly(result.cause) ? "cancelled" : "failed",
-                message: Cause.hasInterruptsOnly(result.cause)
-                  ? "Cursor CLI installation cancelled."
-                  : isProviderSetupError(failure)
-                    ? failure.detail
-                    : "Could not install Cursor CLI. Check your connection and disk space, then retry.",
-              },
+      if (!(yield* fs.exists(destination))) yield* rename(packageDir, destination);
+      yield* fs.makeDirectory(binDirectory, { recursive: true, mode: 0o700 });
+      // Use the bytes just checked, even if an interrupted attempt left a version directory.
+      const source = (yield* fs.exists(staged)) ? staged : path.join(destination, executableName);
+      const temporary = path.join(staging, executableName);
+      if (platform === "win32" || source === staged) {
+        yield* fs.copyFile(source, temporary);
+        if (platform !== "win32") yield* fs.chmod(temporary, 0o700);
+      } else {
+        yield* fs.symlink(source, temporary);
+      }
+      yield* ensureIdle;
+      const activated = yield* withGrokRuntimeActivation(
+        rename(temporary, executablePath).pipe(Effect.as(true), Effect.uninterruptible),
+      );
+      if (!activated)
+        return yield* error(
+          "update",
+          "Wait for running Grok Build sessions to stop, then retry the update.",
         );
-      }),
-    );
+      yield* pruneVersions(version);
+      return { version, executablePath };
+    }).pipe(Effect.scoped, Effect.timeout("45 minutes"));
+
+    const runInstallation = (token: symbol) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const result = yield* restore(install).pipe(Effect.exit);
+          running = undefined;
+          if (activeInstalls.get(directory) === token) activeInstalls.delete(directory);
+          if (Exit.isSuccess(result)) yield* options.onChanged;
+          const failure = Exit.isFailure(result)
+            ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
+            : undefined;
+          yield* SubscriptionRef.update(state, (current): ProviderInstallState =>
+            Exit.isSuccess(result)
+              ? {
+                  ...current,
+                  phase: "succeeded",
+                  version: result.value.version,
+                  installedVersion: result.value.version,
+                  executablePath: result.value.executablePath,
+                  source: result.value.executablePath === executablePath ? "managed" : "local",
+                  message: null,
+                }
+              : {
+                  ...current,
+                  phase: Cause.hasInterruptsOnly(result.cause) ? "cancelled" : "failed",
+                  message: Cause.hasInterruptsOnly(result.cause)
+                    ? "Grok Build installation or update cancelled."
+                    : isProviderSetupError(failure)
+                      ? failure.detail
+                      : "Could not install or update Grok Build. Check your connection and disk space, then retry.",
+                },
+          );
+        }),
+      );
 
     const start = lock
       .withPermit(
@@ -372,26 +419,40 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
           if (customBinary)
             return yield* error(
               "install",
-              "Clear the custom binary path before installing Cursor CLI in Cox.",
+              "Clear the custom binary path before installing Grok Build in Cox.",
             );
+          yield* ensureIdle;
           const id = yield* random.uuidV4();
+          if (activeInstalls.has(directory))
+            return yield* error(
+              "update",
+              "A Grok Build installation or update is already running.",
+            );
+          const token = Symbol();
+          activeInstalls.set(directory, token);
           yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
             ...current,
             operationId: id,
             phase: "downloading",
             downloadedBytes: 0,
             totalBytes: null,
-            message: "Checking the latest Cursor CLI version.",
+            message: "Checking the latest Grok Build version.",
           }));
-          running = { id, fiber: yield* runInstallation.pipe(Effect.forkIn(scope)) };
+          running = {
+            id,
+            fiber: yield* runInstallation(token).pipe(
+              Effect.interruptible,
+              Effect.forkIn(scope, { startImmediately: true }),
+            ),
+          };
           return yield* SubscriptionRef.get(state);
-        }),
+        }).pipe(Effect.uninterruptible),
       )
       .pipe(
         Effect.mapError((cause) =>
           isProviderSetupError(cause)
             ? cause
-            : error("install", "Could not start Cursor CLI installation. Try again."),
+            : error("install", "Could not start Grok Build installation or update. Try again."),
         ),
       );
     const cancel = (operationId: string) =>
@@ -406,11 +467,17 @@ export const makeCursorCliInstallation = Effect.fn("makeCursorCliInstallation")(
       start,
       cancel,
       changes,
-      latestVersion: latestVersion.pipe(Effect.orElseSucceed(() => null)),
+      latestVersion: latestArtifact.pipe(
+        Effect.map(({ version }) => version),
+        Effect.orElseSucceed(() => null),
+      ),
+      resolveExecutable,
+      managedVersion,
+      canAutoUpdate: managedVersion.pipe(Effect.map(Boolean)),
       environment,
       pathKey,
       executablePath,
-      isInstalling: Effect.sync(() => running !== undefined && !running.fiber.pollUnsafe()),
+      isInstalling: Effect.sync(() => activeInstalls.has(directory)),
     };
   },
 );
