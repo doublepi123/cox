@@ -153,7 +153,7 @@ describe("ExpandedImageDialog", () => {
       ),
     );
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [
@@ -175,15 +175,17 @@ describe("ExpandedImageDialog", () => {
       />,
       { router: false },
     );
-    const diagram = screen.getByRole("img", { name: "Diagram", exact: true });
+    const dialog = page.getByRole("dialog");
+    const diagram = dialog.getByRole("img", { name: "Diagram", exact: true });
     await vi.waitFor(() => {
       const image = diagram.element();
       if (!(image instanceof HTMLImageElement)) throw new Error("Diagram image is missing");
       expect(image.naturalWidth).toBe(300);
       expect(image.getBoundingClientRect().width).toBeGreaterThan(image.naturalWidth);
     });
+    await expect.element(dialog.getByRole("button", { name: "Close image preview" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
-    const pixel = screen.getByRole("img", { name: "Pixel", exact: true });
+    const pixel = dialog.getByRole("img", { name: "Pixel", exact: true });
     await vi.waitFor(() => {
       const image = pixel.element();
       if (!(image instanceof HTMLImageElement)) throw new Error("Raster image is missing");

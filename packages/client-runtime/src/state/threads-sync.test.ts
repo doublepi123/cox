@@ -506,13 +506,26 @@ describe("EnvironmentThreads", () => {
         reply.id,
       ]);
 
+      const notification = {
+        ...reply,
+        id: userMessageTurnItemId(MessageId.make("other-notice")),
+        ordinal: reply.ordinal + 1,
+        type: "notification",
+        status: "completed",
+        source: { kind: "monitor" },
+        outcome: "completed",
+        summary: "Monitor completed",
+      } as const satisfies OrchestrationV2TurnItem;
+      yield* Queue.offer(h.inputs, streamItem(notification, 11));
+      yield* awaitThreadState(h.observed, (state) => state.sequence === 11);
       yield* Deferred.succeed(lookup, prompt);
       const recovered = yield* awaitThreadState(h.observed, (state) =>
-        Option.exists(state.data, (projection) => projection.visibleTurnItems.length === 2),
+        Option.exists(state.data, (projection) => projection.visibleTurnItems.length === 3),
       );
       expect(Option.getOrThrow(recovered.data).visibleTurnItems.map((row) => row.item.id)).toEqual([
         prompt.id,
         reply.id,
+        notification.id,
       ]);
       expect(yield* Ref.get(requested)).toEqual([prompt.id]);
     }),

@@ -842,6 +842,16 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt: message.createdAt,
         message,
       };
+      const steering =
+        message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
+      const steeringAttempt = steering
+        ? input.attempts?.findLast(
+            (attempt) =>
+              attempt.runId === message.runId &&
+              attempt.reason === "steering_restart" &&
+              (attempt.status === "pending" || attempt.status === "running"),
+          )
+        : undefined;
       const beforeReply =
         message.runId === null
           ? -1
@@ -849,7 +859,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
               (candidate) =>
                 candidate.kind === "message" &&
                 candidate.message.role === "assistant" &&
-                candidate.message.runId === message.runId,
+                candidate.message.runId === message.runId &&
+                (!steering ||
+                  (steeringAttempt !== undefined && candidate.attempt?.id === steeringAttempt.id)),
             );
       if (beforeReply === -1) entries.push(entry);
       else entries.splice(beforeReply, 0, entry);

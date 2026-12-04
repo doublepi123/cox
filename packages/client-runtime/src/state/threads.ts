@@ -530,7 +530,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     OrchestrationV2ThreadStreamItem,
     { kind: "event" | "unknown-event" }
   >;
-  const requestedUserItems = new Set<OrchestrationV2Run["id"]>();
+  const requestedUserItems = new Set<OrchestrationV2Run["userMessageId"]>();
   const recoverRunUserInput = (run: OrchestrationV2Run) => {
     const fromAttempt = attempt;
     return request(ORCHESTRATION_V2_WS_METHODS.getTurnItem, {
@@ -690,17 +690,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
     if (result._tag === "applied") {
       for (const id of checkUserInput) {
-        if (requestedUserItems.has(id)) continue;
         const run = result.projection.runs.find((candidate) => candidate.id === id);
         if (
           run === undefined ||
+          requestedUserItems.has(run.userMessageId) ||
           run.status === "queued" ||
           run.status === "rolled_back" ||
           (run.status === "cancelled" && run.startedAt === null) ||
           runHasVisibleUserInput(result.projection, run)
         )
           continue;
-        requestedUserItems.add(id);
+        requestedUserItems.add(run.userMessageId);
         yield* recoverRunUserInput(run);
       }
     }

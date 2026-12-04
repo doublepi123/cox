@@ -5,7 +5,7 @@ import type {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyHistoryRangeMeta,
   EMPTY_THREAD_HISTORY_META,
@@ -48,6 +48,45 @@ function row(index: number) {
 }
 
 describe("threadHistoryMerge", () => {
+  it.each([false, true])(
+    "replaces projected user input with paged input (detached %s)",
+    (detached) => {
+      const provisional = v2MessageRow("prompt", 1_000_000);
+      const neighboring = row(1_000_004);
+      for (const id of [provisional.sourceItemId, v2MessageRow("legacy", 0).sourceItemId]) {
+        const confirmed = {
+          ...provisional,
+          sourceItemId: id,
+          item: {
+            ...provisional.item,
+            id,
+            ordinal: 1_000_002,
+            inputIntent: "queued_turn" as const,
+          },
+        };
+        const projection = {
+          ...v2Projection,
+          turnItems: [{ ...provisional.item, status: "pending" as const }, neighboring.item],
+          visibleTurnItems: [provisional, neighboring],
+        };
+        const merged = mergeOlderHistoryIntoProjection(
+          projection,
+          [confirmed],
+          undefined,
+          detached,
+        );
+        expect(merged.visibleTurnItems.map((entry) => entry.item)).toEqual([
+          confirmed.item,
+          neighboring.item,
+        ]);
+        expect(merged.turnItems).toEqual([neighboring.item, confirmed.item]);
+        expect(mergeOlderHistoryIntoProjection(merged, [confirmed], undefined, detached)).toBe(
+          merged,
+        );
+      }
+    },
+  );
+
   it("places pages beside gaps by ordinal and tracks what each leaves unloaded", () => {
     const rows = (first: number, last: number) =>
       Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));

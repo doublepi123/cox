@@ -1167,6 +1167,25 @@ describe("V2 session presentation", () => {
       [supersededAttemptId, "superseded"],
       [activeAttemptId, "running"],
     ]);
+    const steer = {
+      id: MessageId.make("steer"),
+      role: "user" as const,
+      runId,
+      text: "Steer",
+      inputIntent: "steer" as const,
+      streaming: false,
+      createdAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+    };
+    const order = (rows: typeof visibleTurnItems) =>
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: rows,
+        optimisticMessages: [steer],
+        attempts,
+        nodes,
+      }).map((entry) => entry.id);
+    expect(order(visibleTurnItems.slice(0, 1))).toEqual(["message-superseded", "steer"]);
+    expect(order(visibleTurnItems)).toEqual(["message-superseded", "steer", "message-active"]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = {

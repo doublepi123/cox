@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.62 — 2026-12-04
+
+- Keep queued and newly sent prompts visible as replies arrive. Loading older history reconciles the original prompt, including messages from older Cox versions.
+- Preserve the position of mid-turn steering messages and recover missing prompts when background notifications arrive.
+
 ## 0.2.61 — 2026-12-04
 
 - Run official Grok Build 2.x through the existing Cursor CLI provider identity, with verified Cox-managed installation, optional automatic updates, and protection for live sessions.

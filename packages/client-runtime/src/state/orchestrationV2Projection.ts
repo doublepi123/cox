@@ -297,18 +297,21 @@ function restoreQueuedUserItems(
   return visibleTurnItems;
 }
 
+function matchesRunUserInput(item: OrchestrationV2TurnItem, run: OrchestrationV2Run): boolean {
+  return (
+    item.runId === run.id &&
+    item.status !== "pending" &&
+    ((item.type === "user_message" && item.messageId === run.userMessageId) ||
+      (item.type === "notification" && item.id === userMessageTurnItemId(run.userMessageId)))
+  );
+}
+
 export function runHasVisibleUserInput(
   projection: OrchestrationV2ThreadProjection,
   run: OrchestrationV2Run,
 ): boolean {
   return projection.visibleTurnItems.some(
-    ({ item, visibility }) =>
-      visibility === "local" &&
-      item.runId === run.id &&
-      ((item.type === "user_message" &&
-        item.messageId === run.userMessageId &&
-        item.status !== "pending") ||
-        item.type === "notification"),
+    ({ item, visibility }) => visibility === "local" && matchesRunUserInput(item, run),
   );
 }
 
@@ -321,10 +324,7 @@ export function reconcileMissingRunUserInput(
   if (
     run === undefined ||
     item.threadId !== projection.thread.id ||
-    item.runId !== runId ||
-    item.status === "pending" ||
-    (item.type !== "notification" &&
-      (item.type !== "user_message" || item.messageId !== run.userMessageId)) ||
+    !matchesRunUserInput(item, run) ||
     run.status === "queued" ||
     !shouldShowLocalTurnItem(projection, item) ||
     runHasVisibleUserInput(projection, run)
@@ -357,6 +357,12 @@ function showRunUserInput(
   if (retained !== undefined && retained.status !== "pending")
     return upsertVisibleTurnItem(projection, retained, false, null);
 
+  if (
+    inputIntent === "turn_start" &&
+    run.activeAttemptId !== null &&
+    projection.attempts.find((attempt) => attempt.id === run.activeAttemptId)?.reason !== "initial"
+  )
+    return rows;
   const message = projection.messages.findLast((entry) => entry.id === run.userMessageId);
   if (
     message?.role !== "user" ||

@@ -46,6 +46,33 @@ export function mergeOlderHistoryIntoProjection(
     return projection;
   }
 
+  const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
+  const pageUserInputs = new Set(
+    olderItems.flatMap(({ visibility, sourceThreadId, item }) =>
+      visibility === "local" &&
+      sourceThreadId === projection.thread.id &&
+      item.type === "user_message" &&
+      item.status !== "pending"
+        ? [item.messageId]
+        : [],
+    ),
+  );
+  const currentRows =
+    work !== undefined || pageUserInputs.size === 0
+      ? projection.visibleTurnItems
+      : projection.visibleTurnItems.filter((row) => {
+          if (
+            row.visibility !== "local" ||
+            row.sourceThreadId !== projection.thread.id ||
+            row.item.type !== "user_message" ||
+            !pageUserInputs.has(row.item.messageId)
+          )
+            return true;
+          const retained = turnItemById.get(row.sourceItemId);
+          if (retained !== undefined && retained.status !== "pending") return true;
+          turnItemById.delete(row.sourceItemId);
+          return false;
+        });
   const start =
     work === undefined
       ? -1
@@ -53,10 +80,7 @@ export function mergeOlderHistoryIntoProjection(
   const anchor = projection.visibleTurnItems[start];
   const deferred = anchor?.item.deferredWork;
   if (work !== undefined && deferred === undefined) return projection;
-  const currentByKey = new Map(
-    projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
-  );
-  const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
+  const currentByKey = new Map(currentRows.map((row) => [projectedItemKey(row), row]));
   const pageKeys = new Set<string>();
   const page: OrchestrationV2ProjectedTurnItem[] = [];
   for (const pageRow of olderItems) {
@@ -136,11 +160,8 @@ export function mergeOlderHistoryIntoProjection(
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
     visible = detached
-      ? placeByOrdinal(projection.visibleTurnItems, page)
-      : [
-          ...page,
-          ...projection.visibleTurnItems.filter((row) => !pageKeys.has(projectedItemKey(row))),
-        ];
+      ? placeByOrdinal(currentRows, page)
+      : [...page, ...currentRows.filter((row) => !pageKeys.has(projectedItemKey(row)))];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
