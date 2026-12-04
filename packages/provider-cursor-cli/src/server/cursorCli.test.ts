@@ -10,7 +10,7 @@ import {
   explainGrokBuildResumeFailure,
   resolveCursorCliModelId,
 } from "./acpSupport.ts";
-import { parseGrokBuildDeviceLogin } from "./auth.ts";
+import { parseGrokBuildLogin } from "./auth.ts";
 import {
   cursorAskQuestions,
   cursorPlanMarkdown,
@@ -151,16 +151,26 @@ describe("cursor/create_plan", () => {
 });
 
 describe("Grok Build sign-in", () => {
+  it("waits for the complete browser sign-in URL", () => {
+    assert.isUndefined(
+      parseGrokBuildLogin("Open this URL:\n  https://cursor.com/api/auth/login?redirect_uri=part"),
+    );
+  });
+
   it("extracts the official device URL and code", () => {
     assert.deepStrictEqual(
-      parseGrokBuildDeviceLogin(
+      parseGrokBuildLogin(
         "Visit https://accounts.spacexsi.com/device and enter the code ABCD-1234\n",
       ),
-      { url: "https://accounts.spacexsi.com/device", userCode: "ABCD-1234" },
+      { type: "deviceCode", url: "https://accounts.spacexsi.com/device", userCode: "ABCD-1234" },
     );
     assert.deepStrictEqual(
-      parseGrokBuildDeviceLogin("Open https://accounts.x.ai/oauth/device?user_code=ABCD-1234"),
-      { url: "https://accounts.x.ai/oauth/device?user_code=ABCD-1234", userCode: "ABCD-1234" },
+      parseGrokBuildLogin("Open https://accounts.x.ai/oauth/device?user_code=ABCD-1234"),
+      {
+        type: "deviceCode",
+        url: "https://accounts.x.ai/oauth/device?user_code=ABCD-1234",
+        userCode: "ABCD-1234",
+      },
     );
   });
 
@@ -170,8 +180,11 @@ describe("Grok Build sign-in", () => {
     "http://accounts.x.ai/device",
     "https://user@accounts.x.ai/device",
     "https://accounts.x.ai/not-device",
-  ])("rejects a non-device or untrusted URL %s", (url) => {
-    assert.isUndefined(parseGrokBuildDeviceLogin(`Open ${url} and enter ABCD-1234`));
+    "https://cursor.com.example.org/api/auth/login",
+    "https://user@cursor.com/api/auth/login",
+    "https://cursor.com/api/auth/login/other",
+  ])("rejects an unsupported sign-in URL %s", (url) => {
+    assert.isUndefined(parseGrokBuildLogin(`Open ${url} and enter ABCD-1234`));
   });
 });
 

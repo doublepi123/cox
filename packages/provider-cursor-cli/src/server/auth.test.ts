@@ -19,6 +19,7 @@ const harness = Effect.fn("GrokBuildAuth.test.harness")(function* (
     readonly apiKey?: string;
     readonly verified?: boolean;
     readonly enabled?: boolean;
+    readonly loginOutput?: ReadonlyArray<string>;
   } = {},
 ) {
   const finish = yield* Deferred.make<void>();
@@ -60,8 +61,10 @@ const harness = Effect.fn("GrokBuildAuth.test.harness")(function* (
         stderr: login
           ? Stream.encodeText(
               Stream.make(
-                "To sign in, open:\nhttps://accounts.x.ai/oauth2/",
-                "device?user_code=TEST-CODE\nConfirm this code:\nTEST-CODE\n",
+                ...(options.loginOutput ?? [
+                  "To sign in, open:\nhttps://accounts.x.ai/oauth2/",
+                  "device?user_code=TEST-CODE\nConfirm this code:\nTEST-CODE\n",
+                ]),
               ),
             )
           : Stream.empty,
@@ -96,7 +99,33 @@ const harness = Effect.fn("GrokBuildAuth.test.harness")(function* (
   return { controller, phase, finish, interrupted, calls, refreshed: () => refreshed };
 });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build device login", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build login", (it) => {
+  it.effect("publishes the CLI browser sign-in link without a device code", () =>
+    Effect.gen(function* () {
+      const query = "redirect_uri=grok%3A%2F%2Flogin%3Fstate%3Dfixture&force_authkit=1";
+      const h = yield* harness({
+        loginOutput: [
+          "Open this URL in a browser to sign in:\n\n",
+          "  https://cursor.com.example.org/api/auth/login?force_authkit=1\n",
+          "  https://cursor.com/api/auth/login?",
+          `${query}\n\nWaiting for the sign-in to finish...\n`,
+        ],
+      });
+      yield* h.controller.start("owner");
+      const waiting = yield* h.phase("waiting");
+      assert.deepEqual(waiting.interaction, {
+        id: "grok-build-device-code",
+        type: "browser",
+        url: `https://cursor.com/api/auth/login?${query}`,
+        requiresConsent: false,
+      });
+      yield* Deferred.succeed(h.finish, undefined);
+      yield* h.phase("succeeded");
+      assert.deepEqual(h.calls.at(-1), ["whoami", "--format", "json"]);
+      assert.strictEqual(h.refreshed(), 1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("waits for CLI verification, refreshes account state and supports sign-out", () =>
     Effect.gen(function* () {
       const h = yield* harness();

@@ -25,19 +25,21 @@ const DEVICE_LOGIN_HOSTS = new Set([
 ]);
 const DEVICE_USER_CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/u;
 
-export function parseGrokBuildDeviceLogin(
-  output: string,
-): { readonly url: string; readonly userCode: string } | undefined {
+export function parseGrokBuildLogin(output: string) {
   const text = output.replace(/\x1b\[[0-9;]*[A-Za-z]/gu, "");
-  for (const [candidate] of text.matchAll(/https:\/\/[^\s<>"']+/gu)) {
+  for (const [, candidate, separator] of text.matchAll(/(https:\/\/[^\s<>"']+)(\s)?/gu)) {
+    if (!candidate) continue;
     try {
       const url = new URL(candidate.replace(/[.,);]+$/u, ""));
       if (url.username || url.password || url.port || !DEVICE_LOGIN_HOSTS.has(url.hostname))
         continue;
+      if (separator && url.hostname === "cursor.com" && url.pathname === "/api/auth/login")
+        return { type: "browser" as const, url: url.href, requiresConsent: false };
       if (!/(?:^|\/)(?:device|device-auth|activate)(?:\/|$)/iu.test(url.pathname)) continue;
       const userCode =
         url.searchParams.get("user_code") ?? text.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u)?.[0];
-      if (userCode && DEVICE_USER_CODE.test(userCode)) return { url: url.href, userCode };
+      if (userCode && DEVICE_USER_CODE.test(userCode))
+        return { type: "deviceCode" as const, url: url.href, userCode };
     } catch {
       continue;
     }
@@ -151,10 +153,12 @@ export const makeCursorCliAuth = Effect.fn("makeCursorCliAuth")(function* (optio
       yield* requireAvailable;
       let previous: string | undefined;
       yield* command(["login", "--device-auth"], (output) => {
-        const login = parseGrokBuildDeviceLogin(output);
-        if (login === undefined || login.userCode === previous) return Effect.void;
-        previous = login.userCode;
-        return context.setInteraction({ type: "deviceCode", id: LOGIN_METHOD_ID, ...login });
+        const login = parseGrokBuildLogin(output);
+        if (login === undefined) return Effect.void;
+        const challenge = login.type === "deviceCode" ? login.userCode : login.url;
+        if (challenge === previous) return Effect.void;
+        previous = challenge;
+        return context.setInteraction({ id: LOGIN_METHOD_ID, ...login });
       });
       yield* context.verifying;
       const status = yield* command(["whoami", "--format", "json"]).pipe(
