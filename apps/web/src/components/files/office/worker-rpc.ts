@@ -156,6 +156,8 @@ export function createWorkerClient<M extends Methods>(worker: Worker) {
         ]);
       });
     },
+    /** Whether the worker stopped answering, so every call fails. */
+    failed: () => state.failure !== undefined,
     /** Stops the worker, which frees its engine's memory, and fails every pending call. */
     close() {
       fail(new WorkerClosedError("The Office engine was closed"));

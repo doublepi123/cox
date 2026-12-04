@@ -31,6 +31,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as EventStore from "./EventStore.ts";
 import {
   encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
@@ -748,7 +749,7 @@ describe("V2 history materialization", () => {
     () =>
       Effect.gen(function* () {
         const projection = yield* setup;
-        const items = Array.from({ length: 45 }, (_, turn) => [
+        const items = Array.from({ length: 65 }, (_, turn) => [
           item(`user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
           {
             ...item(`answer:${turn}`, turn * 3 + 1, `answer ${turn}`),
@@ -792,8 +793,8 @@ describe("V2 history materialization", () => {
             .filter((row) => row.item.type !== "command_execution")
             .map((row) => row.sourceItemId),
         );
-        assert.equal(conversation.items.length, 70);
-        assert.equal(targeted.items.length, 105);
+        assert.equal(conversation.items.length, 110);
+        assert.equal(targeted.items.length, 165);
         assert.isTrue(targeted.hasMoreHistory);
         const earlier = yield* projection.getThreadHistoryPage(threadId, targeted.nextCursor!);
         assert.deepEqual(
@@ -996,7 +997,7 @@ describe("V2 history materialization", () => {
         item(
           `answer:${turn}`,
           turn * 3 + 2,
-          turn === 40 ? "large ".repeat(200_000) : `answer ${turn}`,
+          turn === 40 ? "large ".repeat(400_000) : `answer ${turn}`,
         ),
       ]).flat();
       yield* putItems(items);
@@ -1029,7 +1030,7 @@ describe("V2 history materialization", () => {
         assert.isTrue(
           page.items.length === 1 ||
             Buffer.byteLength(JSON.stringify(page.items), "utf8") <=
-              THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+              OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
         );
         collected.unshift(...page.items.map((row) => String(row.sourceItemId)));
         cursor = page.nextCursor;
@@ -1045,8 +1046,8 @@ describe("V2 history materialization", () => {
     Effect.gen(function* () {
       const projection = yield* setup;
       yield* putItems(
-        Array.from({ length: 80 }, (_, ordinal) =>
-          item(`row:${ordinal}`, ordinal, ordinal < 78 ? "small" : "large ".repeat(200_000)),
+        Array.from({ length: 160 }, (_, ordinal) =>
+          item(`row:${ordinal}`, ordinal, ordinal < 158 ? "small" : "large ".repeat(400_000)),
         ),
       );
       const snapshot = yield* projection.getThreadSnapshot(threadId);
@@ -1077,7 +1078,7 @@ describe("V2 history materialization", () => {
         sizes.push(page.items.length);
         cursor = page.nextCursor;
       }
-      assert.deepEqual(sizes, [1, 1, 75, 3]);
+      assert.deepEqual(sizes, [1, 1, 150, 8]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

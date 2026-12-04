@@ -1,57 +1,57 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-} from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { WS_METHODS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
+
+import { AppRoot } from "~/AppRoot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  answerRpc,
+  installFakeEnvironment,
+  releaseConfig,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { WorkflowsPage } from "./WorkflowsPage";
 
-const connected = EnvironmentId.make("connected");
-const away = EnvironmentId.make("away");
+// The socket is the only fake layer.
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useConnectedEnvironmentIds: () => [connected],
-  usePrimaryEnvironmentId: () => connected,
-  useEnvironments: (() => ({
-    environments: [
-      { environmentId: connected, label: "Connected" },
-      { environmentId: away, label: "Team development environment ".repeat(8).trim() },
-    ],
-  })) as typeof import("../../state/environments").useEnvironments,
-}));
-vi.mock("./useWorkflowEnvironmentIds", () => ({ useWorkflowEnvironmentIds: () => [connected] }));
+it("waits for the first connection instead of saying no environment is connected", async () => {
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([], {
+    holdConfig: true,
+    settings: { workflowsEnabled: true },
+  });
+  using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
+    Stream.make({ workflows: [], runs: [], questions: [] }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/workflows"] }));
+  await router.load();
+  // The app root brings its own router.
+  await using screen = await render(<AppRoot router={router} />, { router: false });
 
-it("keeps the Workflows breadcrumb visible next to a long environment name", async () => {
-  const root = createRootRoute({ component: Outlet });
-  const chat = createRoute({ getParentRoute: () => root, id: "_chat", component: Outlet });
-  const workflows = createRoute({
-    getParentRoute: () => chat,
-    path: "workflows",
-    validateSearch: () => ({ env: away }),
-    component: WorkflowsPage,
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([chat.addChildren([workflows])]),
-    history: createMemoryHistory({ initialEntries: ["/workflows?env=away"] }),
-  });
-  const container = document.createElement("div");
-  container.style.width = "640px";
-  await using screen = await render(<RouterProvider router={router} />, {
-    container,
-    router: false,
-  });
-  const breadcrumb = screen.getByRole("navigation", { name: "Workflows breadcrumb" });
-  const environment = screen.getByRole("combobox", { name: "Environment" });
-  await expect.element(environment).toBeVisible();
-  const breadcrumbWidth = breadcrumb.element().getBoundingClientRect().width;
-  expect(breadcrumbWidth).toBeGreaterThan(100);
-  expect(environment.element().getBoundingClientRect().width).toBeLessThanOrEqual(288);
+  await expect.element(screen.getByText("Loading workflow runs…")).toBeVisible();
+  await expect.element(screen.getByText("No environment connected")).not.toBeInTheDocument();
+  await releaseConfig();
+  await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
 });

@@ -77,6 +77,7 @@ export function PullRequestCandidatePicker<T>({
 
   return (
     <Combobox
+      modal
       items={keys}
       filteredItems={keys}
       filter={null}

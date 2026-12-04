@@ -26,6 +26,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -86,13 +87,15 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
   const { t } = useTranslation();
   return (
     <>
-      {option.icon}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{option.label}</span>
-        {option.secondary ? (
-          <span className="block truncate text-xs text-muted-foreground">{option.secondary}</span>
-        ) : null}
-      </span>
+      <PickerRowContent
+        icon={option.icon}
+        title={<span className="truncate">{option.label}</span>}
+        description={
+          option.secondary ? (
+            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
+          ) : null
+        }
+      />
       {option.offline ? (
         <span className="shrink-0 text-xs text-muted-foreground">{t("Offline")}</span>
       ) : null}
@@ -140,9 +143,12 @@ function ScopeMenu({
   );
   const choices = allOption ? [allOption, ...options] : options;
   if (options.length > 6) {
-    const needle = query.trim().toLowerCase();
+    const needle = query.trim().normalize("NFD").toLowerCase();
     const filteredItems = choices.filter((option) =>
-      `${option.label} ${option.secondary ?? ""} ${option.value}`.toLowerCase().includes(needle),
+      `${option.label} ${option.secondary ?? ""} ${option.value}`
+        .normalize("NFD")
+        .toLowerCase()
+        .includes(needle),
     );
     return (
       <Combobox

@@ -126,7 +126,7 @@ function AssistantForkButton({
       side="top"
       label={t("Fork from this response")}
     >
-      <GitForkIcon className={cn("size-3", busy && "animate-pulse")} />
+      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
     </SharedTooltipTrigger>
   );
 }
