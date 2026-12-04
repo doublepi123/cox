@@ -249,6 +249,10 @@ const fromClientError = (
         ...context,
         status: reason.status ?? 200,
         githubErrors: reason.errors.map((graphQlError) => graphQlError.message),
+        githubErrorTypes: reason.errors.flatMap((graphQlError) => {
+          const type = graphQlError["type"];
+          return typeof type === "string" ? [type] : [];
+        }),
       });
 };
 
