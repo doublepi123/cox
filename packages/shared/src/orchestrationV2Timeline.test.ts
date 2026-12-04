@@ -6,6 +6,7 @@ import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   isReasoningPlaceholder,
+  looksLikeInterimNarration,
 } from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
@@ -108,5 +109,20 @@ describe.each([
         items: [{ type: "run_interrupt_result", runId, nodeId }],
       }),
     ).toBe(true);
+  });
+});
+
+describe("looksLikeInterimNarration", () => {
+  it.each([
+    ["Let me check the changed files.", true],
+    ["Now let me run the tests.", true],
+    ["Let me just check the config.", true],
+    ["I'm still running the build.", true],
+    ["Let me be clear: no files were changed.", false],
+    ["Let me know if you want changes.", false],
+    ["Let me take a moment to clarify: no files were changed.", false],
+    ["No files were changed.", false],
+  ])("%j is narration: %s", (text, expected) => {
+    expect(looksLikeInterimNarration(text)).toBe(expected);
   });
 });

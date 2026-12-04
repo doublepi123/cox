@@ -48,6 +48,7 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
     operation: Schema.String,
     reason: Schema.Literals([
       "missing-tool",
+      "forbidden",
       "unauthenticated",
       "rate-limited",
       "not-found",

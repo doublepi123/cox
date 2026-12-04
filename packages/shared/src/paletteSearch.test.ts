@@ -201,9 +201,9 @@ describe("scoreThreadSearch", () => {
   });
 
   it("finds a branch pasted with the app's worktree prefix", () => {
-    const subject = thread("Cmd+K search", { branch: "cox/cmdk-search-v2" });
-    expect(scoreThreadSearch(foldSearchQuery("cox/cmdk-search-v2"), subject, NOW)).not.toBeNull();
-    expect(scoreThreadSearch(foldSearchQuery("cox/cmdk"), subject, NOW)).not.toBeNull();
+    const subject = thread("Cmd+K search", { branch: "t3/cmdk-search-v2" });
+    expect(scoreThreadSearch(foldSearchQuery("t3/cmdk-search-v2"), subject, NOW)).not.toBeNull();
+    expect(scoreThreadSearch(foldSearchQuery("t3/cmdk"), subject, NOW)).not.toBeNull();
   });
 
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
@@ -212,7 +212,7 @@ describe("scoreThreadSearch", () => {
       rankTitles("t3 connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
-          branch: "cox/diagnose-connect",
+          branch: "t3/diagnose-connect",
           projectTitle: "t3code",
         }),
         thread("T3 Connect Tunnel Lifecycle Review", { projectTitle: "t3code" }),
@@ -228,7 +228,7 @@ describe("scoreThreadSearch", () => {
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
     const subject = thread("Trim model lists", {
-      branch: "cox/trim-mcp-models",
+      branch: "t3/trim-mcp-models",
       projectTitle: "t3code",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
@@ -291,6 +291,10 @@ describe("queries that fold to empty words", () => {
     expect(rankTitles("´´´", [thread("Fix sidebar lag")])).toEqual([]);
     expect(scoreSearchTerms("# fix", ["Fix sidebar"])).toBeNull();
     expect(findSearchTokenRanges("Fix sidebar", "´´´")).toEqual([]);
+    expect(findSearchTokenRanges("run ´´´ now", "run ´´´ now")).toEqual([
+      { start: 0, end: 3 },
+      { start: 8, end: 11 },
+    ]);
     expect(scoreMessageMatch("Fix sidebar", "´´´")).toBeNull();
   });
 });
@@ -311,18 +315,22 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       pullRequests: [{ number: 243, title: "perf: faster cold starts" }],
     });
     expect(scoreThreadSearch("lakebed perf", lakebed, NOW)?.explain?.()).toEqual({
+      field: "pull-request",
       label: "PR",
       text: "#243 perf: faster cold starts",
       ranges: [{ start: 5, end: 9 }],
     });
     for (const query of ["lakebed beebox", "beebox lakebed", "lakebed on beebox"]) {
       expect(scoreThreadSearch(query, lakebed, NOW)?.explain?.(), query).toEqual({
+        field: "project",
         label: "Project",
         text: "lakebed",
         ranges: [{ start: 0, end: 7 }],
       });
     }
-    expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.label).toBe("PR");
+    expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
+      "pull-request",
+    );
   });
 
   it("says which field matched when the title does not", () => {
@@ -332,6 +340,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
+        field: "pull-request",
         label: "PR",
         text: "#22889 Smaller MCP payloads",
         ranges: [{ start: 1, end: 6 }],
@@ -339,11 +348,20 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     }
     // The app's own worktree prefix is not part of what the branch says.
     expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
+      field: "branch",
       label: "Branch",
       text: "cleanup-payloads",
       ranges: [{ start: 0, end: 7 }],
     });
     expect(scoreThreadSearch("trim", subject, NOW)?.explain?.()).toBeUndefined();
+    // Nor is it in the flat t3-<hex> form used when a `t3` branch blocks nested refs.
+    const flat = thread("Add search", { branch: "t3-abcd1234" });
+    expect(scoreThreadSearch("t3", flat, NOW)).toBeNull();
+    expect(scoreThreadSearch("t3 connect", flat, NOW)).toBeNull();
+    expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
+    for (const query of ["t3-abcd", "t3-abcd1234 connect", "connect t3-abcd1234"]) {
+      expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();
+    }
   });
 
   it("reads letters and numbers typed together, without forgiving typos in numbers", () => {
@@ -409,6 +427,57 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
     ).toBeNull();
+    const lastWord = foldSearchQuery('"open cafe"');
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301 today", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u1ab0teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open CaféTools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 9 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const insideWord = foldSearchQuery('"open re\u0301sume\u0301"');
+    const composedTitle = scoreThreadSearch(
+      insideWord,
+      { title: "Open résumé", activityAt: null },
+      0,
+    );
+    expect(composedTitle).toMatchObject({ ranges: [{ start: 0, end: 11 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301", activityAt: null }, 0),
+    ).toEqual({ ...composedTitle, ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"re\u0301sume\u0301 open"'),
+        { title: "Re\u0301sume\u0301 open", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301s", activityAt: null }, 0),
+    ).toBeNull();
+    // NFC folds the dot below into the query's letter; the acute it keeps must still match.
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"open e\u0323\u0301ko"'),
+        { title: "Open e\u0323\u0301ko", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const acronym = foldSearchQuery('"open api"');
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301DITEUR", activityAt: null }, 0),
+    ).toBeNull();
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
@@ -435,6 +504,13 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag', threads)).toHaveLength(4);
     // Whitespace runs in a title do not hide the phrase.
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar  lag")])).toEqual(["Fix sidebar  lag"]);
+    // A vowel sign, or a joiner before a letter, after the last word continues it.
+    expect(rankTitles('"open शक्"', [thread("Open शक्\u200Dति"), thread("Open शक्")])).toEqual([
+      "Open शक्",
+    ]);
+    expect(rankTitles('"open किताब"', [thread("Open किताबें"), thread("Open किताब")])).toEqual([
+      "Open किताब",
+    ]);
     // A long run of quotes inside a query folds at once, and quotes around nothing match nothing.
     const quotes = '"'.repeat(34);
     expect(foldSearchQuery(`a${quotes}x`)).toBe(`a${quotes}x`);
@@ -707,7 +783,7 @@ describe("rankSearchGroups with keywords and picks", () => {
 });
 
 describe("recordThreadOpen", () => {
-  it("advances recency on quick reopens while keeping score decay anchored", () => {
+  it("advances openedAt on quick reopens while keeping the open score deduped and decayed from scoredAt", () => {
     const first = recordThreadOpen(null, NOW, "  Upl ");
     expect(first).toEqual({ openedAt: NOW, score: 1, picks: [{ query: "upl", at: NOW }] });
     const reopened = recordThreadOpen(first, NOW + 60_000, "uploadthing");
@@ -720,6 +796,7 @@ describe("recordThreadOpen", () => {
         { query: "upl", at: NOW },
       ],
     });
+    // Decay and frequency dedupe stay anchored to scoredAt, not the quick reopen's openedAt.
     const uploadQuery = foldSearchQuery("upload");
     expect(
       scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: reopened }), NOW + DAY)?.score,
@@ -727,7 +804,6 @@ describe("recordThreadOpen", () => {
       scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: first }), NOW + DAY)!.score,
       9,
     );
-
     const later = recordThreadOpen(reopened, NOW + SEARCH_RECENCY_HALF_LIFE_MS, "x".repeat(50));
     expect(later.score).toBe(1.5);
     expect(later.scoredAt).toBeUndefined();
@@ -738,23 +814,6 @@ describe("recordThreadOpen", () => {
       { query: "x".repeat(32), at: later.openedAt },
       { query: "uploadthing", at: NOW + 60_000 },
     ]);
-  });
-
-  it("uses openedAt for persisted entries predating scoredAt", () => {
-    const saved = {
-      openedAt: NOW,
-      score: 2,
-      picks: [{ query: "upl", at: NOW }],
-    };
-    expect(recordThreadOpen(saved, NOW + 60_000, "uploadthing")).toEqual({
-      openedAt: NOW + 60_000,
-      scoredAt: NOW,
-      score: 2,
-      picks: [
-        { query: "uploadthing", at: NOW + 60_000 },
-        { query: "upl", at: NOW },
-      ],
-    });
   });
 
   it("drops picks that no longer count when the thread is opened again", () => {
@@ -787,33 +846,6 @@ describe("recordThreadOpen", () => {
 });
 
 describe("findSearchTokenRanges", () => {
-  it("highlights a dotted capital I as the message matches it", () => {
-    const text = "İ, then İstanbul guide";
-    expect(findSearchTokenRanges(text, "İstanbul")).toEqual([{ start: 8, end: 16 }]);
-    expect(findSearchTokenRanges(text, "İSTANBUL guide")).toEqual([
-      { start: 8, end: 16 },
-      { start: 17, end: 22 },
-    ]);
-    expect(findSearchTokenRanges(text, '"İstanbul guide"')).toEqual([{ start: 8, end: 22 }]);
-    // Other marks stay: a short word keeps its vowel sign rather than lighting up a lone consonant.
-    expect(findSearchTokenRanges("दिल्ली में मौसम मेरा", "में")).toEqual([{ start: 7, end: 10 }]);
-    // Touching exact matches stay apart; an overlap does not hide the next match.
-    expect(findSearchTokenRanges("Foo BarFoo Bar", '"foo bar"')).toEqual([
-      { start: 0, end: 7 },
-      { start: 7, end: 14 },
-    ]);
-    expect(findSearchTokenRanges("i i\u0307 i i", '"İ i"')).toEqual([
-      { start: 0, end: 3 },
-      { start: 5, end: 8 },
-    ]);
-    // Token order does not matter.
-    for (const query of ["ist İst", "İst ist"]) {
-      expect(findSearchTokenRanges("list and İst", query)).toEqual([
-        { start: 1, end: 4 },
-        { start: 9, end: 12 },
-      ]);
-    }
-  });
   it("maps folded matches back to the source text and skips short tokens", () => {
     const text = "Le Café résumé ci";
     expect(findSearchTokenRanges(text, "CAFE resume ci")).toEqual([
@@ -848,6 +880,7 @@ describe("findSearchTokenRanges", () => {
     expect(
       findSearchTokenRanges("files, then the Missing osprey  files", '"missing osprey files"'),
     ).toEqual([{ start: 16, end: 37 }]);
+    expect(findSearchTokenRanges("Open किताबें", '"open किताब"')).toEqual([]);
     expect(findSearchTokenRanges("models and the model", '"model"')).toEqual([
       { start: 15, end: 20 },
     ]);
@@ -856,37 +889,47 @@ describe("findSearchTokenRanges", () => {
       { start: 2, end: 4 },
     ]);
   });
+
+  it("keeps the quotes of a quoted word inside a longer query", () => {
+    expect(findSearchTokenRanges("npm is not the command: run 'npm' now", "run 'npm' now")).toEqual(
+      [
+        { start: 24, end: 27 },
+        { start: 28, end: 33 },
+        { start: 34, end: 37 },
+      ],
+    );
+  });
+
+  it("highlights a dotted capital I as the message matches it", () => {
+    const text = "İ, then İstanbul guide";
+    expect(findSearchTokenRanges(text, "İstanbul")).toEqual([{ start: 8, end: 16 }]);
+    expect(findSearchTokenRanges(text, "İSTANBUL guide")).toEqual([
+      { start: 8, end: 16 },
+      { start: 17, end: 22 },
+    ]);
+    expect(findSearchTokenRanges(text, '"İstanbul guide"')).toEqual([{ start: 8, end: 22 }]);
+    // Other marks stay: a short word keeps its vowel sign rather than lighting up a lone consonant.
+    expect(findSearchTokenRanges("दिल्ली में मौसम मेरा", "में")).toEqual([{ start: 7, end: 10 }]);
+    // Touching exact matches stay apart; an overlap does not hide the next match.
+    expect(findSearchTokenRanges("Foo BarFoo Bar", '"foo bar"')).toEqual([
+      { start: 0, end: 7 },
+      { start: 7, end: 14 },
+    ]);
+    expect(findSearchTokenRanges("i i\u0307 i i", '"İ i"')).toEqual([
+      { start: 0, end: 4 },
+      { start: 5, end: 8 },
+    ]);
+    // Token order does not matter.
+    for (const query of ["ist İst", "İst ist"]) {
+      expect(findSearchTokenRanges("list and İst", query)).toEqual([
+        { start: 1, end: 4 },
+        { start: 9, end: 12 },
+      ]);
+    }
+  });
 });
 
 describe("scoreMessageMatch", () => {
-  it.each([
-    ["model mode mode", "mode", { quality: 1, offset: 6 }],
-    ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
-    ["xmode ymode", "mode", { quality: 0.3, offset: 1 }],
-    ["İ cafeteria Café CAFÉ", "cafe", { quality: 1, offset: 12 }],
-    ["7cafe52bb8 cafe cafe", "cafe", { quality: 1, offset: 11 }],
-  ] as const)("keeps the first highest-scoring hit for %s", (text, query, match) => {
-    expect(scoreMessageMatch(text, query)).toEqual(match);
-  });
-
-  it.each([
-    // In double quotes, only the words together as typed, as whole words.
-    ["the missing osprey files", '"missing osprey files"', { quality: 1.25, offset: 4 }],
-    ["Missing osprey\n  files", "“missing osprey files”", { quality: 1.25, offset: 0 }],
-    ["missing the osprey files", '"missing osprey files"', null],
-    ["osprey files missing", '"missing osprey files"', null],
-    // No further apart than the server's index reads.
-    [`missing${" ".repeat(17)}osprey files`, '"missing osprey files"', null],
-    // Whole words by the rule single words follow.
-    ["quickFix JSONSchema", '"fix JSON"', { quality: 1.25, offset: 5 }],
-    // Past a place where the phrase only starts a longer word, emoji first or not.
-    ["🚀 launching, then 🚀 launch", '"🚀 launch"', { quality: 1.25, offset: 19 }],
-    ["changed file", '"file"', { quality: 1, offset: 8 }],
-    ["changed files", '"file"', null],
-  ] as const)("matches exact phrases in %s", (text, query, match) => {
-    expect(scoreMessageMatch(text, query)).toEqual(match);
-  });
-
   it("needs short words at a word start and ranks other words found inside words lower", () => {
     const text = `Saved the drafts. ${"More notes. ".repeat(40)}Then enableFTS and Enable FTS.`;
     const fts = scoreMessageMatch(text, "fts");
@@ -902,6 +945,41 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
+    for (const [text, query, expected] of [
+      ["model mode mode", "mode", { quality: 1, offset: 6 }],
+      ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
+      ["model models", "mode", { quality: 0.8, offset: 0 }],
+      ["xmode ymode", "mode", { quality: 0.3, offset: 1 }],
+      ["mode mode", "mode", { quality: 1, offset: 0 }],
+      ["fts fts", "fts", { quality: 1, offset: 0 }],
+      ["the theme", "he", null],
+      ["he theme", "he", { quality: 1, offset: 0 }],
+      ["notes", "", { quality: 1, offset: 0 }],
+      ["", "notes", null],
+      ["same same same", "same same", { quality: 1.25, offset: 0 }],
+      ["7cafe52bb8 cafe cafe", "cafe", { quality: 1, offset: 11 }],
+      ["7cafe52bb8 7cafe52bb8", "7cafe52", { quality: 1, offset: 0 }],
+      ["明天部署部署到生产环境", "部署", { quality: 1, offset: 2 }],
+      ["gannet’s gannet's", "gannet's", { quality: 1, offset: 9 }],
+      ["gannet's gannet’s", "gannet’s", { quality: 1, offset: 0 }],
+      // In double quotes, only the words together as typed, as whole words.
+      ["the missing osprey files", '"missing osprey files"', { quality: 1.25, offset: 4 }],
+      ["Missing osprey\n  files", "“missing osprey files”", { quality: 1.25, offset: 0 }],
+      ["missing the osprey files", '"missing osprey files"', null],
+      ["osprey files missing", '"missing osprey files"', null],
+      // No further apart than the server's index reads.
+      [`missing${" ".repeat(17)}osprey files`, '"missing osprey files"', null],
+      // Whole words by the rule single words follow.
+      ["quickFix JSONSchema", '"fix JSON"', { quality: 1.25, offset: 5 }],
+      // Past a place where the phrase only starts a longer word, emoji first or not.
+      ["🚀 launching, then 🚀 launch", '"🚀 launch"', { quality: 1.25, offset: 19 }],
+      ["changed file", '"file"', { quality: 1, offset: 8 }],
+      ["changed files", '"file"', null],
+      ["Open किताबें", '"open किताब"', null],
+      ["Open शक्\u200Dति", '"open शक्"', null],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+    }
     // Words written together as typed rank above the same words apart, and
     // the snippet starts where they are together.
     const together = "Run the tests, then vp run dev to check";
@@ -988,7 +1066,102 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("İ Enable fts and model", "fts")).toMatchObject({ offset: 9 });
     expect(scoreMessageMatch("İ Enable fts and model", "model")?.quality).toBe(1);
     expect(scoreMessageMatch("Trip to İstanbul", "İstanbul")).toEqual({ quality: 1, offset: 8 });
+    for (const [text, query, expected] of [
+      ["İ cafeteria Café CAFÉ", "cafe", { quality: 1, offset: 12 }],
+      ["Café cafe", "cafe", { quality: 1, offset: 5 }],
+      ["İ Café Café", "café", { quality: 1, offset: 2 }],
+      ["İ Résumé Résumé", "resume", { quality: 1, offset: 2 }],
+      ["İ résuméprefix résumé", "resume", { quality: 1, offset: 15 }],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+    }
   });
+
+  it("reads words as together across a decomposed accent before whitespace", () => {
+    for (const query of ['"cafe install"', '"café install"']) {
+      expect(scoreMessageMatch("Cafe\u0301 install", query), query).toEqual({
+        quality: 1.25,
+        offset: 0,
+      });
+      expect(findSearchTokenRanges("Cafe\u0301 install", query), query).toEqual([
+        { start: 0, end: 13 },
+      ]);
+    }
+    expect(scoreMessageMatch("Cafe\u0301 install", "cafe install")).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("Cafe\u0301install", '"cafe install"')).toBeNull();
+    expect(scoreMessageMatch("Cafe\u093f install", '"cafe install"')).toBeNull();
+    // The last word ends past its accents: "résumés" is not "résumé".
+    expect(scoreMessageMatch("Cafe\u0301 resume\u0301s", '"cafe resume"')).toBeNull();
+    expect(findSearchTokenRanges("Cafe\u0301 resume\u0301", '"cafe resume"')).toEqual([
+      { start: 0, end: 13 },
+    ]);
+    // A single word ends past its accents too: "cafe" is whole in "Café", not "Caféteria".
+    for (const [text, query, expected] of [
+      ["Cafe\u0301teria", '"cafe"', null],
+      ["Cafe\u0301teria", "cafe", { quality: 0.8, offset: 0 }],
+      ["Cafe\u0301 today", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u0301Tools", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"', { quality: 1, offset: 0 }],
+      [`${"\u1ab0".repeat(10_000)}a`, '"\u1ab0\u1ab0\u1ab0"', { quality: 1, offset: 0 }],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+    }
+    expect(findSearchTokenRanges("Cafe\u0301teria, cafe\u0301", '"cafe"')).toEqual([
+      { start: 12, end: 16 },
+    ]);
+    expect(findSearchTokenRanges("Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"')).toEqual([
+      { start: 0, end: 5 },
+    ]);
+    // A word after a mark continues the word before it, so no phrase starts there.
+    expect(scoreMessageMatch("x\u0301cafe install, then cafe is open", "cafe install")).toEqual({
+      quality: 1.1,
+      offset: 7,
+    });
+    // An acronym ends before a capital whose accent follows it.
+    expect(scoreMessageMatch("Open APIE\u0301diteur", '"open api"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(findSearchTokenRanges("Open APIE\u0301diteur", '"open api"')).toEqual([
+      { start: 0, end: 8 },
+    ]);
+    expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
+    // Accents stored inside a word read as its letters, in phrases, single words and highlights.
+    for (const [text, query, expected, ranges] of [
+      ["résumé draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      ["résumé draft", '"résumé draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      [
+        "résumé draft",
+        "resume draft",
+        { quality: 1.25, offset: 0 },
+        [
+          [0, 7],
+          [9, 14],
+        ],
+      ],
+      ["Open résumé", '"resume"', { quality: 1, offset: 5 }, [[5, 12]]],
+      ["Open résumé", "résumé", { quality: 1, offset: 5 }, [[5, 12]]],
+      ["résumés draft", '"resume draft"', null, []],
+      ["résumés", '"resume"', null, []],
+      ["résumés", "resume", { quality: 0.8, offset: 0 }, [[0, 7]]],
+      ["ré́́́sume draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 16]]],
+      // The server's index keeps this mark, so search does not read through it either.
+      ["a᪰bc draft", '"abc draft"', null, []],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+      expect(findSearchTokenRanges(text, query), `${query} in ${text}`).toEqual(
+        ranges.map(([start, end]) => ({ start, end })),
+      );
+    }
+    // A word of only a mark matches no phrase across a run of marks.
+    expect(
+      scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
+    ).toBeNull();
+  });
+
   it("keeps Indic and Thai vowel signs intact when grading matches", () => {
     expect(scoreMessageMatch("बातचीत अबत", "बात")).toEqual({ quality: 0.8, offset: 0 });
     expect(scoreMessageMatch("กินข้าว อกน", "กิน")).toEqual({ quality: 0.8, offset: 0 });

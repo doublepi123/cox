@@ -199,6 +199,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
   if (trimmed.length === 0) {
     throw new PreviewUrlNormalizationError({ inputLength: rawUrl.length, reason: "empty" });
   }
+  const explicitProtocol = previewUrlProtocol(trimmed);
   const useHttp = LOOPBACK_PREFIX_PATTERN.test(trimmed);
   const hasExplicitScheme =
     URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) ||

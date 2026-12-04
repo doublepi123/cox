@@ -42,6 +42,8 @@ export const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS = 32_000;
 const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS = 2_048;
 export const COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS = 2_048;
+export const COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS = 2_048;
+export const COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS = 255;
 
 export const ComposerContextId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
@@ -132,7 +134,7 @@ export type ElementContextSource = typeof ElementContextSource.Type;
 export const ElementContextDetails = Schema.Struct({
   pageUrl: PageUrl,
   pageTitle: PageTitle,
-  tagName: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  tagName: TrimmedNonEmptyString.check(Schema.isMaxLength(COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS)),
   selector: NullableShortString,
   htmlPreview: BoundedString(COMPOSER_CONTEXT_ELEMENT_HTML_MAX_CHARS),
   componentName: NullableShortString,

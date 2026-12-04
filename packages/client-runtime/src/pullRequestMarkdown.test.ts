@@ -377,12 +377,12 @@ describe("pull request body segmentation", () => {
   it("keeps media inside a multiline code span literal", () => {
     const code = "Use `example\nhttps://example.test/example.mp4\nend`.";
     const recording = "https://example.test/recording.mp4";
-    expect(split(`${code}\n\n${recording}`)).toEqual([
+    expect(splitPullRequestBody(`${code}\n\n${recording}`)).toEqual([
       { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
       { id: "attachment:1", kind: "attachment", url: recording, media: "video" },
     ]);
     const attachments = (body: string) =>
-      split(body).filter((segment) => segment.kind === "attachment");
+      splitPullRequestBody(body).filter((segment) => segment.kind === "attachment");
     expect(
       attachments('Use `example\n<video src="https://example.test/a.mp4"></video>\nend`.'),
     ).toEqual([]);
@@ -413,7 +413,7 @@ describe("pull request body segmentation", () => {
 
   it("still lifts media next to code spans that do not reach it", () => {
     const videos = (body: string) =>
-      split(body).filter((segment) => segment.kind === "attachment").length;
+      splitPullRequestBody(body).filter((segment) => segment.kind === "attachment").length;
     const closed = Array.from(
       { length: 100 },
       (_, step) => `Use \`example ${step}\`.\nhttps://example.test/${step}.mp4`,

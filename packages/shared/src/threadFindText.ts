@@ -33,12 +33,12 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import {
-  shouldPreserveAssistantLineBreaks,
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
 } from "./markdownPipeline.ts";
+import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 
 // Inline wrappers (including Shiki token spans) must not split a search phrase.
 export const THREAD_FIND_BLOCK_TAGS = new Set([

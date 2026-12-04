@@ -13,19 +13,6 @@ describe("reading qualifiers out of a typed query", () => {
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
-    expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
-    expect(parsePullRequestQuery("is:pr is:open is:draft fix")).toEqual({
-      text: "fix",
-      filters: { draft: "only" },
-    });
-    expect(parsePullRequestQuery("-IS:DRAFT")).toEqual({ text: "", filters: { draft: "hide" } });
-  });
-
-  it("keeps inherited qualifier names as search text", () => {
-    expect(parsePullRequestQuery("review:constructor checks:toString")).toEqual({
-      text: "review:constructor checks:toString",
-      filters: {},
-    });
   });
 
   it("keeps the spaces in a quoted name of a list, and drops an empty part", () => {
@@ -52,12 +39,26 @@ describe("reading qualifiers out of a typed query", () => {
       review: "changes-requested",
       checks: "failing",
     });
+    expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(
+      ["is:pr is:open is:draft", "-IS:DRAFT", "draft:false is:draft"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "hide" } },
+      { text: "", filters: { draft: "only" } },
+    ]);
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
     const parsed = parsePullRequestQuery("scope:v2 draft:maybe status: parser");
     expect(parsed.filters).toEqual({ labels: [["scope:v2"]] });
     expect(parsed.text).toBe("draft:maybe status: parser");
+    expect(parsePullRequestQuery("review:constructor checks:__proto__ Status:toString")).toEqual({
+      text: "review:constructor checks:__proto__ Status:toString",
+      filters: {},
+    });
   });
 
   it("reads a quoted name holding a comma as the one label it is", () => {
@@ -99,13 +100,14 @@ describe("reading qualifiers out of a typed query", () => {
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
     ).toEqual({ text: "fix", filters: {} });
-    expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
-      parsePullRequestQuery("is:pr is:open bug"),
-    );
-    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({ text: "bug", filters: {} });
     expect(
       parsePullRequestQuery(
-        'assignee:@me -base:main milestone:"v1.0" author:octocat area:web -area:mobile label:milestone:v1 fix',
+        'assignee:@me review-requested:@me base:main head:feature milestone:"v1.0" -assignee:me -base:main ASSIGNEE:@me fix',
+      ),
+    ).toEqual({ text: "fix", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        "assignee:@me -base:main author:octocat area:web -area:mobile label:milestone:v1 fix",
       ),
     ).toEqual({
       text: "fix",
@@ -115,9 +117,33 @@ describe("reading qualifiers out of a typed query", () => {
         excludedLabels: ["area:mobile"],
       },
     });
+    expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
+      parsePullRequestQuery("is:pr is:open bug"),
+    );
+    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({ text: "bug", filters: {} });
     expect(parsePullRequestQuery("type:bug -type:pr label:type:pr").filters).toEqual({
       labels: [["type:bug"], ["type:pr"]],
       excludedLabels: ["type:pr"],
+    });
+  });
+
+  it("drops negated author, review and checks qualifiers, keeping unknown values as text", () => {
+    expect(
+      parsePullRequestQuery(
+        "author:octocat -author:app/dependabot -review:approved -checks:passing -status:failure fix",
+      ),
+    ).toEqual({ text: "fix", filters: { author: "octocat" } });
+    expect(
+      ["-status:pending fix", "status:pending fix", "STATUS:Pending fix"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual(Array.from({ length: 3 }, () => ({ text: "fix", filters: {} })));
+    expect(parsePullRequestQuery("checks:pending fix").text).toBe("checks:pending fix");
+    expect(
+      parsePullRequestQuery("-review:constructor -checks:__proto__ -status:maybe -author: fix"),
+    ).toEqual({
+      text: "-review:constructor -checks:__proto__ -status:maybe -author: fix",
+      filters: {},
     });
   });
 
@@ -129,10 +155,13 @@ describe("reading qualifiers out of a typed query", () => {
   it("cuts a typed query back to what the contract carries", () => {
     const many = Array.from({ length: 14 }, (_, index) => `l${index}`).join(",");
     const long = "x".repeat(240);
-    const parsed = parsePullRequestQuery(`label:${many} label:${long} author:${long}`);
+    const parsed = parsePullRequestQuery(
+      `label:${many} label:${long} author:${long} ${"fix ".repeat(80)}`,
+    );
     expect(parsed.filters.labels?.[0]).toHaveLength(10);
     expect(parsed.filters.labels?.[1]).toEqual(["x".repeat(200)]);
     expect(parsed.filters.author).toBe("x".repeat(200));
+    expect(parsed.text).toBe("fix ".repeat(50).trim());
 
     const prefix = "x".repeat(199);
     const split = `${prefix}😀`;
@@ -145,6 +174,18 @@ describe("reading qualifiers out of a typed query", () => {
         author: prefix,
       },
     );
+  });
+
+  it("spends the cap on distinct labels, not on repeats of one", () => {
+    expect(parsePullRequestQuery(`${"label:bug ".repeat(10)}label:release`).filters.labels).toEqual(
+      [["bug"], ["release"]],
+    );
+    expect(parsePullRequestQuery(`label:${"bug,".repeat(10)}release`).filters.labels).toEqual([
+      ["bug", "release"],
+    ]);
+    expect(
+      parsePullRequestQuery(`${"-label:wip ".repeat(10)}-label:draft`).filters.excludedLabels,
+    ).toEqual(["wip", "draft"]);
   });
 });
 
@@ -211,6 +252,13 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect({ ...update.filters, ...parsePullRequestQuery(update.query).filters }).toEqual({
       author: "bob",
     });
+    expect(
+      applyPullRequestFilterChange("author:@me fix", {}, { author: "me", checks: "passing" }),
+    ).toEqual({ query: "author:@me fix", filters: { checks: "passing" } });
+    expect(applyPullRequestFilterChange("author:@me fix", {}, {})).toEqual({
+      query: "fix",
+      filters: {},
+    });
   });
 
   it("replaces or clears a typed draft qualifier and keeps the rest of the query", () => {
@@ -219,23 +267,23 @@ describe("changing a menu filter after typing its qualifier", () => {
     ).toEqual({ query: 'fix label:"needs design"', filters: { draft: "only" } });
     expect(
       applyPullRequestFilterChange('draft:true "draft:false" fix', { draft: "only" }, {}),
-    ).toEqual({ query: '"draft:false" fix', filters: {} });
+    ).toEqual({
+      query: '"draft:false" fix',
+      filters: {},
+    });
   });
 
-  it("keeps a typed query and stored menu values when another filter changes", () => {
+  it("keeps the typed query and the stored menu draft when another filter changes", () => {
     expect(
       applyPullRequestFilterChange(
         "draft:false fix",
         { draft: "only" },
-        {
-          draft: "hide",
-          checks: "passing",
-        },
+        { draft: "hide", checks: "passing" },
       ),
     ).toEqual({ query: "draft:false fix", filters: { draft: "only", checks: "passing" } });
   });
 
-  it("replaces or clears typed checks and review qualifiers", () => {
+  it("replaces or clears a typed checks or status qualifier", () => {
     expect(applyPullRequestFilterChange("checks:passing fix", {}, { checks: "failing" })).toEqual({
       query: "fix",
       filters: { checks: "failing" },
@@ -247,20 +295,19 @@ describe("changing a menu filter after typing its qualifier", () => {
         {},
       ),
     ).toEqual({ query: '"checks:passing" fix', filters: {} });
+  });
+
+  it("replaces a typed review qualifier and leaves the other typed qualifiers alone", () => {
     expect(
       applyPullRequestFilterChange(
         "review:approved checks:failing draft:true fix",
         {},
-        {
-          review: "none",
-          checks: "failing",
-          draft: "only",
-        },
+        { review: "none", checks: "failing", draft: "only" },
       ),
     ).toEqual({ query: "checks:failing draft:true fix", filters: { review: "none" } });
   });
 
-  it("preserves text the tokenizer skips while removing a qualifier", () => {
+  it("keeps text the tokenizer skips, like an unclosed quote, when it strips a qualifier", () => {
     expect(
       applyPullRequestFilterChange('checks:passing "size:XL', {}, { checks: "failing" }).query,
     ).toBe('"size:XL');
@@ -269,13 +316,25 @@ describe("changing a menu filter after typing its qualifier", () => {
     ).toBe("fix  wip");
   });
 
-  it("shows typed qualifiers in place of stored menu values", () => {
+  it("shows typed qualifiers in place of the stored menu values", () => {
     expect(
       pullRequestMenuFilters(
-        parsePullRequestQuery("status:success review:none label:bug fix").filters,
-        { checks: "failing", draft: "hide", labels: [["wip"]] },
+        parsePullRequestQuery("author:alice status:success review:none label:bug fix").filters,
+        { author: "bob", checks: "failing", draft: "hide", labels: [["wip"]] },
       ),
-    ).toEqual({ checks: "passing", review: "none", draft: "hide", labels: [["wip"]] });
+    ).toEqual({
+      author: "alice",
+      checks: "passing",
+      review: "none",
+      draft: "hide",
+      labels: [["wip"]],
+    });
+    for (const query of ["author:@me", "author:ME", "author:me author:@me"]) {
+      expect(pullRequestMenuFilters(parsePullRequestQuery(query).filters, {}).author).toBe("me");
+    }
+    expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
+      "OctoCat",
+    );
   });
 });
 

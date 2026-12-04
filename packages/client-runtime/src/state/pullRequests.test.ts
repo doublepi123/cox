@@ -224,7 +224,7 @@ it.effect("resends a diff file read after its connection was lost", () =>
     } as unknown as WsRpcProtocolClient;
     const { atoms, registry, supervisor } = yield* makeTestRuntime(client);
 
-    const result = yield* atoms.diffFileContents.run(registry, {
+    const result = yield* Effect.promise(() => atoms.diffFileContents.run(registry, {
       environmentId: TARGET.environmentId,
       input: {
         projectId: ProjectId.make("project-1"),
@@ -234,9 +234,9 @@ it.effect("resends a diff file read after its connection was lost", () =>
         oldPath: "src/app.ts",
         newPath: "src/app.ts",
       },
-    });
+    }));
 
-    expect(result).toEqual({ oldContents: "", newContents: "file" });
+    expect(AsyncResult.isSuccess(result) ? result.value : result).toEqual({ oldContents: "", newContents: "file" });
     expect(calls).toBe(2);
   }),
 );

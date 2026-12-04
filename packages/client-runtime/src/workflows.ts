@@ -331,7 +331,7 @@ function workflowListedKind(
 }
 
 /** The first run among these, or the runs they invoked, that itself asks a question listed under this kind. */
-export function workflowRunAskingKind(
+function workflowRunAskingKind(
   workflows: ReadonlyArray<WorkflowSummary>,
   nodes: ReadonlyArray<WorkflowRunNode>,
   kind: string,
@@ -942,12 +942,24 @@ export function workflowStepReferences(
 }
 
 /** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
+const stepDecimalFormats = new Map<string | undefined, Intl.NumberFormat>();
+
 export function workflowStepTime(
   ms: number,
   resolve: WorkflowMessageResolver = defaultWorkflowMessage,
+  locale?: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
-    return resolve("{seconds}s", { seconds: (Math.max(ms, 100) / 1000).toFixed(1) });
+    let fmt = stepDecimalFormats.get(locale);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+        useGrouping: false,
+      });
+      stepDecimalFormats.set(locale, fmt);
+    }
+    return resolve("{seconds}s", { seconds: fmt.format(Number((Math.max(ms, 100) / 1000).toFixed(1))) });
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve("{seconds}s", { seconds });

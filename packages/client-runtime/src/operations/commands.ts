@@ -215,6 +215,11 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 
   readonly freshContext?: boolean;
   readonly resendAfterSocketLoss?: boolean;
+  /**
+   * Resends a send whose reply was lost on every new socket until the server answers, for a
+   * caller that cannot otherwise learn whether it landed. Stops when the connection stops trying.
+   */
+  readonly resendUntilAnswered?: boolean;
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
@@ -317,32 +322,19 @@ const dispatch = (command: OrchestrationV2Command) =>
   request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
 
 const MAX_LOST_TRANSPORT_RESENDS = 2;
+const MESSAGE_DISPATCH_TIMEOUT = "60 seconds" as const;
 
-const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecovery")(function* <
+export const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
   A,
   E,
   R,
->(requestEffect: Effect.Effect<A, E, R>, resendAfterSocketLoss: boolean) {
+>(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const attempt = requestEffect.pipe(
-    Effect.timeoutOrElse({
-      duration: "60 seconds",
-      orElse: () =>
-        Effect.fail(
-          new EnvironmentRpcUnavailableError({
-            environmentId: supervisor.target.environmentId,
-            message: `${supervisor.target.label} did not confirm the message within 60 seconds.`,
-          }),
-        ),
-    }),
-  );
-  if (!resendAfterSocketLoss) return yield* attempt;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
-      return yield* exit;
+    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
@@ -360,6 +352,39 @@ const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecove
     );
     if (Option.isNone(replacement)) return yield* exit;
   }
+});
+
+const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecovery")(function* <
+  A,
+  E,
+  R,
+>(
+  requestEffect: Effect.Effect<A, E, R>,
+  resend = true,
+  maxResends = MAX_LOST_TRANSPORT_RESENDS,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const attempt = requestEffect.pipe(
+    Effect.timeoutOrElse({
+      duration: MESSAGE_DISPATCH_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            message: `${supervisor.target.label} did not confirm the message within 60 seconds.`,
+          }),
+        ),
+    }),
+  );
+  return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
+});
+
+const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
+  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  resend: boolean,
+  maxResends?: number,
+) {
+  return yield* withTransportRecovery(dispatch(command), resend, maxResends);
 });
 
 const getProjection = (threadId: ThreadId) =>
@@ -751,9 +776,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     input.message.attachments,
     attachments,
   );
+  const resend = input.resendAfterSocketLoss ?? true;
+  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
-  const resendAfterSocketLoss = input.resendAfterSocketLoss ?? true;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
     const existingProjection =
       bootstrap === undefined ? yield* getProjection(input.threadId) : null;
@@ -783,28 +809,26 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                 ? {}
                 : { branch: bootstrap.branch }),
             };
-    return yield* withTransportRecovery(
-      request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
-        commandId,
-        creationSource: input.creationSource ?? "web",
-        threadId: input.threadId,
-        ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
-        projectId: thread.projectId,
-        title: input.titleSeed ?? thread.title,
-        generateTitle: input.titleSeed !== undefined,
-        modelSelection: input.modelSelection ?? thread.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        workspaceStrategy,
-        initialMessage: {
-          messageId: input.message.messageId,
-          text: input.message.text,
-          ...(context ? { context } : {}),
-          attachments,
-        },
-      }),
-      resendAfterSocketLoss,
-    );
+    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+      commandId,
+      creationSource: input.creationSource ?? "web",
+      threadId: input.threadId,
+      ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
+      projectId: thread.projectId,
+      title: input.titleSeed ?? thread.title,
+      generateTitle: input.titleSeed !== undefined,
+      modelSelection: input.modelSelection ?? thread.modelSelection,
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+      workspaceStrategy,
+      initialMessage: {
+        messageId: input.message.messageId,
+        text: input.message.text,
+        ...(context ? { context } : {}),
+        attachments,
+      },
+    });
+    return yield* withTransportRecovery(launch, resend, maxResends);
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
@@ -834,7 +858,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.freshContext ? { freshContext: true } : {}),
         dispatchMode: { type: "start_immediately" },
       }),
-      resendAfterSocketLoss,
+      resend,
+      maxResends,
     );
   }
 
@@ -865,7 +890,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       dispatchMode,
     }),
-    resendAfterSocketLoss,
+    resend,
+    maxResends,
   );
 });
 

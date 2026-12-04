@@ -126,6 +126,70 @@ function cacheWithRefs(
   });
 }
 
+describe("status subscriptions", () => {
+  it.effect("reload ref lists when the server's ref revision moves", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<unknown>();
+      const client = {
+        [WS_METHODS.subscribeVcsStatus]: () => Stream.fromQueue(events),
+      } as unknown as WsRpcProtocolClient;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      });
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        followStream: (_environmentId, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const atoms = createVcsEnvironmentAtoms(
+        Atom.runtime(
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+          ),
+        ),
+      );
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+        Effect.sync(() => value.dispose()),
+      );
+      const statuses = yield* Stream.toPull(
+        AtomRegistry.toStreamResult(
+          registry,
+          atoms.status({ environmentId: TARGET.environmentId, input: { cwd: "/repo" } }),
+        ),
+      );
+      const { refsRevision: _, ...local } = status();
+      const remote = (refsRevision: number | undefined, behindCount = 0) => ({
+        _tag: "remoteUpdated",
+        remote: {
+          hasUpstream: true,
+          aheadCount: 0,
+          behindCount,
+          pr: null,
+          ...(refsRevision === undefined ? {} : { refsRevision }),
+        },
+      });
+      const revisionAfter = Effect.fn(function* (event: unknown) {
+        yield* Queue.offer(events, event);
+        yield* statuses;
+        return registry.get(vcsRefsCacheStateAtom(TARGET)).revision;
+      });
+
+      expect(
+        yield* revisionAfter({ _tag: "snapshot", local, remote: remote(undefined).remote }),
+      ).toBe(0);
+      expect(yield* revisionAfter(remote(1, 1))).toBe(1);
+      expect(yield* revisionAfter(remote(1, 2))).toBe(1);
+      expect(yield* revisionAfter(remote(2, 2))).toBe(2);
+    }),
+  );
+});
+
 describe("cached VCS refs", () => {
   it("invalidates all ref streams in the mutated environment", () => {
     const registry = AtomRegistry.make();
@@ -310,105 +374,142 @@ describe("cached VCS refs", () => {
   );
 
   it.effect("invalidates persisted refs when ref-affecting commands settle", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const preparedPullRequest = {
-          pullRequest: {
-            number: 13,
-            title: "Open PR",
-            url: "https://example.com/pr/13",
-            baseBranch: "main",
-            headBranch: "feature/test",
-            state: "open",
-          },
-          branch: "feature/test",
-          worktreePath: null,
-          isOnPullRequestHead: true,
-        } satisfies GitPreparePullRequestThreadResult;
-        const expectedError = new EnvironmentRpcUnavailableError({
-          environmentId: TARGET.environmentId,
-          message: "pull failed after fetching refs",
-        });
-        const client = {
-          [WS_METHODS.vcsPull]: () => Effect.fail(expectedError),
-          [WS_METHODS.vcsRefreshStatus]: () => Effect.succeed({ refsDigest: "same-refs" }),
-          [WS_METHODS.gitPreparePullRequestThread]: () => Effect.succeed(preparedPullRequest),
-        } as unknown as WsRpcProtocolClient;
-        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-          target: TARGET,
-          state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
-          session: yield* SubscriptionRef.make(Option.some(session(client))),
-          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-          connect: Effect.void,
-          disconnect: Effect.void,
-          retryNow: Effect.void,
-        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-        const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
-          _environmentId,
-          effect,
-        ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-          run,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-        const clears = yield* Ref.make(0);
-        const runtime = Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-            Layer.succeed(
-              Persistence.EnvironmentCacheStore,
-              cacheWithRefs(Option.none(), {
-                clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
-              }),
-            ),
+    Effect.gen(function* () {
+      const refsDigest = yield* Ref.make("refs-a");
+      const expectedError = new EnvironmentRpcUnavailableError({
+        environmentId: TARGET.environmentId,
+        message: "pull failed after fetching refs",
+      });
+      let pickerRefreshFails = false;
+      const client = {
+        [WS_METHODS.vcsPull]: () => Effect.fail(expectedError),
+        [WS_METHODS.vcsRefreshStatus]: (input: { localOnly?: boolean }) =>
+          input.localOnly && pickerRefreshFails
+            ? Effect.fail(expectedError)
+            : Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
+        [WS_METHODS.gitPreparePullRequestThread]: () =>
+          Effect.succeed({ branch: "feature/pr", worktreePath: null }),
+      } as unknown as WsRpcProtocolClient;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
+        _environmentId,
+        effect,
+      ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        run,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const clears = yield* Ref.make(0);
+      const runtime = Atom.runtime(
+        Layer.merge(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.succeed(
+            Persistence.EnvironmentCacheStore,
+            cacheWithRefs(Option.none(), {
+              clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
+            }),
           ),
-        );
-        const atoms = createVcsEnvironmentAtoms(runtime);
-        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-          Effect.sync(() => registry.dispose()),
-        );
+        ),
+      );
+      const atoms = createVcsEnvironmentAtoms(runtime);
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
+      );
 
-        const result = yield* Effect.promise(() =>
-          atoms.pull.run(registry, {
-            environmentId: TARGET.environmentId,
-            input: { cwd: "/repo" },
-          }),
-        );
+      const result = yield* Effect.promise(() =>
+        atoms.pull.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
 
-        expect(AsyncResult.isFailure(result)).toBe(true);
-        expect(yield* Ref.get(clears)).toBe(1);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
+      expect(AsyncResult.isFailure(result)).toBe(true);
+      expect(yield* Ref.get(clears)).toBe(1);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
 
-        const refreshResult = yield* Effect.promise(() =>
-          atoms.refreshStatus.run(registry, {
-            environmentId: TARGET.environmentId,
-            input: { cwd: "/repo" },
-          }),
-        );
+      const refreshResult = yield* Effect.promise(() =>
+        atoms.refreshStatus.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
 
-        expect(AsyncResult.isSuccess(refreshResult)).toBe(true);
-        expect(yield* Ref.get(clears)).toBe(2);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
+      expect(AsyncResult.isSuccess(refreshResult)).toBe(true);
+      expect(yield* Ref.get(clears)).toBe(2);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
 
-        yield* Effect.promise(() =>
-          atoms.refreshLocalStatusForPicker.run(registry, {
-            environmentId: TARGET.environmentId,
-            input: { cwd: "/repo" },
-          }),
-        );
-        expect(yield* Ref.get(clears)).toBe(2);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
+      const refreshStatus = Effect.promise(() =>
+        atoms.refreshStatus.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
+      yield* refreshStatus;
+      expect(yield* Ref.get(clears)).toBe(2);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
 
-        const resultAfterCheckout = yield* Effect.promise(() =>
-          createGitEnvironmentAtoms(runtime).preparePullRequestThread.run(registry, {
-            environmentId: TARGET.environmentId,
-            input: { cwd: "/repo", reference: "13", mode: "local" },
-          }),
-        );
-        expect(AsyncResult.getOrElse(resultAfterCheckout, () => null)).toEqual(preparedPullRequest);
-        expect(yield* Ref.get(clears)).toBe(3);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
-      }),
-    ),
+      yield* Ref.set(refsDigest, "refs-b");
+      yield* refreshStatus;
+      expect(yield* Ref.get(clears)).toBe(3);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
+
+      yield* Effect.promise(() =>
+        atoms.refreshLocalStatusForPicker.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
+      expect(yield* Ref.get(clears)).toBe(3);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
+
+      pickerRefreshFails = true;
+      const pickerRefreshResult = yield* Effect.promise(() =>
+        atoms.refreshLocalStatusForPicker.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
+      pickerRefreshFails = false;
+      expect(AsyncResult.isFailure(pickerRefreshResult)).toBe(true);
+      expect(yield* Ref.get(clears)).toBe(3);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
+
+      const prepareResult = yield* Effect.promise(() =>
+        createGitEnvironmentAtoms(runtime).preparePullRequestThread.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo", reference: "42", mode: "local" },
+        }),
+      );
+
+      expect(AsyncResult.isSuccess(prepareResult)).toBe(true);
+      expect(yield* Ref.get(clears)).toBe(4);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(4);
+
+      yield* refreshStatus;
+      expect(yield* Ref.get(clears)).toBe(5);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(5);
+
+      yield* refreshStatus;
+      expect(yield* Ref.get(clears)).toBe(5);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(5);
+
+      yield* Effect.promise(() =>
+        atoms.pull.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo-worktree" },
+        }),
+      );
+      yield* refreshStatus;
+      expect(yield* Ref.get(clears)).toBe(7);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(7);
+    }),
   );
 
   it.effect("a checkout does not wait behind a picker's local status refresh", () =>

@@ -63,5 +63,31 @@ describe("resolveProjectPathForDispatch", () => {
     expect(resolveProjectPathForDispatch("//server/share/app/..", null)).toBe("//server/share");
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null)).toBe("/home/other");
+
+    expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
+  });
+
+  it("collapses dot segments in a typed home path so the project is not named ..", () => {
+    const path = resolveProjectPathForDispatch("~/code/app/..", null, "Linux");
+    expect(path).toBe("~/code");
+    expect(inferProjectTitleFromPath(path)).toBe("code");
+    expect(resolveProjectPathForDispatch("~/code/./app/../lib/", null, "Linux")).toBe("~/code/lib");
+    expect(resolveProjectPathForDispatch("~/../shared", null, "Linux")).toBe("~/../shared");
+  });
+
+  it("names a Windows share-root project after its share", () => {
+    expect(inferProjectTitleFromPath("\\\\server\\share")).toBe("share");
+    expect(inferProjectTitleFromPath("\\\\server\\share\\")).toBe("share");
+    expect(inferProjectTitleFromPath("\\\\server/share")).toBe("share");
+    expect(inferProjectTitleFromPath("C:\\")).toBe("C:\\");
+  });
+
+  it("resolves double-slash paths from the POSIX root on POSIX and from the share on Windows", () => {
+    expect(resolveProjectPathForDispatch("//tmp/scout-first/../scout-target", null, "linux")).toBe(
+      "/tmp/scout-target",
+    );
+    expect(resolveProjectPathForDispatch("//server/share/../../other", null, "windows")).toBe(
+      "//server/share/other",
+    );
   });
 });

@@ -9,6 +9,7 @@ const Repository = Schema.Struct({
 });
 const Branch = Schema.Struct({
   ref: Schema.String,
+  label: Schema.optional(Schema.NullOr(Schema.String)),
   sha: Schema.String,
   repo: Schema.NullOr(Repository),
 });

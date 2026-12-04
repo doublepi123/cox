@@ -13,13 +13,17 @@ import {
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+
+import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
+
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
 const CONTEXT_KIND_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 const CONTEXT_ID_PATTERN = /^[a-z0-9_-]{1,128}$/i;
 const MAX_LINK_LABEL_LENGTH = 512;
 const CONTEXT_LINK = new RegExp(
-  String.raw`(!?)\[([^\]\n]{0,${MAX_LINK_LABEL_LENGTH}})\]\((${COMPOSER_CONTEXT_HREF_PREFIX}[^\s)]{1,200})\)`,
+  String.raw`(!?)\[([^[\]\n]{0,${MAX_LINK_LABEL_LENGTH}})\]\((${COMPOSER_CONTEXT_HREF_PREFIX}[^\s)]{1,200})\)`,
   "g",
 );
 
@@ -96,6 +100,54 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
   };
 }
 
+/**
+ * Turns pasted thread links into thread chip references. A record the copy carried names its
+ * chip, else the thread's title here, read by key, or the link's own label. `accept` gives the
+ * chip's id, or none to keep the link as written. A v1 link names no machine, so it stays a link.
+ */
+export function threadLinkContextReferences(
+  text: string,
+  copied: ReadonlyArray<ComposerContextRecord>,
+  title: (ref: ScopedThreadRef) => string | undefined,
+  accept: (record: ThreadContextRecord) => ComposerContextId | undefined = (record) =>
+    record.contextId,
+): { readonly text: string; readonly records: ReadonlyArray<ThreadContextRecord> } {
+  const records = new Map<ComposerContextId, ThreadContextRecord>();
+  const rewritten = replaceThreadLinks(text, (link, label) => {
+    if (link.environmentId === null) return undefined;
+    const candidates = threadLinkCandidates(link, link.environmentId);
+    const found =
+      copied.find(
+        (candidate): candidate is ThreadContextRecord =>
+          candidate.kind === "thread" &&
+          "threadId" in candidate &&
+          candidates.some(
+            (ref) =>
+              ref.environmentId === candidate.environmentId && ref.threadId === candidate.threadId,
+          ),
+      ) ??
+      candidates.flatMap((ref) => {
+        const known = title(ref);
+        return known === undefined ? [] : [threadContextRecord(ref, known)];
+      })[0] ??
+      threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+    // Threads on two machines can share an id, as an imported provider session does.
+    const owner = `${found.environmentId}/${found.threadId}`;
+    let chipId = found.contextId;
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = records.get(chipId);
+      if (taken === undefined || `${taken.environmentId}/${taken.threadId}` === owner) break;
+      chipId = toKindScopedComposerContextId("thread", `${owner}/${attempt}`);
+    }
+    const record = chipId === found.contextId ? found : { ...found, contextId: chipId };
+    const contextId = accept(record);
+    if (contextId === undefined) return undefined;
+    records.set(record.contextId, record);
+    return formatComposerContextReference({ ...record, contextId });
+  });
+  return { text: rewritten, records: [...records.values()] };
+}
+
 export function formatComposerContextReference(reference: {
   kind: ComposerContextKind;
   contextId: ComposerContextId;
@@ -121,20 +173,20 @@ const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
-// indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
-// an unclosed fence above them would run to the end and silently drop their context.
-function codeRanges(markdown: string, includeInline = false) {
+// indent is not one. Context extraction counts only closed fences: chips are appended at the end
+// of the prompt, and an unclosed fence above them would run to the end and silently drop their
+// context. Completion (`unclosed`) also treats a fence still being typed as code.
+function codeRanges(markdown: string, inline = false, unclosed = false) {
   const ranges: Array<{ start: number; end: number }> = [];
-  if (!markdown.includes(includeInline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
+  if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
-    if (node.type === "code" || (includeInline && node.type === "inlineCode")) {
-      const parserStart = node.position?.start.offset;
-      const parserEnd = node.position?.end.offset;
-      if (parserStart === undefined || parserEnd === undefined) return;
-      const start = parserStart + sourceOffset;
-      const end = parserEnd + sourceOffset;
+    if (node.type === "code" || (inline && node.type === "inlineCode")) {
+      const position = node.position;
+      if (position?.start.offset === undefined || position.end.offset === undefined) return;
+      const start = position.start.offset + sourceOffset;
+      const end = position.end.offset + sourceOffset;
       if (node.type === "inlineCode") {
         ranges.push({ start, end });
         return;
@@ -143,14 +195,20 @@ function codeRanges(markdown: string, includeInline = false) {
       const opener = FENCE_OPENER.exec(source)?.[0];
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
       const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
+      const sourceLines = position.end.line - position.start.line + 1;
+      const valueLines = node.value.length === 0 ? 0 : node.value.split(/\r\n|\r|\n/).length;
       if (
         opener !== undefined &&
         lastLineStart > 0 &&
         closer !== undefined &&
         closer[0] === opener[0] &&
-        closer.length >= opener.length
+        closer.length >= opener.length &&
+        valueLines + 2 <= sourceLines
       ) {
         ranges.push({ start, end });
+      } else if (unclosed && opener !== undefined) {
+        // Include the end offset: the caret sits there while typing in the fence.
+        ranges.push({ start, end: end + 1 });
       }
     } else if ("children" in node) {
       for (const child of node.children) visit(child);
@@ -158,6 +216,11 @@ function codeRanges(markdown: string, includeInline = false) {
   };
   visit(markdownParser.parse(markdown));
   return ranges;
+}
+
+/** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
+export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
+  return codeRanges(markdown, true, true).some(({ start, end }) => start < cursor && cursor < end);
 }
 
 export function collectComposerContextReferences(
@@ -310,9 +373,10 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
         `attachmentId: ${record.attachmentId}`,
       ].join("\n");
     case "terminal": {
+      const lineCount = Math.max(0, record.lineEnd - record.lineStart + 1);
       const lines = record.text
         .split("\n")
-        .slice(0, record.lineEnd - record.lineStart + 1)
+        .slice(0, lineCount)
         .map((line, index) => `${record.lineStart + index} | ${line}`);
       return [`terminal: ${record.terminalLabel}`, ...lines].join("\n");
     }
@@ -388,22 +452,25 @@ export function projectComposerContextForProvider(input: {
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return input.text;
+  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
-  const code = codeRanges(input.text, true);
+  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
+  const inline = codeRanges(input.text, true);
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
-    !recordsById.has(contextId) && code.some((range) => range.start <= start && end <= range.end);
-  const body = replaceComposerContextReferences(input.text, (occurrence) =>
-    isExample(occurrence)
-      ? occurrence.source
-      : formatComposerContextProviderMarker(
-          recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-          occurrence.label,
-          occurrence.contextId,
-        ),
+    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+  const body = expandAssistantCitationsForProvider(
+    replaceComposerContextReferences(input.text, (occurrence) =>
+      isExample(occurrence)
+        ? occurrence.source
+        : formatComposerContextProviderMarker(
+            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+            occurrence.label,
+            occurrence.contextId,
+          ),
+    ),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
@@ -420,6 +487,39 @@ export function projectComposerContextForProvider(input: {
   }
   if (entries.length === 0) return body;
   return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+}
+
+const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
+const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
+const ESCAPED_ENVELOPE_TAG = new RegExp(
+  String.raw`&lt;(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`,
+  "gi",
+);
+const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
+
+/**
+ * Readable form of a single-reference `projectComposerContextForProvider` output, as question
+ * answers store it. Only an envelope right after its own marker is removed; typed XML stays.
+ */
+export function composerContextProviderTextForDisplay(text: string): string {
+  let result = "";
+  let cursor = 0;
+  for (const match of text.matchAll(PROVIDER_MARKER)) {
+    if (match.index < cursor || match[2]!.replace(ESCAPED_ENVELOPE_TAG, "").includes("&lt;")) {
+      continue;
+    }
+    const markerEnd = match.index + match[0].length;
+    if (!text.startsWith(MARKER_ENVELOPE_PREFIX, markerEnd)) continue;
+    const kindEnd = text.indexOf('"', markerEnd + MARKER_ENVELOPE_PREFIX.length);
+    if (kindEnd === -1 || !text.startsWith(` id="${escapeAttribute(match[3]!)}"`, kindEnd + 1)) {
+      continue;
+    }
+    const close = text.indexOf(ENVELOPE_CLOSE, kindEnd);
+    if (close === -1) continue;
+    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]!.replace(ESCAPED_ENVELOPE_TAG, "<")}]`;
+    cursor = close + ENVELOPE_CLOSE.length;
+  }
+  return result + text.slice(cursor);
 }
 
 // An agent reads threads on its own machine and on those it links to, even when a draft
@@ -465,37 +565,4 @@ export function remapComposerContextAttachments(
         : record,
     ),
   };
-}
-
-const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
-const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
-const ESCAPED_ENVELOPE_TAG = new RegExp(
-  String.raw`&lt;(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`,
-  "gi",
-);
-const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
-
-/**
- * Readable form of a single-reference `projectComposerContextForProvider` output, as question
- * answers store it. Only an envelope right after its own marker is removed; typed XML stays.
- */
-export function composerContextProviderTextForDisplay(text: string): string {
-  let result = "";
-  let cursor = 0;
-  for (const match of text.matchAll(PROVIDER_MARKER)) {
-    if (match.index < cursor || match[2]!.replace(ESCAPED_ENVELOPE_TAG, "").includes("&lt;")) {
-      continue;
-    }
-    const markerEnd = match.index + match[0].length;
-    if (!text.startsWith(MARKER_ENVELOPE_PREFIX, markerEnd)) continue;
-    const kindEnd = text.indexOf('"', markerEnd + MARKER_ENVELOPE_PREFIX.length);
-    if (kindEnd === -1 || !text.startsWith(` id="${escapeAttribute(match[3]!)}"`, kindEnd + 1)) {
-      continue;
-    }
-    const close = text.indexOf(ENVELOPE_CLOSE, kindEnd);
-    if (close === -1) continue;
-    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]!.replace(ESCAPED_ENVELOPE_TAG, "<")}]`;
-    cursor = close + ENVELOPE_CLOSE.length;
-  }
-  return result + text.slice(cursor);
 }

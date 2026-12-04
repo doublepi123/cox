@@ -81,6 +81,8 @@ const BLOCK_ELEMENTS = new Set([
 const isBlockOrEdge = (node: MarkdownImageHastNode | undefined) =>
   !node || (node.type === "element" && BLOCK_ELEMENTS.has(node.tagName ?? ""));
 
+// A raw-HTML image block between other blocks sits directly under the root, with no paragraph of
+// its own; it is standalone when nothing inline shares its line.
 function markRootImageBlocks(root: MarkdownImageHastNode) {
   const children = meaningfulHastChildren(root).filter((child) => child.type !== "comment");
   children.forEach((child, index) => {
@@ -110,6 +112,7 @@ const FIRST_SRCSET_URL = /^[\t\n\f\r ]*([^\t\n\f\r ]+)/;
 function normalizeUrlScheme(url: string): string {
   return url.replace(/^(?:https?|file):/i, (scheme) => scheme.toLowerCase());
 }
+
 /**
  * The renderer resolves an `<img>`'s `src` (workspace files, host media) but never a `<source>`'s
  * `srcset`, which would load unresolved whenever its media matched. A color-scheme source moves

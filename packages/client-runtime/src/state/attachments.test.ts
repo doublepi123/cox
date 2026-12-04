@@ -135,13 +135,6 @@ describe("verifyPersistedAttachmentUpload", () => {
 });
 
 describe("formatAttachmentSize", () => {
-  it("uses the app's translated units for file and image sizes", () => {
-    const fr = (key: string, { size }: { size: string }) =>
-      key.replace("{size}", size).replace("KB", "Ko").replace("MB", "Mo");
-    expect(formatAttachmentSize(12 * 1024, fr)).toBe("12 Ko");
-    expect(formatAttachmentSize(3 * 1024 * 1024, fr)).toBe("3.0 Mo");
-  });
-
   it.each([
     [0, "0 bytes"],
     [1, "1 KB"],
@@ -150,7 +143,7 @@ describe("formatAttachmentSize", () => {
     [1_048_575, "1.0 MB"],
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes, undefined, "en-US")).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, "en-US")).toBe(label);
   });
 
   it.each([
@@ -158,6 +151,6 @@ describe("formatAttachmentSize", () => {
     ["de", 1_572_864, "1,5 MB"],
     ["de", 2_147_483_648, "2048,0 MB"],
   ])("formats sizes in %s: %d bytes as %s", (locale, sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes, undefined, locale)).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, locale)).toBe(label);
   });
 });

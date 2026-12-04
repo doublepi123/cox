@@ -169,6 +169,7 @@ export type SourceControlDiscoveryResult = typeof SourceControlDiscoveryResult.T
 /** Why a host refused or could not serve a call, where the provider can tell. Reported in analytics. */
 export const SourceControlFailureReason = Schema.Literals([
   "missing-tool",
+  "forbidden",
   "unauthenticated",
   "forbidden",
   "rate-limited",
