@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { RuntimeMode } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -270,7 +270,7 @@ vi.mock("../uiStateStore", () => ({
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { useNewThreadHandler } from "./useHandleNewThread";
+import { useNewThreadHandler, resolveDefaultProjectRef } from "./useHandleNewThread";
 
 describe.each([
   ["new", null],
@@ -463,14 +463,11 @@ describe("default project selection", () => {
       createdAt: "2026-11-09T00:00:00.000Z",
       updatedAt: "2026-11-09T00:00:00.000Z",
     }));
-    expect(resolveDefaultProjectRef(projects, [], "last-used:project")).toEqual({
+    expect(resolveDefaultProjectRef(projects, ["last-used:project"])).toEqual({
       environmentId: "last-used",
       projectId: "project",
     });
-    expect(
-      resolveDefaultProjectRef(projects.slice(0, 1), [], "last-used:project", false),
-    ).toBeNull();
-    expect(resolveDefaultProjectRef(projects.slice(0, 1), [], "last-used:project")).toEqual({
+    expect(resolveDefaultProjectRef(projects.slice(0, 1), ["last-used:project"])).toEqual({
       environmentId: "first",
       projectId: "project",
     });
@@ -478,7 +475,6 @@ describe("default project selection", () => {
       resolveDefaultProjectRef(
         [projects[0]!, { ...projects[1]!, archivedAt: "2026-11-09T00:00:00.000Z" }],
         [],
-        "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
   });

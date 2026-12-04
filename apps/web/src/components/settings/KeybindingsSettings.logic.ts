@@ -352,23 +352,38 @@ export function buildKeybindingRows(
   return rowsWithConflicts;
 }
 
+export function commandMatchesQuery(
+  command: KeybindingCommand,
+  query: string,
+  resolve: (message: string) => string = (message) => message,
+): boolean {
+  const normalizedQuery = normalizeSearchText(query);
+  return (
+    normalizeSearchText(String(command)).includes(normalizedQuery) ||
+    normalizeSearchText(resolve(commandLabel(command))).includes(normalizedQuery)
+  );
+}
+
+function normalizeSearchText(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
-  translateSource?: (source: "Custom" | "Project") => string,
+  translateMessage?: (message: string) => string,
 ): ReadonlyArray<KeybindingRow> {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = normalizeSearchText(query.trim());
   if (normalizedQuery.length === 0) return rows;
   return rows.filter((row) => {
     return (
-      row.command.toLowerCase().includes(normalizedQuery) ||
-      commandLabel(row.command).toLowerCase().includes(normalizedQuery) ||
+      commandMatchesQuery(row.command, normalizedQuery, translateMessage) ||
       row.key.toLowerCase().includes(normalizedQuery) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
       row.source.toLowerCase().includes(normalizedQuery) ||
       (row.source !== "Default" &&
-        translateSource?.(row.source).toLowerCase().includes(normalizedQuery))
+        translateMessage?.(row.source).toLowerCase().includes(normalizedQuery))
     );
   });
 }

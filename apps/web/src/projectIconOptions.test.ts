@@ -1,7 +1,7 @@
 import { AlarmClockCheck, ArrowDown01, Layers3 } from "lucide-react";
 import { describe, expect, it } from "vite-plus/test";
 import { lucideIconByName } from "./lib/lucideIconByName";
-import { filterProjectIconNames, firstEmoji } from "./projectIconOptions";
+import { filterProjectIconNames, firstEmoji, isValidProjectMonogram } from "./projectIconOptions";
 
 describe("projectIconOptions", () => {
   it("resolves every offered icon name, including saved legacy spellings", () => {
@@ -25,6 +25,8 @@ describe("projectIconOptions", () => {
       ["T", true],
       ["T3", true],
       ["E\u0301E\u0301", true],
+      ["\u1A20\u1A60\u1A20A", true],
+      ["\u1A20\u1A60\u1A20AB", false],
       ["ABC", false],
     ] as const) {
       expect(isValidProjectMonogram(text), text).toBe(valid);

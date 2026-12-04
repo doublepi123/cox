@@ -1,3 +1,4 @@
+import { useTranslation, useFormattingLocale } from "../../i18n";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
@@ -89,6 +90,8 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?: ComposerAttachmentInsertion,
   ) => boolean;
 }) {
+  const { t } = useTranslation();
+  const locale = useFormattingLocale();
   const {
     activeThreadId,
     activePendingProgress,
@@ -182,6 +185,11 @@ export function useComposerAttachmentIntake(input: {
       if (matchingReattachMarker) {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
+      // Rejected before it reserves a slot that a readable image later in the batch needs.
+      if (attachmentKind === "image" && file.size === 0) {
+        error = t("'{name}' could not be read as an image.", { name: file.name });
+        continue;
+      }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`;
         continue;
@@ -240,10 +248,14 @@ export function useComposerAttachmentIntake(input: {
         const attached = storedFiles[0]!;
         toastManager.add({
           type: "info",
-          title: `Large paste attached as ${attached.name}`,
-          description: `${formatAttachmentSize(attached.sizeBytes)} · Use ${
-            isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V"
-          } to keep a large paste inline.`,
+          title: t("Large paste attached as {name}", { name: attached.name }),
+          description: t(
+            "{size} · Use {shortcut} to keep a large paste inline.",
+            {
+              size: formatAttachmentSize(attached.sizeBytes, locale),
+              shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V",
+            },
+          ),
           data: { hideCopyButton: true },
         });
       }

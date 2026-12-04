@@ -156,6 +156,7 @@ function ComboboxPopup({
   anchor: anchorProp,
   width,
   column = false,
+  collisionAvoidance = { align: "shift", fallbackAxisSide: "none" },
   ...props
 }: ComboboxPrimitive.Popup.Props & {
   align?: ComboboxPrimitive.Positioner.Props["align"];
@@ -165,6 +166,7 @@ function ComboboxPopup({
   anchor?: ComboboxPrimitive.Positioner.Props["anchor"];
   width?: "sm" | "md" | "lg" | "xl" | "diff" | "sidebar";
   column?: boolean;
+  collisionAvoidance?: ComboboxPrimitive.Positioner.Props["collisionAvoidance"];
 }) {
   const { chipsRef, multiple } = React.use(ComboboxContext);
   const anchor = anchorProp ?? (multiple ? chipsRef : undefined);

@@ -37,6 +37,7 @@ function MenuPopup({
   keepMounted = false,
   width = "default",
   limit,
+  collisionAvoidance = { align: "shift", fallbackAxisSide: "none" },
   ...props
 }: MenuPrimitive.Popup.Props & {
   align?: MenuPrimitive.Positioner.Props["align"];
@@ -55,6 +56,7 @@ function MenuPopup({
     | "history"
     | "repository";
   limit?: "history";
+  collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
 }) {
   return (
     <MenuPrimitive.Portal keepMounted={keepMounted}>

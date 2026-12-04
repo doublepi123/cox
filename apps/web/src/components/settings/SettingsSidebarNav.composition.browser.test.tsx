@@ -3,10 +3,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { dismissContextMenu, showContextMenuFallback } from "../../contextMenuFallback";
 import { act, render } from "../../../test/render";
-import { dismissContextMenu, showContextMenuFallback } from "../../contextMenuFallback";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
+import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 it("ignores / and Mod+F while a fallback context menu is open", async () => {
   await using _screen = await render(

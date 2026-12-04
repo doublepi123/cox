@@ -10,8 +10,7 @@ import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/Comman
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
-import { m } from "../i18n/messages";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -19,6 +18,14 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
+}
+
+function isImeComposing(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
+function isCommandPaletteShortcutEvent(event: KeyboardEvent): boolean {
+  return isCommandPaletteMounted() && !isImeComposing(event);
 }
 
 const toggleOverlay =
@@ -50,9 +57,9 @@ export function installCommandPaletteCommands(
     {},
     {
       capture: true,
-      when: isCommandPaletteMounted,
+      when: isCommandPaletteShortcutEvent,
       onKeyDown: (event) => {
-        if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return false;
+        if (event.key !== "Escape") return false;
         const { open, mode } = useCommandPaletteStore.getState();
         if (!open || mode === "command") return false;
         consume(event);
@@ -103,7 +110,7 @@ export function installCommandPaletteCommands(
     },
     {
       ...options,
-      when: isCommandPaletteMounted,
+      when: isCommandPaletteShortcutEvent,
       context: () => {
         const threadRef = readRouteThreadRef();
         return {
@@ -113,6 +120,7 @@ export function installCommandPaletteCommands(
                 threadRef,
               ).terminalOpen
             : false,
+          rightPanelOpen: isRightPanelOpen(threadRef),
           previewOpen: threadRef
             ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) ===
               "preview"

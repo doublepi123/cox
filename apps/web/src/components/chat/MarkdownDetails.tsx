@@ -18,6 +18,9 @@ const focusOnMount = (element: HTMLElement | null) => {
     element.focus();
 };
 
+const armMode = (target: HTMLElement) =>
+  target.ownerDocument.activeElement === target ? "focus" : "hover";
+
 export function MarkdownDetails({
   children,
   dir,
@@ -54,10 +57,14 @@ export function MarkdownDetails({
             data-slot="collapsible-trigger"
             data-markdown-details-summary=""
             // Synchronously, so the pointer's next events reach Base UI's trigger.
-            onPointerEnter={() => flushSync(() => setArmed("hover"))}
-            onFocus={() => flushSync(() => setArmed("focus"))}
-            onClick={() => {
-              setArmed("hover");
+            onPointerEnter={(event) => flushSync(() => setArmed(armMode(event.currentTarget)))}
+            // Swapping between mousedown and mouseup drops the click, so only keyboard focus arms.
+            onFocus={(event) => {
+              if (!event.currentTarget.matches(":focus-visible")) return;
+              flushSync(() => setArmed("focus"));
+            }}
+            onClick={(event) => {
+              setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
           >
@@ -83,7 +90,7 @@ export function MarkdownDetails({
         <CollapsibleTrigger
           variant="markdown"
           data-markdown-details-summary=""
-          ref={armed === "focus" ? focusOnMount : undefined}
+          // The swap replaced a focused placeholder button.          ref={armed === "focus" ? focusOnMount : undefined}
         >
           <ChevronRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform"

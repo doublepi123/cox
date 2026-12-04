@@ -24,7 +24,6 @@ import { createModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AboutVersionTitle } from "./AboutVersionTitle";
-import { DesktopUpdates } from "./DesktopUpdates";
 import { LocalServiceUpdates } from "./LocalServiceUpdates";
 
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -47,8 +46,6 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -1795,7 +1792,6 @@ export function AboutSettingsPanel() {
         </SettingsSection>
       ) : null}
       <LocalServiceUpdates />
-      <DesktopUpdates />
       <SettingsSection id="legal" title={translateUi("Legal")}>
         <SettingsRow
           {...searchableSetting("privacy-policy")}

@@ -1,4 +1,5 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
+import { useTranslation } from "../../i18n";
 import type { ReactNode } from "react";
 
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
@@ -68,6 +69,7 @@ function ThreadNowLine({
 }
 
 export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
+  const { t } = useTranslation();
   return (
     <div className="relative h-0">
       <div
@@ -76,7 +78,7 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
         data-composer-sync-status={phase}
       >
         {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-        <span className="truncate">{threadSyncLabel(phase)}</span>
+        <span className="truncate">{t(threadSyncLabel(phase))}</span>
       </div>
     </div>
   );

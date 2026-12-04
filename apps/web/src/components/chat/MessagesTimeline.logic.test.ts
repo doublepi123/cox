@@ -3077,13 +3077,7 @@ describe("v2 run and attempt history", () => {
         runId,
         render: { title: "Dashboard", html: "<p>ok</p>" },
       } as never;
-      const sent: TimelineEntry = {
-        id: "sent-1",
-        kind: "sent-message",
-        createdAt: at(5),
-        runId,
-        text: "Posted the update.",
-      };
+      const sent: TimelineEntry = message("sent-1", "assistant", "Posted the update.", 5);
       const proposedPlan = {
         id: "plan-1",
         kind: "proposed-plan",

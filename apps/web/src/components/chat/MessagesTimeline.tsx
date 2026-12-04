@@ -9,7 +9,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
-import { useChatCanvas } from "./ChatCanvasContext";
+import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
@@ -167,15 +167,6 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
-// A floating preview over the lower half of a narrow chat covers the timeline's last rows,
-// so the end must scroll them above it as it does for the composer.
-function resolveTimelineEndInset(composerInset: number, canvas: ReturnType<typeof useChatCanvas>) {
-  const frame = canvas?.layout.overlapsChat ? canvas.layout.frame : null;
-  const height = canvas?.container.height ?? 0;
-  if (!frame || frame.y + frame.height / 2 < height / 2) return composerInset;
-  return Math.max(composerInset, Math.ceil(height - frame.y));
-}
-
 function TimelineListFooter({
   composerInset,
   onGrow,
@@ -202,9 +193,13 @@ function TimelineListFooter({
   return (
     <div>
       <div ref={contentRef}>{children}</div>
-      {status}
-      <div aria-hidden style={{ height: composerInset }} />
-      <div aria-hidden className="h-3 sm:h-4" />
+      <div className="relative min-h-4 overflow-clip">
+        {status === null ? null : (
+          <div className="pointer-events-none absolute inset-x-0 top-0">{status}</div>
+        )}
+        <div aria-hidden style={{ height: composerInset }} />
+        <div aria-hidden className="h-3 sm:h-4" />
+      </div>
     </div>
   );
 }
@@ -440,8 +435,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const { t: translateUi } = useTranslation();
-  const canvas = useChatCanvas();
-  const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
+  const contentInsetEndAdjustment = composerInsetEnd;
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
@@ -761,8 +755,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null &&
-    footerStatus === null;
+    footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
   );
@@ -1005,6 +998,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     scheduleMinimapRefresh();
   };
+  const handleScrollStable = useStableCallback(handleScroll);
+  const citationPositioningIdentityRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- citation positioning suppresses onIsAtEndChange during scroll, and settling emits no further scroll event
+  useLayoutEffect(() => {
+    if (citationPositioning) {
+      citationPositioningIdentityRef.current = listIdentityKey;
+      return;
+    }
+    const settledSameThread = citationPositioningIdentityRef.current === listIdentityKey;
+    citationPositioningIdentityRef.current = null;
+    if (settledSameThread) handleScrollStable();
+  }, [citationPositioning, handleScrollStable, listIdentityKey]);
 
   const handleItemSizeChanged = () => {
     if (disclosureAnchorKeyRef.current !== null) {
@@ -1196,7 +1201,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </>
   );
 
-  const registerTimeline = canvas?.registerTimeline;
+  const registerTimeline = undefined as ((element: HTMLElement | null) => void) | undefined;
   const shouldPreserveReadingPosition = useStableCallback(
     () =>
       !liveFollowEnabled &&
@@ -1378,20 +1383,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
-    if (hideEmptyPlaceholder) {
-      return (
-        <>
-          {activityAnnouncer}
-          <div className="h-full min-h-0" data-timeline-loading="true" />
-        </>
-      );
-    }
     return (
       <>
         {activityAnnouncer}
         <div
-          className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
-          style={{ paddingBottom: emptyPlaceholderInset }}
+          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
           <p className="max-w-xs px-4 text-center text-pretty text-sm text-muted-foreground">
             {translateUi("Send a message to start the conversation.")}

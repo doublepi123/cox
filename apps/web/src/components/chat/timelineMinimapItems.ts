@@ -95,8 +95,18 @@ function markdownNodeText(node: Nodes): string {
     : text;
 }
 
-function compactMinimapPreview(text: string | null | undefined) {
-  const compact = text?.replace(/\s+/g, " ").trim() ?? "";
+/** Markdown as one line of the text it renders, without markup or link targets. */
+export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
+  return markdownNodeText(markdownTree(markdown, options?.escapeHtml === undefined ? undefined : { skipHtml: options.escapeHtml })).replace(/\s+/g, " ").trim();
+}
+
+// The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
+function markdownMinimapPreview(markdown: string | null, options?: { escapeHtml?: boolean }) {
+  if (markdown === null) return null;
+  const compact = markdownPlainText(
+    markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
+    options,
+  );
   return compact.length > 0 ? compact : null;
 }
 
@@ -107,19 +117,7 @@ export function resolveTimelineMinimapPreview(
     ? null
     : {
         ...item,
-        userText: compactMinimapPreview(item.userText),
-        // The tooltip shows three lines; bound parsing work while long responses stream.
-        assistantText: compactMinimapPreview(
-          item.assistantText === null
-            ? null
-            : markdownNodeText(
-                markdownTree(
-                  item.assistantText.slice(
-                    0,
-                    splitsSurrogatePair(item.assistantText, 1_500) ? 1_499 : 1_500,
-                  ),
-                ),
-              ),
-        ),
+        userText: markdownMinimapPreview(item.userText),
+        assistantText: markdownMinimapPreview(item.assistantText, { escapeHtml: true }),
       };
 }

@@ -595,7 +595,7 @@ export function replaceThreadLinks(
   return cursor === 0 ? markdown : result + markdown.slice(cursor);
 }
 
-function unknownThreadLinkLabel(
+export function unknownThreadLinkLabel(
   link: ThreadLink,
   messageEnvironmentId: EnvironmentId,
 ): string {

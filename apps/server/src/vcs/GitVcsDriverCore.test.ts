@@ -2652,7 +2652,7 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
 
     const result = yield* Fiber.join(creation);
     assert.equal(result.worktree.path, worktreePath);
-    assert.equal(result.worktree.refName, "t3/slow-checkout");
+    assert.equal(result.worktree.refName, "cox/slow-checkout");
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(

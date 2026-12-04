@@ -6,7 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter, type ParsedLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useQuietThreadShell } from "../state/entities";
@@ -47,6 +47,24 @@ export function assistantCitationFromLocation(href: string) {
   } catch {
     return null;
   }
+}
+
+function hasAssistantCitationHash(href: string) {
+  const hashIndex = href.indexOf("#");
+  return hashIndex !== -1 && href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1);
+}
+
+export function selectAssistantCitationHref(location: ParsedLocation) {
+  return hasAssistantCitationHash(location.href) ? location.href : null;
+}
+
+export function selectAssistantCitationKey(location: ParsedLocation) {
+  if (!hasAssistantCitationHash(location.href)) return null;
+  return location.state.assistantCitationActivation ?? location.state.__TSR_key ?? null;
+}
+
+export function withoutAssistantCitationHash(href: string) {
+  return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
 type CitationSourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;

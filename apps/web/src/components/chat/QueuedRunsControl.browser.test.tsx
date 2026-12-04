@@ -384,3 +384,24 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
   expect(page.getByText("Remove from queue").query()).toBeNull();
 });
+
+it("lays out mixed Hebrew and English queued text from right to left", async () => {
+  setup();
+  const text = "PR נפתח עם תיקון חשוב.";
+  state.workflow = {
+    activeRun: null,
+    queuedRuns: [
+      { run: { id: "run:queued", userMessageId: "message:queued" }, text, attachments: [] },
+    ],
+  };
+  await using _screen = await renderQueue();
+  const preview = page.getByText(text, { exact: true }).element();
+  const textNode = preview.firstChild!;
+  const range = document.createRange();
+  range.setStart(textNode, 0);
+  range.setEnd(textNode, 2);
+  const openingWord = range.getBoundingClientRect();
+  range.setStart(textNode, text.length - 1);
+  range.setEnd(textNode, text.length);
+  expect(range.getBoundingClientRect().right).toBeLessThan(openingWord.left);
+});

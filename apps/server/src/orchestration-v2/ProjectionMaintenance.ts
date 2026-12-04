@@ -691,10 +691,11 @@ export const layer: Layer.Layer<
         yield* sql`
           INSERT INTO orchestration_v2_projection_metadata (
             projection_name,
+            schema_version,
             last_sequence,
             updated_at
           )
-          VALUES (${LEGACY_RECEIPTS_THROUGH}, ${nextLegacyReceiptsThrough}, ${updatedAt})
+          VALUES (${LEGACY_RECEIPTS_THROUGH}, 1, ${nextLegacyReceiptsThrough}, ${updatedAt})
           ON CONFLICT (projection_name) DO UPDATE SET
             last_sequence = excluded.last_sequence,
             updated_at = excluded.updated_at

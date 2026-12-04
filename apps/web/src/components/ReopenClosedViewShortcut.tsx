@@ -37,7 +37,6 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
@@ -90,6 +89,9 @@ export function ReopenClosedViewShortcut() {
   );
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
+  );
+  const rightPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const openPreview = useAtomCommand(previewEnvironment.open);
@@ -299,6 +301,7 @@ export function ReopenClosedViewShortcut() {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         },
@@ -313,43 +316,5 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [keybindings, previewOpen, terminalOpen]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
-  useEffect(() => {
-    const preview = window.desktopBridge?.preview;
-    if (!preview) return;
-    const options = {
-      context: {
-        previewFocus: true,
-        previewOpen: true,
-        rightPanelOpen: true,
-        terminalFocus: false,
-        terminalOpen,
-        editableFocus: false,
-        modelPickerOpen: false,
-        isDesktop: true,
-        isWeb: false,
-      },
-    };
-    // Guest browser processes miss app keydown listeners; desktop forwards the chords as menu actions.
-    const commands = [
-      ...(hasHistory ? (["view.reopenClosed"] as const) : []),
-      ...PREVIEW_FORWARDED_COMMANDS,
-    ];
-    void preview
-      .setForwardedShortcuts(
-        commands.flatMap((command) =>
-          effectiveShortcutsForCommand(keybindings, command, options).map((shortcut) => ({
-            command,
-            shortcut,
-          })),
-        ),
-      )
-      .catch(() => undefined);
-    return () => {
-      void preview.setForwardedShortcuts([]).catch(() => undefined);
-    };
-  }, [hasHistory, keybindings, terminalOpen]);
-
   return null;
 }

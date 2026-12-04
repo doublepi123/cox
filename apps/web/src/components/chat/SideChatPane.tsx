@@ -22,6 +22,7 @@ import { useTranslation } from "../../i18n";
 import { useClientSettings } from "../../hooks/useSettings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
+import { useClosedViewStore } from "../../closedViewStore";
 import { hostRightPanel, rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -128,6 +129,11 @@ export default function SideChatPane(props: {
     setDeleting(false);
     if (result._tag === "Success") {
       useRightPanelStore.getState().closeSurface(parentRef, `side-chat:${threadId}`);
+      useClosedViewStore.getState().forget({
+        kind: "panel-tab",
+        threadRef: parentRef,
+        surface: { id: `side-chat:${threadId}`, kind: "side-chat", threadId },
+      });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({

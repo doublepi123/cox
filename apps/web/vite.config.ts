@@ -22,6 +22,7 @@ import {
   startAnswerImageResources,
   stopAnswerImageResources,
 } from "./scripts/answerImageResources";
+import { formatAppDisplayName } from "./src/branding.logic";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
@@ -292,7 +293,15 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
-// Stamps index.html's title with the name branding.ts resolves once the app
+const configuredHostedAppChannel = process.env.COX_HOSTED_APP_CHANNEL?.trim() || null;
+
+function resolveWebAppStageLabel(input: {
+  readonly hostedAppChannel: string | null;
+  readonly development: boolean;
+}): string {
+  return input.development ? "Development" : (input.hostedAppChannel ?? "Latest");
+}
+
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
 function bootstrapTitlePlugin(): Plugin {
@@ -308,7 +317,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: "Cox", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };

@@ -138,10 +138,6 @@ vi.mock("./WorkflowThreadPane", () => ({
   WorkflowThreadTabLabel: () => "Agent",
   useOpenThreadPage: () => vi.fn(),
 }));
-vi.mock(import("../../state/peerLinks"), async (original) => ({
-  ...(await original()),
-  useLinkedEnvironments: (() => new Map()) as never,
-}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId | null) =>
@@ -180,6 +176,14 @@ async function desktop() {
   const height = window.innerHeight;
   await browserPage.viewport(1280, 800);
   return { [Symbol.asyncDispose]: () => browserPage.viewport(width, height) };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
 }
 
 const selectedRow = () => document.querySelector("[role=option][aria-selected=true]")?.textContent;
@@ -663,7 +667,7 @@ describe("WorkflowInbox selection", () => {
       runs: [waiting("a", "#1 Older", 1), waiting("b", "#2 Newer", 5)],
       questions: [question("a", 1), question("b", 5)],
     };
-    const reply = Promise.withResolvers<void>();
+    const reply = deferred<void>();
     state.reply = reply.promise;
     await using screen = await render(<QueueWithPane />);
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();

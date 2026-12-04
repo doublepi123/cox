@@ -12,6 +12,7 @@ import type {
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../i18n";
 import { videoMimeType } from "@t3tools/shared/video";
 import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
 import { createContext, type MouseEvent, type ReactElement, type ReactNode, use } from "react";
@@ -258,8 +259,8 @@ function ImageContextChip(props: {
 }) {
   const actions = use(ComposerContextActionsContext);
   const suffix = useUploadStatusSuffix(props.record.id, props.upload);
-  const { t } = useTranslation();
-  const size = formatAttachmentSize(props.record.sizeBytes, t);
+  const locale = useFormattingLocale();
+  const size = formatAttachmentSize(props.record.sizeBytes, locale);
   return (
     <SharedTooltipTrigger
       render={
@@ -287,8 +288,8 @@ function FileContextChip(props: {
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
   const suffix = needsReattach ? "attach again" : uploadSuffix;
-  const { t } = useTranslation();
-  const size = formatAttachmentSize(props.record.sizeBytes, t);
+  const locale = useFormattingLocale();
+  const size = formatAttachmentSize(props.record.sizeBytes, locale);
   const isVideo = videoMimeType(props.record) !== null;
   return (
     <FileChip

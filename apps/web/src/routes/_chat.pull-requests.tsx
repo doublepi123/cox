@@ -1,12 +1,12 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { createFileRoute } from "@tanstack/react-router";
 
-import { type PullRequestListSort } from "../components/pullRequest/pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListSort,
+} from "../components/pullRequest/pullRequestListPreferences";
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
 import { type PullRequestsSearch } from "../components/pullRequest/usePullRequestListView";
 import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
@@ -15,12 +15,10 @@ const MAX_SEARCH_LABEL_CANDIDATES = 100;
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 
-function searchString(value: unknown) {
-  return typeof value === "string" ? sliceSearchText(value.trim()) || undefined : undefined;
-}
-
-function sliceSearchText(value: string) {
-  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+function searchString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
 }
 
 function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
@@ -32,7 +30,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = sliceSearchText(rawValue.trim());
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -44,26 +42,32 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
 
 export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRequestsSearch {
   return {
-    ...(typeof raw.selectedUrl === "string" ? { selectedUrl: raw.selectedUrl.slice(0, 4096) } : {}),
+    selectedUrl: searchString(raw.selectedUrl, 4096),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
     state:
       raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
-    sort: SORT_OPTIONS.find((option) => option.value === raw.sort)?.value as
-      | PullRequestListSort
-      | undefined,
-    repository: searchString(raw.repository),
+    sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
+      ? (raw.sort as PullRequestListSort)
+      : undefined,
+    repository: searchString(raw.repository, 200),
     number:
-      typeof raw.number === "number" && Number.isSafeInteger(raw.number) && raw.number > 0
+      typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
         ? raw.number
         : undefined,
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
-    host: searchString(raw.host),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
-    selectedHost: searchString(raw.selectedHost),
+    selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
-    q: typeof raw.q === "string" && raw.q ? sliceSearchText(raw.q) : undefined,
+    q:
+      typeof raw.q === "string" && raw.q
+        ? boundPullRequestFilterText(raw.q) || undefined
+        : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
       raw.review === "approved" ||
@@ -74,8 +78,8 @@ export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRe
         : undefined,
     checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" && raw.author.trim()
-        ? sliceSearchText(raw.author.trim())
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
         : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   };

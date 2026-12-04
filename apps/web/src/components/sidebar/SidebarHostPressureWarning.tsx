@@ -24,7 +24,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
-import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
@@ -43,7 +43,11 @@ type Strained = {
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const { t: gt } = useTranslation();
   const configs = useServerConfigs();
-  const pressures = useAtomValue(environmentHostPressureAtom);
+  const pressures = new Map(
+    [...configs].flatMap(([environmentId, config]) =>
+      config.hostPressure === undefined ? [] : [[environmentId, config.hostPressure] as const],
+    ),
+  );
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(
     "cox:host-pressure-dismissals",

@@ -169,7 +169,7 @@ const makeHarness = (
             return {
               pid: 123,
               write: (input) => {
-                written.push(input);
+                written.push(typeof input === "string" ? input : input.toString("latin1"));
               },
               resize: (cols, rows) => {
                 sizes.push([cols, rows]);

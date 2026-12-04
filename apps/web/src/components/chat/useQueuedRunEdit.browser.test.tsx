@@ -396,6 +396,8 @@ describe("useQueuedRunEdit", () => {
       readonly latestMessageId: MessageId;
     }) {
       const dispatch = useLocalDispatchState({
+        environmentId: ENV,
+        threadKey: scopedThreadKey(THREAD_A),
         activeThread: {
           ...thread,
           runtime: {

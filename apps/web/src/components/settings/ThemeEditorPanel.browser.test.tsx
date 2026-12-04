@@ -350,7 +350,7 @@ describe("ThemeEditorPanel", () => {
   });
 
   it("commits a typed shorthand hex when inspecting an advanced color switches modes", async () => {
-    await using _view = await renderPanel(<div className="bg-sidebar" data-testid="app-sidebar" />);
+    await using _view = await renderPanel();
     await userEvent.click(page.getByRole("button", { name: "Inspect app colors" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Background hex value" }), "#abc");
 

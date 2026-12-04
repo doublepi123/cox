@@ -66,7 +66,6 @@ function CommitLink({ url = commitUrl }: { url?: string }) {
 }
 
 function setup() {
-  state.projects = undefined;
   state.preview.mockReset().mockResolvedValue(AsyncResult.success({ sources: [] }));
   state.openLink.mockReset().mockResolvedValue(undefined);
   __setClientSettingsForTests({

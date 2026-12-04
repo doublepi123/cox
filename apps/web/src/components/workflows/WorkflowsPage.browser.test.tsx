@@ -34,10 +34,7 @@ vi.mock(
 
 it("waits for the first connection instead of saying no environment is connected", async () => {
   await page.viewport(1400, 900);
-  using _environment = installFakeEnvironment([], {
-    holdConfig: true,
-    settings: { workflowsEnabled: true },
-  });
+  using _environment = installFakeEnvironment([], { holdConfig: true });
   using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
     Stream.make({ workflows: [], runs: [], questions: [] }),
   );

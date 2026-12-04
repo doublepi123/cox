@@ -38,7 +38,7 @@ const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
     if (get(workflowEnvironmentIdsAtom).length > 0) return false;
     const catalog = get(environmentCatalog.catalogValueAtom);
     if (!catalog.isReady) return true;
-    if (get(primaryEnvironmentIdAtom) === null && enabledEnvironmentIds(catalog).length === 0) return true;
+    if (get(primaryEnvironmentIdAtom) === null && Array.from(enabledEnvironmentIds(catalog)).length === 0) return true;
     return Array.from(enabledEnvironmentIds(catalog)).some((id) =>
       get(environmentStartingAtom(id)),
     );

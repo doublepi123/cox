@@ -405,7 +405,7 @@ it.each([
   },
 );
 
-it("shows process counts, I/O totals and the process scan in German", async () => {
+it("shows process counts, I/O totals and the process scan in Chinese", async () => {
   using fixture = setup();
   const { groups, health } = fixture.snapshot;
   const liveTelemetry = Atom.make<AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>>(
@@ -414,7 +414,7 @@ it("shows process counts, I/O totals and the process scan in German", async () =
       groups: {
         ...groups,
         backend: { ...groups.backend, processCount: 3 },
-        electron: { ...groups.electron, processCount: 1 },
+        monitor: { ...groups.monitor, processCount: 1 },
         allT3: { ...groups.allT3, ioReadBytes: 512, ioWriteBytes: 300 },
       },
       health: { ...health, scannedProcessCount: 40, retainedProcessCount: 12 },
@@ -422,15 +422,19 @@ it("shows process counts, I/O totals and the process scan in German", async () =
   ).pipe(Atom.keepAlive);
   monitor.telemetry.mockImplementation(() => liveTelemetry);
 
-  await using screen = await render(
-    <RegistryContext.Provider value={fixture.registry}>
-      <ResourceTelemetryDiagnostics environmentId={environmentId} />
-    </RegistryContext.Provider>,
-    { locale: "de" },
-  );
-  await expect.element(screen.getByText("3 Prozesse", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("1 Prozess", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("512 B beobachtet", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("300 B beobachtet", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("12/40 gespeichert", { exact: true })).toBeVisible();
+  setLanguagePreference("zh");
+  try {
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </RegistryContext.Provider>,
+    );
+  await expect.element(screen.getByText("3 个进程", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("1 个进程", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("已观测 512 B", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("已观测 300 B", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("保留 12/40", { exact: true })).toBeVisible();
+  } finally {
+    setLanguagePreference("system");
+  }
 });

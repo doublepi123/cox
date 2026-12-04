@@ -15,12 +15,14 @@ const state = vi.hoisted(() => ({
   sample: null as unknown,
   pressure: undefined as HostPressure | undefined,
   presentationsAtom: Symbol("presentationsAtom"),
+  hostPressureAtom: Symbol("hostPressureAtom"),
   resourcesAtom: Symbol("resourcesAtom"),
 }));
 vi.mock("../../state/presentation", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/presentation")>();
   return {
     ...actual,
+    environmentHostPressureAtom: state.hostPressureAtom,
     environmentPresentations: {
       ...actual.environmentPresentations,
       presentationsAtom: state.presentationsAtom,
@@ -55,6 +57,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
         const presentations = new Map([[environmentId, { connection: { phase: state.phase } }]]);
         return select ? select(presentations) : presentations;
       }
+      if (atom === state.hostPressureAtom) return undefined;
       return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, select);
     },
   };

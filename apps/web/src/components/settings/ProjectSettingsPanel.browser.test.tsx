@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: UpdateProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.AsyncResult<void, Error>>
     >(),
   delete:
     vi.fn<
@@ -136,8 +136,10 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
+import { assetEnvironment } from "../../state/assets";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { ProjectsSettings } from "./ProjectsSettings";
+import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
@@ -624,6 +626,8 @@ it("opens the fallback search target across all environments from a checkout", a
 
 describe("project settings scope", () => {
   const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
+  const mountSettings = (search: SettingsScopeSearch = {}) =>
+    mountPanel(Object.fromEntries(Object.entries(search).filter(([key]) => key !== "project")) as Omit<SettingsScopeSearch, "project">);
   const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
   const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
 

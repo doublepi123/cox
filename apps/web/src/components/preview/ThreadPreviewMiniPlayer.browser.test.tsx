@@ -95,7 +95,6 @@ function Player() {
         lane: { padding: 16, minChatWidth: 280 },
         layout: resolveChatCanvasLayout({ container, preview, padding: 16, minChatWidth: 280 }),
         previewKey: preview.key,
-        registerTimeline: () => {},
         measureDetailsCard: () => {},
         detailsCardTopInset: 0,
         preferredDetailsCard: null,

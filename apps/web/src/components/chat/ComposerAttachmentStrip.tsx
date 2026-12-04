@@ -391,7 +391,7 @@ export function ComposerAttachmentFileList({
   readonly onPreviewFile: (fileId: string) => void;
   readonly onRemoveFile: (fileId: string) => void;
 }) {
-  const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const { t } = useTranslation();  const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   return (
     <div className="mb-3 flex flex-col gap-1">
       {files.map((file) => {

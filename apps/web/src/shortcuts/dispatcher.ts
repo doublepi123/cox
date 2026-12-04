@@ -1,4 +1,5 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -6,9 +7,12 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
+
 /** Return `false` to let the next scope handle the event. */
 export type CommandHandler = (event: KeyboardEvent) => boolean | void;
+
 export type CommandHandlers = Partial<Record<KeybindingCommand, CommandHandler>>;
+
 export interface CommandScopeOptions {
   /** Read at event time; a scope whose guard fails is skipped. */
   readonly when?: (event: KeyboardEvent) => boolean;
@@ -29,14 +33,17 @@ export interface CommandScopeOptions {
    */
   readonly observe?: (event: KeyboardEvent, consumed: boolean) => void;
 }
+
 interface CommandScope {
   readonly commands: CommandHandlers;
   readonly options: CommandScopeOptions;
 }
+
 // Within each list the newest scope wins.
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
+
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   return {
     terminalFocus: isTerminalFocused(),
@@ -50,27 +57,54 @@ export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 }
 
+export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
+  const { target } = event;
+  if (!(target instanceof Element) || !target.closest('[role="alertdialog"]')) return false;
+  const activatesButton =
+    target instanceof HTMLButtonElement &&
+    !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
+    (event.key === "Enter" || event.key === " ");
+  if (!activatesButton) event.preventDefault();
+  return true;
+}
+
 export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
-  if (options.when && !options.when(event)) return false;
-  if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     { context: { ...readFocusContext(event), ...options.context?.() } },
   );
-  const handler = command === null ? undefined : commands[command];
+  return command === null ? undefined : commands[command];
+}
+
+function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+  const { options } = scope;
+  if (options.when && !options.when(event)) return false;
+  if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
+  const handler = scopeCommandHandler(scope, event);
   if (handler === undefined) return false;
-  if (isInsideConfirmation(event.target)) {
-    event.preventDefault();
-    return true;
-  }
+  if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
 }
+
+/**
+ * Whether a bubble-phase command is bound to this keydown, for widgets that would otherwise
+ * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
+ */
+export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  return globalScopes.some(
+    (scope) =>
+      (!scope.options.when || scope.options.when(event)) &&
+      scopeCommandHandler(scope, event) !== undefined,
+  );
+}
+
 function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
@@ -79,14 +113,17 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
   }
   return false;
 }
+
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
   if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
+
 function dispatchKeyDown(event: KeyboardEvent): void {
   const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
 }
+
 let keydownInstalled = false;
 function ensureKeydownListener() {
   if (keydownInstalled || typeof window === "undefined") return;
@@ -94,6 +131,7 @@ function ensureKeydownListener() {
   window.addEventListener("keydown", dispatchCaptureKeyDown, true);
   window.addEventListener("keydown", dispatchKeyDown);
 }
+
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {
   ensureKeydownListener();
   list.push(scope);
@@ -102,6 +140,7 @@ function pushScope(list: CommandScope[], scope: CommandScope): () => void {
     if (index !== -1) list.splice(index, 1);
   };
 }
+
 /** App-global commands, registered once at module level or bootstrap. */
 export function registerCommands(
   commands: CommandHandlers,
@@ -109,4 +148,33 @@ export function registerCommands(
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
   return pushScope(scopes, { commands, options });
+}
+
+type MenuActionHandler = () => void;
+const menuActionHandlers = new Map<string, MenuActionHandler[]>();
+let menuActionInstalled = false;
+
+export function dispatchMenuAction(action: string): void {
+  const handlers = menuActionHandlers.get(action);
+  handlers?.at(-1)?.();
+}
+
+function ensureMenuActionListener() {
+  if (menuActionInstalled || typeof window === "undefined") return;
+  const bridge = (window as Window & { readonly desktopBridge?: { readonly onMenuAction?: (cb: (action: string) => void) => void } }).desktopBridge;
+  if (typeof bridge?.onMenuAction !== "function") return;
+  menuActionInstalled = true;
+  bridge.onMenuAction(dispatchMenuAction);
+}
+
+/** Desktop menu actions; the newest handler for an action wins. */
+export function registerMenuAction(action: string, handler: MenuActionHandler): () => void {
+  ensureMenuActionListener();
+  const handlers = menuActionHandlers.get(action) ?? [];
+  handlers.push(handler);
+  menuActionHandlers.set(action, handlers);
+  return () => {
+    const index = handlers.lastIndexOf(handler);
+    if (index !== -1) handlers.splice(index, 1);
+  };
 }

@@ -36,7 +36,7 @@ interface AcpSessionProject {
 }
 
 function needsImport(session: AcpRegistrySession) {
-  return session.importedThreadId === null || session.nativeHistoryPending === true;
+  return session.importedThreadId === null;
 }
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -188,7 +188,6 @@ function InstanceSessionManagement(
     const generation = projectGeneration.current;
     if (projectId === null || loading) return;
     const deletedSessionIds = new Set<string>();
-    deletionsDuringList.current = deletedSessionIds;
     setLoading(true);
     const result = await listSessions({
       environmentId: props.environmentId,

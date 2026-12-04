@@ -4,11 +4,13 @@ import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
 } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, HostPressure } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
+import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import { serverEnvironment } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { catalogIsComplete } from "./shell";
 
 export const environmentPresentations = createEnvironmentPresentationAtoms({
@@ -48,3 +50,12 @@ export function useEnvironmentPresentation(environmentId: EnvironmentId | null) 
     presentation,
   };
 }
+
+export const environmentHostPressureAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, HostPressure>();
+  for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
+    if (config.hostPressure !== undefined) next.set(environmentId, config.hostPressure);
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
+  return previous !== null && shallow(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-environment-host-pressure"));

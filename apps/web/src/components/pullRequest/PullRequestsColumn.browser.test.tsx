@@ -410,7 +410,6 @@ describe("PullRequestsPage host filter", () => {
       searchesOnHost: true,
       actions: ["close", "merge"],
       projectCount: 1,
-      projectIds: [ProjectId.make(projectId)],
       configured: true,
       detail: null,
     });

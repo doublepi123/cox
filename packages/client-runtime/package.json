@@ -486,6 +486,10 @@
     "./preview/stream-access": {
       "types": "./src/preview/streamAccess.ts",
       "default": "./src/preview/streamAccess.ts"
+    },
+    "./turn-fold-replies": {
+      "types": "./dist/turnFoldReplies.d.ts",
+      "default": "./src/turnFoldReplies.ts"
     }
   },
   "scripts": {

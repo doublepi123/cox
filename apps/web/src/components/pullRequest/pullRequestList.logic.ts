@@ -644,8 +644,6 @@ export function mergePullRequestLists(
       viewers[`${environmentId} ${host}`] = login;
     }
     for (const provider of answer.providers) {
-      for (const id of provider.projectIds ?? [])
-        refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
       const held = providers.get(provider.host);
       providers.set(
         provider.host,

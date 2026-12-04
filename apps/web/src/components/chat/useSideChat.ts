@@ -4,7 +4,6 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
-  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef } from "react";
@@ -27,12 +26,6 @@ export function useSideChat(input: {
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
-  const unconfirmedFork = useRef<{
-    threadRef: ScopedThreadRef;
-    targetThreadId: ThreadId;
-    commandId: CommandId;
-    isolated: boolean;
-  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -51,13 +44,8 @@ export function useSideChat(input: {
     prompt: string | undefined,
     isolated: boolean,
   ) => {
-    const previous = unconfirmedFork.current;
-    const { targetThreadId, commandId } =
-      previous?.threadRef.environmentId === threadRef.environmentId &&
-      previous.threadRef.threadId === threadRef.threadId &&
-      previous.isolated === isolated
-        ? previous
-        : { targetThreadId: newThreadId(), commandId: CommandId.make(randomUUID()) };
+    const targetThreadId = newThreadId();
+    const commandId = CommandId.make(randomUUID());
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -68,9 +56,6 @@ export function useSideChat(input: {
         ...(isolated ? { isolated } : {}),
       },
     });
-    unconfirmedFork.current = isAtomCommandOutcomeUnknown(fork)
-      ? { threadRef, targetThreadId, commandId, isolated }
-      : null;
     if (fork._tag === "Failure") {
       reportFailure(fork, "Could not start a side chat.");
       return false;
@@ -99,6 +84,9 @@ export function useSideChat(input: {
           runtimeMode: "approval-required",
           interactionMode: "default",
           createdAt: new Date().toISOString(),
+          // The server confirms a resent command id from its receipt, so a lost reply cannot
+          // restore a question it already accepted.
+          resendUntilAnswered: true,
         },
       });
       if (turn._tag === "Failure") {

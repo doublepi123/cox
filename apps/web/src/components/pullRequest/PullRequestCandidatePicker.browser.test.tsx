@@ -16,6 +16,7 @@ function Picker() {
       icon="+"
       label="Request a review"
       allowed
+      disabled={false}
       disabledReason=""
       open={open}
       onOpenChange={setOpen}
