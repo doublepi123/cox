@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b044..0ad793f 100644
+index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f383120522f62c 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -32,7 +32,7 @@ index ac7b044..0ad793f 100644
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 0257098..f166bc3 100644
+index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
@@ -94,18 +94,27 @@ index 0257098..f166bc3 100644
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c..5b14884 100644
+index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..c6f1b9b0341849acd66ef85e508c40af6a2d3078 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,6 +164,7 @@ class Proxy {
+@@ -164,11 +164,16 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
 +  heard = 0;
++  // Spawns failed for a late reply, whose command is killed if it starts after all
++  abandoned = /*#__PURE__*/new Set();
++  socketPath;
    constructor(options) {
      this.options = options;
      try {
-@@ -186,7 +187,7 @@ class Proxy {
+       this.directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-proxy-"));
+       const socketPath = Path.join(this.directory, "socket");
++      this.socketPath = socketPath;
+       if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
+         throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
+       }
+@@ -186,7 +191,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -114,7 +123,7 @@ index edd291c..5b14884 100644
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -295,21 +296,31 @@ class Proxy {
+@@ -295,21 +300,46 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -131,15 +140,30 @@ index edd291c..5b14884 100644
 +      const timer = setTimeout(() => setImmediate(() => {
 +        if (this.timers.get(key) !== timer) return;
 +        if (this.heard !== heard) return arm(this.heard);
-+        this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
++        const error = Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
 +          code: "ETIMEDOUT"
-+        }));
++        });
++        if (key === "ready") return this.stop(error);
++        this.abandon(key, error);
 +      }), millis);
 +      // Whatever waits for the reply keeps the application running
 +      timer.unref();
 +      this.timers.set(key, timer);
 +    };
 +    arm(this.heard);
++  }
++  /**
++   * Fails one spawn whose reply is late, and stops taking spawns so the next
++   * one goes to a new proxy process. The commands this one already runs are
++   * left running, since a slow proxy process is not a dead one. With no other
++   * command it is stopped, as nothing else depends on it.
++   */
++  abandon(id, error) {
++    if (this.commands.size <= 1) return this.stop(error);
++    this.timers.delete(id);
++    this.abandoned.add(id);
++    this.retired = true;
++    this.commands.get(id)?.onError(error);
    }
    stopTimer(key) {
      clearTimeout(this.timers.get(key));
@@ -155,16 +179,44 @@ index edd291c..5b14884 100644
      this.closeServer();
    }
    updateRef() {
-@@ -322,6 +333,7 @@ class Proxy {
+@@ -322,9 +352,19 @@ class Proxy {
      }
    }
    receive(message) {
 +    this.heard++;
      if (message._tag === "Ready") return this.onReady();
      const command = this.commands.get(message.id);
-     if (command === undefined) return;
+-    if (command === undefined) return;
++    if (command === undefined) {
++      if (this.abandoned.delete(message.id) && message._tag === "Spawned") {
++        try {
++          globalThis.process.kill(message.pid, "SIGKILL");
++        } catch {
++          // ignored
++        }
++      }
++      return;
++    }
+     switch (message._tag) {
+       case "Spawned":
+         this.stopTimer(message.id);
+@@ -430,9 +470,11 @@ export const make = options => {
+   const get = () => {
+     if (current.exited) {
+       current = new Proxy(options);
+-    } else if (current.credentials !== credentials()) {
+-      // The application changed its credentials, so its commands must not
+-      // run with the old ones
++    } else if (current.retired || current.credentials !== credentials() || current.ready && !Fs.existsSync(current.socketPath)) {
++      // It was late to reply to a spawn. Or the application changed its
++      // credentials, so its commands must not run with the old ones. Or a
++      // temp-directory cleanup deleted the socket, so every command's stdio
++      // would fail to connect.
+       const previous = current;
+       current = new Proxy(options);
+       retired.add(previous);
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dab..3d11435 100644
+index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
 @@ -54,6 +54,8 @@ export const run = ()       => {
@@ -207,7 +259,7 @@ index 3cd0dab..3d11435 100644
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313..92dd0a1 100644
+index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
 @@ -49,6 +49,8 @@ export const run = () => {
