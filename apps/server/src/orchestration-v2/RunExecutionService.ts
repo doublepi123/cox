@@ -1504,7 +1504,7 @@ export const layer: Layer.Layer<
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
           }
           let storedEventCount = 0;
-          const deliveredEvent = filterAssistantEvent(
+          const deliveredEvent = filterAssistantEvent.filter(
             event,
             DateTime.toEpochMillis(yield* DateTime.now),
           );
@@ -1648,7 +1648,22 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            Ref.get(rootTerminalSeen).pipe(Effect.map((seen) => !seen)),
+            // A streamed snapshot the filter will hold back writes nothing, so it stays out of
+            // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
+            // Untraced: it runs for every snapshot.
+            Effect.fnUntraced(function* (event: ProviderAdapter.ProviderAdapterV2Event) {
+              if (yield* Ref.get(rootTerminalSeen)) return false;
+              // The first held snapshot of a turn item still reserves its position.
+              if (
+                event.type === "turn_item.updated" &&
+                !reservedHeldTurnItemIds.has(event.turnItem.id)
+              )
+                return true;
+              return !filterAssistantEvent.holds(
+                event,
+                DateTime.toEpochMillis(yield* DateTime.now),
+              );
+            }),
             {
               threadId: input.run.threadId,
               delegated: input.appThread.lineage.relationshipToParent === "subagent",

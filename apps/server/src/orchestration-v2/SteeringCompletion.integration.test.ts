@@ -500,6 +500,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   steeringAcceptsAttachments = true,
   nativeGoals?: boolean,
   steer?: ProviderAdapter.ProviderAdapterV2SessionRuntime["steerTurn"],
+  needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"],
 ) {
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
@@ -522,6 +523,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    ...(needsOwnTurn === undefined ? {} : { needsOwnTurn }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -2513,7 +2515,11 @@ it.effect(
     }),
 );
 
-const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoals?: boolean) {
+const goalHarness = Effect.fn("goalHarness")(function* (
+  name: string,
+  nativeGoals?: boolean,
+  needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"],
+) {
   const harness = yield* nextTurnSelectionHarness(
     name,
     false,
@@ -2521,6 +2527,8 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
     Effect.void,
     true,
     nativeGoals,
+    undefined,
+    needsOwnTurn,
   );
   const send = (id: string, text: string, delivery: "queue" | "auto", freshContext = false) =>
     Effect.gen(function* () {
@@ -2560,6 +2568,151 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
     });
   return { ...harness, send, read };
 });
+
+
+it.effect("restarts by stopping the running turn when the provider cannot interrupt-restart", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
+      "restart-without-interrupt-restart",
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      yield* send("queued", "queued", "queue");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("restart"),
+        threadId,
+        messageId: MessageId.make("message:restart"),
+        text: "do this instead",
+        attachments: [],
+        modelSelection: runSelection,
+        dispatchMode: { type: "restart_active", targetRunId: started[0]!.runId },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(steered, []);
+      assert.deepEqual(yield* read(threadId), {
+        queue: ["queued"],
+        started: ["first", "do this instead"],
+        stopRequested: true,
+      });
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>
+  Effect.gen(function* () {
+    const { started, layer, startFirstTurn, send, read } =
+      yield* goalHarness("restart-past-held-queue");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      yield* send("queued", "queued", "queue");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop"),
+        threadId,
+      });
+      yield* worker.drain();
+      const secondRunning = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("second"),
+        threadId,
+        messageId: MessageId.make("message:second"),
+        text: "second",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(secondRunning);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("restart"),
+        threadId,
+        messageId: MessageId.make("message:restart"),
+        text: "do this instead",
+        attachments: [],
+        dispatchMode: { type: "restart_active", targetRunId: started[1]!.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+
+      const { queue, started: startedTexts } = yield* read(threadId);
+      assert.deepEqual(
+        { queue, started: startedTexts },
+        {
+          queue: ["queued"],
+          started: [
+            "first",
+            ...["second", "do this instead"].map(
+              (text) =>
+                `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${text}`,
+            ),
+          ],
+        },
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("reports a restart that stops the running turn as restarted", () =>
+  Effect.gen(function* () {
+    const { started, layer, startFirstTurn } = yield* goalHarness("restart-send-delivery");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = yield* startFirstTurn;
+      const input = {
+        projectId: ProjectId.make("project:restart-send-delivery"),
+        commandId: CommandId.make("restart"),
+        threadId,
+        messageId: MessageId.make("message:restart"),
+        text: "do this instead",
+        attachments: [],
+        mode: "restart",
+        createdBy: "agent",
+        creationSource: "mcp",
+      } as const;
+      const sent = yield* threadManagement.sendToThread(input);
+      // Stop holds the replacement before it starts; a replay must still report the restart.
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop-after-restart"),
+        threadId,
+      });
+      const replayed = yield* threadManagement.sendToThread(input);
+
+      assert.equal(started.length, 1);
+      assert.deepEqual([sent.delivery, replayed.delivery], ["restarted", "restarted"]);
+    }).pipe(
+      Effect.provide(
+        ThreadManagementService.layer.pipe(
+          Layer.provideMerge(layer),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
+        ),
+      ),
+    );
+  }),
+);
 
 it.effect.each([undefined, false, true])(
   "goal dispatch stops the active turn only with native support: %s",
@@ -2716,6 +2869,49 @@ it.effect("does not report success when Send now cannot move a queued command an
       assert.isTrue(promoted._tag === "Some");
     }).pipe(Effect.provide(layer));
   }),
+);
+
+// regression: #48950 Send now on a skill message the agent runs only in its own turn
+it.effect(
+  "promoting a message that needs its own turn moves it first, then says it runs next",
+  () =>
+    Effect.gen(function* () {
+      const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
+        "own-turn-promote",
+        undefined,
+        ({ text }) => Effect.succeed(text.includes("$aso")),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        yield* send("queued", "queued", "queue");
+        yield* send("skill", "list it using $aso", "queue");
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make("message:skill"),
+        )!;
+        const promote = (id: string) =>
+          orchestrator.dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make(id),
+            threadId,
+            queuedRunId: queuedRun.id,
+            targetRunId: started[0]!.runId,
+          });
+        yield* promote("promote");
+        yield* worker.drain();
+        const again = yield* promote("promote-again").pipe(Effect.flip);
+        yield* worker.drain();
+
+        assert.deepEqual(steered, []);
+        assert.deepEqual(yield* read(threadId), {
+          queue: ["list it using $aso", "queued"],
+          started: ["first"],
+          stopRequested: false,
+        });
+        assert.include(String(again.cause), "will run when the turn ends");
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("restarts the turn for a slash command sent as an explicit restart", () =>

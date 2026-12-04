@@ -23,10 +23,14 @@ export interface PtyExitEvent {
   signal: number | null;
 }
 
+export function ptyInput(data: string, binary: boolean | undefined): string | Buffer {
+  return binary ? Buffer.from(data, "latin1") : data;
+}
+
 export interface PtyProcess {
   readonly pid: number;
   readonly device?: string | undefined;
-  write(data: string): void;
+  write(data: string | Buffer): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
   onData(callback: (data: string) => void): () => void;

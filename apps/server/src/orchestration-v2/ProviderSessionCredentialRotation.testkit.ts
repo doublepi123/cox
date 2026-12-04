@@ -506,6 +506,7 @@ export const buildCredentialRotationHarness = Effect.fn("buildCredentialRotation
               layerMcp,
               McpProviderSessions.layer,
               layerStores,
+              ThreadCommandExecutor.layer,
               Layer.succeed(ModelServiceGateway.ModelServiceGateway, gateway),
               Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
             ),

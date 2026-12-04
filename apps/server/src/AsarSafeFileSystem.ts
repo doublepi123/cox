@@ -21,7 +21,7 @@ const errorTag = (code: unknown): PlatformError.SystemErrorTag => {
     case "EBUSY":
       return "Busy";
     case "ENOTEMPTY":
-      return "DirectoryNotEmpty";
+      return "Unknown";
     default:
       return "Unknown";
   }

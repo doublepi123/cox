@@ -1,5 +1,6 @@
 import {
   CommandId,
+  ProviderDriverKind,
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
@@ -129,7 +130,7 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import { isLiveCallerShell, readableDelegatedTaskId, threadNotFound } from "./threadAccess.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 
 const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -380,6 +381,67 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
   };
 }
 
+const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+
+const advertisedModel = (provider: ServerProvider, model: string) =>
+  provider.models.find((candidate) => candidate.slug === model) ??
+  provider.models.find((candidate) =>
+    candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+  );
+
+const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
+
+/**
+ * On the generic ACP driver an unlisted model can belong to the catalog another picked option
+ * switches to (an agent's provider choice). Returns the listed model whose descriptors offer that
+ * switch; the ACP session checks the model against the catalog the agent advertises after applying
+ * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
+ */
+export const modelCatalogSwitchedByOptions = (
+  provider: ServerProvider,
+  model: string,
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+) => {
+  if (
+    provider.driver !== ACP_DRIVER_KIND ||
+    options === undefined ||
+    advertisedModel(provider, model) !== undefined
+  ) {
+    return undefined;
+  }
+  return provider.models.find((candidate) =>
+    options.some((selection) => {
+      const descriptor = candidate.capabilities?.optionDescriptors?.find(
+        (entry) => entry.id === selection.id,
+      );
+      return (
+        descriptor?.type === "select" &&
+        descriptor.role === undefined &&
+        descriptor.currentValue !== selection.value &&
+        descriptor.options.some((choice) => choice.id === selection.value)
+      );
+    }),
+  );
+};
+
+/** A provider that lists no models accepts any slug. */
+export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
+  if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
+    return Effect.void;
+  }
+  const updateRequired = provider.updateRequiredModels?.find(
+    (candidate) => candidate.slug === model,
+  );
+  const detectedVersion = provider.installedVersion ?? provider.version;
+  return Effect.fail(
+    failure(
+      "model_unavailable",
+      updateRequired === undefined
+        ? `Model ${model} is not advertised by provider ${provider.instanceId}. ${advertisedModelsHint(provider.models, model)}`
+        : `Model ${model} needs provider ${provider.instanceId} at ${withV(updateRequired.minVersion)} or newer, but the detected CLI is ${detectedVersion === null ? "an unknown version" : withV(detectedVersion)}. Ask the user to update it or point the provider's binary path at a newer install.`,
+    ),
+  );
+};
 function providerConstraints(
   provider: ServerProvider | undefined,
   supportsOrchestrationV2: boolean,
@@ -459,9 +521,9 @@ export const validateModelOptions = (
   provider: ServerProvider,
   model: string,
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = provider.models.find((candidate) => candidate.slug === model)?.capabilities
-    ?.optionDescriptors;
+  const descriptors = descriptorModel?.capabilities?.optionDescriptors;
   const normalized = withLegacyUltracodeEffort(descriptors, options);
   if (normalized === undefined) return Effect.undefined;
   const invalid = invalidOptionSelections(normalized, descriptors);
@@ -1444,9 +1506,16 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     const { parent } = yield* loadCaller(scope, []);
-    const shell = yield* threadManagement
+    const exactShell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(Effect.mapError(threadManagementFailure));
+    const candidate = exactShell === null ? readableDelegatedTaskId(threadId) : null;
+    const shell =
+      candidate === null
+        ? exactShell
+        : yield* threadManagement
+            .getThreadShell(candidate)
+            .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
       return yield* threadNotFound(
         threadManagement,
@@ -1454,7 +1523,7 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} is no longer available.`,
       );
     }
-    const input = { projectId: shell.projectId, threadId };
+    const input = { projectId: shell.projectId, threadId: shell.id };
     // Transfers are needed only to acknowledge a caller's child-task result.
     const records =
       parent === undefined
@@ -1605,26 +1674,21 @@ const make = Effect.gen(function* () {
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
-    if (
-      requestedModel !== undefined &&
-      provider.models.length > 0 &&
-      !provider.models.some((candidate) => candidate.slug === requestedModel)
-    ) {
-      const updateRequired = provider.updateRequiredModels?.find(
-        (candidate) => candidate.slug === requestedModel,
-      );
-      const detectedVersion = provider.installedVersion ?? provider.version;
-      return yield* failure(
-        "model_unavailable",
-        updateRequired === undefined
-          ? `Model ${requestedModel} is not advertised by provider ${instanceId}. ${advertisedModelsHint(provider.models, requestedModel)}`
-          : `Model ${requestedModel} needs provider ${instanceId} at ${updateRequired.minVersion} or newer. Detected CLI version: ${detectedVersion ?? "unknown"}. Ask the user to update it or point the provider binary path at a newer installation.`,
-      );
+    const optionCatalogModel =
+      requestedModel === undefined
+        ? undefined
+        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
+    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+      yield* requireAdvertisedModel(provider, model);
     }
-
-    const descriptors = provider.models.find((candidate) => candidate.slug === model)?.capabilities
-      ?.optionDescriptors;
-    const requestedOptions = yield* validateModelOptions(provider, model, input.target?.options);
+    const advertised = advertisedModel(provider, model);
+    const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
+    const requestedOptions = yield* validateModelOptions(
+      provider,
+      model,
+      input.target?.options,
+      optionCatalogModel,
+    );
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
@@ -3170,7 +3234,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const timeline = yield* threadManagement
-        .getTimelinePage(input.threadId, {
+        .getTimelinePage(shell.id, {
           ...(newestFirst
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
             : { afterPosition: input.afterPosition ?? -1 }),

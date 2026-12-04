@@ -980,7 +980,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     );
 
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
-      Effect.provideService(SecureRandom.SecureRandom, random),
+      Effect.provideService(SecureRandom.SecureRandom, crypto),
     );
     const provideAcpManagementServices = <A, E>(
       effect: Effect.Effect<

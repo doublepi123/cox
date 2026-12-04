@@ -154,6 +154,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
       ProjectionStore.layer,
+      ThreadCommandExecutor.layer,
     ),
   ),
 );
@@ -182,7 +183,7 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
   // Whether a thread came from a linked environment, which skips setup.
   Layer.provide(ProjectionStore.layer),
 );
-const layerWorktreeRestore = WorktreeRestore.layer.pipe(Layer.provide(ProjectStore.layer));
+const layerWorktreeRestore = WorktreeRestore.layerThreadWorktreeRestore;
 
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
@@ -196,6 +197,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerWorktreeRestore,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      TurnItemPositionStore.layer,
     ),
   ),
 );
@@ -437,10 +439,13 @@ export const layerProduction = Layer.mergeAll(
   ),
   layerProviderContinuationWorkerProvided,
   layerAgentSessionImporterProvided,
+  // Terminal launch restores through it, so turn start still runs setup.
+  layerWorktreeRestore.pipe(Layer.provide(layerProjectService)),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provide(Scheduler.layer),
   Layer.provide(layerProjectSetupScriptRunner),
+  Layer.provide(layerProjectService),
   Layer.provideMerge(layerEventInfrastructure),
 );

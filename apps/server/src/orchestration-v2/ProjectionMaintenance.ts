@@ -55,6 +55,9 @@ export class ProjectionMaintenanceV2 extends Context.Service<
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
+// Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
+// holds the newest legacy thread receipt a pass left, and later passes read no further.
+const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -513,8 +516,18 @@ export const layer: Layer.Layer<
           COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0) AS event_sequence,
           COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
       `.pipe(NodeSqliteClient.readOnly);
+      const legacyMeta = yield* sql<{ readonly last_sequence: number }>`
+        SELECT last_sequence
+        FROM orchestration_v2_projection_metadata
+        WHERE projection_name = ${LEGACY_RECEIPTS_THROUGH}
+      `.pipe(NodeSqliteClient.readOnly);
+      const storedLegacyReceiptsThrough = legacyMeta[0]?.last_sequence;
       let throughSequence = bounds[0]?.event_sequence ?? 0;
-      let throughReceiptRowId = bounds[0]?.receipt_row_id ?? 0;
+      const receiptRowIdBound = bounds[0]?.receipt_row_id ?? 0;
+      let throughReceiptRowId = Math.min(
+        receiptRowIdBound,
+        storedLegacyReceiptsThrough ?? receiptRowIdBound,
+      );
       const retainedThreadIds = new Set<string>();
       const retainedReadStateThreadIds = new Set<string>();
       // Retain each key's oldest candidate, deleting it only when an older event appears.
@@ -624,15 +637,18 @@ export const layer: Layer.Layer<
         if (throughSequence > 0 || throughReceiptRowId > 0) yield* betweenPages;
       }
 
+      let nextLegacyReceiptsThrough = 0;
       while (throughReceiptRowId > 0) {
         const rows = yield* sql<{
           readonly row_id: number;
           readonly command_id: string;
+          readonly is_legacy: number;
           readonly imported_legacy_thread: number;
         }>`
           SELECT
             receipt.rowid AS row_id,
             receipt.command_id,
+            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS is_legacy,
             CASE
               WHEN receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread'
               THEN EXISTS (
@@ -651,6 +667,15 @@ export const layer: Layer.Layer<
         const obsolete = page
           .filter((row) => row.imported_legacy_thread === 1)
           .map((row) => row.command_id);
+        for (const row of page) {
+          if (
+            row.is_legacy === 1 &&
+            row.imported_legacy_thread === 0 &&
+            row.row_id > nextLegacyReceiptsThrough
+          ) {
+            nextLegacyReceiptsThrough = row.row_id;
+          }
+        }
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
           yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id IN ${sql.in(obsolete)}`;
@@ -660,6 +685,20 @@ export const layer: Layer.Layer<
         throughReceiptRowId = (page.at(-1)?.row_id ?? 1) - 1;
         if (rows.length <= COMPACTION_PAGE_SIZE) break;
         yield* betweenPages;
+      }
+      if (nextLegacyReceiptsThrough !== storedLegacyReceiptsThrough) {
+        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_metadata (
+            projection_name,
+            last_sequence,
+            updated_at
+          )
+          VALUES (${LEGACY_RECEIPTS_THROUGH}, ${nextLegacyReceiptsThrough}, ${updatedAt})
+          ON CONFLICT (projection_name) DO UPDATE SET
+            last_sequence = excluded.last_sequence,
+            updated_at = excluded.updated_at
+        `;
       }
 
       const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;

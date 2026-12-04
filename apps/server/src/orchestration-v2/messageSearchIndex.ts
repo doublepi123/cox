@@ -1,4 +1,5 @@
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -42,6 +43,25 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
 `;
+
+// Curly apostrophes straight, as search folds a query, since iOS keyboards
+// type "’" and others type "'".
+const foldApostrophes = (text: string) => `replace(replace(${text}, '’', ''''), '‘', '''')`;
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
+  const text = foldApostrophes("json_extract(messages.payload_json, '$.text')");
+  const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
+    (inner, accent) => `replace(${inner}, '${accent}', '')`,
+    text,
+  );
+  return sql.literal(
+    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+  );
+};
 
 /**
  * What the index stores for a message: its text with curly apostrophes

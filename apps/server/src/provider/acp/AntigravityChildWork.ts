@@ -378,6 +378,7 @@ const TranscriptLine = Schema.Struct({
   step_index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   source: Schema.optional(Schema.String),
   type: Schema.String,
+  model: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
   created_at: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),

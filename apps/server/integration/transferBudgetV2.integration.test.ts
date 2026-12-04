@@ -396,13 +396,13 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
               const rows = snapshot.projection.visibleTurnItems.length;
               return { http, rows, cursor: snapshot.historyCursor };
             });
-          const readHistoryPage = (cursor: string, query: string) =>
+          const readHistoryPage = (cursor: string, query: string, expectMore: boolean) =>
             Effect.gen(function* () {
               const http = yield* get(
                 `${longTurnPath}/history?cursor=${encodeURIComponent(cursor)}&${query}`,
               );
               const page = yield* decodeHistoryPage(decoded(http));
-              assert.isTrue(page.hasMoreHistory);
+              assert.equal(page.hasMoreHistory, expectMore);
               return { http, rows: page.items.length };
             });
           const readShell = (query: string) =>
@@ -415,8 +415,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             yield* readColdOpen("compactTurnItems=1");
           const { cursor, ...longTurnColdOpen } = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
           if (cursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnHistoryPageLegacy = yield* readHistoryPage(cursor, "");
-          const longTurnHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY);
+          const longTurnHistoryPageLegacy = yield* readHistoryPage(cursor, "", true);
+          const longTurnHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY, true);
 
           // The transfer thread plus the long-turn thread.
           const earlierThreads = decodedShell.threads.length + 1;

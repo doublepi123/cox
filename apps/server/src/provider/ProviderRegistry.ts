@@ -8,6 +8,7 @@ import {
   type ServerProviderUpdateState,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ChildProcessSpawner } from "effect/process";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -737,9 +738,11 @@ export const layer = Layer.effect(
     // Drivers copy the environment when built, so instances still missing their CLI are rebuilt
     // on the new PATH. They cannot have live sessions, and installed ones keep theirs.
     const hostEnvironment = yield* HostProcess.Environment;
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const readHostPath = () => hostEnvironment.PATH ?? hostEnvironment.Path ?? hostEnvironment.path;
     const lastHostPathRef = yield* Ref.make(readHostPath());
     const refreshCliPath = yield* refreshHostPath().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.andThen(Effect.suspend(() => Ref.getAndSet(lastHostPathRef, readHostPath()))),
       Effect.flatMap((last) =>
         last === readHostPath()

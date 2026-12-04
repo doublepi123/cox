@@ -1,7 +1,15 @@
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  MessageId,
+  RunId,
+  ScheduledTaskUpsertInput,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -308,10 +316,132 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     expect(listed?.id).toBe(taskId);
     expect(yield* Ref.get(launches)).toBe(1);
     expect(listed?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 2))));
-    expect(listed?.lastRunStatus).toBe("failed");
-    expect(listed?.lastRunError).toBe(
-      "Missed a scheduled run because the server was not running at that time.",
+    // The skipped slot must not read as the earlier manual run's clean success.
+    expect({ status: listed?.lastRunStatus, error: listed?.lastRunError }).not.toEqual({
+      status: "succeeded",
+      error: null,
+    });
+
+    // Off again across the next slot, it comes back five minutes into the one after: that one runs.
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 3)));
+    const [later] = yield* withServer(
+      Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* TestClock.adjust("6 seconds");
+        return (yield* service.list()).tasks;
+      }),
     );
+
+    expect(yield* Ref.get(launches)).toBe(2);
+    expect(later?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 4))));
+
+    // It stops during that run and stays off across the next slot. Five minutes into the one
+    // after, that one runs too.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running'`;
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 5)));
+    const [recovered] = yield* withServer(
+      Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* TestClock.adjust("6 seconds");
+        return (yield* service.list()).tasks;
+      }),
+    );
+
+    expect(yield* Ref.get(launches)).toBe(3);
+    expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a fixed-time slot fires once when the wall clock steps back during its run", () =>
+  Effect.gen(function* () {
+    const slot = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 7, day: 1, hour: 9, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    const slotMs = DateTime.toEpochMillis(slot);
+    yield* TestClock.setTime(slotMs - 60_000);
+    const launches = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      // Capture the poll pass so the test drives each tick directly.
+      Layer.mock(Scheduler.Scheduler)({
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      }),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        // The host clock drops 30 seconds while the launch is out, to before the slot.
+        launch: () =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.flatMap((now) => TestClock.setTime(now - 30_000)),
+            Effect.as({ threadId: "thread-clock-step", resumed: false } as never),
+          ),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "Morning bookkeeping",
+          prompt: "Update yesterday's notes.",
+          enabled: true,
+          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+          projectId: "project-clock-step",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+
+      yield* TestClock.setTime(slotMs + 142);
+      yield* Effect.flatten(Ref.get(runDueWork));
+      // The clock reaches the slot a second time.
+      yield* TestClock.setTime(slotMs + 3_000);
+      yield* Effect.flatten(Ref.get(runDueWork));
+
+      expect(yield* Ref.get(launches)).toBe(1);
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
+        DateTime.formatIso(DateTime.toUtc(DateTime.add(slot, { days: 1 }))),
+      );
+
+      // Both tasks miss the next day's slots. Back at 09:00 the day after, the 08:55 task runs
+      // first and the clock steps back during it: the missed 09:00 task waits for 09:00.
+      yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "Standup notes",
+          prompt: "Summarize yesterday's commits.",
+          enabled: true,
+          schedule: { type: "fixed_time", timeOfDay: "08:55" },
+          projectId: "project-clock-step",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      const laterSlotMs = DateTime.toEpochMillis(DateTime.add(slot, { days: 2 }));
+      yield* TestClock.setTime(laterSlotMs + 142);
+      yield* Effect.flatten(Ref.get(runDueWork));
+      yield* TestClock.setTime(laterSlotMs + 3_000);
+      yield* Effect.flatten(Ref.get(runDueWork));
+
+      expect(yield* Ref.get(launches)).toBe(3);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

@@ -31,7 +31,10 @@ import type { ReferenceInput } from "./WorkflowStore.ts";
 
 export class WorkflowForgeError extends Schema.TaggedError<WorkflowForgeError>()(
   "WorkflowForgeError",
-  { reason: Schema.String },
+  {
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.reason;
@@ -267,13 +270,6 @@ export class WorkflowForge extends Context.Service<
   }
 >()("cox/workflows/WorkflowForge") {}
 
-const failed =
-  (what: string) =>
-  (cause: unknown): WorkflowForgeError =>
-    new WorkflowForgeError({
-      reason: `${what}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    });
-
 const missing = (what: string) => () =>
   Effect.fail(
     new WorkflowForgeError({
@@ -301,7 +297,11 @@ export const layer = Layer.effect(
       if (!isProjectPath(project)) return ProjectId.make(project);
       const found = yield* projects
         .getByWorkspaceRoot(project)
-        .pipe(Effect.mapError(failed("Could not read the project")));
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkflowForgeError({ reason: "Could not read the project", cause }),
+          ),
+        );
       if (Option.isNone(found)) {
         return yield* new WorkflowForgeError({ reason: `No project is registered at ${project}.` });
       }
@@ -354,11 +354,16 @@ export const layer = Layer.effect(
           ...(query.limit === undefined ? {} : { limit: query.limit }),
           ...(query.cursors === undefined ? {} : { cursors: query.cursors }),
         })
-        .pipe(Effect.mapError(failed("Could not list pull requests")));
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkflowForgeError({ reason: "Could not list pull requests", cause }),
+          ),
+        );
       const problem = result.errors[0];
       if (problem !== undefined && (requireComplete || result.entries.length === 0)) {
         return yield* new WorkflowForgeError({
-          reason: `Could not list pull requests: ${problem.message}`,
+          reason: "Could not list pull requests",
+          cause: problem,
         });
       }
 
@@ -377,15 +382,26 @@ export const layer = Layer.effect(
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.
           const detail = yield* pullRequests
             .detail({ ...ref, allowStale: false })
-            .pipe(Effect.mapError(failed("Could not read the pull request")));
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new WorkflowForgeError({ reason: "Could not read the pull request", cause }),
+              ),
+            );
           yield* pullRequestTouched(ref, detail);
           return detail;
         }),
         comment: Effect.fn("WorkflowForge.pullRequests.comment")(function* (pullRequest, body) {
           const ref = yield* pullRequestRef(pullRequest);
-          yield* pullRequests
-            .comment({ ...ref, body })
-            .pipe(Effect.mapError(failed("Could not comment on the pull request")));
+          yield* pullRequests.comment({ ...ref, body }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkflowForgeError({
+                  reason: "Could not comment on the pull request",
+                  cause,
+                }),
+            ),
+          );
           yield* pullRequestTouched(ref, seenOf(pullRequest));
         }),
         act: Effect.fn("WorkflowForge.pullRequests.act")(function* (pullRequest, action, options) {
@@ -396,7 +412,12 @@ export const layer = Layer.effect(
               action,
               ...(options?.mergeMethod === undefined ? {} : { mergeMethod: options.mergeMethod }),
             })
-            .pipe(Effect.mapError(failed(`Could not ${action} the pull request`)));
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new WorkflowForgeError({ reason: `Could not ${action} the pull request`, cause }),
+              ),
+            );
           yield* pullRequestTouched(ref, seenOf(pullRequest));
         }),
       },

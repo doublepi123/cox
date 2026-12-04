@@ -73,10 +73,30 @@ export const layer = Layer.effect(
     const ensureIdle = Effect.fn("ThreadWorkspaceService.ensureIdle")(function* (
       thread: OrchestrationV2ThreadShell,
     ) {
+      if (thread.archivedAt !== null) {
+        const capturing = yield* threads
+          .hasUnsettledCheckpointCapture(thread.id)
+          .pipe(Effect.mapError(fail(`Could not read the activity of “${thread.title}”.`)));
+        if (capturing) {
+          return yield* new ThreadWorkspaceError({
+            reason: `“${thread.title}” is still saving a checkpoint. Try again after it finishes.`,
+          });
+        }
+        return;
+      }
       const records = yield* threads
         .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
         .pipe(Effect.mapError(fail(`Could not read the activity of “${thread.title}”.`)));
+      const blocker = yield* threads
+        .getWorkspaceMoveBlocker(records)
+        .pipe(Effect.mapError(fail(`Could not read the activity of “${thread.title}”.`)));
+      if (blocker === "checkpoint-capture") {
+        return yield* new ThreadWorkspaceError({
+          reason: `“${thread.title}” is still saving a checkpoint. Try again after it finishes.`,
+        });
+      }
       if (
+        blocker === "unfinished-work" ||
         threadHasUnfinishedWork(records) ||
         thread.pendingBackgroundTasks?.some(
           (task) => !task.taskId.startsWith("pull-request-watch:"),
@@ -164,7 +184,7 @@ export const layer = Layer.effect(
           const snapshot = yield* threads
             .getShellSnapshot({ projectId })
             .pipe(Effect.mapError(fail("Could not read the project's threads.")));
-          const rooted = snapshot.threads.filter(
+          const rooted = [...snapshot.threads, ...snapshot.archivedThreads].filter(
             (candidate) =>
               candidate.worktreePath === null &&
               candidate.lineage.relationshipToParent !== "subagent",
@@ -185,7 +205,7 @@ export const layer = Layer.effect(
                 })
                 .pipe(Effect.mapError(fail("Could not change the project directory.")));
               yield* Effect.forEach(
-                rooted,
+                rooted.filter((candidate) => candidate.archivedAt === null),
                 (candidate) =>
                   rebind(candidate, projectId, null).pipe(
                     Effect.catch((cause) =>

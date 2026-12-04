@@ -286,6 +286,8 @@ export const TerminalWriteInput = Schema.Struct({
   data: Schema.String.check(Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH)),
   bracketedPaste: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
   plainWrite: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
+  binary: Schema.optionalKey(Schema.Boolean),
+  reply: Schema.optionalKey(Schema.Boolean),
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),

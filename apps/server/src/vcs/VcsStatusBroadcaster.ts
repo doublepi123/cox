@@ -21,7 +21,6 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
   GitManagerServiceError,
   VcsStatusInput,
-  VcsBranchStatus,
   VcsStatusLocalResult,
   VcsStatusRemoteResult,
   VcsRefreshStatusResult,
@@ -39,7 +38,8 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
-import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { VcsAutomaticFetchInterval, layer as layerAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+export { VcsAutomaticFetchInterval, layerAutomaticFetchInterval };
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
@@ -213,6 +213,11 @@ function remoteRefreshFailureDelay(
   return Duration.max(configuredInterval, cappedBackoff);
 }
 
+export interface VcsBranchStatus {
+  readonly refName: string | null;
+  readonly isRepo: boolean;
+}
+
 export class VcsStatusBroadcaster extends Context.Service<
   VcsStatusBroadcaster,
   {
@@ -248,7 +253,7 @@ export class VcsStatusBroadcaster extends Context.Service<
       input: VcsStatusSubscriptionInput,
     ) => Stream.Stream<VcsStatusStreamEvent, GitManagerServiceError>;
   }
->()("t3/vcs/VcsStatusBroadcaster") {}
+>()("cox/vcs/VcsStatusBroadcaster") {}
 
 function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
@@ -407,11 +412,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ) {
     const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
+    const local = yield* workflow.localStatus({ cwd });
     // A subscriber that shows totals arrived during the read and must not receive it without them.
     if (!includeBranchChanges && wantsBranchChanges(cwd)) {
       return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
+        local: yield* workflow.localStatus({ cwd }),
         includesBranchChanges: true,
       };
     }

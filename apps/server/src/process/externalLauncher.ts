@@ -467,6 +467,11 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
     /** Requires file-manager in resolveAvailableEditors; Linux relies on its directory-handler probe. */
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
+    /** Settled variants wait for an expired value's refresh instead of answering stale. */
+    readonly resolveSettledAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
+    readonly resolveSettledFileManagerRevealKind: () => Effect.Effect<
+      FileManagerRevealKind | undefined
+    >;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
   }
@@ -691,8 +696,11 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
 ) {
-  const cwd = expandHomePath(input.cwd, yield* HostProcess.HomeDirectory);
-  const launch = yield* resolveEditorLaunch({ ...input, cwd });
+  const home = yield* HostProcess.HomeDirectory;
+  const cwd = expandHomePath(input.cwd, home);
+  const projectRoot =
+    input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
+  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
   if (
     input.editor === "file-manager" &&
     input.reveal === true &&
@@ -864,68 +872,108 @@ export const make = Effect.gen(function* () {
     );
 
   const scope = yield* Scope.Scope;
-  const editorDiscoveryCache = yield* Ref.make<Option.Option<EditorDiscoveryCacheEntry>>(
-    Option.none(),
-  );
-  const runEditorDiscovery = (scan: Deferred.Deferred<ReadonlyArray<EditorId>>) =>
+  const makeStaleWhileRevalidate = Effect.fnUntraced(function* <A>(probe: Effect.Effect<A>) {
+    interface CacheState {
+      readonly settled: Option.Option<A>;
+      readonly scan: Deferred.Deferred<A> | undefined;
+      readonly expiresAtNanos: bigint | undefined;
+    }
+    const cache = yield* Ref.make<CacheState>({
+      settled: Option.none(),
+      scan: undefined,
+      expiresAtNanos: undefined,
+    });
+    const startScan = (scan: Deferred.Deferred<A>) =>
+      probe.pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            const expiresAtNanos =
+              (yield* Clock.monotonicTimeNanos) + EDITOR_DISCOVERY_CACHE_TTL_NANOS;
+            yield* Ref.update(cache, (current) =>
+              current.scan !== scan
+                ? current
+                : Exit.isSuccess(exit)
+                  ? { settled: Option.some(exit.value), scan: undefined, expiresAtNanos }
+                  : { ...current, scan: undefined },
+            );
+            yield* Deferred.done(scan, exit);
+          }),
+        ),
+        Effect.interruptible,
+        Effect.forkIn(scope),
+      );
+    const acquire = Effect.fnUntraced(
+      function* (allowStale: boolean) {
+        const nowNanos = yield* Clock.monotonicTimeNanos;
+        const [result, scanToStart] = yield* Ref.modify(
+          cache,
+          (
+            current,
+          ): [
+            [
+              | { readonly _tag: "value"; readonly value: A }
+              | { readonly _tag: "wait"; readonly scan: Deferred.Deferred<A> },
+              Deferred.Deferred<A> | undefined,
+            ],
+            CacheState,
+          ] => {
+            const fresh =
+              Option.isSome(current.settled) &&
+              current.expiresAtNanos !== undefined &&
+              current.expiresAtNanos > nowNanos;
+            if (fresh) {
+              return [[{ _tag: "value", value: current.settled.value }, undefined], current];
+            }
+            const scan = current.scan ?? Deferred.makeUnsafe<A>();
+            const started = current.scan === undefined ? scan : undefined;
+            const next = current.scan === undefined ? { ...current, scan } : current;
+            if (allowStale && Option.isSome(current.settled)) {
+              return [[{ _tag: "value", value: current.settled.value }, started], next];
+            }
+            return [[{ _tag: "wait", scan }, started], next];
+          },
+        );
+        if (scanToStart !== undefined) {
+          yield* startScan(scanToStart);
+        }
+        return result;
+      },
+      Effect.uninterruptible,
+      Effect.flatMap((result) =>
+        result._tag === "value" ? Effect.succeed(result.value) : Deferred.await(result.scan),
+      ),
+    );
+    return {
+      read: acquire(true),
+      settled: acquire(false),
+    };
+  });
+
+  const cachedAvailableEditors = yield* makeStaleWhileRevalidate(
     provideCommandResolutionServices(resolveAvailableEditors()).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.onExit((exit) =>
-        Effect.gen(function* () {
-          const expiresAtNanos =
-            (yield* Clock.monotonicTimeNanos) + EDITOR_DISCOVERY_CACHE_TTL_NANOS;
-          yield* Ref.update(editorDiscoveryCache, (current) =>
-            Option.isNone(current) || current.value.scan !== scan
-              ? current
-              : Exit.isSuccess(exit)
-                ? Option.some({ scan, expiresAtNanos })
-                : Option.none(),
-          );
-          yield* Deferred.done(scan, exit);
-        }),
-      ),
-      Effect.interruptible,
-      Effect.forkIn(scope),
-    );
-  // Claim and start atomically; interruption between them would leave an entry waiting on no scan.
-  const acquireEditorDiscovery = Effect.gen(function* () {
-    const nowNanos = yield* Clock.monotonicTimeNanos;
-    const [scan, isNewScan] = yield* Ref.modify(
-      editorDiscoveryCache,
-      (
-        current,
-      ): [
-        [EditorDiscoveryCacheEntry["scan"], boolean],
-        Option.Option<EditorDiscoveryCacheEntry>,
-      ] => {
-        if (
-          Option.isSome(current) &&
-          (current.value.expiresAtNanos === undefined || current.value.expiresAtNanos > nowNanos)
-        ) {
-          return [[current.value.scan, false], current];
-        }
-        const scan = Deferred.makeUnsafe<ReadonlyArray<EditorId>>();
-        return [[scan, true], Option.some({ scan, expiresAtNanos: undefined })];
-      },
-    );
-    if (isNewScan) {
-      yield* runEditorDiscovery(scan);
-    }
-    return scan;
-  }).pipe(Effect.uninterruptible);
-  const cachedAvailableEditors = Effect.flatMap(acquireEditorDiscovery, Deferred.await);
+    ),
+  );
+  const cachedFileManagerRevealKind = yield* makeStaleWhileRevalidate(
+    provideCommandResolutionServices(resolveFileManagerRevealKind()).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+  );
 
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors;
+      return yield* cachedAvailableEditors.read;
     }),
-    resolveFileManagerRevealKind: Effect.fnUntraced(
-      function* () {
-        return yield* provideCommandResolutionServices(resolveFileManagerRevealKind());
-      },
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    ),
+    resolveSettledAvailableEditors: Effect.fnUntraced(function* () {
+      return yield* cachedAvailableEditors.settled;
+    }),
+    resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
+      return yield* cachedFileManagerRevealKind.read;
+    }),
+    resolveSettledFileManagerRevealKind: Effect.fnUntraced(function* () {
+      return yield* cachedFileManagerRevealKind.settled;
+    }),
     launchBrowser: Effect.fnUntraced(
       function* (target) {
         return yield* launchBrowser(target);

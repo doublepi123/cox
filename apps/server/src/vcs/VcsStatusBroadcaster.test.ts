@@ -250,13 +250,15 @@ function layerTestFor(state: {
   worktreeStamp?: string | null;
   backgroundWorkEnabled?: boolean;
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
-  beforeRemoteStatus?: Effect.Effect<void>;
+  beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
+  beforeCurrentBranch?: Effect.Effect<void>;
+  beforeInvalidate?: Effect.Effect<void>;
+  branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   headPath?: string;
   readBranch?: () => Effect.Effect<string | null>;
   fileSystem?: FileSystem.FileSystem;
   pullCurrentBranch?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranch"];
-  headPath?: string;
   headPathCalls?: number;
   beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
@@ -265,7 +267,7 @@ function layerTestFor(state: {
   return VcsStatusBroadcaster.layer.pipe(
     Layer.provideMerge(
       state.fileSystem
-        ? Layer.succeed(FileSystem.FileSystem, state.fileSystem)
+        ? Layer.merge(NodeServices.layer, Layer.succeed(FileSystem.FileSystem, state.fileSystem))
         : NodeServices.layer,
     ),
     Layer.provide(layerBackgroundPolicy(() => state.backgroundWorkEnabled !== false)),
@@ -277,7 +279,6 @@ function layerTestFor(state: {
     ),
     Layer.provide(
       Layer.mock(GitWorkflowService.GitWorkflowService)({
-        headPath: () => Effect.succeed(state.headPath ?? null),
         readStatusRefreshRefs: () => Effect.sync(() => state.refSnapshot ?? "initial"),
         readStatusPoll: (_cwd, branch) =>
           Effect.sync(() =>
@@ -316,8 +317,14 @@ function layerTestFor(state: {
               Effect.as(state.currentLocalStatus),
             );
           }),
-        currentBranch:
-          state.readBranch ?? (() => Effect.sync(() => state.currentLocalStatus.refName)),
+        currentBranch: () =>
+          state.branchRead
+            ? state.branchRead()
+            : state.readBranch
+              ? state.readBranch()
+              : (state.beforeCurrentBranch ?? Effect.void).pipe(
+                  Effect.andThen(Effect.sync(() => state.currentLocalStatus.refName)),
+                ),
         upstreamDivergence: () =>
           Effect.sync(() => {
             const refName = state.currentLocalStatus.refName;
@@ -366,10 +373,14 @@ function layerTestFor(state: {
             state.remoteInvalidationCalls += 1;
           }),
         invalidateStatus: () =>
-          Effect.sync(() => {
-            state.localInvalidationCalls += 1;
-            state.remoteInvalidationCalls += 1;
-          }),
+          (state.beforeInvalidate ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                state.localInvalidationCalls += 1;
+                state.remoteInvalidationCalls += 1;
+              }),
+            ),
+          ),
         ...(state.pullCurrentBranch ? { pullCurrentBranch: state.pullCurrentBranch } : {}),
         headPath: () =>
           (state.beforeHeadPath ?? Effect.void).pipe(
@@ -2237,7 +2248,7 @@ it.effect("does not replay older queued branches after a new subscriber snapshot
     const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const entered = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
-    const values = yield* Queue.unbounded<VcsBranchStatus>();
+    const values = yield* Queue.unbounded<VcsStatusBroadcaster.VcsBranchStatus>();
     let reads = 0;
     state.branchRead = () =>
       ++reads === 1

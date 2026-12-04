@@ -8,9 +8,13 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
@@ -428,4 +432,89 @@ it.effect.each([
     Effect.map((outcome) => expect(outcome).toBe(expected)),
     Effect.provide(linkedProbeServer),
   ),
+);
+it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>
+  Effect.gen(function* () {
+    const CallerToolkit = Toolkit.make(
+      Tool.make("acts_as_caller", linkedProbe).annotate(
+        McpSchema.EnabledWhen,
+        McpInvocationContext.hiddenFromOutsideClients,
+      ),
+    );
+    const built = yield* Layer.build(
+      McpToolAccess.HandlersLayer.layer(
+        McpToolAccess.toLayer(CallerToolkit, {
+          acts_as_caller: McpToolAccess.actsAsCaller(ranHere),
+        }),
+      ),
+    ).pipe(Effect.scoped, Effect.exit);
+    expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
+  }),
+);
+
+it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
+  Effect.gen(function* () {
+    let running = 0;
+    let mostRunning = 0;
+    const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
+    const built = yield* HistoryToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(
+          McpToolAccess.toLayer(HistoryToolkit, {
+            reads: McpToolAccess.readsHistory(() =>
+              Effect.gen(function* () {
+                mostRunning = Math.max(mostRunning, ++running);
+                // Every caller that got in is counted before the first one leaves.
+                yield* Effect.yieldNow;
+                running--;
+                return { ran: "ran" };
+              }),
+            ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.forEach(
+      Array.from({ length: 6 }),
+      () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
+      { concurrency: "unbounded", discard: true },
+    );
+    expect(mostRunning).toBe(2);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+    Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+  ),
+);
+
+// Discovery hides these tools. The handler must refuse on its own if that ever changes.
+it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
+  "%s refuses an outside client behind discovery",
+  (tool) =>
+    Effect.gen(function* () {
+      const built = yield* ProbeToolkit;
+      const { result } = yield* built
+        .handle(tool, {})
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+      expect(result).toMatchObject({ code: "thread_credential_required" });
+    }).pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+      Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+    ),
+);
+
+it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
+  Effect.gen(function* () {
+    const CallerToolkit = Toolkit.make(Tool.make("reads_as_caller", probe));
+    const built = yield* Layer.build(
+      McpToolAccess.HandlersLayer.layer(
+        McpToolAccess.toLayer(CallerToolkit, {
+          reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
+        }),
+      ),
+    ).pipe(Effect.scoped, Effect.exit);
+    expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
+      "reads_as_caller acts as its calling thread",
+    );
+  }),
 );

@@ -46,7 +46,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import {
   ThreadWorktreeRestore,
-  WorktreeRecreateNoBaseError,
+  WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
@@ -207,14 +207,14 @@ it.effect("dispatch rejects a message when its managed worktree cannot be recrea
   const threadId = ThreadId.make("missing-worktree");
   const instanceId = ProviderInstanceId.make("codex_work");
   const restore = Effect.fn("test.restore")(function* () {
-    return yield* new WorktreeRecreateNoBaseError({
+    return yield* new WorktreeRecreateError({
       worktreePath: "/test/missing",
       branch: "feature",
+      cause: "no base commit",
     });
   });
-  const restoration = Layer.succeed(ThreadWorktreeRestore, {
+  const restoration = Layer.mock(ThreadWorktreeRestore)({
     restore,
-    takeRecreated: () => Effect.undefined,
   });
   const layer = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(restoration),
@@ -299,9 +299,10 @@ it.effect.each([
         restoreLeased: () => Effect.void,
         restore: () =>
           Effect.fail(
-            new WorktreeRecreateNoBaseError({
+            new WorktreeRecreateError({
               worktreePath: "/worktrees/gone",
               branch: "t3/gone",
+              cause: "no base commit",
             }),
           ),
       }),

@@ -17,26 +17,38 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
+const delegatedTaskPrefix = "thread:delegated-task:";
+
+const launchHash = /^[0-9a-f]{64}$/;
+
+const encodedDelegatedTaskId = (threadId: ThreadId) => {
+  if (!threadId.startsWith(delegatedTaskPrefix)) return null;
+  const rest = threadId.slice(delegatedTaskPrefix.length);
+  // encodeURIComponent throws on lone surrogates, which a JSON string can carry.
+  if (!rest.isWellFormed()) return null;
+  const encoded = encodeURIComponent(rest);
+  return encoded === rest ? null : ThreadId.make(`${delegatedTaskPrefix}${encoded}`);
+};
+
+// Reads only: a copied id with raw colons names the stored encoded id; a partly encoded one stays ambiguous.
+export const readableDelegatedTaskId = (threadId: ThreadId) => {
+  const rest = threadId.slice(delegatedTaskPrefix.length);
+  return rest.includes(":") && !rest.includes("%") ? encodedDelegatedTaskId(threadId) : null;
+};
+
 /**
  * Threads an agent starts over MCP are `mcp:<uuid>`, and agents often paste the
  * bare uuid. The id is never rewritten, so permission checks keyed on it still
  * hold; the miss only names a live thread the caller could read by its full id.
  */
-const launchHash = /^[0-9a-f]{64}$/;
-
 export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")(function* (
   threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
   threadId: ThreadId,
   message: string,
 ) {
-  const delegatedPrefix = "thread:delegated-task:";
-  const suffix = threadId.slice(delegatedPrefix.length);
-  const encoded = suffix.isWellFormed() ? encodeURIComponent(suffix) : suffix;
   // A launched thread's id is a 64-hex hash under mcp:launch:, which agents paste bare too.
-  const suggested = threadId.startsWith(delegatedPrefix)
-    ? encoded === suffix
-      ? undefined
-      : ThreadId.make(`${delegatedPrefix}${encoded}`)
+  const suggested = threadId.startsWith(delegatedTaskPrefix)
+    ? (encodedDelegatedTaskId(threadId) ?? undefined)
     : ThreadId.make(`mcp:${launchHash.test(threadId) ? "launch:" : ""}${threadId}`);
   const shell =
     suggested === undefined

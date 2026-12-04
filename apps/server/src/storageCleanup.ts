@@ -15,6 +15,7 @@ import type {
   TerminalSummary,
   WorktreeCleanupRules,
   StorageCleanupReport,
+  TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -998,6 +999,40 @@ const make = Effect.gen(function* () {
         return "not a linked worktree";
       return null;
     });
+    // The project checkout passed the rule at `projectHead`; any other checkout's commits must
+    // be on a remote or on its repository's own branch, or removing it loses them.
+    const unshippedReason = Effect.fn("StorageCleanup.unshippedReason")(function* (
+      taskFolder: TaskFolder,
+      checkout: { readonly worktreePath: string; readonly repositoryPath: string },
+      projectHead: string,
+    ) {
+      const checkoutHead = (yield* git.resolveCommit({
+        cwd: checkout.worktreePath,
+        revision: "HEAD",
+      })).commitSha;
+      if (checkout.worktreePath === taskFolder.projectPath)
+        return checkoutHead === projectHead ? null : "commit changed since check";
+      const pushed = yield* git.execute({
+        operation: "StorageCleanup.checkoutPushed",
+        cwd: checkout.worktreePath,
+        args: [
+          "for-each-ref",
+          "--count=1",
+          "--format=%(refname)",
+          "--contains",
+          checkoutHead,
+          "refs/remotes",
+        ],
+      });
+      if (pushed.stdout.trim() !== "") return null;
+      const merged = yield* git.execute({
+        operation: "StorageCleanup.checkoutMerged",
+        cwd: checkout.repositoryPath,
+        args: ["merge-base", "--is-ancestor", checkoutHead, "HEAD"],
+        allowNonZeroExit: true,
+      });
+      return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
+    });
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1227,8 +1262,10 @@ const make = Effect.gen(function* () {
           }
           return null;
         });
-        if (taskFolder !== null) {
-          if (!eligible) return keep(notDueReason);
+        const removeTaskFolder = Effect.fnUntraced(function* (
+          taskFolder: TaskFolder,
+          projectHead: string | null,
+        ) {
           const blocked = yield* blockedSinceCheck();
           if (blocked !== null) return keep(blocked);
           const bytes = yield* measureWorktree(taskFolder.root);
@@ -1244,14 +1281,18 @@ const make = Effect.gen(function* () {
           const removed = yield* taskFolders.remove({
             root: taskFolder.root,
             force: false,
-            forget: false,
+            forget: deleted,
             projectCommands: "permitted",
             inspect: Effect.fnUntraced(
               function* (checkout) {
                 const changed = yield* branchChanged(checkout.worktreePath, undefined);
                 if (changed) return { keep: "repository or branch changed", force: false };
-                const keep = yield* localChangesReason(checkout.worktreePath, settings);
-                if (keep !== null) return { keep, force: false };
+                const keepReason = yield* localChangesReason(checkout.worktreePath, settings);
+                if (keepReason !== null) return { keep: keepReason, force: false };
+                if (projectHead !== null) {
+                  const unshipped = yield* unshippedReason(taskFolder, checkout, projectHead);
+                  if (unshipped !== null) return { keep: unshipped, force: false };
+                }
                 yield* worktreeAdminDir(checkout.worktreePath).pipe(
                   Effect.tap((adminDir) =>
                     Effect.sync(() => {
@@ -1277,13 +1318,25 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => ({ keep: "could not inspect repository", force: false })),
             ),
           });
-          const rootKept = removed.kept.find((repository) => repository.path === worktreePath);
-          if (rootKept) keep(rootKept.reason);
+          const rootKept = removed.kept.find(
+            (repository) => repository.path === taskFolder.root || repository.path === worktreePath,
+          );
+          if (rootKept) {
+            if (deleted && settings.worktreeOnDelete) kept.push(worktreePath);
+            entries.push({ ...entry, path: taskFolder.root, reason: sentence(rootKept.reason) });
+          } else if (removed.kept.length > 0) {
+            if (deleted && settings.worktreeOnDelete) kept.push(worktreePath);
+            entries.push({
+              ...entry,
+              path: taskFolder.root,
+              reason: sentence("holds a repository that was kept"),
+            });
+          }
           for (const repository of removed.kept) {
             const adminDir = adminDirs.get(repository.path);
             if (adminDir !== undefined)
               yield* noteLeftover(adminDir, { ...entry, path: repository.path });
-            if (repository.path !== worktreePath)
+            if (repository.path !== taskFolder.root && repository.path !== worktreePath)
               entries.push({
                 ...entry,
                 path: repository.path,
@@ -1291,7 +1344,7 @@ const make = Effect.gen(function* () {
               });
           }
           for (const removedPath of removed.removed) {
-            if (removedPath !== worktreePath)
+            if (removedPath !== taskFolder.root && removedPath !== worktreePath)
               entries.push({
                 ...entry,
                 path: removedPath,
@@ -1300,10 +1353,22 @@ const make = Effect.gen(function* () {
                 bytes: checkoutBytes.get(removedPath) ?? null,
               });
           }
-          if (!rootKept)
-            entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
+          if (!rootKept && removed.kept.length === 0)
+            entries.push({
+              ...entry,
+              path: taskFolder.root,
+              outcome: "removed",
+              reason: sentence(removalReason),
+              bytes,
+            });
+          yield* gitManager.invalidateStatus(project.workspaceRoot);
           return;
-        }
+        });
+        if (taskFolder !== null && eligible) return yield* removeTaskFolder(taskFolder, null);
+        // The merge and unchanged rules read the thread's branch in the project checkout.
+        if (taskFolder !== null && !taskFolder.projectIsWorktree) return keep(notDueReason);
+        // Only the task folder's root was checked above; its checkout may already be gone.
+        if (taskFolder !== null && !(yield* fs.exists(worktreePath))) return;
         if (yield* branchChanged(worktreePath, thread.branch)) {
           if (!deleted) {
             yield* Effect.gen(function* () {
@@ -1472,6 +1537,7 @@ const make = Effect.gen(function* () {
           }
         }
         if (!eligible) return keep(notDueReason);
+        if (taskFolder !== null) return yield* removeTaskFolder(taskFolder, head.commitSha);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
         if (changes !== null) return keep(changes);

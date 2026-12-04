@@ -395,7 +395,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
         (yield* readProjects(baseDir)).projects.map(({ id, title }) => ({ id, title })),
         [{ id: project.id, title: "Renamed" }],
       );
-    }).pipe(Effect.provide(layerCliRuntime)),
+    }).pipe(Effect.provide(Layer.merge(layerCliRuntime, NodeCrypto.layer))),
 );
 
 it.effect.each([
