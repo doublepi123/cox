@@ -14,11 +14,14 @@ import {
 } from "~/lib/draftWorkspaceDefaults";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider, toastManager } from "../ui/toast";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 import {
   usePullRequestActionRunner,
   usePullRequestCloseBatch,
@@ -30,6 +33,18 @@ const state = vi.hoisted(() => ({
   newThread: vi.fn(),
   prepareThread: vi.fn(),
 }));
+vi.mock(import("~/state/pullRequests"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    pullRequestEnvironment: {
+      ...actual.pullRequestEnvironment,
+      runAction: { ...actual.pullRequestEnvironment.runAction, permissionAtom: () => allowed },
+    },
+  };
+});
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.runAction) as never,
 }));
@@ -138,6 +153,106 @@ it("keeps pending merges with their pull request when navigating between threads
   await expect.element(button).toHaveTextContent("Merge");
 });
 
+function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" }) {
+  const { handoff, startHandoff } = usePullRequestHandoffs({
+    environmentId: EnvironmentId.make("environment"),
+    detail: {
+      projectId: ProjectId.make("project"),
+      workspaceRoot: "/repo",
+      url: "https://github.com/owner/repo/pull/1",
+    },
+  });
+  return (
+    <button
+      type="button"
+      disabled={handoff !== null}
+      onClick={() => void startHandoff("fix", { prompt: "Fix the checks" }, mode)}
+    >
+      Fix
+    </button>
+  );
+}
+
+it.each([
+  ["button", "worktree"],
+  ["escape", "worktree"],
+  ["button", "local"],
+] as const)(
+  "stops a pull request handoff when its loading toast is dismissed via %s (%s)",
+  async (dismissVia, mode) => {
+    setup();
+    const draftId = DraftId.make(`draft-dismiss-${dismissVia}-${mode}`);
+    const threadId = ThreadId.make(`thread-dismiss-${dismissVia}-${mode}`);
+    const prepared = deferred<{
+      _tag: "Success";
+      value: {
+        branch: string;
+        worktreePath: string;
+        isOnPullRequestHead: boolean;
+        pullRequest: { url: string };
+      };
+    }>();
+    state.newThread.mockImplementation(async (projectRef) => {
+      useComposerDraftStore
+        .getState()
+        .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+          threadId,
+        });
+      return { draftId, threadId };
+    });
+    state.prepareThread.mockReturnValueOnce(prepared.promise);
+    await using screen = await render(
+      <ToastProvider>
+        <FixChecksButton mode={mode} />
+      </ToastProvider>,
+    );
+
+    const fixButton = screen.getByRole("button", { name: "Fix" });
+    await userEvent.click(fixButton);
+    const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+    await expect.element(toast).toBeVisible();
+    await vi.waitFor(() => {
+      expect(state.prepareThread).toHaveBeenCalledTimes(1);
+    });
+    const waitingSend = readPendingWorkspaceDefault(draftId);
+    expect(waitingSend).not.toBeNull();
+    if (dismissVia === "button") {
+      await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
+    } else {
+      await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+      await expect.element(toast).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+    }
+    await expect.element(toast).not.toBeInTheDocument();
+    await expect.element(fixButton).toBeDisabled();
+    if (mode === "worktree") {
+      await expect(waitingSend).resolves.toBe(false);
+      expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+    } else {
+      expect(readPendingWorkspaceDefault(draftId)).toBe(waitingSend);
+    }
+
+    await act(async () => {
+      prepared.resolve({
+        _tag: "Success",
+        value: {
+          branch: "pr-1",
+          worktreePath: "/repo-worktrees/pr-1",
+          isOnPullRequestHead: true,
+          pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+        },
+      });
+      await prepared.promise;
+    });
+
+    await expect.element(fixButton).toBeEnabled();
+    await expect(waitingSend).resolves.toBe(false);
+    await vi.waitFor(() => {
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
+    });
+  },
+);
 function CheckOutButton({
   number = 1,
   label = "Check out",
@@ -377,4 +492,35 @@ it("uses singular wording when a single-entry batch close fails and plural for m
       expect.objectContaining({ type: "error", title: "Closed 1 of 2 pull requests" }),
     );
   });
+});
+
+it("shows the stacked Merge quick action's tooltip without letting it merge", async () => {
+  setup();
+  const hostActions = new Set(["merge"] as const);
+  const renderActions = (closing: boolean) => (
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeContext value={true}>
+        <PullRequestSpeedActions
+          entry={{ ...batchPullRequestEntry(1), stack: { number: 1, position: 1, size: 2 } }}
+          hostActions={hostActions}
+          terminology={sourceControlClients.get("github").changeRequest}
+          closing={closing}
+        />
+      </PullRequestSpeedModeContext>
+    </SharedTooltipProvider>
+  );
+
+  await using screen = await render(renderActions(false));
+  const merge = screen.getByRole("button", { name: "Merge #1" });
+  await expect.element(merge).toHaveAttribute("aria-disabled", "true");
+
+  await userEvent.hover(merge);
+  await expect
+    .element(page.getByText("Open this pull request to merge its stack", { exact: true }))
+    .toBeVisible();
+  await userEvent.click(merge, { force: true });
+  expect(state.runAction).not.toHaveBeenCalled();
+
+  await screen.rerender(renderActions(true));
+  await expect.element(merge).toBeDisabled();
 });

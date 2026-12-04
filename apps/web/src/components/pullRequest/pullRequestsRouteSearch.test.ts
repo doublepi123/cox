@@ -32,12 +32,11 @@ describe("pull requests route search", () => {
     expect(matchedSearch(`/pull-requests?${key}=null`)?.[key]).toBeUndefined();
   });
 
-  it("drops invalid filters and ids from the matched route", () => {
-    expect(
-      matchedSearch(
-        "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
-      ),
-    ).toMatchObject({
+  it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
+    const matched = matchedSearch(
+      "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&selectedUrl=123&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
+    );
+    expect(matched).toMatchObject({
       involvement: "all",
       state: "open",
       draft: undefined,
@@ -45,6 +44,7 @@ describe("pull requests route search", () => {
       checks: undefined,
       sort: undefined,
       number: undefined,
+      selectedUrl: undefined,
       host: undefined,
       projectId: undefined,
       environmentId: undefined,

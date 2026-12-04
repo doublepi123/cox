@@ -120,7 +120,13 @@ describe("FileSaveCoordinator", () => {
     "retries the newest draft once when the editor closes after an older write settles (succeeded=%s)",
     async (olderSucceeded) => {
       vi.useFakeTimers();
-      const inFlight = Promise.withResolvers<AtomCommandResult<void, Error>>();
+      let resolveInFlight!: (value: AtomCommandResult<void, Error>) => void;
+      const inFlight = {
+        promise: new Promise<AtomCommandResult<void, Error>>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+        resolve: resolveInFlight,
+      };
       const persist = vi
         .fn<(contents: string) => Promise<AtomCommandResult<void, Error>>>()
         .mockReturnValueOnce(inFlight.promise)

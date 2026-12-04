@@ -1,7 +1,7 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PullRequestUpdateMethod } from "@t3tools/contracts";
 import { TriangleAlertIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useFormattingLocale } from "~/i18n";
 
 import { cn } from "~/lib/utils";
@@ -20,6 +20,7 @@ function PullRequestBaseFreshnessWarning({
   freshness,
   pending,
   onUpdate,
+  hidden,
   iconClassName,
   className,
   children,
@@ -28,11 +29,14 @@ function PullRequestBaseFreshnessWarning({
   readonly freshness: BaseFreshness;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  readonly hidden: boolean;
   readonly iconClassName?: string | undefined;
   readonly className?: string;
   readonly children?: ReactNode;
 }) {
   const locale = useFormattingLocale();
+  const [open, setOpen] = useState(false);
+  if (hidden && open) setOpen(false);
   const behind =
     freshness.behindBy === null
       ? ""
@@ -41,7 +45,7 @@ function PullRequestBaseFreshnessWarning({
         }`;
   const summary = `This branch is out-of-date with ${baseBranch}${behind}.`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
         delay={0}
@@ -91,6 +95,7 @@ export function PullRequestBaseBranch({
   stacked,
   pending,
   onUpdate,
+  hidden = false,
   iconClassName,
 }: {
   readonly baseBranch: string;
@@ -98,6 +103,7 @@ export function PullRequestBaseBranch({
   readonly stacked: boolean;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  readonly hidden?: boolean;
   readonly iconClassName?: string;
 }) {
   const label = (
@@ -117,6 +123,7 @@ export function PullRequestBaseBranch({
         freshness={freshness}
         pending={pending}
         onUpdate={onUpdate}
+        hidden={hidden}
         iconClassName={iconClassName}
         className="max-w-[40%]"
       >

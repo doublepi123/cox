@@ -1,9 +1,11 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
   SourceControlProviderKind,
+  ThreadId,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -15,14 +17,18 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
+import { ToastProvider } from "../ui/toast";
 import { expect, it, vi } from "vite-plus/test";
 import appCss from "~/index.css?inline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, fakeTimers, render } from "../../../test/render";
 
-const { command, permissions, shown } = vi.hoisted(() => ({
+const { command, newThread, permissions, prepareThread, shown } = vi.hoisted(() => ({
   command: vi.fn(),
+  newThread: vi.fn(),
+  prepareThread: vi.fn(),
   shown: { detail: null as PullRequestDetailView | null },
   permissions: { checkout: true, operate: true },
 }));
@@ -65,6 +71,9 @@ vi.mock(import("~/state/entities"), async (original) => ({
   useAllEnvironmentShellsBootstrapped: () => true,
 }));
 
+vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => newThread) as never,
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -76,7 +85,7 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
-    run: vi.fn(),
+    run: prepareThread,
     error: null,
   })) as never,
 }));
@@ -183,10 +192,10 @@ const linkedProject = {
     },
   },
 };
-const panel = (attach = false) => (
+const panel = (attach = false, reference = detail) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
-    reference={detail}
+    reference={reference}
     context="page"
     shortcutsEnabled={false}
     getShortcutContext={() => ({
@@ -206,6 +215,8 @@ function setup() {
   permissions.operate = true;
   shown.detail = null;
   command.mockReset();
+  newThread.mockReset();
+  prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
 }
 
@@ -421,4 +432,143 @@ it("closes the pull request composer when a command dialog opens and keeps the d
   await userEvent.click(trigger);
   await expect.element(commentField).toBeVisible();
   await expect.element(commentField).toHaveValue("Draft comment check");
+});
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
+  setup();
+  const checkoutDraftId = DraftId.make("detail-dismiss-draft");
+  const checkoutThreadId = ThreadId.make("detail-dismiss-thread");
+  const prepared = deferred<{
+    _tag: "Success";
+    value: {
+      branch: string;
+      worktreePath: string;
+      isOnPullRequestHead: boolean;
+      pullRequest: { url: string };
+    };
+  }>();
+  newThread.mockImplementation(async (projectRef) => {
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, checkoutDraftId, {
+        threadId: checkoutThreadId,
+      });
+    return { draftId: checkoutDraftId, threadId: checkoutThreadId };
+  });
+  prepareThread.mockReturnValueOnce(prepared.promise);
+
+  await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
+  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+  await userEvent.click(resolve);
+  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+  await expect.element(toast).toBeVisible();
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledTimes(1);
+  });
+  const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
+  expect(waitingSend).not.toBeNull();
+  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+  await expect.element(toast).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toast).not.toBeInTheDocument();
+  await expect(waitingSend).resolves.toBe(false);
+  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
+
+  await act(async () => {
+    prepared.resolve({
+      _tag: "Success",
+      value: {
+        branch: "feature",
+        worktreePath: "/workspace-worktrees/feature",
+        isOnPullRequestHead: true,
+        pullRequest: { url: detail.url },
+      },
+    });
+    await prepared.promise;
+  });
+
+  await expect.element(resolve).toBeEnabled();
+  await vi.waitFor(() => {
+    expect(
+      useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,
+    ).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(checkoutDraftId)?.prompt ?? "").toBe(
+      "",
+    );
+  });
+});
+
+it("closes the base-branch freshness popover when scrolling swaps the header", async () => {
+  setup();
+  const staleDetail: PullRequestDetailView = {
+    ...detail,
+    number: 42,
+    url: "https://github.com/owner/repo/pull/42",
+    mergeability: "mergeable",
+    baseComparison: "behind",
+    behindBy: 3,
+    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
+    capabilities: { ...detail.capabilities, updateMethods: ["merge"] },
+    viewerPermissions: { ...detail.viewerPermissions, updateMethods: ["merge"] },
+  };
+  shown.detail = staleDetail;
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using screen = await render(
+    <div className="flex h-[600px] flex-col">{panel(false, staleDetail)}</div>,
+  );
+  const triggers = screen.getByRole("button", {
+    name: "This branch is out-of-date with main by 3 commits.",
+  });
+  const condensedTrigger = triggers.nth(0);
+  const expandedTrigger = triggers.nth(1);
+  await expect.element(expandedTrigger).toBeVisible();
+  const expandedButton = expandedTrigger.element();
+  const condensedButton = condensedTrigger.element();
+  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  let scroller = screen.getByText("Line 79").element().parentElement;
+  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+    scroller = scroller.parentElement;
+  }
+  const popover = page.getByText("Changes can be cleanly merged.");
+  const scrollTo = (top: number) =>
+    act(() => {
+      scroller!.scrollTop = top;
+    });
+
+  await userEvent.click(expandedTrigger);
+  await expect.element(popover).toBeVisible();
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).not.toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByText("Line 79"));
+
+  await scrollTo(0);
+  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
+  await expect.element(condensedTrigger).toBeVisible();
+  await userEvent.click(condensedTrigger);
+  await expect.element(popover).toBeVisible();
+
+  await scrollTo(0);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).not.toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByText("Line 0"));
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
 });

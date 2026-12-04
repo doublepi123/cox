@@ -3,7 +3,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import { useGT, useMessages } from "gt-react";
+import { useTranslation } from "../../i18n";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -35,7 +35,7 @@ export function WorkflowRunTrack({
   readonly node: WorkflowRunNode;
   readonly className?: string;
 }) {
-  const m = useMessages();
+  const { t: m } = useTranslation();
   const { tone } = workflowRunState(node, m);
   const ended = node.run.endedAt !== null;
   const filled = Math.min(node.run.progress?.done ?? 0, ended ? SLOTS : SLOTS - 1);
@@ -71,11 +71,10 @@ export function useWorkflowRunPhase(node: WorkflowRunNode): {
   readonly tone: WorkflowRunTone;
   readonly since: string;
 } {
-  const gt = useGT();
-  const m = useMessages();
+  const { t: gt } = useTranslation();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const { run } = node;
-  const state = workflowRunState(node, m);
+  const state = workflowRunState(node, gt);
   const ended = run.endedAt !== null;
   const step = run.progress?.step ?? null;
   // Only while it works: a queued or sleeping run says so, not the step it last ran.
@@ -88,7 +87,7 @@ export function useWorkflowRunPhase(node: WorkflowRunNode): {
   const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
   return {
-    text: stalled ? `${text} · ${gt`may be stalled`}` : text,
+    text: stalled ? `${text} · ${gt("may be stalled")}` : text,
     tone: stalled ? "input" : state.tone,
     since: ended ? (run.endedAt ?? run.updatedAt) : onStep ? step.startedAt : run.updatedAt,
   };

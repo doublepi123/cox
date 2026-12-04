@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
+  pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
   splitPullRequestBody,
 } from "./pullRequestMarkdown.logic";

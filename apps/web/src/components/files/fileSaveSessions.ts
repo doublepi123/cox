@@ -1,4 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import {
   type AtomCommandResult,
@@ -6,11 +5,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { translateCurrent as t } from "~/i18n";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -193,14 +191,15 @@ const fileSaveSessions = createFileSaveSessions({
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
-    const reason =
+    const failure =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
-        ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+        ? squashAtomCommandFailure(result)
         : null;
+    const reason = failure instanceof Error ? failure.message : null;
     const toastId = toastManager.add({
       type: "error",
-      title: m(msg("Could not save file")),
-      description: reason ?? m(msg("Please try again.")),
+      title: t("Could not save file"),
+      description: reason ?? t("Please try again."),
       onRemove: onDismissed,
     });
     return () => toastManager.close(toastId);

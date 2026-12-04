@@ -2,16 +2,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InfoIcon, RotateCwIcon } from "lucide-react";
 import { Button } from "../ui/button";
 
-export function DiffFileStatus({
-  error,
-  truncated,
-  retry,
-}: {
-  error?: boolean | undefined;
-  truncated?: boolean | undefined;
-  retry: () => void;
-}) {
-  if (!error && !truncated) return null;
+export function DiffFileStatus({ error, retry }: { error: boolean; retry: () => void }) {
   return (
     <SharedTooltipTrigger
       render={

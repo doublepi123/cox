@@ -391,8 +391,12 @@ function MetaRow({
   );
 }
 
-function Section({
+const openSections = new LRUCache<boolean>(256, 64 * 1024);
+
+export function PullRequestSection({
   title,
+  name,
+  openKey,
   defaultOpen = true,
   keepMounted = false,
   revealCount = 0,
@@ -401,6 +405,8 @@ function Section({
   children,
 }: {
   title: string;
+  name?: string;
+  openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
   revealCount?: number;
@@ -408,11 +414,16 @@ function Section({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen || revealCount > 0);
-  const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
+  const [open, setOpen] = useState<boolean | "revealed">(() =>
+    openKey === undefined ? defaultOpen : (openSections.get(openKey) ?? defaultOpen),
+  );
+  const [seenRevealCount, setSeenRevealCount] = useState(0);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
-    setOpen(true);
+    if (revealCount > seenRevealCount) {
+      if (openKey !== undefined) openSections.set(openKey, true, 8 + openKey.length * 2);
+      setOpen("revealed");
+    }
   }
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
@@ -431,14 +442,15 @@ function Section({
         if (target !== null) scroller.scrollTop = target;
       }
     }
+    if (openKey !== undefined) openSections.set(openKey, nextOpen, 8 + openKey.length * 2);
     setOpen(nextOpen);
   };
   return (
     <Collapsible
-      open={open}
+      open={open !== false}
       onOpenChange={setOpenWithScrollAnchor}
       render={<section aria-label={title} />}
-      data-pull-request-summary-section
+      data-pull-request-summary-section={name ?? ""}
       data-pr-checks={checks ? "" : undefined}
     >
       <div
@@ -457,7 +469,7 @@ function Section({
         </CollapsibleTrigger>
         {actions}
       </div>
-      <CollapsiblePanel keepMounted={keepMounted}>
+      <CollapsiblePanel keepMounted={keepMounted} animate={open !== "revealed"}>
         <div className="px-4 pb-4">{children}</div>
       </CollapsiblePanel>
     </Collapsible>
@@ -669,6 +681,86 @@ export function PullRequestSummaryTab({
   const [commentSaving, setCommentSaving] = useState(false);
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const location = parsePullRequestAnchor(revealUrl);
+  const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
+  const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
+  const [reveals, setReveals] = useState(() => ({
+    viewKey,
+    seenRevealUrl: revealUrl,
+    checks: nextChecksReveal,
+    description: nextDescriptionReveal,
+  }));
+  const currentReveals =
+    reveals.viewKey !== viewKey
+      ? {
+          viewKey,
+          seenRevealUrl: revealUrl,
+          checks: nextChecksReveal,
+          description: nextDescriptionReveal,
+        }
+      : reveals.seenRevealUrl !== revealUrl
+        ? {
+            viewKey,
+            seenRevealUrl: revealUrl,
+            checks: reveals.checks + nextChecksReveal,
+            description: reveals.description + nextDescriptionReveal,
+          }
+        : reveals;
+  if (currentReveals !== reveals) setReveals(currentReveals);
+  const checksReveals = currentReveals.checks;
+  const descriptionReveals = currentReveals.description;
+  const stopHolding = useRef<(() => void) | null>(null);
+  const restoringScroll = useRef(false);
+  const revealSummary = useEffectEvent(() => {
+    const root = scrollRef.current;
+    if (revealUrl === undefined || !root) return;
+    if (editingDescription && location?.kind === "summary") return;
+    let target: HTMLElement | null | undefined;
+    if (location?.kind === "checks") {
+      target = root.querySelector<HTMLElement>('[data-pull-request-summary-section="checks"]');
+    } else if (location?.kind === "summary") {
+      if (location.anchor === "top") {
+        stopHolding.current?.();
+        root.scrollTop = 0;
+        return onRevealSettled?.(revealUrl);
+      }
+      target = /^issue-\d+$/.test(location.anchor)
+        ? root.querySelector<HTMLElement>("[data-pr-description]")
+        : [...root.querySelectorAll<HTMLElement>("[data-pr-description] [id]")].find(
+            (node) => node.id === location.anchor || node.id === `user-content-${location.anchor}`,
+          );
+    }
+    if (!target || target.closest("[hidden]")) return;
+    stopHolding.current?.();
+    const heading = target.hasAttribute("data-pull-request-summary-section")
+      ? null
+      : target.closest("[data-pull-request-summary-section]")?.firstElementChild;
+    stopHolding.current = holdLinkedNodeInView(
+      target,
+      root,
+      () => (heading?.getBoundingClientRect().height ?? 0) + (heading ? 8 : 0),
+    );
+    onRevealSettled?.(revealUrl);
+  });
+  const editingDescription = bodyScope?.url === detail.url;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
+  useEffect(() => {
+    revealSummary();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries once the description markdown renders, including after its editor closes
+  }, [revealUrl, description, checksReveals, descriptionReveals, editingDescription]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Summary back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scrollTop = summaryViewByScopeKey.get(viewKey)?.scrollTop ?? 0;
+    if (!scrollRef.current || scrollTop === 0) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scrollRef.current, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
+  useEffect(() => () => stopHolding.current?.(), []);
   const saveDescription = async (body: string) => {
     if (!canEditDescription) return false;
     const key = detail.url;
@@ -847,65 +939,6 @@ export function PullRequestSummaryTab({
       </div>
     );
   };
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const restoringScroll = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Summary back at the scroll position it left, before paint
-  useLayoutEffect(() => {
-    const scrollTop = summaryViewByScopeKey.get(viewKey)?.scrollTop ?? 0;
-    if (!scrollRef.current || scrollTop === 0) return;
-    restoringScroll.current = true;
-    return holdScrollTop(scrollRef.current, scrollTop, () => {
-      restoringScroll.current = false;
-    });
-  }, [viewKey]);
-  const [seenReveal, setSeenReveal] = useState<string | undefined>(undefined);
-  const [revealCounts, setRevealCounts] = useState(() => ({ checks: 0, description: 0 }));
-  const anchor = parsePullRequestAnchor(revealUrl);
-  if (seenReveal !== revealUrl) {
-    setSeenReveal(revealUrl);
-    if (anchor?.kind === "checks")
-      setRevealCounts((counts) => ({ ...counts, checks: counts.checks + 1 }));
-    if (anchor?.kind === "summary")
-      setRevealCounts((counts) => ({ ...counts, description: counts.description + 1 }));
-  }
-  const stopHolding = useRef<(() => void) | null>(null);
-  const revealSummary = useEffectEvent((url: string, descriptionEditing: boolean) => {
-    const root = scrollRef.current;
-    if (root === null || (descriptionEditing && anchor?.kind === "summary")) return;
-    if (anchor?.kind === "summary" && anchor.anchor === "top") {
-      stopHolding.current?.();
-      root.scrollTop = 0;
-      onRevealSettled?.(url);
-      return;
-    }
-    const target =
-      anchor?.kind === "checks"
-        ? root.querySelector<HTMLElement>("[data-pr-checks]")
-        : anchor?.kind === "summary"
-          ? /^issue-\d+$/.test(anchor.anchor)
-            ? root.querySelector<HTMLElement>("[data-pr-description]")
-            : Array.from(root.querySelectorAll<HTMLElement>("[data-pr-description] [id]")).find(
-                (node) => node.id === anchor.anchor || node.id === `user-content-${anchor.anchor}`,
-              )
-          : undefined;
-    if (!target || target.closest("[hidden]")) return;
-    stopHolding.current?.();
-    const heading =
-      anchor?.kind === "summary"
-        ? target.closest("[data-pull-request-summary-section]")?.firstElementChild
-        : null;
-    stopHolding.current = holdLinkedNodeInView(target, root, () =>
-      heading ? heading.getBoundingClientRect().height + 8 : 0,
-    );
-    onRevealSettled?.(url);
-  });
-  const descriptionEditing = bodyScope?.url === detail.url;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the linked summary content to render
-  useEffect(() => {
-    if (revealUrl !== undefined) revealSummary(revealUrl, descriptionEditing);
-  }, [revealUrl, descriptionEditing]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops DOM observations on unmount
-  useEffect(() => () => stopHolding.current?.(), []);
 
   return (
     <div
@@ -1035,11 +1068,12 @@ export function PullRequestSummaryTab({
         />
       </section>
 
-      <Section
+      <PullRequestSection
         key={`description:${detail.url}`}
+        openKey={`${viewKey}:description`}
         title={t("Description")}
         keepMounted
-        revealCount={revealCounts.description}
+        revealCount={descriptionReveals}
       >
         <div className="group">
           {bodyScope?.url === detail.url ? (
@@ -1075,13 +1109,15 @@ export function PullRequestSummaryTab({
             </div>
           )}
         </div>
-      </Section>
+      </PullRequestSection>
 
-      <Section
+      <PullRequestSection
         key={`checks:${detail.url}`}
+        openKey={`${viewKey}:checks`}
         title={t("Checks")}
+        name="checks"
         defaultOpen={false}
-        revealCount={revealCounts.checks}
+        revealCount={checksReveals}
         checks
       >
         {checksStale ? (
@@ -1139,9 +1175,11 @@ export function PullRequestSummaryTab({
               } /* oxlint-enable react/no-array-index-key */,
           )
         )}
-      </Section>
+      </PullRequestSection>
 
-      <Section
+      <PullRequestSection
+        key={`comments:${detail.url}`}
+        openKey={`${viewKey}:comments`}
         title={`Comments (${detail.commentCount})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
@@ -1239,7 +1277,7 @@ export function PullRequestSummaryTab({
             )}
           </>
         )}
-      </Section>
+      </PullRequestSection>
     </div>
   );
 }

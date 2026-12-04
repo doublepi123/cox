@@ -1,4 +1,7 @@
-import { EMPTY_TERMINAL_SESSION_STATE } from "@t3tools/client-runtime/state/terminal";
+import {
+  applyTerminalAttachStreamEvent,
+  EMPTY_TERMINAL_SESSION_STATE,
+} from "@t3tools/client-runtime/state/terminal";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -23,13 +26,14 @@ import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
 const fixture = vi.hoisted(() => ({
-  statusByThreadId: new Map<string, "running" | "exited">(),
+  statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   pendingSurfaces: [] as Array<() => void>,
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   surfaceMounts: [] as HTMLElement[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   writes: [] as string[],
+  resetSessions: () => {},
   runWrite: (_input: { readonly data?: string; readonly expectedPid?: number }) =>
     Promise.resolve<{ readonly _tag: "Success" } | AsyncResult.Failure<unknown, unknown>>({
       _tag: "Success",
@@ -41,6 +45,11 @@ const fixture = vi.hoisted(() => ({
     _status: "closed" | "starting" | "running",
     _version: number,
     _generation?: number,
+  ) => {},
+  sessionEvent: (
+    _thread: ScopedThreadRef,
+    _type: "snapshot" | "restarted" | "closed",
+    _pid = 123,
   ) => {},
   deniedScopes: new Set<string>(),
   metadataRequests: [] as string[],
@@ -86,17 +95,24 @@ vi.mock("../hooks/useMediaQuery", () => ({
 }));
 vi.mock("../state/terminalSessions", async () => {
   const Atom = await import("effect/reactivity/Atom");
-  const sessions = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.family((threadId: ThreadId) =>
-      Atom.make({
-        ...EMPTY_TERMINAL_SESSION_STATE,
-        status: fixture.statusByThreadId.get(threadId) ?? "closed",
-        version: 1,
-      }),
-    ),
-  );
+  const makeSession = (threadId: ThreadId) =>
+    Atom.make<typeof EMPTY_TERMINAL_SESSION_STATE>({
+      ...EMPTY_TERMINAL_SESSION_STATE,
+      status: fixture.statusByThreadId.get(threadId) ?? "closed",
+      version: 1,
+    });
+  let sessions = new Map<string, ReturnType<typeof makeSession>>();
+  const session = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const key = JSON.stringify([environmentId, threadId]);
+    const atom = sessions.get(key) ?? makeSession(threadId);
+    sessions.set(key, atom);
+    return atom;
+  };
+  fixture.resetSessions = () => {
+    sessions = new Map();
+  };
   fixture.setSession = (thread, status, version, generation) => {
-    appAtomRegistry.set(sessions(thread.environmentId)(thread.threadId), {
+    appAtomRegistry.set(session(thread.environmentId, thread.threadId), {
       ...EMPTY_TERMINAL_SESSION_STATE,
       status,
       pid: status === "running" ? 123 : null,
@@ -107,13 +123,43 @@ vi.mock("../state/terminalSessions", async () => {
         : { output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation } }),
     });
   };
+  fixture.sessionEvent = (thread, type, pid = 123) => {
+    const atom = session(thread.environmentId, thread.threadId);
+    const current = appAtomRegistry.get(atom);
+    appAtomRegistry.set(atom, {
+      ...current,
+      ...applyTerminalAttachStreamEvent(current, {
+        threadId: thread.threadId,
+        terminalId: "term-1",
+        ...(type === "closed"
+          ? { type }
+          : {
+              type,
+              snapshot: {
+                threadId: thread.threadId,
+                terminalId: "term-1",
+                cwd: "/repo",
+                worktreePath: null,
+                status: "running",
+                pid,
+                supportsConditionalWrites: true,
+                history: "",
+                exitCode: null,
+                exitSignal: null,
+                label: "Terminal 1",
+                updatedAt: "2026-11-15T00:00:00.000Z",
+              },
+            }),
+      }),
+    });
+  };
   return {
     attachedTerminalSessionAtom: (
       environmentId: EnvironmentId,
       terminal: { threadId: ThreadId; terminalId: string },
     ) => {
       fixture.attachedTerminalIds.add(terminal.terminalId);
-      return sessions(environmentId)(terminal.threadId);
+      return session(environmentId, terminal.threadId);
     },
   };
 });
@@ -209,7 +255,8 @@ function Drawer(props: {
   );
 }
 
-function setup() {
+function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
+  fixture.resetSessions();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
   const original: ScopedThreadRef = {
@@ -221,7 +268,7 @@ function setup() {
     threadId: ThreadId.make("thread-b"),
   };
   fixture.statusByThreadId = new Map([
-    [original.threadId, "exited"],
+    [original.threadId, originalStatus],
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
@@ -358,6 +405,25 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
 
+it("closes a terminal that another client closed while its surface was loading", async () => {
+  const { original } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />
+    </AppAtomRegistryProvider>,
+  );
+  using _timers = fakeTimers();
+  await act(() => fixture.sessionEvent(original, "closed"));
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
+});
+
 it("shows one terminal with tabs on phones and sends touch keys to it without taking focus", async () => {
   const { other } = setup();
   fixture.compact = true;
@@ -403,6 +469,44 @@ it("keeps split panes, the floating actions and no touch keys on desktop", async
   expect([...fixture.attachedTerminalIds].toSorted()).toEqual(["term-1", "term-2"]);
   expect(screen.container.querySelectorAll('[aria-label^="Split Terminal"]')).toHaveLength(2);
   expect(screen.container.querySelector("[data-terminal-touch-keys]")).toBeNull();
+});
+
+it("hands terminal shortcuts to the app only when their drawer condition holds", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      onCloseTerminal={() => {}}
+      keybindings={compileResolvedKeybindingsConfig([
+        ...DEFAULT_KEYBINDINGS,
+        { key: "ctrl+r", command: "terminal.new", when: "terminalOpen" },
+        { key: "ctrl+g", command: "terminal.split", when: "terminalOpen" },
+        { key: "ctrl+y", command: "terminal.new", when: "!terminalOpen" },
+        { key: "ctrl+u", command: "terminal.toggle", when: "!previewOpen" },
+        { key: "ctrl+b", command: "terminal.new", when: "!terminalOpen && !rightPanelOpen" },
+      ])}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const terminalHandles = (key: string) =>
+    fixture.surfaceOptions
+      .at(-1)!
+      .beforeKey(
+        new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, ctrlKey: true }),
+      );
+
+  // The drawer is closed, as when this terminal lives in the right panel.
+  expect(["r", "g", "y"].map(terminalHandles)).toEqual([true, true, false]);
+  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+  expect(["r", "g", "y"].map(terminalHandles)).toEqual([false, false, true]);
+  // The app rejects these with the preview open in the right panel, so the shell keeps them.
+  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, false);
+  expect(["u", "b"].map(terminalHandles)).toEqual([false, false]);
+  useRightPanelStore.getState().openBrowser(threadRef, null);
+  expect(["u", "b"].map(terminalHandles)).toEqual([true, true]);
 });
 
 it("only activates terminal paths confirmed to exist on their environment", async () => {

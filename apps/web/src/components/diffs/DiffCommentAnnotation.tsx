@@ -1,4 +1,5 @@
 import { useTranslation } from "../../i18n";
+import { isMacPlatform } from "~/lib/utils";
 import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -90,6 +91,8 @@ export function DiffCommentAnnotation({
     );
   }
 
+  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
+
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   return (
     <div
@@ -97,6 +100,19 @@ export function DiffCommentAnnotation({
       className="px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground"
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
     >
       <PullRequestMarkdownTextarea
         ref={textareaRef}
@@ -117,19 +133,14 @@ export function DiffCommentAnnotation({
             event.stopPropagation();
             return;
           }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          }
           if (isCommentSubmitShortcut(event, trimmedText, pending)) {
             event.preventDefault();
             onComment(trimmedText);
           }
         }}
       />
-      <div className="mt-1.5 flex items-center gap-1">
-        <span className="mr-auto text-3xs text-muted-foreground/70">⌘/Ctrl Enter to send</span>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        <span className="mr-auto text-3xs text-muted-foreground/70">{shortcut} to send</span>
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           {t("Cancel")}
         </Button>

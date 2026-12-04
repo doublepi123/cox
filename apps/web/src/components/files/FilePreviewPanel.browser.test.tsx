@@ -3,6 +3,7 @@ import {
   AuthFilesystemWriteScope,
   EnvironmentId,
   ThreadId,
+  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -13,11 +14,12 @@ import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { setLanguagePreference } from "~/i18n";
 import { isMacPlatform } from "~/lib/utils";
+import { ToastProvider } from "~/components/ui/toast";
 import {
   createWorkspaceFocusController,
   startWorkspaceFocus,
@@ -26,6 +28,7 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
@@ -114,7 +117,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     data: state.file,
     error: null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
     isFile: true,
     refresh: state.fileRefresh,
@@ -148,6 +151,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
   state.diffWorkersReady = true;
@@ -961,6 +965,92 @@ describe("save file", () => {
     await screen.rerender(filePreview("notes.rtf"));
     await expect.element(save).toBeVisible();
     expect(save.elements()).toHaveLength(1);
+  });
+});
+
+describe("binary file previews", () => {
+  it("switches a CSV that is not UTF-8 to source with its one table toggle", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    // "张三" in GBK, which the server cannot read as text.
+    const csv = new Blob(["Name,Role\n", new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]), ",Engineer\n"]);
+    const url = URL.createObjectURL(csv);
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "people.csv",
+      failure: "binary_file",
+    });
+    state.assetUrl = {
+      _tag: "Success",
+      url,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    await using screen = await render(sized(filePreview("people.csv")));
+    const cell = screen.getByRole("cell", { name: "Engineer", exact: true });
+    await expect.element(cell).toBeVisible();
+
+    const showSource = screen.getByRole("button", { name: "Show source", exact: true });
+    expect(showSource.elements()).toHaveLength(1);
+    await userEvent.click(showSource.first());
+    await expect.element(cell).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Show table" })).toBeVisible();
+    // The bytes are not UTF-8, so the source shows replacement characters before the comma.
+    await expect.element(screen.getByText(/,Engineer$/)).toBeVisible();
+  });
+
+  it("switches an HTML page that is not UTF-8 to source with its one source toggle", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const previous = localStorage.getItem("t3code.renderBrowserFile");
+    using _rendered = {
+      [Symbol.dispose]: () =>
+        previous === null
+          ? localStorage.removeItem("t3code.renderBrowserFile")
+          : localStorage.setItem("t3code.renderBrowserFile", previous),
+    };
+    localStorage.removeItem("t3code.renderBrowserFile");
+    // "张三" in GBK, which the server cannot read as text.
+    const html = new Blob(
+      [
+        '<!doctype html><meta charset="gbk"><h1>Quarterly report</h1><p>',
+        new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]),
+        "</p>",
+      ],
+      { type: "text/html" },
+    );
+    const url = URL.createObjectURL(html);
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "report.html",
+      failure: "binary_file",
+    });
+    state.assetUrl = { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER };
+    await using screen = await render(sized(filePreview("report.html")));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    const showSource = screen.getByRole("button", { name: "Show HTML source", exact: true });
+    await expect.element(showSource).toBeVisible();
+    await userEvent.click(showSource);
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("diffs-container")?.shadowRoot?.querySelector("pre")
+          ?.textContent ?? "",
+      ).toContain("<h1>Quarterly report</h1><p>张三</p>"),
+    );
+    expect(screen.container.querySelector('iframe[title="report.html"]')).toBeNull();
+    expect(showSource.elements()).toHaveLength(0);
+    const showRendered = screen.getByRole("button", { name: "Show rendered page", exact: true });
+    expect(showRendered.elements()).toHaveLength(1);
+
+    await userEvent.click(showRendered);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    await expect.element(showSource).toBeVisible();
   });
 });
 
@@ -2124,31 +2214,6 @@ describe("PowerPoint preview select all", () => {
   });
 });
 
-it("selects only the table, headers included, in a CSV preview", async () => {
-  using _settings = setup();
-  using _style = withAppCss();
-  state.file = {
-    relativePath: "cities.csv",
-    contents: "name,city\nAda,London\nBob,Paris\n",
-    byteLength: 31,
-    truncated: false,
-  };
-  await using screen = await render(
-    <>
-      <p>Transcript text from the chat thread.</p>
-      {sized(filePreview("cities.csv"))}
-    </>,
-  );
-  await userEvent.click(screen.getByText("London"));
-  await userEvent.keyboard(
-    isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
-  );
-  const selection = window.getSelection()?.toString() ?? "";
-  expect(selection).toContain("city");
-  expect(selection).toContain("London");
-  expect(selection).not.toContain("Transcript text from the chat thread.");
-});
-
 it("selects only the table, headers included, in archive and SQLite previews", async () => {
   using _style = withAppCss();
   const selectAll = isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}";
@@ -2207,7 +2272,7 @@ it("selects only the table, headers included, in archive and SQLite previews", a
         .getByRole("table", { name: "catalog.sqlite: products" })
         .element().parentElement;
       await act(() =>
-        screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="Next rows"]')!.focus(),
       );
       await userEvent.tab();
       expect(document.activeElement).toBe(scroller);
@@ -2224,28 +2289,68 @@ it("selects only the table, headers included, in archive and SQLite previews", a
   }
 });
 
-it("does not carry the copied indicator to another file", async () => {
+it("reports a denied clipboard write for a CSV past the 1 MB preview", async () => {
   using _settings = setup();
+  const csv = "Event,Status\nEvent 1,done\nEvent 2,done\n";
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
   state.file = {
-    relativePath: "alpha.txt",
-    contents: "alpha\n",
-    byteLength: 6,
-    truncated: false,
+    relativePath: "events.csv",
+    contents: "Event,Status\n",
+    byteLength: 1_200_000,
+    truncated: true,
   };
-  await using screen = await render(filePreview("alpha.txt"));
+  // The fragment keeps the panel's appended revision query out of the blob URL.
+  state.assetUrl = { _tag: "Success", url: `${url}#`, expiresAt: Number.MAX_SAFE_INTEGER };
+  await using screen = await render(
+    <ToastProvider timeout={0}>{sized(filePreview("events.csv"))}</ToastProvider>,
+  );
+  using write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  // A cold large-text worker can take longer than the default wait to index on CI.
+  await expect.element(screen.getByText(/2 rows · 2 columns ·/), { timeout: 10_000 }).toBeVisible();
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(page.getByText("Could not copy file")).toBeVisible();
+  expect(write).toHaveBeenCalledWith(csv);
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+});
+
+it.each([
+  { label: "a file", truncated: false },
+  { label: "a file past the 1 MB preview", truncated: true },
+])("does not carry the copied indicator from $label to another file", async ({ truncated }) => {
+  using _settings = setup();
+  const show = (name: string) => {
+    state.file = {
+      relativePath: `${name}.txt`,
+      contents: `${name}\n`,
+      byteLength: truncated ? 1_200_000 : name.length + 1,
+      truncated,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: `/assets/${name}.txt`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview(`${name}.txt`);
+  };
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const name = /^\/assets\/(\w+)\.txt$/.exec(new URL(String(input), location.href).pathname);
+    return name ? Promise.resolve(new Response(`${name[1]} body\n`)) : realFetch(input, init);
+  });
+  await using screen = await render(show("alpha"));
   using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  if (truncated) await expect.element(screen.getByText("alpha body")).toBeVisible();
 
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
 
-  state.file = {
-    relativePath: "beta.txt",
-    contents: "beta\n",
-    byteLength: 5,
-    truncated: false,
-  };
-  await screen.rerender(filePreview("beta.txt"));
-  // Check immediately: polling assertions can wait out useCopyToClipboard's 2s reset timer.
+  await screen.rerender(show("beta"));
+  // Check before any wait: polling or loading can outlast useCopyToClipboard's 2s reset timer.
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
+  if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
 });

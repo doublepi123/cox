@@ -21,11 +21,21 @@ async function sqliteUrl(rowCount: number) {
   return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 /** Holds each armed row request until released, so the viewer stays loading. */
 function holdRowRequests() {
   const postMessage = Worker.prototype.postMessage;
-  let armed: { held: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null =
-    null;
+  let armed: {
+    held: ReturnType<typeof deferred<void>>;
+    release: ReturnType<typeof deferred<void>>;
+  } | null = null;
   const spy = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
     this: Worker,
     message: BinaryWorkerRequest,
@@ -40,7 +50,7 @@ function holdRowRequests() {
   });
   return {
     next: () => {
-      const hold = { held: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      const hold = { held: deferred<void>(), release: deferred<void>() };
       armed = hold;
       return { held: hold.held.promise, release: () => hold.release.resolve() };
     },
