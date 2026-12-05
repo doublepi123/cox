@@ -52,6 +52,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -458,6 +459,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
+    readonly canResumeAfterRestart?: boolean;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -560,6 +562,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.backgroundTasksEndWithProcess === false
             ? {}
             : { backgroundTasksEndWithProcess: true as const }),
+          ...(options.canResumeAfterRestart === undefined
+            ? {}
+            : { canResumeAfterRestart: options.canResumeAfterRestart }),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -630,6 +635,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
+  readonly canResumeAfterRestart?: boolean;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -670,6 +676,9 @@ function layerTest(input: {
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
+      ...(input.canResumeAfterRestart === undefined
+        ? {}
+        : { canResumeAfterRestart: input.canResumeAfterRestart }),
       ...(input.hangSessionScopeClose === undefined
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
@@ -2175,16 +2184,31 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native thread", exposesNativeThreadId: true, minutes: 2 },
-  { resume: "no native thread", exposesNativeThreadId: false, minutes: 30 },
+  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
+  { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
+  {
+    resume: "restart resume but no turn resume",
+    supportsNativeResume: false,
+    canResumeAfterRestart: true,
+    minutes: 2,
+  },
+  {
+    resume: "turn resume but no restart resume",
+    supportsNativeResume: true,
+    canResumeAfterRestart: false,
+    minutes: 30,
+  },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ exposesNativeThreadId, minutes }) =>
+  ({ supportsNativeResume, canResumeAfterRestart, minutes }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
         ...CodexCapabilities,
-        threads: { ...CodexCapabilities.threads, exposesNativeThreadId },
+        threads: {
+          ...CodexCapabilities.threads,
+          exposesNativeThreadId: supportsNativeResume,
+        },
       };
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -2205,7 +2229,15 @@ it.effect.each([
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
-      }).pipe(Effect.provide(layerTest({ state, capabilities })));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities,
+            ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
+          }),
+        ),
+      );
     }),
 );
 
@@ -3310,6 +3342,7 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
     const mcpConfigs = yield* Ref.make<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >([]);
+    const revokedRoutes: Array<string> = [];
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3336,7 +3369,10 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         modelSelection,
         runtimePolicy,
       });
+      const original = (yield* Ref.get(mcpConfigs)).at(-1);
       yield* manager.detach({ providerSessionId: oldSessionId, threadId });
+      // The detached attachment's gateway routes end with it.
+      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
       yield* manager.open({
         threadId,
         providerSessionId: replacementSessionId,
@@ -3360,6 +3396,8 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         replacement?.providerSessionId,
       );
       assert.equal((yield* registry.resolve(replacementToken!))?.thread.threadId, threadId);
+      // A late duplicate of the old detach leaves the replacement's gateway routes alone.
+      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
     });
 
     yield* effect.pipe(
@@ -3369,7 +3407,16 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
           idleTimeoutMs: 1_000,
           capabilities: ExclusiveCapabilities,
           mcpConfigs,
-        }),
+        }).pipe(
+          Layer.provide(
+            Layer.mock(McpGateway.McpGateway)({
+              route: (input) => Effect.succeed(input.tools),
+              forgetThread: () => Effect.void,
+              revokeCredential: (credentialId) =>
+                Effect.sync(() => void revokedRoutes.push(credentialId)),
+            }),
+          ),
+        ),
       ),
     );
   }),
@@ -3442,6 +3489,73 @@ it.effect(
             idleTimeoutMs: 1_000,
             mcpConfigs,
           }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 ends a reused credential's gateway route when re-attaching fails",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const armed = yield* Ref.make(false);
+      const paused = yield* Deferred.make<void>();
+      const revokedRoutes: Array<string> = [];
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-reattach-fails");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const original = (yield* Ref.get(mcpConfigs)).at(-1);
+        const originalToken = original?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(originalToken);
+        yield* manager.detach({ providerSessionId, threadId });
+        revokedRoutes.length = 0;
+
+        // The re-attach reuses the credential and restores its route, then fails to publish.
+        yield* Ref.set(armed, true);
+        const reattach = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(paused);
+        yield* Fiber.interrupt(reattach);
+
+        // The route ends; the credential the still-running process holds does not.
+        assert.deepStrictEqual(revokedRoutes, [original?.providerSessionId]);
+        assert.equal((yield* registry.resolve(originalToken!))?.thread.threadId, threadId);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            pauseAttachWrite: { armed, paused },
+          }).pipe(
+            Layer.provide(
+              Layer.mock(McpGateway.McpGateway)({
+                route: (input) => Effect.succeed(input.tools),
+                forgetThread: () => Effect.void,
+                revokeCredential: (credentialId) =>
+                  Effect.sync(() => void revokedRoutes.push(credentialId)),
+              }),
+            ),
+          ),
         ),
       );
     }),

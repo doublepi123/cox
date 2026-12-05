@@ -30,6 +30,7 @@ import { Badge } from "../ui/badge";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
+import { useProjects } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -203,6 +204,10 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+  const closeRename = () => {
+    flushSync(() => setRenaming(null));
+    titleButtonRef.current?.focus({ preventScroll: true });
+  };
   const commitRename = (title: string) => {
     setRenaming(null);
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
@@ -293,13 +298,14 @@ export const ChatHeader = memo(function ChatHeader({
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
+      event.preventDefault();
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
+      closeRename();
     } else if (event.key === "Escape") {
       event.preventDefault();
       renameCommittedRef.current = true;
-      flushSync(() => setRenaming(null));
-      titleButtonRef.current?.focus({ preventScroll: true });
+      closeRename();
     }
   };
   const computerControlState = desktopComputerControlIndicatorState(

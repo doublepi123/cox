@@ -2553,6 +2553,13 @@ it.live("agents read a human's tab with no arguments and act on it only while no
         runtime: "server",
       });
       const tabId = PreviewTabId.make(opened.tabId);
+      const created = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(created.visible).toBe(false);
+      expect(created.notVisibleReason).toContain("browser panel");
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -2561,8 +2568,10 @@ it.live("agents read a human's tab with no arguments and act on it only while no
       });
       expect(status).toMatchObject({
         tabId,
+        visible: true,
         control: { owner: "human", ownedByCaller: false },
       });
+      expect(status.notVisibleReason).toBeUndefined();
       expect(status.tabs).toEqual([
         expect.objectContaining({ tabId, owner: "human", ownedByCaller: false, visible: true }),
       ]);

@@ -75,13 +75,11 @@ export interface ThreadSearchResultsState {
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
     readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
-    readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   },
 >(threads: ReadonlyArray<T>): T[] {
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
-      thread.handoff?.state !== "departed" &&
       thread.delegatedFrom == null &&
       isListedThreadLineage(thread.lineage),
   );

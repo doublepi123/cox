@@ -1,4 +1,5 @@
 import { translate } from "../../i18n/language";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import {
   ClientSettingsSchema,
   type ClientSettingsPatch,

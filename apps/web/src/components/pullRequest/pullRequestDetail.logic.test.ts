@@ -3,7 +3,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import {
   GitCommandError,
-  IssueOperationError,
+  PullRequestOperationError,
   ProjectId,
   type PullRequestCheck,
   type PullRequestComment,
@@ -1997,8 +1997,8 @@ describe("readableFailure", () => {
     );
   });
 
-  it("strips an issue operation's prefix like a pull request's", () => {
-    const failure = (detail: string) => new IssueOperationError({ operation: "comment", detail });
+  it("strips a pull request operation's prefix", () => {
+    const failure = (detail: string) => new PullRequestOperationError({ operation: "comment", detail });
     expect(readableFailure(failure("Comments are locked."), "Try again.")).toBe(
       "Comments are locked.",
     );

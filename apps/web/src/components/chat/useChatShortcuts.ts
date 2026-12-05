@@ -150,13 +150,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-    if (
-      (command === "rightPanel.close" ||
-        command === "rightPanel.toggle" ||
-        command === "terminal.toggle") &&
-      document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER)
-    )
-      return;
+    const isBlockedByOpenLayer =
+      command === "rightPanel.close" ||
+      command === "rightPanel.toggle" ||
+      command === "rightPanel.toggleMaximized" ||
+      command === "terminal.toggle";
+    if (isBlockedByOpenLayer && document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER) !== null) return;
+    // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
     if (
       command === "thread.stop" &&
       event.key === "Escape" &&

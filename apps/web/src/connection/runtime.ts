@@ -38,6 +38,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       hostPressure: true,
       usageLimitsCommand: true,
       pingInterval: "10 seconds",
+      modelCapabilityProfiles: true,
     }),
   ),
   Layer.provideMerge(

@@ -59,7 +59,7 @@ const projectWorktreePath = Effect.fn("mcp.projectWorktreePath")(function* (
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
-  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => path));
+  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
   const registered = yield* git
     .listWorktreePaths(workspaceRoot)
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));

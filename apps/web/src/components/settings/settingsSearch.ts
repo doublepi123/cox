@@ -1,4 +1,5 @@
 import { translate, type Language } from "../../i18n/language";
+import { useTranslation } from "../../i18n";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -13,8 +14,11 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
-export type SettingsPath =
-  | "/settings/browser"
+function msg(value: string): string {
+  return value;
+}
+
+export type SettingsPath =  | "/settings/browser"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -25,6 +29,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/providers"
   | "/settings/model-services"
+  | "/settings/tools"
   | "/settings/threads"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
@@ -52,6 +57,8 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
+  /** Shown only where the Labs MCP gateway is on. */
+  readonly mcpGatewayOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly macProviderSettingsOnly?: boolean;
@@ -66,6 +73,7 @@ export interface SettingsSearchAvailability {
   readonly hasProviderSettingsEnvironment: boolean;
   readonly hasMacProviderSettingsEnvironment: boolean;
   readonly hasThreadAutoSettlement: boolean;
+  readonly hasMcpGatewayEnvironment?: boolean;
 }
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": "Browser",
@@ -87,6 +95,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/secrets": "Secrets",
   "/settings/maintenance": "Maintenance",
   "/settings/labs": "Labs",
+  "/settings/tools": "Tools",
   "/settings/about": "About",
   "/settings/archived": "Archive",
 };
@@ -110,6 +119,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/providers",
       "/settings/model-services",
+      "/settings/tools",
       "/settings/threads",
       "/settings/scheduled-tasks",
     ],
@@ -128,13 +138,30 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
-export function settingsNavGroups(hasSecretProviders: boolean) {
-  return hasSecretProviders ? SETTINGS_NAV_GROUPS : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+const ALL_SETTINGS_NAV_GROUPS = SETTINGS_NAV_GROUPS;
+
+/** Secrets and Tools are shown only when a connected environment supports them. */
+export function settingsNavGroups(
+  hasSecretProvidersEnvironment: boolean,
+  hasMcpGatewayEnvironment = false,
+) {
+  const key = String(Number(hasSecretProvidersEnvironment)) + String(Number(hasMcpGatewayEnvironment));
+  return NAV_GROUPS_BY_AVAILABILITY[key]!;
 }
+
+const navGroupsWithout = (hidden: ReadonlySet<string>) =>
+  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !hidden.has(path)),
+  }));
+
+/** Built once per combination, so the sidebar gets a stable list. */
+const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+  "11": navGroupsWithout(new Set()),
+  "10": navGroupsWithout(new Set(["/settings/tools"])),
+  "01": navGroupsWithout(new Set(["/settings/secrets"])),
+  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+};
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -424,6 +451,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["combine matching repositories environments sidebar"],
   },
   {
+    id: "navigation-entries",
+    title: msg("Navigation entries"),
+    to: "/settings/general",
+    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
+  },
+  {
     id: "project-order",
     title: "Project order",
     to: "/settings/general",
@@ -481,8 +514,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["beta workflow durable runs automation steps schedule webhook folder"],
   },
   {
-    id: "computer-control",
-    title: "Computer control",
+    id: "mcp-gateway-beta",
+    title: "MCP gateway",
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: ["beta mcp server gateway sign in oauth token claude codex connector proxy"],
+  },
+  {
+    id: "simlock-hosts",
+    title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
     macOnly: true,
     searchTerms: [
@@ -825,6 +865,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "mcp-servers",
+    title: "MCP servers",
+    to: "/settings/tools",
+    scope: "environment",
+    mcpGatewayOnly: true,
+    searchTerms: [
+      "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
+      "import mcp servers claude codex grok cursor kiro antigravity config",
+    ],
+  },
+  {
     id: "agent-browser-access",
     title: "Agent browser access",
     to: "/settings/browser",
@@ -1065,6 +1116,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -1171,6 +1223,15 @@ export function searchableSetting(id: SettingsSearchItemId): {
   const { id: anchorId, title } = SEARCH_ITEMS_BY_ID.get(id)!;
   return { id: anchorId, title };
 }
+
+export function useSearchableSetting() {
+  const { t } = useTranslation();
+  return (id: SettingsSearchItemId) => {
+    const setting = searchableSetting(id);
+    return { ...setting, title: t(setting.title) };
+  };
+}
+
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
@@ -1182,7 +1243,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.macProviderSettingsOnly || availability.hasMacProviderSettingsEnvironment) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
-      (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement),
+      (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }
 /** The settings that exist on this platform and app channel. */

@@ -54,7 +54,7 @@ function snapshot(
       ppid: SERVER_PID,
       startTimeMs: 30,
       name: "codex",
-      command: "codex app-server",
+      command: "codex app-server --label example",
       cpuTimeMs: childCpuTimeMs,
       ioWriteBytes: childWriteBytes,
     }),

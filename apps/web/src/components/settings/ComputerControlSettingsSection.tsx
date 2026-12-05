@@ -22,7 +22,6 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
 
 function permissionNames(
   permissions: readonly DesktopComputerPermission[],
@@ -184,7 +183,8 @@ export function ComputerControlSettingsSection() {
     <>
       <SettingsSection title={t("Computer control")}>
         <SettingsRow
-          {...searchableSetting("computer-control")}
+          id="computer-control"
+          title={t("Computer control")}
           description={
             isWindows
               ? t(

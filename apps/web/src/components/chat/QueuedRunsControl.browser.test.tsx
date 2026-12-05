@@ -1,12 +1,12 @@
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
-import type { ComponentProps } from "react";
+import { createRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   workflow: null as unknown,
   reorder: vi.fn<(input: unknown) => Promise<unknown>>(),
+  commandCalls: 0,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -49,7 +50,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   useAtomCommand: ((command: unknown) =>
     command === threadEnvironment.reorderQueuedRun
       ? state.reorder
-      : async () => undefined) as never,
+      : async () => {
+          state.commandCalls += 1;
+          return undefined;
+        }) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -61,13 +65,14 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
-import { QueuedRunsControl } from "./QueuedRunsControl";
+import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { threadEnvironment } from "../../state/threads";
 
 function setup() {
   state.projection = null;
   state.workflow = null;
   state.reorder.mockReset().mockResolvedValue(undefined);
+  state.commandCalls = 0;
 }
 
 function setupReorderQueue() {
@@ -339,6 +344,42 @@ it("shows file names in queued message previews", async () => {
   expect(screen.container.textContent).not.toContain(fileLink);
 });
 
+it("keeps the send shortcut without sending while editing the first queued message", async () => {
+  setup();
+  const firstRunId = RunId.make("run:first");
+  const secondRunId = RunId.make("run:second");
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: firstRunId, userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: secondRunId, userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref, editingRunId: firstRunId });
+
+  await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
+  await act(async () => {
+    expect(ref.current?.steerNext(false)).toBe(true);
+  });
+  expect(state.commandCalls).toBe(1);
+});
+
 it("shares the hover tooltip between Remove and Edit and keeps it when Edit is disabled", async () => {
   setup();
   const reason = "Answer the question to edit queued messages";
@@ -370,7 +411,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
   expect(page.getByText(reason).element()).toBeVisible();
 
   await userEvent.hover(removeButton);
-  await act(() => vi.advanceTimersByTime(1));
+  await act(() => vi.advanceTimersByTime(50));
   expect(page.getByText("Remove from queue").element()).toBeVisible();
   expect(page.getByText(reason).query()).toBeNull();
 
@@ -380,7 +421,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
     </SharedTooltipProvider>,
   );
   await userEvent.hover(editButton);
-  await act(() => vi.advanceTimersByTime(1));
+  await act(() => vi.advanceTimersByTime(50));
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
   expect(page.getByText("Remove from queue").query()).toBeNull();
 });

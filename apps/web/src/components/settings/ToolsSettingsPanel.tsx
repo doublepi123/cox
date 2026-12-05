@@ -7,13 +7,12 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
 } from "@t3tools/contracts";
-import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { useTranslation } from "../../i18n";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -34,7 +33,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -45,12 +43,12 @@ import { useSettingsScope } from "./SettingsScopeContext";
  * T3 holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
-  const gt = useGT();
+  const { t } = useTranslation();
   const { environment } = useSettingsScope();
   if (environment === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
+        <SettingsSection id="mcp-servers" title={t("MCP servers")}>
           {null}
         </SettingsSection>
       </SettingsPageContainer>
@@ -62,7 +60,7 @@ export function ToolsSettingsPanel() {
 }
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
+  const { t } = useTranslation();
   const { scope } = useSettingsScope();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
@@ -88,26 +86,20 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     settings !== null &&
     scope.kind !== "project" &&
     scope.kind !== "checkout";
-  const policy = useManagedPolicy(environmentId);
-  // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
-  const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
-  const lockedReason = (name: string) =>
-    isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
-  const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const lockedReason = (_name: string): string | undefined => undefined;
+  const addLockedReason: string | undefined = undefined;
 
   return (
     <SettingsPageContainer>
       <SettingsSection
         id="mcp-servers"
-        title={gt`MCP servers`}
+        title={t("MCP servers")}
         headerAction={
           canManage ? (
-            <ManagedControl reason={addLockedReason}>
-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
-                <PlusIcon aria-hidden />
-                <T>Add server</T>
-              </Button>
-            </ManagedControl>
+            <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
+              <PlusIcon aria-hidden />
+              <>{t("Add server")}</>
+            </Button>
           ) : null
         }
       >
@@ -160,25 +152,25 @@ function McpServerRows({
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
 }) {
+  const { t } = useTranslation();
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
-    useMessages(),
   );
   if (query.data === null) {
     return query.error === null ? (
       <SettingsRow
-        title={<T>Checking your MCP servers…</T>}
+        title={<>{t("Checking your MCP servers…")}</>}
         role="status"
         aria-live="polite"
         aria-busy="true"
       />
     ) : (
       <SettingsRow
-        title={<T>Couldn't check your MCP servers</T>}
+        title={<>{t("Couldn't check your MCP servers")}</>}
         description={<span role="alert">{query.error}</span>}
         control={
           <Button variant="outline" size="sm" onClick={() => query.refresh()}>
-            <T>Try again</T>
+            <>{t("Try again")}</>
           </Button>
         }
       />
@@ -187,8 +179,8 @@ function McpServerRows({
   if (query.data.servers.length === 0) {
     return (
       <SettingsRow
-        title={<T>No MCP servers</T>}
-        description={<T>Add one here, or from the servers your agents use below.</T>}
+        title={<>{t("No MCP servers")}</>}
+        description={<>{t("Add one here, or from the servers your agents use below.")}</>}
       />
     );
   }
@@ -235,14 +227,12 @@ function McpGatewayServerRow({
   readonly onSignInNextHandled: () => void;
   readonly onRecheck: () => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, { reportFailure: false });
-  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
-    reportFailure: false,
-  });
-  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const { t } = useTranslation();
+  const m = t;
+  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart);
+  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete);
+  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut);
+  const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
   const input = { server: server.name };
@@ -251,13 +241,13 @@ function McpGatewayServerRow({
     start: async () => {
       const result = await start({ environmentId, input });
       return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value.authorizationUrl };
     },
     complete: async (callbackUrl) => {
       const result = await complete({ environmentId, input: { ...input, callbackUrl } });
       return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value };
     },
   });
@@ -269,10 +259,10 @@ function McpGatewayServerRow({
       result._tag === "Failure"
         ? {
             type: "error",
-            title: gt`Couldn't sign out of ${{ server: server.name }}`,
-            description: formatEnvironmentQueryError(result.cause, m),
+            title: t("Couldn't sign out of {server}", { server: server.name }),
+            description: formatEnvironmentQueryError(result.cause),
           }
-        : { type: "success", title: gt`Signed out of ${{ server: server.name }}` },
+        : { type: "success", title: t("Signed out of {server}", { server: server.name }) },
     );
   };
   const remove = async () => {
@@ -293,10 +283,10 @@ function McpGatewayServerRow({
       result._tag === "Failure"
         ? {
             type: "error",
-            title: gt`Couldn't remove ${{ server: server.name }}`,
-            description: formatEnvironmentQueryError(result.cause, m),
+            title: t("Couldn't remove {server}", { server: server.name }),
+            description: formatEnvironmentQueryError(result.cause),
           }
-        : { type: "success", title: gt`Removed ${{ server: server.name }}` },
+        : { type: "success", title: t("Removed {server}", { server: server.name }) },
     );
   };
 
@@ -315,27 +305,27 @@ function McpGatewayServerRow({
         size="sm"
         disabled={signingOut}
         aria-busy={signingOut}
-        aria-label={gt`Sign out of ${{ server: server.name }}`}
+        aria-label={t("Sign out of {server}", { server: server.name })}
         onClick={() => void leave()}
       >
-        {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
+        {signingOut ? <>{t("Signing out…")}</> : <>{t("Sign out")}</>}
       </Button>
     ) : offersSignIn ? (
       <Button
         size="sm"
-        aria-label={gt`Sign in to ${{ server: server.name }}`}
+        aria-label={t("Sign in to {server}", { server: server.name })}
         onClick={() => void begin()}
       >
-        <T>Sign in</T>
+        <>{t("Sign in")}</>
       </Button>
     ) : server.signIn === "unreachable" ? (
       <Button
         variant="outline"
         size="sm"
-        aria-label={gt`Check ${{ server: server.name }} again`}
+        aria-label={t("Check {server} again", { server: server.name })}
         onClick={onRecheck}
       >
-        <T>Check again</T>
+        <>{t("Check again")}</>
       </Button>
     ) : null;
   const control = !canManage ? null : (
@@ -343,26 +333,24 @@ function McpGatewayServerRow({
       {signInControl}
       {config === undefined ? null : (
         <Menu>
-          <ManagedControl reason={lockedReason}>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={!canEdit}
-                  aria-label={gt`More for ${{ server: server.name }}`}
-                />
-              }
-            >
-              <EllipsisIcon aria-hidden />
-            </MenuTrigger>
-          </ManagedControl>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                disabled={!canEdit}
+                aria-label={t("More for {server}", { server: server.name })}
+              />
+            }
+          >
+            <EllipsisIcon aria-hidden />
+          </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={() => onEdit(server.name, config)}>
-              <T>Edit</T>
+              <>{t("Edit")}</>
             </MenuItem>
             <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
-              <T>Remove</T>
+              <>{t("Remove")}</>
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -381,16 +369,7 @@ function McpGatewayServerRow({
           />
         }
         description={server.summary}
-        status={
-          lockedReason === undefined ? (
-            <McpGatewayServerStatus server={server} config={config} />
-          ) : (
-            <div className="grid gap-1">
-              <McpGatewayServerStatus server={server} config={config} />
-              <ManagedNotice>{lockedReason}</ManagedNotice>
-            </div>
-          )
-        }
+        status={<McpGatewayServerStatus server={server} config={config} />}
         control={control}
       />
       {dialog}
@@ -402,12 +381,12 @@ function McpGatewayServerRow({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
+            <AlertDialogTitle><>{t("Remove {server}?", { server: server.name })}</></AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <>{t("Agents stop getting it from Cox, and Cox signs out of it.")}</>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <>{t("Agents stop getting it from Cox.")}</>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -416,7 +395,7 @@ function McpGatewayServerRow({
               disabled={removing === "busy"}
               render={<Button variant="outline" disabled={removing === "busy"} />}
             >
-              <T>Cancel</T>
+              <>{t("Cancel")}</>
             </AlertDialogClose>
             <Button
               variant="destructive"
@@ -424,7 +403,7 @@ function McpGatewayServerRow({
               onClick={() => void remove()}
             >
               {removing === "busy" && <Spinner size="sm" />}
-              <T>Remove</T>
+              <>{t("Remove")}</>
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -440,6 +419,7 @@ function McpGatewayServerStatus({
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
 }) {
+  const { t } = useTranslation();
   // Without an OAuth sign-in, the Labs switch changes nothing for the server.
   const unavailable =
     server.unavailable === "labs-off" &&
@@ -449,33 +429,33 @@ function McpGatewayServerStatus({
   switch (unavailable) {
     case "turned-off":
       return server.signIn === "signed-in" ? (
-        <T>Turned off in settings. T3 Code still holds its sign-in.</T>
+        <>{t("Turned off in settings. Cox still holds its sign-in.")}</>
       ) : (
-        <T>Turned off in settings.</T>
+        <>{t("Turned off in settings.")}</>
       );
     case "runs-locally":
-      return <T>Runs on this machine; agents start it themselves.</T>;
+      return <>{t("Runs on this machine; agents start it themselves.")}</>;
     case "insecure-address":
-      return <T>Plain HTTP to another machine; T3 Code won't send it a sign-in.</T>;
+      return <>{t("Plain HTTP to another machine; Cox won't send it a sign-in.")}</>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
-        <T>Signed in. Turn on Labs → MCP gateway for agents to use it.</T>
+        <>{t("Signed in. Turn on Labs → MCP gateway for agents to use it.")}</>
       ) : (
-        <T>Turn on Labs → MCP gateway to sign in here.</T>
+        <>{t("Turn on Labs → MCP gateway to sign in here.")}</>
       );
     case undefined:
       switch (server.signIn) {
         case "signed-in":
-          return <T>Signed in. Every agent reaches it through T3 Code.</T>;
+          return <>{t("Signed in. Every agent reaches it through Cox.")}</>;
         case "signed-out":
-          return <T>Signs in with OAuth. Sign in once and every agent can use it.</T>;
+          return <>{t("Signs in with OAuth. Sign in once and every agent can use it.")}</>;
         case "unreachable":
-          return <T>Couldn't reach it to check for a sign-in.</T>;
+          return <>{t("Couldn't reach it to check for a sign-in.")}</>;
         case "no-sign-in":
           return config?.transport.type === "http" && config.transport.headers.length > 0 ? (
-            <T>Uses the headers set here. Every agent gets it.</T>
+            <>{t("Uses the headers set here. Every agent gets it.")}</>
           ) : (
-            <T>Needs no sign-in. Every agent gets it.</T>
+            <>{t("Needs no sign-in. Every agent gets it.")}</>
           );
       }
   }
@@ -494,21 +474,17 @@ function AgentMcpServerRows({
   readonly addLockedReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
-  const gt = useGT();
+  const { t } = useTranslation();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
-    useMessages(),
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const section = (children: ReactNode, filter?: ReactNode) => (
     <SettingsSection
       id="agent-mcp-servers"
-      title={gt`Found in your agents`}
+      title={t("Found in your agents")}
       description={
-        <T>
-          Servers your agents load from their own configs. Add one to T3 Code and every agent gets
-          it, with one sign-in kept by T3 Code. The agent's own config stays as it is.
-        </T>
+        <>{t("Servers your agents load from their own configs. Add one to Cox and every agent gets it, with one sign-in kept by Cox. The agent's own config stays as it is.")}</>
       }
       headerAction={filter}
     >
@@ -519,18 +495,18 @@ function AgentMcpServerRows({
     return section(
       query.error === null ? (
         <SettingsRow
-          title={<T>Reading your agents' configs…</T>}
+          title={<>{t("Reading your agents' configs…")}</>}
           role="status"
           aria-live="polite"
           aria-busy="true"
         />
       ) : (
         <SettingsRow
-          title={<T>Couldn't read your agents' configs</T>}
+          title={<>{t("Couldn't read your agents' configs")}</>}
           description={<span role="alert">{query.error}</span>}
           control={
             <Button variant="outline" size="sm" onClick={() => query.refresh()}>
-              <T>Try again</T>
+              <>{t("Try again")}</>
             </Button>
           }
         />
@@ -566,9 +542,9 @@ function AgentMcpServerRows({
   if (servers.length === 0) {
     return section(
       <SettingsRow
-        title={<T>No MCP servers found</T>}
+        title={<>{t("No MCP servers found")}</>}
         description={
-          <T>None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.</T>
+          <>{t("None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.")}</>
         }
       />,
     );
@@ -581,18 +557,20 @@ function AgentMcpServerRows({
           if (value !== null) setAgentFilter(value);
         }}
       >
-        <SelectTrigger aria-label={gt`Show servers from`} className="min-w-40" size="sm">
-          <SelectValue>
-            {shown === "all" ? (
-              <T>All agents</T>
-            ) : (
-              <AgentOption source={agents.find((source) => source.driver === shown)} />
-            )}
-          </SelectValue>
-        </SelectTrigger>
+        <div className="min-w-40">
+          <SelectTrigger aria-label={t("Show servers from")} size="sm">
+            <SelectValue>
+              {shown === "all" ? (
+                <>{t("All agents")}</>
+              ) : (
+                <AgentOption source={agents.find((source) => source.driver === shown)} />
+              )}
+            </SelectValue>
+          </SelectTrigger>
+        </div>
         <SelectPopup>
           <SelectItem value="all">
-            <T>All agents</T>
+            <>{t("All agents")}</>
           </SelectItem>
           {agents.map((source) => (
             <SelectItem key={source.driver} value={source.driver}>
@@ -626,25 +604,23 @@ function AgentMcpServerRows({
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <AgentIcons sources={server.sources} />
             {added
-              ? gt`Already in T3 Code. From ${{ agents: sources }}.`
+              ? t("Already in Cox. From {agents}.", { agents: sources })
               : server.unsupported === "sse"
-                ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
-                : gt`From ${{ agents: sources }}.`}
+                ? t("Uses SSE, which Cox doesn't support. From {agents}.", { agents: sources })
+                : t("From {agents}.", { agents: sources })}
           </span>
         }
         control={
           added || server.transport === undefined ? null : (
-            <ManagedControl reason={addLockedReason}>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
-                disabled={!canAdd}
-                onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
-              >
-                <T>Add to T3 Code</T>
-              </Button>
-            </ManagedControl>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={t("Add {server} to Cox", { server: server.name })}
+              disabled={!canAdd}
+              onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+            >
+              <>{t("Add to Cox")}</>
+            </Button>
           )
         }
         serverScoped

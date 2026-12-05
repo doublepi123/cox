@@ -48,6 +48,7 @@ import {
   antigravitySubagentOutput,
   antigravityToolMayChangeOutlivingSubagents,
   classifyAntigravitySubagentToolCall,
+  createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   makeAntigravityReadRepair,
@@ -272,6 +273,24 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     subagentsIdleOnTurnCompletion: true,
+    // A finished background command or timer wakes the agent with no prompt open: it streams a
+    // reply and asks for permissions, and no prompt response ever ends that reply.
+    enablePostSettleContinuation: true,
+    deferFinalizeForBackgroundWork: true,
+    wakeOnDetachedRequest: true,
+    replyEndsWithUsageUpdate: true,
+    // agy sometimes loses the terminal update or wake for a background command, which would
+    // hold the turn in Working forever. 30 minutes still leaves long commands room.
+    postSettleCommandHold: {
+      timeout: "30 minutes",
+      isCommand: (toolCall) => toolCall.command !== undefined,
+    },
+    // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
+    // has ended. A message sent while a command runs leaves the command alone.
+    preserveRuntimeOnSettledInterrupt: true,
+    // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
+    steersWithPrompt: antigravitySteersWithPrompt,
+    promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,
@@ -315,8 +334,6 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsCompaction: false,
     requiresSignIn: isAntigravitySignInRequiredError,
     promptInactivityTimeout: "15 minutes",
-    // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
-    steersWithPrompt: antigravitySteersWithPrompt,
     ...(profileDirectory === undefined
       ? {}
       : {

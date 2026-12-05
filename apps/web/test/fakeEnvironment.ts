@@ -81,14 +81,15 @@ const auth = {
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 let settingsOverride: Record<string, unknown> = {};
+let scratchWorkspaceRoot: string | undefined;
 const buildServerConfig = (settings: Record<string, unknown> = {}): ServerConfig => ({
   ...decodeServerConfig({
     environment: descriptor,
     auth,
     cwd: "/workspace/render",
+    ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
     keybindingsConfigPath: "/workspace/.cox/keybindings.json",
     keybindings: [],
-    issues: [],
     providers: [
       {
         instanceId: CODEX,
@@ -551,11 +552,22 @@ let configGate: Deferred.Deferred<void> | null = null;
 const awaitConfig = Effect.suspend(() =>
   configGate === null ? Effect.void : Deferred.await(configGate),
 );
+const configSnapshot = () => ({
+  version: 1 as const,
+  type: "snapshot" as const,
+  config: buildServerConfig(settingsOverride),
+});
+let configSubscriber: Queue.Queue<ReturnType<typeof configSnapshot>> | null = null;
 const subscribeConfig = () =>
   Stream.unwrap(
     awaitConfig.pipe(
       Effect.as(
-        subscribe([{ version: 1 as const, type: "snapshot" as const, config: getServerConfig() }]),
+        subscribe([configSnapshot()], (queue) => {
+          configSubscriber = queue;
+          return () => {
+            if (configSubscriber === queue) configSubscriber = null;
+          };
+        }),
       ),
     ),
   );
@@ -733,6 +745,7 @@ export function installFakeEnvironment(
         readonly projects?: typeof additionalProjects;
         readonly holdConfig?: boolean;
         readonly settings?: Record<string, unknown>;
+        readonly scratchWorkspaceRoot?: string;
       },
 ): Disposable {
   const options = Array.isArray(projectsOrOptions)
@@ -742,11 +755,13 @@ export function installFakeEnvironment(
             readonly projects?: typeof additionalProjects;
             readonly holdConfig?: boolean;
             readonly settings?: Record<string, unknown>;
+            readonly scratchWorkspaceRoot?: string;
           }
         | undefined);
   const projects = Array.isArray(projectsOrOptions) ? projectsOrOptions : (options?.projects ?? []);
   const holdConfig = options?.holdConfig === true;
   settingsOverride = options?.settings ?? {};
+  scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
   threads = fixtures;
   additionalProjects = projects;
@@ -787,6 +802,7 @@ export function installFakeEnvironment(
       additionalProjects = [];
       configGate = null;
       settingsOverride = {};
+      scratchWorkspaceRoot = undefined;
     },
   };
 }

@@ -55,12 +55,18 @@ export type T3McpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "theme-read"
+  | "theme-set"
+  | "mcp-server-list"
+  | "mcp-server-update"
+  | "mcp-server-remove"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
   | "link-pr"
   | "unlink-pr"
   | "list-prs"
+  | "search-repo-prs"
   | "watch-pr"
   | "unwatch-pr"
   | "write-pr-guides"
@@ -86,7 +92,29 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-const T3_MCP_SERVER_ALIASES = new Set(["cox", "t3-code", "t3_code", "t3code"]);
+// Codex registers "t3-code-direct" for T3 tools kept out of Code Mode.
+const T3_MCP_SERVER_ALIASES = new Set([
+  "cox",
+  "cox-direct",
+  "cox_direct",
+  "t3-code",
+  "t3_code",
+  "t3code",
+  "t3-code-direct",
+  "t3_code_direct",
+]);
+
+// `server: null` removes the server, so that call reads as a removal.
+const MCP_SERVER_REMOVE = tool(
+  ["Remove", "Removing", "Removed", "an MCP server"],
+  "mcp-server-remove",
+);
+
+const PULL_REQUEST_SEARCH = tool(
+  ["Search", "Searching", "Searched", "pull requests"],
+  "search-repo-prs",
+  "pull-request",
+);
 
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   link_pull_request: tool(
@@ -332,13 +360,21 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  cox_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
+  cox_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  cox_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
+  cox_mcp_server_update: tool(
+    ["Set up", "Setting up", "Set up", "an MCP server"],
+    "mcp-server-update",
+  ),
   cox_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  cox_thread_import: tool(
+    ["Import", "Importing", "Imported", "a thread from another environment"],
+    "thread-create",
+  ),
   cox_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   cox_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  cox_project_create: tool(
-    ["Register", "Registering", "Registered", "a project"],
-    "project-create",
-  ),
+  cox_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
   cox_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   cox_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   cox_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
@@ -452,7 +488,13 @@ export function resolveT3McpToolDefinition(
 ): T3McpToolDefinition | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
-  const action = asSummaryInput(input)?.action;
+  const fields = asSummaryInput(input);
+  if (name === "pull_request_list") {
+    const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
+    if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
+  }
+  if (name === "cox_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
     ? T3_MCP_TOOLS[actionTool]!

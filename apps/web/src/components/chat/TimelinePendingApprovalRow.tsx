@@ -90,14 +90,18 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                 <ShieldIcon aria-hidden className="size-3 shrink-0" />
                 {translateUi("Waiting for approval")}
               </span>
-              {actions === null || coarsePointer ? null : (
-                <>
-                  <span aria-hidden className="text-muted-foreground">
-                    ·
-                  </span>
-                  {actions}
-                </>
-              )}
+              {onRespondToApproval ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <ComposerPendingApprovalActions
+                    requestId={approval.requestId}
+                    disabled={!canOperateThread}
+                    isResponding={respondingRequestIds.includes(approval.requestId)}
+                    canRespond={canRespond}
+                    options={approval.options}
+                    onRespondToApproval={onRespondToApproval}
+                  />
+                </div>
+              ) : null}
             </>
           ) : (
             <span className="text-warning">

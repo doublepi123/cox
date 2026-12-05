@@ -1,4 +1,6 @@
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -12,6 +14,7 @@ import {
   workflowRunLists,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -19,6 +22,7 @@ import {
   ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
+  WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
@@ -35,8 +39,10 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -78,6 +84,8 @@ import {
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
 } from "./workflowInbox.logic";
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -121,9 +129,6 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
   return true;
 }
 
-// Moving through the list keeps the picked row in view without recentring the list.
-const keepInView = (element: HTMLElement | null) => element?.scrollIntoView({ block: "nearest" });
-
 const failureText = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
@@ -158,6 +163,10 @@ type FocusArea =
 // Widgets whose own keys include letters, by type-ahead or typing.
 const LETTER_WIDGETS =
   "[role=combobox],[role=listbox],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=grid],[role=tree],[role=treegrid],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox],[role=application]";
+
+// Where the numbers arm a choice. Not in a field or letter-taking widget, nor on a control of the
+// run or linked item: those are another view's, whose own Enter must stay theirs.
+const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
@@ -222,7 +231,7 @@ export function WorkflowInbox({
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
   readonly onOpenDefinitions: () => void;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const wide = useMediaQuery("md");
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const canAnswer = useAtomValue(
@@ -268,12 +277,34 @@ export function WorkflowInbox({
   // What opened the linked item with a pointer, which focus returns to; null for the keyboard.
   const openedFrom = useRef<HTMLElement | null>(null);
   const [focusArea, setFocusArea] = useState<FocusArea>("list");
-  const listbox = useRef<HTMLUListElement | null>(null);
+  const listbox = useRef<HTMLDivElement | null>(null);
+  const list = useRef<LegendListRef | null>(null);
   // Picks made by the person, so an answer that lands later knows whether they moved on.
   const picks = useRef(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
-  const snapshot = live.data ?? undefined;
+  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
+  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  const [named, setNamed] = useState(selectedRunId);
+  const [seenRunId, setSeenRunId] = useState(selectedRunId);
+  if (selectedRunId !== seenRunId) {
+    setSeenRunId(selectedRunId);
+    setNamed(selectedRunId);
+    if (selectedRunId !== null) setReading(true);
+  }
+  // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
+  // after a link named it keeps it, though the pick lets go of the link.
+  const wanted = named ?? picked?.runId ?? null;
+  const lookUp =
+    wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
+  const unlisted = useEnvironmentQuery(
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
+  );
+  const snapshot =
+    live.data === null ||
+    (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
+      ? undefined
+      : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
@@ -336,15 +367,6 @@ export function WorkflowInbox({
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
-  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-  // a run another invoked, or one this scope does not list. Picking a row leaves it.
-  const [named, setNamed] = useState(selectedRunId);
-  const [seenRunId, setSeenRunId] = useState(selectedRunId);
-  if (selectedRunId !== seenRunId) {
-    setSeenRunId(selectedRunId);
-    setNamed(selectedRunId);
-    if (selectedRunId !== null) setReading(true);
-  }
   const namedNode = named === null ? undefined : nodeById.get(named);
   // Only once the runs have loaded can a link be said to name none of them.
   const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
@@ -379,6 +401,7 @@ export function WorkflowInbox({
         : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
+  const currentIndex = current === null ? -1 : queue.findIndex((row) => row.key === current.key);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
   // or a switch of scope never moves the detail to another run, including one a link opened.
   const shownRow = current ?? selected;
@@ -429,7 +452,7 @@ export function WorkflowInbox({
       (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
     ),
   );
-  const kindLabel = (kind: string) => kindLabels.get(kind) ?? gt("Other");
+  const kindLabel = (kind: string) => kindLabels.get(kind) ?? t("Other");
   const kindCounts = new Map<string, number>();
   for (const row of open) {
     const kind = row.ask?.kind ?? "";
@@ -707,8 +730,34 @@ export function WorkflowInbox({
       return;
     }
     const escape = event.key === "Escape";
-    // J, K and L move through the list from anywhere they mean nothing else. Numbers and Enter,
-    // which decide, stay on the list: elsewhere a button's own Enter must not answer too.
+    // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
+    // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.
+    // A focused button's own Enter must not answer too, so arming from one hands focus to the
+    // list, where the Enter that follows confirms.
+    const arm = (toList: boolean) => {
+      if (!/^[1-9]$/.test(event.key) || !deciding) return false;
+      const choice = ask.view.choices[Number(event.key) - 1];
+      if (choice === undefined || pending.has(ask.key)) return false;
+      event.preventDefault();
+      setArmed({ key: ask.key, choice: choice.value });
+      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+        reasonInput.current?.focus();
+      } else if (toList) {
+        focusList();
+        // Narrow, the list is hidden while the detail shows: leaving the button is what counts.
+        if (document.activeElement === event.target && event.target instanceof HTMLElement) {
+          event.target.blur();
+        }
+      }
+      return true;
+    };
+    const confirm = () => {
+      if (selected === null || ask === null || armed?.key !== ask.key) return;
+      const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
+      if (choice === undefined) return;
+      event.preventDefault();
+      void submit(selected, choice);
+    };
     const navigate = () => {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
@@ -727,7 +776,7 @@ export function WorkflowInbox({
       case "viewer-widget":
         return;
       case "page":
-        navigate();
+        if (!arm(true)) navigate();
         return;
       // The run's and linked item's own controls keep their keys; letters they have no use for
       // move on.
@@ -749,7 +798,7 @@ export function WorkflowInbox({
         if (escape) {
           event.preventDefault();
           backToList();
-        } else navigate();
+        } else if (!arm(true)) navigate();
         return;
       // Reading the run or linked item: arrows and Page keys scroll it; J and K still move on.
       case "viewer": {
@@ -759,7 +808,8 @@ export function WorkflowInbox({
         } else if (escape) {
           event.preventDefault();
           closeLayerOf(event.target);
-        } else navigate();
+        } else if (event.key === "Enter") confirm();
+        else if (!arm(false)) navigate();
         return;
       }
       case "list":
@@ -815,25 +865,10 @@ export function WorkflowInbox({
         if (runLayer) closeRun();
         else openRunDetail(null);
         return;
-      case "Enter": {
-        if (selected === null || ask === null || armed?.key !== ask.key) return;
-        const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-        if (choice === undefined) return;
-        event.preventDefault();
-        void submit(selected, choice);
-        return;
-      }
+      case "Enter":
+        return confirm();
     }
-    if (/^[1-9]$/.test(event.key) && deciding) {
-      const choice = ask.view.choices[Number(event.key) - 1];
-      if (choice === undefined || pending.has(ask.key)) return;
-      event.preventDefault();
-      // A number only arms the choice; Enter sends it, so a stray key never answers.
-      setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
-        reasonInput.current?.focus();
-      }
-    }
+    arm(false);
   });
   const onFocusMoved = useEffectEvent(() => {
     const focused = document.activeElement;
@@ -869,10 +904,24 @@ export function WorkflowInbox({
     refocusUnderLinked.current = null;
     if (target.isConnected) target.focus({ preventScroll: true });
   });
+  // The list mounts only the rows in view, so the picked one is scrolled to by its index. Only as
+  // the pick changes: an update that reorders the list must not pull it back while it is browsed.
+  const scrolledTo = useRef<string | null>(null);
+  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list's DOM scroller to keep the picked row in view
+  useEffect(() => {
+    const key = current?.key ?? null;
+    // Hidden, the list has no size to scroll in: it scrolls once it shows again.
+    if (key === scrolledTo.current || list.current === null || listHidden) return;
+    scrolledTo.current = key;
+    if (currentIndex >= 0) {
+      void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
+    }
+  });
   // The list is where the keys work, so it takes focus when it appears and nothing else has it.
   // Once per list: a ref is called again on rerenders, some while focus is in passage.
-  const claimedListbox = useRef<HTMLUListElement | null>(null);
-  const attachListbox = (element: HTMLUListElement | null) => {
+  const claimedListbox = useRef<HTMLDivElement | null>(null);
+  const attachListbox = (element: HTMLDivElement | null) => {
     listbox.current = element;
     if (element === null || claimedListbox.current === element) return;
     claimedListbox.current = element;
@@ -886,7 +935,7 @@ export function WorkflowInbox({
   };
 
   if (live.error) {
-    return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
+    return <WorkflowsEmpty title={t("Could not load workflow runs")} description={live.error} />;
   }
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
@@ -897,19 +946,23 @@ export function WorkflowInbox({
       >
         <span className="min-w-0 flex-1 text-muted-foreground">
           <span className="font-medium text-destructive-foreground">
-            {gt("A workflow file has a problem.")}
+            {t("A workflow file has a problem.")}
           </span>{" "}
-          {gt("The last version that did keeps running.")}
+          {t("The last version that did keeps running.")}
         </span>
         <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
-          {gt("Open the file")}
+          {t("Open the file")}
         </Button>
       </div>
     );
+  // Only the server's answer says there is no such run; a dropped connection says why.
+  const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing
-    ? gt("This run is not here")
+    ? lookupFailed
+      ? unlisted.error
+      : t("This run is not here")
     : selectedRunId === null
-      ? gt("This link does not say which run this is from.")
+      ? t("This link does not say which run this is from.")
       : null;
   // Why the linked item cannot show, once that is known; null while it loads or when it shows.
   const viewerProblem =
@@ -920,7 +973,7 @@ export function WorkflowInbox({
         : referencesError !== null
           ? String(referencesError)
           : referencesLoaded
-            ? gt("This run no longer lists it.")
+            ? t("This run no longer lists it.")
             : null;
   const viewer =
     shownTab === null ? null : (
@@ -936,23 +989,37 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
+  const leaveNamed = () => {
+    setNamed(null);
+    setReading(false);
+  };
   const notHere = (
     <WorkflowsEmpty
-      title={gt("This run is not here")}
+      title={t("This run is not here")}
       description={
-        <>
-          {gt("This environment has no run with that link.")}{" "}
-          <button
-            type="button"
-            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              setNamed(null);
-              setReading(false);
-            }}
-          >
-            {gt("Back to the runs")}
-          </button>
-        </>
+        !lookupFailed ? (
+          <>
+            {t("This environment has no run with that link.")} {" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              {t("Back to the runs")}
+            </button>
+          </>
+        ) : (
+          <>
+            {unlisted.error} {" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              {t("Back to the list")}
+            </button>
+          </>
+        )
       }
     />
   );
@@ -966,10 +1033,10 @@ export function WorkflowInbox({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
         <WorkflowsEmpty
-          title={gt("No workflow runs yet")}
+          title={t("No workflow runs yet")}
           description={
             <>
-              {gt(
+              {t(
                 "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
               )}{" "}
               <button
@@ -977,16 +1044,16 @@ export function WorkflowInbox({
                 className="underline underline-offset-2 hover:text-foreground"
                 onClick={onOpenDefinitions}
               >
-                {gt("Definitions")}
+                {t("Definitions")}
               </button>
-              {gt(", or ask an agent to.")}{" "}
+              {t(", or ask an agent to.")}{" "}
               <a
                 href={WORKFLOWS_GUIDE_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="underline underline-offset-2 hover:text-foreground"
               >
-                {gt("Read the guide")}
+                {t("Read the guide")}
               </a>
             </>
           }
@@ -995,7 +1062,6 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
   const previewHidden = !wide && !listHidden;
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
@@ -1021,7 +1087,7 @@ export function WorkflowInbox({
   );
   const loadingRun = (
     <p className="p-4 text-xs text-muted-foreground" role="status">
-      {gt("Loading the run…")}
+      {t("Loading the run…")}
     </p>
   );
 
@@ -1030,7 +1096,7 @@ export function WorkflowInbox({
       {problemAlert}
       <div className="flex min-h-0 min-w-0 flex-1">
         <section
-          aria-label={allRuns ? gt("Workflow runs") : gt("Questions waiting on you")}
+          aria-label={allRuns ? t("Workflow runs") : t("Questions waiting on you")}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
           className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
@@ -1042,8 +1108,8 @@ export function WorkflowInbox({
                 size="sm"
                 type="search"
                 value={filter.text}
-                placeholder={gt("Filter")}
-                aria-label={allRuns ? gt("Filter runs") : gt("Filter questions")}
+                placeholder={t("Filter")}
+                aria-label={allRuns ? t("Filter runs") : t("Filter questions")}
                 onChange={(event) => setFilter({ ...filter, text: event.currentTarget.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === "ArrowDown") {
@@ -1068,13 +1134,13 @@ export function WorkflowInbox({
                     setWorkflow(value ?? EVERY_WORKFLOW);
                   }}
                 >
-                  <SelectTrigger size="sm" fit aria-label={gt("Workflow")}>
+                  <SelectTrigger size="sm" fit aria-label={t("Workflow")}>
                     <SelectValue>
-                      {section === null ? gt("All workflows") : section.name}
+                      {section === null ? t("All workflows") : section.name}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value={EVERY_WORKFLOW}>{gt("All workflows")}</SelectItem>
+                    <SelectItem value={EVERY_WORKFLOW}>{t("All workflows")}</SelectItem>
                     {workflowNames.map((candidate) => (
                       <SelectItem key={candidate.name} value={candidate.name}>
                         <span className="flex items-center gap-2">
@@ -1099,13 +1165,13 @@ export function WorkflowInbox({
                     });
                   }}
                 >
-                  <SelectTrigger size="sm" fit aria-label={gt("Kind of question")}>
+                  <SelectTrigger size="sm" fit aria-label={t("Kind of question")}>
                     <SelectValue>
-                      {filter.kind === null ? gt("All kinds") : kindLabel(filter.kind)}
+                      {filter.kind === null ? t("All kinds") : kindLabel(filter.kind)}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value={EVERY_KIND}>{gt("All kinds")}</SelectItem>
+                    <SelectItem value={EVERY_KIND}>{t("All kinds")}</SelectItem>
                     {[...kindCounts].map(([kind, count]) => (
                       <SelectItem key={kind} value={kind}>
                         <span className="flex w-full items-center gap-3">
@@ -1124,14 +1190,14 @@ export function WorkflowInbox({
                     setFilter({ ...filter, sort: value === "newest" ? "newest" : "oldest" });
                   }}
                 >
-                  <SelectTrigger size="sm" fit aria-label={gt("Order")}>
+                  <SelectTrigger size="sm" fit aria-label={t("Order")}>
                     <SelectValue>
-                      {filter.sort === "oldest" ? gt("Oldest first") : gt("Newest first")}
+                      {filter.sort === "oldest" ? t("Oldest first") : t("Newest first")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value="oldest">{gt("Oldest first")}</SelectItem>
-                    <SelectItem value="newest">{gt("Newest first")}</SelectItem>
+                    <SelectItem value="oldest">{t("Oldest first")}</SelectItem>
+                    <SelectItem value="newest">{t("Newest first")}</SelectItem>
                   </SelectPopup>
                 </Select>
               </>
@@ -1139,87 +1205,93 @@ export function WorkflowInbox({
           </div>
           {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
               the whole pane, clipped at its edges. */}
-          <ScrollArea sizing="flex" viewportTabIndex={-1}>
-            {snapshot === undefined ? (
-              <div role="status" aria-label={gt("Loading workflow runs")} className="py-1">
-                {SKELETON_ROWS.map((index) => (
-                  <div key={index} className="flex h-8 items-center gap-2 px-3">
-                    <span className="size-3.5 rounded-full bg-muted" />
-                    <span
-                      className="h-2.5 rounded bg-muted"
-                      style={{ width: `${40 + ((index * 17) % 45)}%` }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : queue.length === 0 ? (
-              <p className="px-3 py-8 text-center text-xs text-muted-foreground">
-                {allRuns
-                  ? section?.neverRan
-                    ? gt("Has not run yet.")
-                    : gt("No run matches the filter.")
-                  : open.length === 0
-                    ? gt("Nothing waits on you.")
-                    : gt("No question matches the filter.")}
-              </p>
-            ) : (
-              <ul
-                ref={attachListbox}
-                // Where the page puts focus back when what had it goes away, such as a choice
-                // button disabled while its answer is sent; else it lands in the page header.
-                data-workspace-focus-default
-                role="listbox"
-                tabIndex={0}
-                aria-label={allRuns ? gt("Runs") : gt("Questions")}
-                aria-activedescendant={current === null ? undefined : rowId(current.key)}
-                className="group/list py-1 outline-none"
-              >
-                {queue.map((row) => {
+          {snapshot === undefined ? (
+            <div role="status" aria-label={t("Loading workflow runs")} className="flex-1 py-1">
+              {SKELETON_ROWS.map((index) => (
+                <div key={index} className="flex h-8 items-center gap-2 px-3">
+                  <span className="size-3.5 rounded-full bg-muted" />
+                  <span
+                    className="h-2.5 rounded bg-muted"
+                    style={{ width: `${40 + ((index * 17) % 45)}%` }}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : queue.length === 0 ? (
+            <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
+              {allRuns
+                ? section?.neverRan
+                  ? t("Has not run yet.")
+                  : t("No run matches the filter.")
+                : open.length === 0
+                  ? t("Nothing waits on you.")
+                  : t("No question matches the filter.")}
+            </p>
+          ) : (
+            <div
+              ref={attachListbox}
+              // Where the page puts focus back when what had it goes away, such as a choice
+              // button disabled while its answer is sent; else it lands in the page header.
+              data-workspace-focus-default
+              role="listbox"
+              tabIndex={0}
+              aria-label={allRuns ? t("Runs") : t("Questions")}
+              aria-activedescendant={current === null ? undefined : rowId(current.key)}
+              className="group/list flex min-h-0 flex-1 flex-col outline-none"
+            >
+              <InboxList
+                listRef={list}
+                rows={queue}
+                initialIndex={currentIndex}
+                pinnedIndex={currentIndex}
+                renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
                   return (
                     <InboxRowItem
-                      key={row.key}
                       row={row}
+                      index={index}
+                      count={queue.length}
+                      nowMs={nowMs}
                       node={nodeById.get(row.runId) ?? null}
                       kindLabel={kindLabel(row.ask?.kind ?? "")}
                       asks={askOpen(row.ask)}
                       current={row.key === current?.key}
                       answered={
                         answered.get(askKey)?.choice ??
-                        (row.key === closedElsewhere?.key ? gt("Closed elsewhere") : null)
+                        (row.key === closedElsewhere?.key ? t("Closed elsewhere") : null)
                       }
                       pending={pending.get(askKey) ?? null}
                       failed={errors.has(askKey)}
                       onPick={() => pick(row.key)}
                     />
                   );
-                })}
-              </ul>
-            )}
-          </ScrollArea>
+                }}
+              />
+            </div>
+          )}
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate tabular-nums">
               {allRuns
                 ? `${
                     queue.length === 1
-                      ? gt("{count} run", { count: queue.length })
-                      : gt("{count} runs", { count: queue.length })
-                  } · ${gt("{count} waiting on you", { count: waiting })}`
-                : gt("{count} waiting", { count: shownWaiting })}
+                      ? t("{count} run", { count: queue.length })
+                      : t("{count} runs", { count: queue.length })
+                  } · ${t("{count} waiting on you", { count: waiting })}`
+                : t("{count} waiting", { count: shownWaiting })}
               {answered.size === 0
                 ? null
-                : ` · ${gt("{count} answered", { count: answered.size })}`}
+                : ` · ${t("{count} answered", { count: answered.size })}`}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
-                {showSkipped ? gt("Hide skipped") : gt("Show {count} skipped", { count: skipped })}
+                {showSkipped ? t("Hide skipped") : t("Show {count} skipped", { count: skipped })}
               </Button>
             ) : null}
           </footer>
         </section>
         <section
           ref={detailSection}
-          aria-label={allRuns ? gt("The picked run") : gt("The picked question")}
+          aria-label={allRuns ? t("The picked run") : t("The picked question")}
           className={cn("min-h-0 min-w-0 flex-1 flex-col", previewHidden ? "hidden" : "flex")}
         >
           {snapshot === undefined ? (
@@ -1251,7 +1323,7 @@ export function WorkflowInbox({
                         <div className="-ms-2.5 mb-2">
                           <Button size="compact" variant="ghost" onClick={() => setReading(false)}>
                             <ArrowLeftIcon aria-hidden />
-                            {gt("Back to the list")}
+                            {t("Back to the list")}
                           </Button>
                         </div>
                       ),
@@ -1277,7 +1349,7 @@ export function WorkflowInbox({
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
-              keysHere={focusArea === "list"}
+              keysHere={KEY_AREAS.has(focusArea)}
               reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
@@ -1328,11 +1400,59 @@ function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
 }
 
 /**
+ * The rows, of which only those in view are mounted. One clock for the list: as the minute turns,
+ * only the rows in view say their ages again.
+ */
+function InboxList({
+  listRef,
+  rows,
+  initialIndex,
+  pinnedIndex,
+  renderRow,
+}: {
+  readonly listRef: React.RefObject<LegendListRef | null>;
+  readonly rows: ReadonlyArray<WorkflowInboxRow>;
+  readonly initialIndex: number;
+  /** Kept mounted while scrolled away, so `aria-activedescendant` always names a row. */
+  readonly pinnedIndex: number;
+  /** Rows in view render again whenever this changes, so it closes over all they read. */
+  readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
+}) {
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  return (
+    <LegendList<WorkflowInboxRow>
+      ref={listRef}
+      data={rows}
+      keyExtractor={(row) => row.key}
+      renderItem={({ item, index }) => renderRow(item, index, nowMs)}
+      extraData={{ renderRow, nowMs }}
+      {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
+      // The listbox around it is the Tab stop; Chromium would make this scroller one too. A click
+      // on a row still focuses the scroller, so focus moves on to the listbox, where the keys work.
+      tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.currentTarget.closest<HTMLElement>("[role=listbox]")?.focus({ preventScroll: true });
+      }}
+      // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
+      estimatedItemSize={32}
+      {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}
+      // Legend counts style padding (not class padding) in its size and row positions.
+      style={{ paddingTop: 4, paddingBottom: 4 }}
+      className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
+    />
+  );
+}
+
+/**
  * One row, the same in either scope: what it is, its title, its run's progress, where it stands
  * and since when. A row with a question open says the question's kind, in the colour of waiting.
  */
 function InboxRowItem({
   row,
+  index,
+  count,
+  nowMs,
   node,
   kindLabel,
   asks,
@@ -1343,6 +1463,9 @@ function InboxRowItem({
   onPick,
 }: {
   readonly row: WorkflowInboxRow;
+  readonly index: number;
+  readonly count: number;
+  readonly nowMs: number;
   readonly node: WorkflowRunNode | null;
   readonly kindLabel: string;
   /** A question is open on it, to decide here. */
@@ -1355,12 +1478,14 @@ function InboxRowItem({
 }) {
   const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
   return (
-    <li
+    <div
       id={rowId(row.key)}
       role="option"
       aria-selected={current}
+      // Only the rows in view are in the page, so each says where it is in the whole list.
+      aria-posinset={index + 1}
+      aria-setsize={count}
       data-inbox-row={row.key}
-      ref={current ? keepInView : undefined}
       className={cn(
         "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
         current
@@ -1395,34 +1520,34 @@ function InboxRowItem({
           >
             {answered ?? pending ?? kindLabel}
           </span>
-          <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} />
+          <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
         </>
       ) : (
-        <RunPhase node={node} />
+        <RunPhase node={node} nowMs={nowMs} />
       )}
-    </li>
+    </div>
   );
 }
 
-function RunPhase({ node }: { readonly node: WorkflowRunNode }) {
-  const phase = useWorkflowRunPhase(node);
+function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
+  const phase = useWorkflowRunPhase(node, nowMs);
   return (
     <>
       <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
         {phase.text}
       </span>
-      <RowAge value={phase.since} />
+      <RowAge value={phase.since} nowMs={nowMs} />
     </>
   );
 }
 
-function RowAge({ value }: { readonly value: string | null }) {
+function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
   return (
     <span
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : <RelativeLabel value={value} />}
+      {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>
   );
 }
@@ -1486,7 +1611,7 @@ function InboxPreview({
   /** The question's run, shown in place of the question, under any linked item. */
   readonly runDetail: ReactNode;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
@@ -1501,7 +1626,7 @@ function InboxPreview({
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={gt("Back to the list")}
+            aria-label={t("Back to the list")}
             onClick={onBack}
           >
             <ArrowLeftIcon />
@@ -1515,13 +1640,13 @@ function InboxPreview({
             <span className="font-medium text-foreground/80">{kindLabel}</span>
             <span>{run?.workflow}</span>
             <span>
-              {gt("asked")} <RelativeLabel value={ask.question.askedAt} />
+              {t("asked")} <RelativeLabel value={ask.question.askedAt} />
             </span>
           </p>
           {links.inApp.length === 0 && links.external.length === 0 ? null : (
             <div
               role="group"
-              aria-label={gt("Linked items")}
+              aria-label={t("Linked items")}
               className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5"
             >
               {links.inApp.map((reference, index) => (
@@ -1564,7 +1689,7 @@ function InboxPreview({
             onClick={(event) => onOpenRun(event.currentTarget)}
           >
             <PanelsTopLeftIcon aria-hidden />
-            {gt("Open run")}
+            {t("Open run")}
             <Kbd>O</Kbd>
           </Button>
         </div>
@@ -1591,14 +1716,14 @@ function InboxPreview({
       <div className="shrink-0 border-t bg-card px-4 py-3">
         {closedElsewhere ? (
           <p className="text-sm text-muted-foreground">
-            {gt(
+            {t(
               "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
             )}
           </p>
         ) : answered !== null ? (
           <p className="flex items-center gap-2 text-sm">
             <CheckIcon aria-hidden className="size-4 text-success" />
-            {gt("Answered {choice}. The run goes on without you.", { choice: answered })}
+            {t("Answered {choice}. The run goes on without you.", { choice: answered })}
           </p>
         ) : (
           <>
@@ -1641,28 +1766,28 @@ function InboxPreview({
                 rows={2}
                 value={reason}
                 disabled={locked}
-                aria-label={gt("Reason for {title}", { title: view.title })}
-                placeholder={gt("Reason (r). Goes with whichever answer you pick.")}
+                aria-label={t("Reason for {title}", { title: view.title })}
+                placeholder={t("Reason (r). Goes with whichever answer you pick.")}
                 onChange={(event) => onReason(event.currentTarget.value)}
               />
             </div>
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
               {pending !== null ? (
                 <span className="text-muted-foreground">
-                  {gt("Sending {choice}…", { choice: pending })}
+                  {t("Sending {choice}…", { choice: pending })}
                 </span>
               ) : error !== null ? (
                 <span className="text-destructive-foreground">
-                  {gt("Not answered: {error}. Nothing changed; try again.", { error })}
+                  {t("Not answered: {error}. Nothing changed; try again.", { error })}
                 </span>
               ) : armedChoice !== null ? (
                 <>
                   <span>
                     {needsReason
-                      ? gt("{choice} needs a reason. Write it, then press", {
+                      ? t("{choice} needs a reason. Write it, then press", {
                           choice: armedChoice.value,
                         })
-                      : gt("Answer {choice}? Press", { choice: armedChoice.value })}
+                      : t("Answer {choice}? Press", { choice: armedChoice.value })}
                   </span>
                   <Kbd>
                     {needsReason || (armedChoice.requireReason === true && reasonFocused)
@@ -1672,19 +1797,19 @@ function InboxPreview({
                       : "Enter"}
                   </Kbd>
                   <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
-                    {gt("Cancel")}
+                    {t("Cancel")}
                     <Kbd>Esc</Kbd>
                   </Button>
                 </>
               ) : !canAnswer ? (
                 <span className="text-muted-foreground">
-                  {gt("You can read this question but not answer it here.")}
+                  {t("You can read this question but not answer it here.")}
                 </span>
               ) : (
                 <span className="text-muted-foreground">
                   {keysHere
-                    ? gt("Pick with a number, then confirm with Enter, or click a choice.")
-                    : gt("Click a choice, or press Esc and pick with a number.")}
+                    ? t("Pick with a number, then confirm with Enter, or click a choice.")
+                    : t("Click a choice, or press Esc and pick with a number.")}
                 </span>
               )}
             </div>
@@ -1710,14 +1835,14 @@ function RunContext({
   readonly runTitle: string;
   readonly onBack: () => void;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const asks = ask.view.title.trim() === runTitle.trim() ? null : ask.view.title;
   return (
     <div className="mb-3 space-y-0.5">
       <div className="-ms-2.5 flex items-center gap-1">
         <Button size="compact" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
-          {gt("Back to decision")}
+          {t("Back to decision")}
           <Kbd>Esc</Kbd>
         </Button>
       </div>
@@ -1726,7 +1851,7 @@ function RunContext({
         {asks === null ? null : <span className="min-w-0 truncate text-foreground/80">{asks}</span>}
         <span aria-hidden>·</span>
         <span>
-          {gt("asked")} <RelativeLabel value={ask.question.askedAt} />
+          {t("asked")} <RelativeLabel value={ask.question.askedAt} />
         </span>
       </p>
     </div>
@@ -1773,7 +1898,7 @@ function RunLayer({
   readonly covered: boolean;
   readonly children: ReactNode;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   return (
     // Its own stacking context: the timeline's marks must not show through a layer over it.
     <div
@@ -1785,7 +1910,7 @@ function RunLayer({
         ref={scrollRef}
         role="region"
         tabIndex={-1}
-        aria-label={gt("The run")}
+        aria-label={t("The run")}
         className="@container/feed min-h-0 flex-1 overflow-y-auto outline-none"
       >
         {children}
@@ -1824,7 +1949,7 @@ function LinkedViewer({
   readonly scrollRef: (element: HTMLDivElement | null) => void;
   readonly onBack: () => void;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const openReferencePage = useOpenReferencePage(environmentId);
   // A subject read from the run list says nothing of its state; the panel only shows one it has.
   const full: WorkflowRunReference | null =
@@ -1835,7 +1960,7 @@ function LinkedViewer({
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
         <Button size="compact" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
-          {backTo === "run" ? gt("Back to run") : gt("Back to question")}
+          {backTo === "run" ? t("Back to run") : t("Back to question")}
           <Kbd>Esc</Kbd>
         </Button>
         <span className="flex-1" />
@@ -1843,7 +1968,7 @@ function LinkedViewer({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Open on its own page")}
+            aria-label={t("Open on its own page")}
             onClick={openPage}
           >
             <Maximize2Icon />
@@ -1853,7 +1978,7 @@ function LinkedViewer({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Open on the web")}
+            aria-label={t("Open on the web")}
             render={<a href={reference.url} target="_blank" rel="noreferrer" />}
           >
             <ExternalLinkIcon />
@@ -1864,7 +1989,7 @@ function LinkedViewer({
         ref={scrollRef}
         role="region"
         tabIndex={-1}
-        aria-label={gt("Linked item")}
+        aria-label={t("Linked item")}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
       >
         {"thread" in tab && runProblem === null ? (
@@ -1877,7 +2002,7 @@ function LinkedViewer({
           />
         ) : full === null ? (
           <p className="p-4 text-xs text-muted-foreground" role="status">
-            {problem ?? gt("Loading…")}
+            {problem ?? t("Loading…")}
           </p>
         ) : (
           <WorkflowReferencePanel
@@ -1893,12 +2018,12 @@ function LinkedViewer({
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
 function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const steps = all.filter((step) => step.kind !== "ask");
   if (steps.length === 0) return null;
   return (
     <section className="mt-4 border-t pt-3">
-      <h4 className="text-xs font-medium text-muted-foreground">{gt("What the run did")}</h4>
+      <h4 className="text-xs font-medium text-muted-foreground">{t("What the run did")}</h4>
       <ul className="mt-1.5 space-y-1 text-xs">
         {steps.map((step) => (
           <li key={step.name} className="flex min-w-0 gap-2">
@@ -1935,26 +2060,26 @@ function QueueClear({
   readonly hiddenWaiting: number;
   readonly onShowAll: () => void;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
       <CheckIcon aria-hidden className="size-6 text-success" />
       <p className="text-sm font-medium">
-        {answered === 0 ? gt("Nothing here waits on you.") : gt("Queue clear.")}
+        {answered === 0 ? t("Nothing here waits on you.") : t("Queue clear.")}
       </p>
       <p className="text-xs text-muted-foreground">
         {answered === 0
           ? null
-          : `${gt("{count} answered in this session.", { count: answered })}${hiddenWaiting > 0 ? " " : ""}`}
+          : `${t("{count} answered in this session.", { count: answered })}${hiddenWaiting > 0 ? " " : ""}`}
         {hiddenWaiting > 0
           ? hiddenWaiting === 1
-            ? gt("{count} more waits outside this filter.", { count: hiddenWaiting })
-            : gt("{count} more wait outside this filter.", { count: hiddenWaiting })
+            ? t("{count} more waits outside this filter.", { count: hiddenWaiting })
+            : t("{count} more wait outside this filter.", { count: hiddenWaiting })
           : null}
       </p>
       {hiddenWaiting > 0 ? (
         <Button size="sm" variant="outline" onClick={onShowAll}>
-          {gt("Show all")}
+          {t("Show all")}
         </Button>
       ) : null}
     </div>
@@ -1992,57 +2117,57 @@ function ShortcutLegend({
   readonly deciding: boolean;
   readonly hasLinks: boolean;
 }) {
-  const { t: gt } = useTranslation();
+  const { t } = useTranslation();
   const backHint =
     back === "decision"
-      ? gt("back to the decision")
+      ? t("back to the decision")
       : back === "run"
-        ? gt("back to the run")
-        : gt("back to the list");
+        ? t("back to the run")
+        : t("back to the list");
   return (
     <footer
-      aria-label={gt("Keyboard shortcuts")}
+      aria-label={t("Keyboard shortcuts")}
       className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 text-xs text-muted-foreground"
     >
       {area === "viewer" ? (
         <>
-          <Hint keys={["↑", "↓"]}>{gt("scroll")}</Hint>
-          <Hint keys={["Tab"]}>{gt("its controls")}</Hint>
-          <Hint keys={["J", "K"]}>{gt("move")}</Hint>
+          <Hint keys={["↑", "↓"]}>{t("scroll")}</Hint>
+          <Hint keys={["Tab"]}>{t("its controls")}</Hint>
+          <Hint keys={["J", "K"]}>{t("move")}</Hint>
           <Hint keys={["Esc"]}>{backHint}</Hint>
         </>
       ) : area === "viewer-control" || area === "viewer-widget" ? (
         <>
-          {area === "viewer-control" ? <Hint keys={["J", "K"]}>{gt("move")}</Hint> : null}
-          <Hint keys={["Tab", "⇧ Tab"]}>{gt("move between controls")}</Hint>
+          {area === "viewer-control" ? <Hint keys={["J", "K"]}>{t("move")}</Hint> : null}
+          <Hint keys={["Tab", "⇧ Tab"]}>{t("move between controls")}</Hint>
           {area === "viewer-control" ? <Hint keys={["Esc"]}>{backHint}</Hint> : null}
         </>
       ) : area === "field" || area === "widget" ? (
-        <Hint keys={["Esc"]}>{gt("back to the list")}</Hint>
+        <Hint keys={["Esc"]}>{t("back to the list")}</Hint>
       ) : area === "outside" ? null : area === "control" || area === "page" ? (
         <>
-          <Hint keys={["J", "K"]}>{gt("move")}</Hint>
+          <Hint keys={["J", "K"]}>{t("move")}</Hint>
           {area === "control" ? (
             <>
-              <Hint keys={["Enter"]}>{gt("press")}</Hint>
-              <Hint keys={["Esc"]}>{gt("back to the list")}</Hint>
+              <Hint keys={["Enter"]}>{t("press")}</Hint>
+              <Hint keys={["Esc"]}>{t("back to the list")}</Hint>
             </>
           ) : null}
         </>
       ) : (
         <>
-          <Hint keys={["J", "K"]}>{gt("move")}</Hint>
+          <Hint keys={["J", "K"]}>{t("move")}</Hint>
           {deciding ? (
             <>
-              <Hint keys={["1–9"]}>{gt("pick a choice")}</Hint>
-              <Hint keys={["Enter"]}>{gt("confirm")}</Hint>
-              <Hint keys={["Esc"]}>{gt("cancel")}</Hint>
+              <Hint keys={["1–9"]}>{t("pick a choice")}</Hint>
+              <Hint keys={["Enter"]}>{t("confirm")}</Hint>
+              <Hint keys={["Esc"]}>{t("cancel")}</Hint>
             </>
           ) : null}
-          {hasLinks ? <Hint keys={["L"]}>{gt("open linked item")}</Hint> : null}
-          {deciding ? <Hint keys={["R"]}>{gt("reason")}</Hint> : null}
-          <Hint keys={["O"]}>{deciding ? gt("open run") : gt("read the run")}</Hint>
-          <Hint keys={["/"]}>{gt("filter")}</Hint>
+          {hasLinks ? <Hint keys={["L"]}>{t("open linked item")}</Hint> : null}
+          {deciding ? <Hint keys={["R"]}>{t("reason")}</Hint> : null}
+          <Hint keys={["O"]}>{deciding ? t("open run") : t("read the run")}</Hint>
+          <Hint keys={["/"]}>{t("filter")}</Hint>
         </>
       )}
     </footer>

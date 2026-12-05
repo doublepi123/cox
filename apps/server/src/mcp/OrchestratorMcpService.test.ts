@@ -981,6 +981,7 @@ describe("OrchestratorMcpService", () => {
   const cancelOverRaisedGrandchild = (child: {
     readonly deleted: boolean;
     readonly raisedDuringStop?: boolean;
+    readonly stopParent?: boolean;
   }) =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-cancel-grandchild-parent");
@@ -1058,7 +1059,7 @@ describe("OrchestratorMcpService", () => {
             ),
           dispatch: (command) =>
             Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.as({} as never),
+              Effect.as({ storedEvents: [] } as never),
             ),
           stopDelegatedTasks: () =>
             Effect.gen(function* () {
@@ -1132,6 +1133,19 @@ describe("OrchestratorMcpService", () => {
       const outcome = yield* cancelOverRaisedGrandchild({ deleted: false, raisedDuringStop: true });
       assert.equal(outcome.code, "runtime_mode_escalation_denied");
       assert.isFalse(outcome.stoppedBelow);
+    }),
+  );
+
+  it.effect("stops a thread's tasks within the caller's modes", () =>
+    Effect.gen(function* () {
+      const outcome = yield* cancelOverRaisedGrandchild({
+        deleted: false,
+        raisedDuringStop: true,
+        stopParent: true,
+      });
+      assert.equal(outcome.code, "runtime_mode_escalation_denied");
+      assert.isFalse(outcome.stoppedBelow);
+      assert.deepInclude(outcome.dispatched[0], { type: "thread.stop", stopDelegatedTasks: false });
     }),
   );
 

@@ -173,6 +173,36 @@ export const make = Effect.gen(function* () {
     readonly number: number;
   }) => Cache.get(mergeRequestDetails, detailKey(input));
 
+  const forgetChangeRequestReads = (scope?: {
+    readonly repository: string;
+    readonly number?: number;
+    readonly host?: string;
+  }) =>
+    Cache.keys(mergeRequestDetails).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter((key) => {
+            if (scope === undefined) return true;
+            const [, repository, number, host] = JSON.parse(key) as [
+              string,
+              string,
+              number,
+              string,
+            ];
+            return (
+              repository.toLowerCase() === scope.repository.toLowerCase() &&
+              (scope.number === undefined || number === scope.number) &&
+              (scope.host === undefined || host.toLowerCase() === scope.host.toLowerCase())
+            );
+          }),
+          (key) => Cache.invalidate(mergeRequestDetails, key),
+          { discard: true },
+        ),
+      ),
+    );
+
+  // Dropped on both sides, as the service does with its own reads: a read that starts while the
+  // write is in flight must not outlive it.
   const writing =
     <
       I extends {
@@ -187,7 +217,7 @@ export const make = Effect.gen(function* () {
       write: (input: I) => Effect.Effect<A, E>,
     ) =>
     (input: I): Effect.Effect<A, E> => {
-      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      const invalidate = forgetChangeRequestReads(input);
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 

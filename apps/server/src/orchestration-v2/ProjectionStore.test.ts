@@ -39,6 +39,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
+
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -97,8 +98,12 @@ const traceSqlStatements = () => {
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
-  const shells = (yield* store.getShellSnapshot({ location: "active" })).threads;
-  const index = yield* store.listActiveShellIndex();
+  const snapshot = yield* store.getShellSnapshot({ location: "active" });
+  const shells = snapshot.threads;
+  const { statements, tracer } = traceSqlStatements();
+  const index = yield* store.listActiveShellIndex().pipe(Effect.withTracer(tracer));
+  assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
+
   const iso = (value: DateTime.Utc | null | undefined) =>
     value == null ? null : DateTime.formatIso(value);
   const trimmed = (
@@ -2355,6 +2360,85 @@ it.effect("SQL list older settled threads below a cursor", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a new settlement of a worktree thread queues its settle script in the same write", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, day));
+    const create = (name: string, worktreePath: string | null) =>
+      store.apply({
+        id: EventId.make(`event:settle-script:${name}:created`),
+        type: "thread.created",
+        threadId: ThreadId.make(`thread:settle-script:${name}`),
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: ThreadId.make(`thread:settle-script:${name}`),
+          projectId: ProjectId.make("project:a"),
+          title: name,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: ThreadId.make(`thread:settle-script:${name}`),
+          },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          snoozedUntil: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    const settle = (name: string, day: number) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make(`thread:settle-script:${name}`));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:${name}:settled:${day}`),
+          type: "thread.settled",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, settledOverride: "settled", settledAt: at(day) },
+        });
+      });
+    const queued = () =>
+      sql<{ readonly threadId: string; readonly settledAt: string }>`
+        SELECT thread_id AS "threadId", settled_at AS "settledAt"
+        FROM pending_settle_scripts ORDER BY thread_id
+      `;
+    yield* create("worktree", "/worktrees/a");
+    yield* create("local", null);
+
+    yield* settle("worktree", 1);
+    yield* settle("local", 1);
+    assert.deepEqual(yield* queued(), [
+      { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(1)) },
+    ]);
+
+    // Once its script ran, a re-emitted settlement with the same settledAt does not queue it again.
+    yield* sql`DELETE FROM pending_settle_scripts`;
+    yield* settle("worktree", 1);
+    assert.deepEqual(yield* queued(), []);
+
+    yield* settle("worktree", 2);
+    assert.deepEqual(yield* queued(), [
+      { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// regression: #25806 pending request cards outlive the history window that drops their turn
 it.effect("SQL snapshot windows keep cards for requests still pending", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

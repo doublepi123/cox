@@ -1,80 +1,103 @@
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
-import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import { render } from "../../../test/render";
+import { updateClientSettings } from "../../hooks/useSettings";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT, storedSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
-it("keeps the row-layout editor open after moving an item to another line", async () => {
-  const previousLayout = getClientSettings().sidebarRowLayout;
-  await using _cleanup = {
-    [Symbol.asyncDispose]: () => updateClientSettings({ sidebarRowLayout: previousLayout }),
-  };
-  await using screen = await render(<SidebarRowLayoutRow />);
-  await userEvent.click(screen.getByRole("button", { name: "Customize" }));
-  const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
-  await expect.element(dialog).toBeVisible();
-  const item = Array.from(dialog.element().querySelectorAll<HTMLElement>("[draggable=true]")).find(
-    (candidate) => candidate.textContent?.includes("Project name"),
-  );
-  const target = dialog.getByRole("heading", { name: "Hidden items" }).element().closest("section");
-  if (!item || !target) throw new Error("Expected a draggable item and the hidden lane");
-  const dataTransfer = new DataTransfer();
-  await act(() => {
-    item.dispatchEvent(
-      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
-    );
-  });
-  await act(() => {
-    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
-  });
-  await expect
-    .poll(() =>
-      Array.from(
-        target.querySelectorAll("[draggable=true]"),
-        (row) => row.firstElementChild?.textContent,
-      ),
-    )
-    .toContain("Project name");
-  await expect.element(dialog).toBeVisible();
-});
+// Each test drags the spacer before the project name, which the next one would otherwise start with.
+const resetLayout = () =>
+  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(DEFAULT_SIDEBAR_ROW_LAYOUT) });
 
-it("announces an Escape-cancelled layout drag and keeps the dialog open", async () => {
-  await page.viewport(1280, 900);
-  await using screen = await render(<SidebarRowLayoutRow />);
-  await userEvent.click(screen.getByRole("button", { name: "Customize" }));
-  const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
-  await expect.element(dialog).toBeVisible();
+describe("SidebarRowLayoutRow", () => {
+  // A release outside the dialog leaves its outside-press handler armed, and the next click inside
+  // closes the dialog.
+  it("releases a dragged layout item inside the dialog", async () => {
+    // At the default narrow viewport the overlay ends up away from the pointer, so the release
+    // never lands on it.
+    await page.viewport(1280, 900);
+    await resetLayout();
+    await using screen = await render(<SidebarRowLayoutRow />);
+    await userEvent.click(screen.getByRole("button", { name: "Customize" }));
+    const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
+    await expect.element(dialog).toBeVisible();
 
-  const item = Array.from(dialog.element().querySelectorAll<HTMLElement>("[draggable=true]")).find(
-    (candidate) => candidate.textContent?.includes("Project name"),
-  );
-  if (item === undefined) throw new Error("Could not find the project name layout item");
-  const before = Array.from(item.parentElement!.querySelectorAll<HTMLElement>("[draggable=true]"));
-  const dataTransfer = new DataTransfer();
-  const pointer = (type: string, clientX: number) =>
-    new PointerEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      pointerId: 1,
-      isPrimary: true,
-      button: 0,
-      buttons: type === "pointerup" ? 0 : 1,
-      clientX,
+    const releases: EventTarget[] = [];
+    const record = (event: MouseEvent) => {
+      if (event.target) releases.push(event.target);
+    };
+    document.addEventListener("mouseup", record, true);
+    try {
+      await userEvent.dragAndDrop(
+        dialog.getByRole("button", { name: "Move Spacer" }).first(),
+        dialog.getByRole("button", { name: "Move Project name" }),
+        { steps: 10 },
+      );
+    } finally {
+      document.removeEventListener("mouseup", record, true);
+    }
+
+    const topLine = [
+      ...dialog.element().querySelectorAll<HTMLElement>("[data-layout-item-line=top]"),
+    ];
+    expect(topLine.map((item) => item.dataset.layoutKey)).toEqual([
+      "projectIcon",
+      "spacer-0",
+      "projectName",
+      "time",
+    ]);
+    expect(releases).toHaveLength(1);
+    expect(dialog.element().contains(releases[0] as Node)).toBe(true);
+  });
+
+  it("drops at the release point when the last move has not rendered yet", async () => {
+    await page.viewport(1280, 900);
+    await resetLayout();
+    await using screen = await render(<SidebarRowLayoutRow />);
+    await userEvent.click(screen.getByRole("button", { name: "Customize" }));
+    const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
+    await expect.element(dialog).toBeVisible();
+
+    const center = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    };
+    const spacerChip = dialog.getByRole("button", { name: "Move Spacer" }).first();
+    const spacer = spacerChip.element();
+    const from = center(spacer);
+    const to = center(dialog.getByRole("button", { name: "Move Project name" }).element());
+    const pointer = (type: string, point: { x: number; y: number }, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: point.x,
+        clientY: point.y,
+      });
+
+    spacer.dispatchEvent(pointer("pointerdown", from, 1));
+    spacer.dispatchEvent(pointer("pointermove", { x: from.x - 10, y: from.y }, 1));
+    await expect.element(spacerChip).toHaveAttribute("aria-pressed", "true");
+    // Move and release in one task, so no render reports the move before the drop.
+    const under = document.elementFromPoint(to.x, to.y)!;
+    under.dispatchEvent(pointer("pointermove", to, 1));
+    under.dispatchEvent(pointer("pointerup", to, 0));
+
+    await vi.waitFor(() => {
+      const topLine = [
+        ...dialog.element().querySelectorAll<HTMLElement>("[data-layout-item-line=top]"),
+      ];
+      expect(topLine.map((item) => item.dataset.layoutKey)).toEqual([
+        "projectIcon",
+        "spacer-0",
+        "projectName",
+        "time",
+      ]);
     });
-  await act(() => item.dispatchEvent(pointer("pointerdown", 10)));
-  await act(() => item.dispatchEvent(pointer("pointermove", 30)));
-  await act(() => {
-    item.dispatchEvent(
-      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
-    );
   });
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(dialog.getByRole("status")).toHaveTextContent("Put Project name back.");
-  await expect.element(dialog).toBeVisible();
-  expect(Array.from(item.parentElement!.querySelectorAll<HTMLElement>("[draggable=true]"))).toEqual(
-    before,
-  );
 });

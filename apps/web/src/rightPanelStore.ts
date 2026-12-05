@@ -9,6 +9,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
@@ -81,7 +82,6 @@ export type RightPanelSurface =
 
 const RIGHT_PANEL_STORAGE_KEY = "cox:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 14;
-
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
   ThreadId.make("pull-requests-panel"),
@@ -308,6 +308,20 @@ export function pullRequestSurfaceId(target: {
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
   const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
   return `pull-request:${scope}${encodeURIComponent(target.projectId)}:${host}${encodeURIComponent(target.repository)}:${target.number}`;
+}
+
+/**
+ * A host-less pull request (a legacy thread link, an old saved tab) still names its host in its
+ * URL, which need not be the project's: a Source PR in a GitHub checkout is not a GitHub PR.
+ */
+export function withPullRequestUrlHost<
+  T extends { readonly host?: string | undefined; readonly url?: string; readonly number: number },
+>(target: T): T {
+  if (typeof target.host === "string" || typeof target.url !== "string") return target;
+  const link = sourceControlClients.parseChangeRequestUrl(target.url)?.link;
+  return link === undefined || link.number !== target.number
+    ? target
+    : { ...target, host: (link.authority ?? link.host).toLowerCase() };
 }
 
 export function pullRequestSurface(target: {
@@ -554,7 +568,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
-              const surfaces = Array.isArray(validThreadState?.surfaces)
+              const renamedSurfaceIds = new Map<unknown, string>();
+              const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "plan" || kind === "agents") return [];
@@ -591,12 +606,15 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         return [];
                       }
                       const { environmentId, ...rest } = surface;
-                      return [
-                        pullRequestSurface({
+                      const migrated = pullRequestSurface(
+                        withPullRequestUrlHost({
                           ...rest,
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
-                      ];
+                      );
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      return [migrated];
                     }
                     if (surface.kind !== "terminal") return [surface];
                     if (
@@ -632,12 +650,16 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
+              const surfaces = migratedSurfaces;
               const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
+              const renamedActiveSurfaceId = renamedSurfaceIds.get(rawActiveSurfaceId);
               const persistedActiveSurfaceId = surfaces.some(
                 (surface) => surface.id === rawActiveSurfaceId,
               )
                 ? (rawActiveSurfaceId ?? null)
-                : rawActiveSurfaceId === "pull-request"
+                : typeof renamedActiveSurfaceId === "string"
+                  ? renamedActiveSurfaceId
+                  : rawActiveSurfaceId === "pull-request"
                   ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
                   : null;
               const isOpen =

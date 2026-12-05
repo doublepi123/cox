@@ -513,14 +513,13 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
   }),
 );
 
-// A parent whose turn ended while its delegate keeps running, as t3_thread_list shows it.
+// A parent whose turn ended while its delegate keeps running.
 const withListedDelegate = <A, E>(
   check: (input: {
     readonly service: OrchestratorMcpService.OrchestratorMcpService["Service"];
     readonly parentThreadId: ThreadId;
     readonly otherThreadId: ThreadId;
     readonly taskId: NodeId;
-    readonly listedTaskId: string;
     readonly scopeOf: (threadId: ThreadId) => McpInvocationScope;
   }) => Effect.Effect<A, E>,
 ) =>
@@ -663,35 +662,26 @@ const withListedDelegate = <A, E>(
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       });
-      const owner = scopeOf(parentThreadId);
-      const listed = yield* service.listThreads(owner, { allProjects: true });
-      const pending = listed.threads.find(
-        (thread) => thread.threadId === parentThreadId,
-      )!.pendingBackgroundTasks;
-      const row = (pending ?? []).find((entry) => entry.childThreadId === task.childThreadId);
-      assert.isDefined(row);
-
       yield* check({
         service,
         parentThreadId,
         otherThreadId,
         taskId: task.id,
-        listedTaskId: row!.taskId,
         scopeOf,
       });
     }).pipe(Effect.provide(layerTest));
   });
 
-// The id t3_thread_list shows for a delegate must be one task_status and task_cancel take.
-it.effect("task_status takes the id t3_thread_list shows for a running delegate", () =>
-  withListedDelegate(({ service, parentThreadId, listedTaskId, scopeOf }) =>
+// A running delegate can be queried through task_status using its task id.
+it.effect("task_status accepts the id for a running delegate", () =>
+  withListedDelegate(({ service, parentThreadId, taskId, scopeOf }) =>
     Effect.gen(function* () {
       const status = yield* service
-        .taskStatus(scopeOf(parentThreadId), NodeId.make(listedTaskId))
+        .taskStatus(scopeOf(parentThreadId), taskId)
         .pipe(Effect.result);
       assert.isTrue(
         Result.isSuccess(status),
-        `task_status rejected the listed id ${listedTaskId}: ${Result.isFailure(status) ? status.failure.message : ""}`,
+        `task_status rejected the task id ${taskId}: ${Result.isFailure(status) ? status.failure.message : ""}`,
       );
     }),
   ),

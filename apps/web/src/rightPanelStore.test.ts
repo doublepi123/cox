@@ -9,6 +9,7 @@ import {
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
+  withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelVisibility,
@@ -378,6 +379,131 @@ describe("rightPanelStore", () => {
       },
     });
     expect(selectThreadRightPanelState(migrated.byThreadKey, refA).maximized).toBe(true);
+  });
+
+  it("opens a side chat once per thread", () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    store.openSideChat(refA, child);
+    store.open(refA, "diff");
+    store.openSideChat(refA, child);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual(["side-chat:child", "diff"]);
+  });
+
+  it("drops unsupported peer links while migrating supported tabs", () => {
+    const linked = {
+      id: "linked-thread:stale-id",
+      kind: "linked-thread",
+      viaEnvironmentId: "env-1",
+      environmentId: "env-b",
+      threadId: "there",
+      label: "fs-17",
+    };
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "linked-thread:stale-id",
+          surfaces: [
+            linked,
+            { ...linked, id: "linked-thread:no-thread", threadId: undefined },
+            { id: "hologram:1", kind: "hologram" },
+            null,
+            { id: "diff", kind: "diff" },
+          ],
+        },
+      },
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    });
+  });
+
+  it("keeps side chat separate from its owning thread", () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    store.openSideChat(refA, refA.threadId);
+    store.openSideChat(refA, child);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual(["side-chat:child"]);
+  });
+
+  // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
+  it("takes a host-less pull request's host from its URL", () => {
+    const sourcePullRequest = {
+      projectId: "project-a",
+      repository: "pingdotgg/t3code",
+      number: 49038,
+      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+    };
+    const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
+    expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
+      ...sourcePullRequest,
+      host: "source.tanstack.com",
+    });
+    expect(withPullRequestUrlHost({ ...sourcePullRequest, host: "github.com" }).host).toBe(
+      "github.com",
+    );
+
+    const hostless = { ...sourcePullRequest, id: pullRequestSurfaceId(sourcePullRequest) };
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: hostless.id,
+          surfaces: [{ ...hostless, kind: "pull-request" }],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    expect(panel.surfaces).toEqual([hosted]);
+    expect(panel.activeSurfaceId).toBe(hosted.id);
+
+    // Saved beside the hosted tab of the same PR, the two become one, keeping the active tab.
+    const both = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: hostless.id,
+          surfaces: [
+            { ...hosted, detailTab: "summary" },
+            { ...hostless, kind: "pull-request", detailTab: "code" },
+          ],
+        },
+      },
+    });
+    const merged = selectThreadRightPanelState(both.byThreadKey, refA);
+    expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
+    expect(merged.activeSurfaceId).toBe(hosted.id);
+  });
+
+  it("keeps side chat tabs saved before they became thread surfaces", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "side-chat:side",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "side-chat:side", kind: "side-chat", threadId: "side" },
+            { id: "side-chat:gone", kind: "side-chat" },
+            { id: "thread:stale", kind: "thread", threadId: "sub" },
+          ],
+        },
+      },
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "thread:side",
+      surfaces: [
+        { id: "diff", kind: "diff" },
+        { id: "thread:side", kind: "thread", threadId: "side" },
+        { id: "thread:sub", kind: "thread", threadId: "sub" },
+      ],
+    });
   });
 
   it("drops the legacy singleton terminal surface during migration", () => {

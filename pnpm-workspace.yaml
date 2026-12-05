@@ -39,6 +39,7 @@ catalog:
   "@types/ws": 8.18.2
   effect: 4.1.6
   jose: 6.2.2
+  jsonc-parser: 3.3.1
   lightningcss: 1.33.0
   react: 19.3.0
   react-dom: 19.3.0

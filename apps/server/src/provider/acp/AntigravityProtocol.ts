@@ -9,18 +9,17 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type {
+  AcpAdapterV2Flavor,
+  AcpPromptSteerBoundary,
+} from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
-
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import {
-  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-  MAX_TOOL_OUTPUT_IMAGES,
-} from "@t3tools/shared/toolOutput";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, MAX_TOOL_OUTPUT_IMAGES } from "@t3tools/shared/toolOutput";
 import {
   extractMcpToolCallIdentity,
   type AcpToolCallState,
@@ -519,7 +518,8 @@ export function normalizeAntigravitySessionUpdate(
     const decoded = Option.getOrUndefined(
       decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
     );
-    const kept = decoded === undefined ? [] : [decoded];
+    // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
+    const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
@@ -989,4 +989,58 @@ export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCall
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
+}
+
+/**
+ * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
+ * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
+ * follow-up reply within the same turn.
+ */
+export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
+  let replyOpen = false;
+  return {
+    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
+      if (!replyOpen && !hasPendingSteers && hasAssistantReply) {
+        return "finalize_prior_reply";
+      }
+      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
+        return "defer";
+      }
+      return "none";
+    },
+    onSessionUpdate: ({
+      notification,
+      ingestsOutput,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      const update = notification.update;
+      if (update.sessionUpdate === "usage_update") {
+        replyOpen = false;
+        return hasPendingSteers ? "mark_reply_complete" : "none";
+      }
+      if (
+        !ingestsOutput ||
+        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+          isKnownToolCall)
+      ) {
+        return "none";
+      }
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
+      if (isKnownToolCall) return "none";
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onReplyResumed: () => {
+      replyOpen = true;
+    },
+  };
 }

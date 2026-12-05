@@ -319,10 +319,20 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
-  captureAttachmentLimit?: (
-    thread: ScopedThreadRef,
+  /**
+   * Stages files only when this composer belongs to `threadRef`: null for another thread, else
+   * whether intake staged any of them (it reports its own rejections).
+   */
+  attachFilesToThread: (
+    threadRef: ScopedThreadRef,
+    files: File[],
+    options?: { readonly focus?: boolean },
+  ) => Promise<boolean> | null;
+  getAttachmentTargetKey: () => string;
+  attachmentLimitFor: (
+    threadRef: ScopedThreadRef,
     file: Pick<File, "name" | "type">,
-  ) => number | null;
+  ) => { readonly maxBytes: number } | { readonly error: string } | null;
   attachCapture?: (thread: ScopedThreadRef, file: File) => Promise<boolean> | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
@@ -2555,6 +2565,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       clipboardData?: DataTransfer;
+      focus?: boolean;
     },
   ): boolean => {
     if (
@@ -2589,7 +2600,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             },
             focusEditorAfterReplace: false,
           }
-        : undefined,
+        : options?.focus === false
+          ? { focusEditorAfterReplace: false }
+          : undefined,
     );
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
@@ -2600,6 +2613,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       end: number;
     },
     pendingInsertion?: ComposerAttachmentInsertion,
+    focus = true,
   ): boolean => {
     if (references.length === 0) return false;
     // Question answers carry attachments beside the answer, never as chips. Falling back to
@@ -2613,11 +2627,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (pendingInsertion?.insert(references)) return true;
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
-          return applyPromptReplacementStable(edit.start, edit.end, edit.text);
+          return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
+            focusEditorAfterReplace: focus,
+          });
         }
         const text = references.map(formatInlineContextReference).join(" ");
         const inserted = insertComposerTextStable(`${text} `, "cursor", {
           ensureLeadingBoundary: true,
+          focus,
         });
         if (!inserted) {
           setPrompt(ensureInlineContextReferences(promptRef.current, references));
@@ -3014,6 +3031,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerModelPickerOpen(true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
+  const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
+    threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
   useImperativeHandle(
     composerRef,
     () => ({
@@ -3024,17 +3043,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
-      captureAttachmentLimit: (thread, file) => {
-        if (thread.environmentId !== environmentId || thread.threadId !== activeThreadId)
-          return null;
-        return classifyComposerAttachmentFile(file) === "file"
-          ? fileStagingLimit
-          : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      attachFilesToThread: (threadRef, files, options) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        const draftKey = attachmentTargetKeyRef.current;
+        return stageComposerAttachments(files, options).then(({ inserted, staged }) => {
+          // Intake can finish after a switch to another chat; leave that chat's caret alone.
+          const sameDraft = attachmentTargetKeyRef.current === draftKey;
+          if (!inserted && sameDraft && options?.focus !== false) focusComposer();
+          return staged > 0;
+        });
       },
-      attachCapture: (thread, file) => {
-        if (thread.environmentId !== environmentId || thread.threadId !== activeThreadId)
-          return null;
-        return stageComposerAttachments([file]).then(({ staged }) => staged > 0);
+      getAttachmentTargetKey: () => attachmentTargetKeyRef.current,
+      attachmentLimitFor: (threadRef, file) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        // Images are compressed during intake, so only the app ceiling applies before reading.
+        if (classifyComposerAttachmentFile(file) !== "file") {
+          return { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES };
+        }
+        return fileStagingLimit === null
+          ? { error: t("This server does not support file attachments.") }
+          : { maxBytes: fileStagingLimit };
       },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>

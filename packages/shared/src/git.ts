@@ -147,20 +147,26 @@ export function canonicalRepositoryPath(path: string): string {
   return path.split("/").map(canonicalPathSegment).join("/");
 }
 
-function lowerCaseRemote(value: string, keepGitSuffix = false): string {
-  const normalized = value.trim().replace(/\/+$/g, "").toLowerCase();
-  return keepGitSuffix ? normalized : normalized.replace(/\.git$/, "");
+/** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
+const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
+
+function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
+  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
 }
 
 /**
  * The host and repository path a remote names, lower case and without a port, or null for a
- * remote that names no host, such as a local path.
+ * remote that names no host, such as a local path or a helper's `<helper>::<address>`. Most hosts
+ * serve `name.git` as `name`, so the path drops that suffix unless `keepGitSuffix` asks for the
+ * name as written.
  */
 export function parseGitRemoteRepository(
   value: string,
   options?: { readonly keepGitSuffix?: boolean },
 ): { readonly host: string; readonly path: string } | null {
-  const normalized = lowerCaseRemote(value, true);
+  if (GIT_REMOTE_HELPER.test(value)) return null;
+  const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
+  const normalized = lowerCaseRemote(value, (remote) => remote);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
@@ -212,6 +218,9 @@ export function parseGitRemoteRepository(
  * `repositoryKeyFromRemote` rewrite this, so persisted keys come from that, not from here.
  */
 export function normalizeGitRemoteUrl(value: string): string {
+  // Key a helper's address, which may carry a login, under the helper.
+  const helper = GIT_REMOTE_HELPER.exec(value);
+  if (helper) return `${helper[1]!.toLowerCase()}::${normalizeGitRemoteUrl(helper[2]!)}`;
   const repository = parseGitRemoteRepository(value);
   if (repository !== null) return `${repository.host}/${repository.path}`;
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
@@ -344,24 +353,9 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
   return originUrl ?? firstRemoteUrl;
 }
 
-function deriveLocalBranchNameCandidatesFromRemoteRef(
-  branchName: string,
-  remoteName?: string,
-): ReadonlyArray<string> {
-  const candidates = new Set<string>();
-  const firstSlashCandidate = deriveLocalBranchNameFromRemoteRef(branchName);
-  if (firstSlashCandidate.length > 0) {
-    candidates.add(firstSlashCandidate);
-  }
-
-  if (remoteName) {
-    const remotePrefix = `${remoteName}/`;
-    if (branchName.startsWith(remotePrefix) && branchName.length > remotePrefix.length) {
-      candidates.add(branchName.slice(remotePrefix.length));
-    }
-  }
-
-  return [...candidates];
+// Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
+export function foldRefSearchText(value: string): string {
+  return value.toLowerCase().replace(/ς/g, "σ");
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
@@ -403,11 +397,8 @@ export function dedupeRemoteBranchesWithLocalMatches(
       return true;
     }
 
-    const localBranchCandidates = deriveLocalBranchNameCandidatesFromRemoteRef(
-      refName.name,
-      refName.remoteName,
-    );
-    return !localBranchCandidates.some((candidate) => localBranchNames.has(candidate));
+    const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name, refName.remoteName);
+    return !localBranchNames.has(localBranchName);
   });
 }
 

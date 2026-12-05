@@ -5,6 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
@@ -30,7 +31,7 @@ export function matchComposerProjectItems(input: {
         !project.archivedAt &&
         !project.isScratch &&
         (foldSearchQuery(project.title).includes(query) ||
-          foldSearchQuery(project.workspaceRoot).includes(query)),
+          foldSearchQuery(fileBasename(project.workspaceRoot)).includes(query)),
     )
     .slice(0, 5)
     .map((project) => ({

@@ -8,6 +8,7 @@ import {
   extractMarkdownLinkHrefs,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
+  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 

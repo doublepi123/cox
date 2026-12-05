@@ -5,6 +5,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { makeThreadFixture } from "../test-fixtures";
+import { SidebarSearchResultRow } from "./sidebar/SidebarThreadRow";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -91,4 +93,59 @@ it("keeps the title when dragging a search result from a collapsed folder", asyn
       document.querySelector('body > div[aria-hidden="true"].pointer-events-none')?.textContent,
     ).toBe(second.title);
   });
+  await act(() => document.dispatchEvent(pointer("pointermove", -100, 100)));
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector('body > div[aria-hidden="true"].pointer-events-none')?.textContent,
+    ).toBe(second.title);
+  });
+  await act(() => document.dispatchEvent(pointer("pointermove", bounds.x + 30, bounds.y + 10)));
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector('body > div[aria-hidden="true"].pointer-events-none')?.textContent,
+    ).toBe(second.title);
+  });
+  await act(() =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }),
+    ),
+  );
+  await vi.waitFor(() => {
+    expect(document.querySelector('body > div[aria-hidden="true"].pointer-events-none')).toBeNull();
+  });
+});
+
+it("keeps focus in the search box when a click picks a search result", async () => {
+  const onSelect = vi.fn();
+  await using screen = await render(
+    <>
+      <input aria-label="Search threads" />
+      <ul role="listbox">
+        <SidebarSearchResultRow
+          isSettled={false}
+          thread={makeThreadFixture({ title: "Invoice export" })}
+          project={null}
+          projectDisplayName={null}
+          environmentLabel={null}
+          environmentMachine="server"
+          providerEntryByInstanceId={new Map()}
+          isHighlighted={false}
+          scrollIntoView={false}
+          isRouteActive={false}
+          resultId="result-0"
+          searchMatch={null}
+          searchQuery="invoice"
+          onHighlight={() => {}}
+          onSelect={onSelect}
+          onFileDropThreads={() => {}}
+        />
+      </ul>
+    </>,
+  );
+  const search = screen.getByRole("textbox", { name: "Search threads" });
+  await userEvent.click(search);
+  await userEvent.click(screen.getByRole("option"));
+  expect(onSelect).toHaveBeenCalledOnce();
+  // A focused result would take focus from the search box, and its recovery scrolls the list.
+  await expect.element(search).toHaveFocus();
 });

@@ -420,21 +420,25 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const sandboxFile = parseMarkdownSandboxFileLink(normalized);
   if (sandboxFile) return sandboxFile;
 
-  const source =
-    (normalized.toLowerCase().startsWith("file:") ? parseFileUrlHref(normalized) : null) ??
-    splitMarkdownLinkSearchAndHash(normalized);
+  const fileUrl = normalized.toLowerCase().startsWith("file:")
+    ? parseFileUrlHref(normalized)
+    : null;
+  const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
   const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(trimAscii(source.path)));
   const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 
-  const position = parseFilePathLink(path, hash);
+  const position = parseFilePathLink(path, hash, fileUrl !== null);
   if (position || /^[\\/]/.test(path) || isWindowsAbsolutePath(path)) return position;
   return path.includes("\\") ? parseFilePathLink(path.replaceAll("\\", "/"), hash) : null;
 }
 
-function parseFilePathLink(path: string, hash: string): FilePathPosition | null {
+function parseFilePathLink(path: string, hash: string, isFileUrl = false): FilePathPosition | null {
   const position = splitFilePathPosition(path, hash);
-  return looksLikeFilePath(position.path, path) ? position : null;
+  return !ELIDED_PATH_SEGMENT_PATTERN.test(position.path) &&
+    (isFileUrl || looksLikeFilePath(position.path, path))
+    ? position
+    : null;
 }
 
 const BACKTICK_RUN_PATTERN = /`+/g;
@@ -953,14 +957,36 @@ export function resolveMarkdownFileLinkTarget(
   cwd?: string,
   baseDir: string | undefined = cwd,
 ): string | null {
-  if (!href) return null;
-  const target = parseMarkdownFileLink(href);
-  if (!target) return null;
+  return resolveMarkdownFileLink(href, cwd, baseDir)?.targetPath ?? null;
+}
 
+export function resolveMarkdownFileLink(
+  href: string | undefined,
+  cwd?: string,
+  baseDir: string | undefined = cwd,
+): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
+  const source = href ? parseMarkdownFileLink(href) : null;
+  if (!source) return null;
+
+  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir);
+  if (!targetPath) return null;
+  return {
+    sourcePath: source.path,
+    targetPath,
+    position: {
+      ...splitFilePathPosition(targetPath),
+      ...(source.endLine !== undefined ? { endLine: source.endLine } : {}),
+    },
+  };
+}
+
+function resolveParsedFileLinkTarget(
+  target: FilePathPosition,
+  cwd: string | undefined,
+  baseDir: string | undefined,
+): string | null {
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
-    // Opening a network path makes Windows sign in to its host with the user's
-    // NTLM credentials, so only the project's own share becomes a file link.
     return isNetworkPath(target.path) && workspaceRelativeFilePath(target.path, cwd) === null
       ? null
       : pathWithPosition;

@@ -24,9 +24,9 @@ export type ThreadListStatusInput = Pick<
   | "runtime"
   | "blockedOnThreadWait"
   | "connectionPhase"
-  | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  readonly remoteWorking?: boolean | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {

@@ -155,6 +155,7 @@ import {
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
+  pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowedPullRequestMergeMethods,
@@ -365,11 +366,8 @@ export function PullRequestDetailPanel({
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
-  const unavailableHostUrl = projectChangeRequestUrl(
-    repositoryIdentity,
-    reference.repository,
-    reference.number,
-  );
+  const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
+  const unavailableHostUrl = referenceHost.url;
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
@@ -560,7 +558,7 @@ export function PullRequestDetailPanel({
   const turnRefresh = usePullRequestTurnRefresh(environmentId);
   const handoffSummary = detail ?? sharedSummary;
   const terminology = sourceControlClients.get(
-    handoffSummary?.provider ?? listEntry?.provider ?? repositoryIdentity?.provider,
+    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
   ).changeRequest;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({

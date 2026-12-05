@@ -2,10 +2,9 @@ import {
   NAVIGATION_ENTRY_LABELS,
   OPTIONAL_NAVIGATION_ENTRIES,
 } from "@t3tools/client-runtime/navigation-entries";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { useTranslation } from "../../i18n";
+import { ChartNoAxesColumnIcon, ChevronDownIcon, CircleDotIcon } from "lucide-react";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -14,13 +13,12 @@ import { useSearchableSetting } from "./settingsSearch";
 
 const NAVIGATION_ENTRY_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
-  issues: IssueGlyph.issue,
+  issues: CircleDotIcon,
   usage: ChartNoAxesColumnIcon,
 } as const;
 
 export function SidebarNavigationSettings() {
-  const gt = useGT();
-  const m = useMessages();
+  const { t } = useTranslation();
   const setting = useSearchableSetting();
   const [hidden, setHidden] = useHiddenNavigationEntries();
   const visibleCount = OPTIONAL_NAVIGATION_ENTRIES.filter(
@@ -31,40 +29,35 @@ export function SidebarNavigationSettings() {
       {...setting("navigation-entries")}
       devicePreference
       description={
-        <T>
-          Choose which links appear in the sidebar. Settings always stays visible. Saved on this
-          device.
-        </T>
+        <>{t("Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.")}</>
       }
       resetAction={
         hidden.length > 0 ? (
           <SettingResetButton
-            ariaLabel={gt`Show all navigation entries`}
+            label={t("Show all navigation entries")}
             onClick={() => setHidden([])}
           />
         ) : null
       }
       control={
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full justify-between sm:w-44"
-                aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
-              />
-            }
-          >
-            <T>
-              <Var>{visibleCount}</Var> of <Var>{OPTIONAL_NAVIGATION_ENTRIES.length}</Var> on
-            </T>
-            <ChevronDownIcon aria-hidden />
-          </MenuTrigger>
+        <div className="w-full sm:w-44">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={t("Navigation entries: {enabled} of {total} on", { enabled: visibleCount, total: OPTIONAL_NAVIGATION_ENTRIES.length })}
+                />
+              }
+            >
+              {t("{visible} of {total} on", { visible: visibleCount, total: OPTIONAL_NAVIGATION_ENTRIES.length })}
+              <ChevronDownIcon aria-hidden />
+            </MenuTrigger>
           <MenuPopup align="end">
             {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
               const Icon = NAVIGATION_ENTRY_ICONS[entry];
-              const label = m(NAVIGATION_ENTRY_LABELS[entry]);
+              const label = t(String(NAVIGATION_ENTRY_LABELS[entry]));
               return (
                 <MenuCheckboxItem
                   key={entry}
@@ -85,6 +78,7 @@ export function SidebarNavigationSettings() {
             })}
           </MenuPopup>
         </Menu>
+        </div>
       }
     />
   );

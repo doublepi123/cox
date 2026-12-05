@@ -380,18 +380,6 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
         title: "Parent",
       },
     },
-    {
-      id: "departed",
-      archivedAt: null,
-      lineage: listedLineage,
-      handoff: {
-        handoffId: "h-1",
-        state: "departed" as const,
-        environmentId: envB,
-        label: "Other",
-        threadId: ThreadId.make("continued"),
-      },
-    },
   ];
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok"]);
 });

@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
@@ -50,6 +50,7 @@ export function UsageModelDialog({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
   const usage = mergeAnsweredUsage(
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
@@ -60,10 +61,14 @@ export function UsageModelDialog({
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: t("Cost"), value: costUnknown ? "Unpriced" : formatUsd(model.costUsd) },
+    { label: t("Cost"), value: costUnknown ? t("Unpriced") : formatUsd(model.costUsd, locale) },
     { label: t("Tokens"), value: formatTokens(model.totalTokens) },
-    perMillion === null ? null : { label: "Per 1M tokens", value: formatUsd(perMillion) },
-    hitRate === null ? null : { label: "Cache hit", value: formatPercent(hitRate) },
+    perMillion === null
+      ? null
+      : { label: t("Per 1M tokens"), value: formatUsd(perMillion, locale) },
+    hitRate === null
+      ? null
+      : { label: t("Cache hit"), value: formatPercent(hitRate, undefined, locale) },
   ].filter((stat) => stat !== null);
 
   return (
@@ -85,7 +90,9 @@ export function UsageModelDialog({
           </div>
           <DialogDescription>
             {presentation.label}
-            {costUnknown ? "" : ` · ${formatPercent(model.costShare)} of cost`}
+            {costUnknown
+              ? ""
+              : ` · ${t("{share} of cost", { share: formatPercent(model.costShare, undefined, locale) })}`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

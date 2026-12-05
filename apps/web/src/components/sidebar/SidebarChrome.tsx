@@ -9,6 +9,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useLocalServiceUpdate } from "../../hooks/useLocalServiceUpdate";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
 import { primaryServerConfigAtom } from "../../state/server";
@@ -161,6 +162,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const pullRequestsSupported = usePullRequestsSupported();
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const environment = useAtomValue(primaryServerConfigAtom)?.environment;
   const canMaintain = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -232,18 +234,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             }
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
+          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={t("Pull requests")}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={t("Usage")}
-            onClick={handleUsageClick}
-          />
+          {!hiddenEntries.includes("usage") ? (
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label={t("Usage")}
+              onClick={handleUsageClick}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -138,7 +138,7 @@ export function summarizeT3ToolCalls(
       id(asRecord(call.output?.thread)?.threadId) ??
       id(call.input?.threadId),
   );
-  let label: string;
+  let label: string = action;
   switch (action) {
     case "thread-send": {
       const messages = countEntities(selected.map((call) => id(call.output?.messageId)));
@@ -359,6 +359,15 @@ export function summarizeT3ToolCalls(
         "clone",
         quantity(countEntities(entityIds("cwd")), "repository", "repositories"),
       );
+      break;
+    case "mcp-server-list":
+      label = phrase("Checked", "check", quantity(selected.length, "MCP server"));
+      break;
+    case "mcp-server-update":
+      label = phrase("Set up", "set up", quantity(countEntities(entityIds("serverName")), "MCP server"));
+      break;
+    case "mcp-server-remove":
+      label = phrase("Removed", "remove", quantity(countEntities(entityIds("serverName")), "MCP server"));
       break;
     case "environment-read":
       label = phrase("Checked", "check", `environment preferences ${times}`);

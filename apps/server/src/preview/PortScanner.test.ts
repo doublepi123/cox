@@ -24,6 +24,7 @@ import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
 
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
 
@@ -45,13 +46,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
   );
 
 const layerNoProc = FileSystem.layerNoop({});
+const testPortScannerLayer = PortScanner.layer.pipe(
+  Layer.provide(
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunOpportunisticWork: Effect.succeed(true),
+    }),
+  ),
+);
 
 const layerProbeFailure = (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   fetch: typeof globalThis.fetch = globalThis.fetch,
   fileSystem: Layer.Layer<FileSystem.FileSystem> = layerNoProc,
 ) =>
-  PortScanner.layer.pipe(
+  testPortScannerLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         fileSystem,
@@ -89,7 +97,7 @@ const layerLsofScanner = (input: {
   readonly fetch: typeof globalThis.fetch;
   readonly stdout?: () => string;
 }) =>
-  PortScanner.layer.pipe(
+  testPortScannerLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerNoProc,
@@ -585,7 +593,7 @@ effectIt.effect.each([
   let lsofSpawns = 0;
   let procWalks = 0;
   const missing = FileSystem.makeNoop({});
-  const layer = PortScanner.layer.pipe(
+  const layer = testPortScannerLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
@@ -666,7 +674,7 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
     requests.push(String(input));
     return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
   }) as typeof globalThis.fetch;
-  const layer = PortScanner.layer.pipe(
+  const layer = testPortScannerLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerNoProc,
@@ -776,7 +784,7 @@ effectIt.effect.each(["linux", "darwin", "win32"] as const)(
     const fileReads: string[] = [];
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
-    const layer = PortScanner.layer.pipe(
+    const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -838,7 +846,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       "/proc/6000/cmdline": "/opt/google/chrome/chrome\0--remote-debugging-port=0\0about:blank\0",
     };
     const missing = FileSystem.makeNoop({});
-    const layer = PortScanner.layer.pipe(
+    const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -896,7 +904,7 @@ effectIt.effect(
       "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
     };
     const missing = FileSystem.makeNoop({});
-    const layer = PortScanner.layer.pipe(
+    const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -959,7 +967,7 @@ effectIt.effect.each(["arguments", "environment"] as const)(
     const port = 43_128;
     const marker = `${PortScanner.AGENT_THREAD_ENV}=thread-a`;
     const command = source === "arguments" ? `node server.js ${marker}` : "node server.js";
-    const layer = PortScanner.layer.pipe(
+    const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerNoProc,
@@ -1019,7 +1027,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       "/proc/4242/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
       "/proc/5000/environ": "PATH=/usr/bin\0",
     };
-    const layer = PortScanner.layer.pipe(
+    const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -1238,7 +1246,7 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        PortScanner.layer.pipe(
+        testPortScannerLayer.pipe(
           Layer.provide(ProcessRunner.layer),
           Layer.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
         ),

@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
-import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
+import { isTerminalFocused } from "../../lib/terminalFocus";
 
 /** Restores thread focus, landing the caret a frame after composer entry. */
 export function useFocusComposerOnThreadOpen(
@@ -15,19 +15,16 @@ export function useFocusComposerOnThreadOpen(
   useEffect(() => {
     if (!threadRef || !enabled || !root) return;
     let frame: number | undefined;
-    const leave = restoreFocusOnThreadEnter(threadRef, {
-      root,
-      focusComposer: () => {
-        frame = window.requestAnimationFrame(() => {
-          // Keep focus on a sidebar rename input or the draft project picker trigger.
-          const active = document.activeElement;
-          if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
-          focusComposer();
-        });
-      },
+    frame = window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        isTerminalFocused() ||
+        active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")
+      )
+        return;
+      focusComposer();
     });
     return () => {
-      leave();
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, [

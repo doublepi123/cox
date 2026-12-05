@@ -1,5 +1,11 @@
-import { worstHostPressureLevel } from "@t3tools/contracts";
-import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  worstHostPressureLevel,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+} from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
 export interface ServerConfigProjection {
@@ -54,6 +60,8 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
     });
     return (same ? previous : merged) as T;
   }
+  // Decoded settings carry Durations, which are fresh instances on every push.
+  if (Equal.isEqual(next)) return (Equal.equals(previous, next) ? previous : next) as T;
   if (Object.getPrototypeOf(next) !== Object.prototype) return next;
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
@@ -66,6 +74,27 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
     merged[key] = reused;
   }
   return (same ? previous : merged) as T;
+}
+
+/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+export function expandServerConfigStreamEvent(
+  event: ServerConfigStreamEvent,
+): ServerConfigStreamEvent {
+  switch (event.type) {
+    case "compactSnapshot":
+      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "providerStatuses": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    default:
+      return event;
+  }
 }
 
 export function applyServerConfigProjection(
@@ -121,14 +150,17 @@ export function applyServerConfigProjection(
         source: "live",
       }));
     case "settingsUpdated":
-      return Option.map(current, (projection) => ({
-        config: {
-          ...projection.config,
-          settings: reuseUnchanged(projection.config.settings, event.payload.settings),
-        },
-        latestEvent: event,
-        source: "live",
-      }));
+      return Option.map(current, (projection) => {
+        const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        return {
+          config:
+            settings === projection.config.settings
+              ? projection.config
+              : { ...projection.config, settings },
+          latestEvent: event,
+          source: "live",
+        };
+      });
     case "environmentThemesUpdated":
       return Option.map(current, (projection) => ({
         config: {
@@ -165,5 +197,8 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    // Callers expand it into a `snapshot` first.
+    case "compactSnapshot":
+      return current;
   }
 }

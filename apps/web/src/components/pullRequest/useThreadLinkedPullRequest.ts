@@ -11,7 +11,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useEffect, useRef } from "react";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+  withPullRequestUrlHost,
+} from "../../rightPanelStore";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useLinkedThreadPullRequest } from "../ThreadStatusIndicators";
@@ -72,7 +76,9 @@ export function useThreadLinkedPullRequest(input: {
       openSurface.repository.toLowerCase() === persisted.repository.toLowerCase() &&
       openSurface.number === persisted.number
     ) {
-      useRightPanelStore.getState().openPullRequest(serverThreadRef, replacement);
+      useRightPanelStore
+        .getState()
+        .openPullRequest(serverThreadRef, withPullRequestUrlHost(replacement));
     }
 
     relinkWriteRef.current = relinkWriteRef.current.then(async () => {

@@ -16,7 +16,7 @@ import {
   type ThreadSearchShell,
 } from "./threadSearch.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
+import { isShownUnderParent } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -38,7 +38,6 @@ export type VisibleThreadListThread = Pick<
   "archivedAt" | "environmentId" | "id" | "lineage"
 > & {
   readonly projectId: string;
-  readonly handoff?: EnvironmentThreadShell["handoff"];
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -118,15 +117,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );
-  // Only a continuation the list shows hides its source; otherwise both would vanish.
-  const movedCopies = movedThreadCopyKeys(listed);
-  if (movedCopies.size === 0) return listed;
-  return listed.filter(
-    (thread) =>
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-  );
+  return listed;
 }
 
 export function resolveThreadListSection(input: {
@@ -147,7 +138,6 @@ export type PartitionableThread = Pick<
   | "archivedAt"
   | "createdAt"
   | "environmentId"
-  | "handoff"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -163,7 +153,6 @@ export type PartitionableThread = Pick<
   | "pinOrderKey"
   | "pinnedAt"
   | "projectId"
-  | "remoteWorking"
   | "runtime"
   | "settledAt"
   | "settledOverride"
@@ -498,5 +487,3 @@ export function resolveOlderSettledScopes(input: {
     return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
   });
 }
-
-export * from "./threadListV2.ts";

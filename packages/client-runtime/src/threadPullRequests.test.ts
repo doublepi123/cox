@@ -108,27 +108,6 @@ describe("threadPullRequestKeysEqual", () => {
   });
 });
 
-describe("applyThreadPullRequestLinkUpdate", () => {
-  it("folds a TanStack Source companion link into its pull request", () => {
-    const source = (repository: string) =>
-      link(49038, {
-        host: "source.tanstack.com",
-        repository,
-        url: `https://source.tanstack.com/@${repository}/pull/49038`,
-      });
-    const companion = source("pingdotgg/t3code.private");
-    expect(threadPullRequestKeysEqual(companion, source("pingdotgg/t3code"))).toBe(true);
-    const updated = { ...source("pingdotgg/t3code"), snapshot: snapshot() };
-    const thread = {
-      pullRequests: [link(1), companion, source("pingdotgg/t3code")],
-    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
-    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
-      link(1),
-      updated,
-    ]);
-  });
-});
-
 describe("resolveThreadCurrentPullRequest", () => {
   it("selects the same terminal link as stable sorting across input orders", () => {
     const dates = ["invalid", "1969-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"];

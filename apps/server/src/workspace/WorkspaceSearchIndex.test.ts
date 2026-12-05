@@ -1,5 +1,6 @@
 import {
   FileFinder,
+  ok,
   type FileItem,
   type GrepCursor,
   type GrepOptions,
@@ -19,6 +20,8 @@ import { vi } from "vite-plus/test";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 import * as VcsProcessModule from "../vcs/VcsProcess.ts";
 import { VcsProcess } from "../vcs/VcsProcess.ts";
+
+const testLayer = VcsProcessModule.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -382,7 +385,7 @@ it.live(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const vcsProcess = yield* VcsProcess;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-file-cap-" });
       yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
       yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
@@ -399,16 +402,15 @@ it.live(
       const create = vi.spyOn(FileFinder, "create");
       const scanProgress = vi
         .spyOn(FileFinder.prototype, "getScanProgressAsync")
-        .mockResolvedValue({
-          ok: true,
-          value: {
+        .mockResolvedValue(
+          ok({
             scannedFilesCount: 0,
             isScanning: true,
             isWatcherReady: false,
             isWarmupComplete: false,
-          },
-        });
-      const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
+          }),
+        );
+      const gitGrep = vi.spyOn(vcsProcess, "run");
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
       const search = (query: string, wholeWordRegex = false) =>
         searchIndex.searchContents({
@@ -438,7 +440,9 @@ it.live(
       });
 
       yield* runChecks();
-      expect(grep).not.toHaveBeenCalled();
+      expect(
+        gitGrep.mock.calls.some(([input]) => input.operation === "WorkspaceSearchIndex.gitGrep"),
+      ).toBe(true);
       scanProgress.mockRestore();
       const finder = create.mock.results[0]?.value;
       if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
@@ -446,7 +450,8 @@ it.live(
         ok: true,
         value: true,
       });
+      gitGrep.mockClear();
       yield* runChecks();
-      expect(grep).toHaveBeenCalled();
+      expect(gitGrep).not.toHaveBeenCalled();
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

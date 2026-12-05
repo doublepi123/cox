@@ -407,7 +407,6 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
           Layer.provideMerge(
             ScheduledTaskService.layer,
             Layer.mergeAll(
-              ManagedPolicy.layerTest(),
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({
                 launch: (input) =>
                   Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(

@@ -99,6 +99,149 @@ function fieldAcceptsString(
   return (value) => Option.isSome(decode(value));
 }
 
+// Field text authored in contracts and the provider and source-control packages, which the server
+// also imports. Keyed by that English; text not listed here shows as authored.
+const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
+  ["Binary path", "Binary path"],
+  ["CODEX_HOME path", "CODEX_HOME path"],
+  ["Shadow home path", "Shadow home path"],
+  ["Launch arguments", "Launch arguments"],
+  ["CLAUDE_CONFIG_DIR path", "CLAUDE_CONFIG_DIR path"],
+  ["Auto-compact after", "Auto-compact after"],
+  ["Compact idle threads", "Compact idle threads"],
+  ["Sign-in method", "Sign-in method"],
+  ["API key", "API key"],
+  ["GCP project", "GCP project"],
+  ["GCP location", "GCP location"],
+  ["ACP source", "ACP source"],
+  ["Registry agent ID", "Registry agent ID"],
+  ["Executable override", "Executable override"],
+  ["Authentication method", "Authentication method"],
+  ["Server URL", "Server URL"],
+  ["Server password", "Server password"],
+  ["Access token", "Access token"],
+  ["Atlassian account email", "Atlassian account email"],
+  ["API token", "API token"],
+  ["Token", "Token"],
+  [
+    "Path to the Codex binary used by this instance.",
+    "Path to the Codex binary used by this instance.",
+  ],
+  ["Custom Codex home and config directory.", "Custom Codex home and config directory."],
+  [
+    "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
+    "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
+  ],
+  [
+    "Additional CLI arguments passed to codex app-server on session start.",
+    "Additional CLI arguments passed to codex app-server on session start.",
+  ],
+  [
+    "Path to the Claude binary used by this instance.",
+    "Path to the Claude binary used by this instance.",
+  ],
+  [
+    "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
+    "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
+  ],
+  [
+    "Additional CLI arguments passed on session start.",
+    "Additional CLI arguments passed on session start.",
+  ],
+  [
+    "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
+    "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
+  ],
+  [
+    "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+    "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+  ],
+  [
+    "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+    "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+  ],
+  [
+    "Gemini or Vertex AI express key. Stored separately on the host.",
+    "Gemini or Vertex AI express key. Stored separately on the host.",
+  ],
+  [
+    "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
+    "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
+  ],
+  [
+    "Region for Gemini Enterprise or Agent Platform.",
+    "Region for Gemini Enterprise or Agent Platform.",
+  ],
+  [
+    "Custom ACP executable. Leave empty to select automatically.",
+    "Custom ACP executable. Leave empty to select automatically.",
+  ],
+  [
+    "Agent identifier from the official ACP Registry, for example 'devin'.",
+    "Agent identifier from the official ACP Registry, for example 'devin'.",
+  ],
+  [
+    "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
+    "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
+  ],
+  [
+    "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
+    "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
+  ],
+  [
+    "Path to the fx binary. All fx instances on this machine share its fx login.",
+    "Path to the fx binary. All fx instances on this machine share its fx login.",
+  ],
+  ["Path to the Kiro CLI binary.", "Path to the Kiro CLI binary."],
+  [
+    "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
+    "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
+  ],
+  ["Path to the OpenCode binary.", "Path to the OpenCode binary."],
+  [
+    "Leave blank to let T3 Code spawn the server when needed.",
+    "Leave blank to let T3 Code spawn the server when needed.",
+  ],
+  ["Stored separately on the host.", "Stored separately on the host."],
+  ["Path to the Pi coding agent binary.", "Path to the Pi coding agent binary."],
+  [
+    "Additional CLI arguments passed to pi --mode rpc on session start.",
+    "Additional CLI arguments passed to pi --mode rpc on session start.",
+  ],
+  [
+    "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
+    "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
+  ],
+  [
+    "With an API token instead of an access token.",
+    "With an API token instead of an access token.",
+  ],
+  [
+    "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
+    "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
+  ],
+  [
+    "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
+    "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
+  ],
+  ["e.g. --chrome", "e.g. --chrome"],
+  ["e.g. 300000", "e.g. 300000"],
+  ["Optional", "Optional"],
+  ["Automatic", "Automatic"],
+  ["Registry default", "Registry default"],
+  ["When you return", "When you return"],
+  ["Before the cache expires (beta)", "Before the cache expires (beta)"],
+  ["Never", "Never"],
+  ["Use default", "Use default"],
+  ["Google account", "Google account"],
+  ["Gemini API key", "Gemini API key"],
+  ["Local command", "Local command"],
+]);
+
+function packageFieldText(text: string): string {
+  return PACKAGE_FIELD_TEXT.get(text) ?? text;
+}
+
 /** An unset select shows, and acts as, its first option. */
 function readSelectValue(
   config: unknown,
@@ -171,16 +314,18 @@ export function deriveProviderSettingsFields(
           label:
             isLocalAcp && key === "commandPath"
               ? "Executable"
-              : (annotatedTitle ?? titleizeFieldKey(key)),
+              : annotatedTitle !== undefined
+                ? packageFieldText(annotatedTitle)
+                : titleizeFieldKey(key),
           ...(isLocalAcp && key === "commandPath"
-            ? { description: translateCurrent("Executable name or path on this environment.") }
+            ? { description: "Executable name or path on this environment." }
             : annotatedDescription !== undefined
-              ? { description: annotatedDescription }
+              ? { description: packageFieldText(annotatedDescription) }
               : {}),
           ...(isLocalAcp && key === "commandPath"
-            ? { placeholder: translateCurrent("e.g. dsh") }
+            ? { placeholder: "e.g. dsh" }
             : formAnnotation.placeholder !== undefined
-              ? { placeholder: formAnnotation.placeholder }
+              ? { placeholder: packageFieldText(formAnnotation.placeholder) }
               : {}),
           clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
@@ -493,7 +638,16 @@ function ProviderSettingsTextInput({
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  const [rejected, setRejected] = useState<string | null>(null);
+  const persisted = readProviderConfigString(value, field.key);
+  const [rejectedState, setRejectedState] = useState<{
+    readonly persisted: string;
+    readonly value: string;
+  } | null>(null);
+  const rejected =
+    rejectedState !== null && rejectedState.persisted === persisted ? rejectedState.value : null;
+  if (rejectedState !== null && rejected === null) {
+    setRejectedState(null);
+  }
   return (
     <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
       <DraftInput
@@ -502,15 +656,15 @@ function ProviderSettingsTextInput({
         size="sm"
         type={field.control === "password" ? "password" : undefined}
         autoComplete={field.control === "password" ? "off" : undefined}
-        value={rejected ?? readProviderConfigString(value, field.key)}
+        value={rejected ?? persisted}
         placeholder={field.placeholder}
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
           if (!clears && field.accepts?.(next) === false) {
-            setRejected(next);
+            setRejectedState({ persisted, value: next });
             return;
           }
-          setRejected(null);
+          setRejectedState(null);
           onChange(nextProviderConfigWithFieldValue(value, field, next));
         }}
         aria-invalid={rejected !== null || undefined}

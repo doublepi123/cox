@@ -90,6 +90,7 @@ describe("V2 preview upgrade", () => {
         [108, "ScheduledRunPromptIndex"],
         [109, "RunRestartContinuationIndex"],
         [110, "PendingSettleScripts"],
+        [111, "CleanMessageSearchIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -223,6 +224,7 @@ describe("V2 preview upgrade", () => {
         [108, "ScheduledRunPromptIndex"],
         [109, "RunRestartContinuationIndex"],
         [110, "PendingSettleScripts"],
+        [111, "CleanMessageSearchIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

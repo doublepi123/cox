@@ -17,6 +17,7 @@ import {
   ThreadId,
   TerminalCwdNotFoundError,
   retainedTerminalHistory,
+  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   TerminalProviderInstanceNotFoundError,
@@ -45,6 +46,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { expect, vi } from "vite-plus/test";
 
+import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -961,6 +963,33 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("checks permission for a write after a pending paste finishes", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      yield* manager.write({ ...target, data: "first", plainWrite: "start" }, "paste");
+      let permitted = true;
+      const canWrite = Effect.sync(() => permitted);
+      const pending = yield* manager
+        .writeAuthorized({ ...target, data: "guarded" }, canWrite)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(process.writes).toEqual(["first"]);
+
+      permitted = false;
+      yield* manager.write({ ...target, data: "last", plainWrite: "end" }, "paste");
+
+      expect(yield* Fiber.join(pending)).toBe(false);
+      expect(process.writes).toEqual(["first", "last"]);
+
+      permitted = true;
+      expect(yield* manager.writeAuthorized({ ...target, data: "guarded" }, canWrite)).toBe(true);
+      expect(process.writes).toEqual(["first", "last", "guarded"]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect.each(["raw", "close", "deadline"] as const)(
     "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
     (outcome) =>
@@ -1097,7 +1126,7 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
-  it.effect.each(["raw", "deadline", "close", "interrupt"] as const)(
+  it.effect.each(["raw", "deadline", "close", "interrupt", "denied"] as const)(
     "keeps Enter behind a held overlong line that has no newline yet (%s)",
     (outcome) =>
       Effect.gen(function* () {
@@ -1119,12 +1148,16 @@ it.layer(
         const line = `echo ${"x".repeat(5_000)}`;
 
         yield* manager.write({ ...target, data: "y\r" });
-        const pasted = yield* manager
-          .write({ ...target, data: line })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        const enter = yield* manager
-          .write({ ...target, data: "\r" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const pasted = yield* (
+          outcome === "denied"
+            ? manager.writeAuthorized({ ...target, data: line }, Effect.succeed(false))
+            : manager.write({ ...target, data: line })
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        const enter = yield* (
+          outcome === "denied"
+            ? manager.writeAuthorized({ ...target, data: "\r" }, Effect.succeed(true))
+            : manager.write({ ...target, data: "\r" })
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* answerProbe(true);
         expect(process.writes).toEqual(["y\r"]);
 
@@ -1152,8 +1185,14 @@ it.layer(
         process.emitData("$ ");
         yield* TestClock.adjust("250 millis");
         yield* answerProbe(false);
-        yield* Fiber.join(pasted);
-        yield* Fiber.join(enter);
+        const pastedResult = yield* Fiber.join(pasted);
+        const enterResult = yield* Fiber.join(enter);
+        if (outcome === "denied") {
+          expect(pastedResult).toBe(false);
+          expect(enterResult).toBe(false);
+          expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
         expect(process.writes).toEqual(["y\r", line, "\r"]);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
@@ -2835,6 +2874,92 @@ it.layer(
       }),
   );
 
+  it.effect.each([
+    { platform: "win32", shell: String.raw`C:\Program Files\Git\bin\bash.exe` },
+    { platform: "linux", shell: "/opt/custom shell/bin/bash" },
+  ] as const)("prefers the configured terminal shell on $platform: $shell", ({ platform, shell }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { T3CODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+
+      yield* manager.open(openInput());
+
+      expect(ptyAdapter.spawnInputs[0]?.shell).toBe(shell);
+    }),
+  );
+
+  it.effect("lets script terminals keep the default shell without changing other terminals", () =>
+    Effect.gen(function* () {
+      const gitBash = String.raw`C:\Program Files\Git\bin\bash.exe`;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { T3CODE_TERMINAL_SHELL: gitBash },
+      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
+
+      yield* manager.open(openInput({ env: { T3CODE_TERMINAL_SHELL: "" } }));
+      yield* manager.open(openInput({ terminalId: "interactive" }));
+
+      expect(ptyAdapter.spawnInputs.map((input) => input.shell)).toEqual(["pwsh.exe", gitBash]);
+    }),
+  );
+
+  // POSIX exec failures are asynchronous in node-pty; ConPTY has a separate readiness protocol.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "resolves configured shells and falls back from invalid paths with the real PTY adapter",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-real-shell-" });
+        const nonExecutable = path.join(baseDir, "not-executable");
+        yield* fs.writeFileString(nonExecutable, "#!/bin/sh\nexit 0\n");
+        yield* fs.chmod(nonExecutable, 0o644);
+        const ptyAdapter = yield* PtyAdapter.PtyAdapter.pipe(Effect.provide(NodePtyAdapter.layer));
+        const toolsDir = path.join(baseDir, "tools");
+        const customShell = path.join(toolsDir, "custom-shell");
+        yield* fs.makeDirectory(toolsDir);
+        yield* fs.writeFileString(customShell, "#!/bin/sh\nexec /bin/sh\n");
+        yield* fs.chmod(customShell, 0o755);
+        const spacedDir = path.join(baseDir, "shells ");
+        const spacedShell = path.join(spacedDir, "custom-shell");
+        yield* fs.makeDirectory(spacedDir);
+        yield* fs.writeFileString(spacedShell, "#!/bin/sh\nexec /bin/sh\n");
+        yield* fs.chmod(spacedShell, 0o755);
+        for (const { shell, searchPath, cwd, expectedShell } of [
+          { shell: path.join(baseDir, "missing"), searchPath: "/bin", expectedShell: "/bin/sh" },
+          { shell: nonExecutable, searchPath: "/bin", expectedShell: "/bin/sh" },
+          { shell: "custom-shell", searchPath: "./tools", expectedShell: customShell },
+          { shell: "custom-shell", searchPath: toolsDir, expectedShell: customShell },
+          { shell: "custom-shell", searchPath: '"./tools"', expectedShell: customShell },
+          { shell: "custom-shell", searchPath: ":/bin", cwd: toolsDir, expectedShell: customShell },
+          { shell: "custom-shell", searchPath: `${spacedDir}:/bin`, expectedShell: spacedShell },
+          { shell: "custom-shell", searchPath: undefined, cwd: toolsDir, expectedShell: "/bin/sh" },
+        ] as ReadonlyArray<{
+          shell: string;
+          searchPath: string | undefined;
+          cwd?: string;
+          expectedShell: string;
+        }>) {
+          const spawnedShells: string[] = [];
+          const manager = yield* TerminalManager.makeWithOptions({
+            logsDir: path.join(baseDir, "logs"),
+            ptyAdapter: {
+              spawn: (input) => {
+                spawnedShells.push(input.shell);
+                return ptyAdapter.spawn(input);
+              },
+            },
+            shellResolver: () => "/bin/sh",
+            env: { ...process.env, T3CODE_TERMINAL_SHELL: shell, PATH: searchPath },
+          });
+          const snapshot = yield* manager.open(openInput({ cwd: cwd ?? baseDir }));
+          expect(spawnedShells).toEqual([expectedShell]);
+          expect(snapshot.status).toBe("running");
+          yield* manager.close({ threadId: "thread-1" });
+        }
+      }),
+  );
+
   it.effect("preserves Windows Path casing when appending managed ACP binaries", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3135,9 +3260,12 @@ it.layer(
         env: { T3CODE_SECRET: "server-only" },
         resolveProviderInstanceEnvironment: (requestedId, env) =>
           Effect.succeed({
-            ...env,
-            PROVIDER_SECRET: requestedId === providerInstanceId ? "secret-value" : "wrong",
-            CODEX_HOME: "/accounts/codex-work",
+            env: {
+              ...env,
+              PROVIDER_SECRET: requestedId === providerInstanceId ? "secret-value" : "wrong",
+              CODEX_HOME: "/accounts/codex-work",
+            },
+            unset: [],
           }),
       });
 
@@ -3152,6 +3280,62 @@ it.layer(
       expect(snapshot).not.toHaveProperty("env");
       expect(snapshot).not.toHaveProperty("providerInstanceId");
     }),
+  );
+
+  it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }),
+      });
+
+      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }));
+
+      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("OPENAI_API_KEY");
+      expect(ptyAdapter.spawnInputs[0]?.env.TEST_TERMINAL_KEEP).toBe("keep-me");
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_work")]: {
+              driver: ProviderDriverKind.make("codex"),
+              environment: [
+                {
+                  name: "OPENAI_API_KEY",
+                  value: {
+                    provider: SecretProviderId.make("personal"),
+                    reference: "op://Private/OpenAI/credential",
+                  },
+                  sensitive: true,
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
+  it.effect("expands a provider home named in any case on Windows", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = yield* HostProcess.HomeDirectory;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { GROK_HOME: "C:\\inherited-grok" },
+      });
+
+      yield* manager.open(openInput({ env: { grok_home: "~/.grok-work" } }));
+
+      expect(ptyAdapter.spawnInputs[0]?.env.GROK_HOME).toBe(path.join(home, ".grok-work"));
+    }).pipe(Effect.provide(layerWithHostPlatform("win32"))),
   );
 
   it.effect("fails closed when a provider instance is missing", () =>
@@ -3209,7 +3393,7 @@ it.layer(
         env: undefined,
       });
 
-      expect(environment[variable]).toBe(path.resolve(expectedHome));
+      expect(environment.env[variable]).toBe(path.resolve(expectedHome));
     }).pipe(
       Effect.provide(
         ServerSettings.layerTest({
@@ -3231,7 +3415,7 @@ it.layer(
       let providerSecret = "first-secret";
       const { manager, ptyAdapter } = yield* createManager(5, {
         resolveProviderInstanceEnvironment: () =>
-          Effect.succeed({ PROVIDER_SECRET: providerSecret }),
+          Effect.succeed({ env: { PROVIDER_SECRET: providerSecret }, unset: [] }),
       });
 
       yield* manager.open(openInput({ providerInstanceId }));
@@ -3244,6 +3428,52 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "keeps a running terminal when only the order of unset provider variables changes",
+    () =>
+      Effect.gen(function* () {
+        const providerInstanceId = ProviderInstanceId.make("codex_work");
+        let unset = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          resolveProviderInstanceEnvironment: () => Effect.succeed({ env: {}, unset }),
+        });
+
+        yield* manager.open(openInput({ providerInstanceId }));
+        unset = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        yield* manager.open(openInput({ providerInstanceId }));
+
+        expect(ptyAdapter.processes[0]?.killed).toBe(false);
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+      }),
+  );
+
+  it.effect("force-kills a closed terminal that ignores SIGTERM when the manager shuts down", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processKillGraceMs: 1_000,
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const sigterm = yield* Deferred.make<void>();
+      process.onKill = (signal) => {
+        if (signal === "SIGTERM") Deferred.doneUnsafe(sigterm, Effect.void);
+      };
+      yield* manager.close({ threadId: "thread-1" });
+      yield* Deferred.await(sigterm);
+
+      const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(shutdown);
+
+      const platform = yield* HostProcess.Platform;
+      expect(process.killSignals).toEqual(
+        platform === "win32" ? ["SIGTERM", "SIGKILL"] : ["SIGHUP", "SIGTERM", "SIGKILL"],
+      );
+      expect(process.exitListenerCount).toBe(0);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("attaches to a running provider terminal without resolving the provider again", () =>
     Effect.gen(function* () {
       const providerInstanceId = ProviderInstanceId.make("codex_work");
@@ -3251,7 +3481,7 @@ it.layer(
       const { manager, ptyAdapter } = yield* createManager(5, {
         resolveProviderInstanceEnvironment: (requestedId) =>
           providerAvailable
-            ? Effect.succeed({ PROVIDER_SECRET: "secret-value" })
+            ? Effect.succeed({ env: { PROVIDER_SECRET: "secret-value" }, unset: [] })
             : Effect.fail(
                 new TerminalProviderInstanceNotFoundError({
                   providerInstanceId: ProviderInstanceId.make(requestedId),

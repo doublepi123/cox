@@ -1,9 +1,17 @@
 # MCP servers and skills
 
 Cox can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. There's no settings page for this yet: edit the environment's
-`<t3-home>/userdata/settings.json` (`~/.cox/userdata/settings.json` by default), or ask an agent to.
-Cox reads the file as soon as it's saved. Agent sessions get the change when they next start.
+agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
+for any key in a private card. Either way, a value marked **Secret** goes to Cox's secret store,
+never into settings.json. You can also edit the environment's `<cox-home>/userdata/settings.json`
+(`~/.cox/userdata/settings.json` by default) yourself. Cox reads the file as soon as it's saved.
+Agent sessions get the change when they next start.
+
+**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build,
+Antigravity and fx load from their own config files on that environment. **Add to Cox** copies one
+into Cox's list, so every agent gets it. `${NAME}` references come along; keys and other values
+written into the agent's config don't, so the form asks for them again. Cox never changes those
+files. A server that signs in with OAuth needs signing in again in Cox.
 
 If the file isn't valid JSON or holds a value Cox can't read, Cox runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -26,18 +34,48 @@ works as written:
 }
 ```
 
-Every `env` and `headers` value counts as a secret. When the file loads, Cox moves it to the
-environment's secret store and rewrites the entry in its own form, with the value left empty and
-`"valueRedacted": true`. Keep that line to keep the secret, or write a new value over it to replace
-it. If the secret store can't take a value, it stays in the file, the server log says so, and the
-next load tries again. Secrets are stored under the server's name, so after renaming a server its
-secret values show as empty again; write them in once more. Set `"enabled": false` on a server to
-switch it off without removing it. The names `t3-code` and `t3-code-direct` are taken by Cox's
-own servers.
+Cox fills in variables when an agent session starts, from the environment Cox runs in. On
+macOS and Linux it also reads them from your login shell, so an `export` in your shell profile works
+for the desktop app too. A server that names a variable that isn't set is left out of the session,
+and the server log says which variable.
+
+A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
+line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
+ask an agent to set its keys again. Cox reads a value you write as written: a key typed into the
+file reaches the server as written. Header values and OAuth client secrets show hidden in the app,
+and the next settings save moves them to the secret store.
+
+Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
+a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
+them yourself. In Settings → Tools, edit the server and fill in **OAuth client**, or give that
+client's ID and secret under `oauth` in the file, the secret as a `${NAME}` variable or saved by an
+agent like any other key:
+
+```json
+{
+  "mcpServers": {
+    "gmail": {
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "oauth": {
+        "clientId": "1234-abc.apps.googleusercontent.com",
+        "clientSecret": "${GMAIL_CLIENT_SECRET}"
+      }
+    }
+  }
+}
+```
+
+With **Settings → Labs → MCP gateway** on, Cox signs in to such servers itself, and every agent
+that gets your servers reaches them through Cox, which keeps the sign-in out of the agent's
+config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+
+Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
+`t3-code-direct` are taken by Cox's own servers.
 
 These servers come on top of the ones each agent loads from its own config, which Cox never
-edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
-them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
+edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Antigravity) get
+them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
+Cox signed in to through the MCP gateway. OpenCode 1.x gets
 them only when Cox starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.
 

@@ -1,6 +1,8 @@
 import { useTranslation } from "../../i18n";
 import { LanguageSettings } from "./LanguageSettings";
 import { NotificationSettings } from "./NotificationSettings";
+import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { CheckIcon } from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -127,6 +129,7 @@ const DIFF_LAYOUT_LABELS: Record<DiffLayout, string> = {
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 export function useSettingsRestore(onRestored?: () => void) {
   const { t } = useTranslation();
+  const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const {
     theme,
     setTheme,
@@ -144,7 +147,8 @@ export function useSettingsRestore(onRestored?: () => void) {
   );
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
   const changedSettingLabels = [
-    ...(theme !== "system" ? ["Theme"] : []),
+    ...(hiddenNavigationEntries.length > 0 ? [t("Navigation entries")] : []),
+    ...(theme !== "system" ? [t("Theme")] : []),
     ...(!followSystem ? [t("Follow system")] : []),
     ...(themeHalves !== null ? [t("Theme mix")] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
@@ -419,6 +423,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
+    setHiddenNavigationEntries([]);
     onRestored?.();
   };
   return {
@@ -537,6 +542,7 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="sidebar" title={t("Sidebar")}>
+        <SidebarNavigationSettings />
         <SettingsRow
           {...searchableSetting("project-grouping")}
           description={t("Combine matching repositories across environments.")}

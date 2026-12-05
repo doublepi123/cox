@@ -178,9 +178,7 @@ const DETAIL = {
   updatedAt: "2026-11-30T00:00:00.000Z",
 } as unknown as PullRequestDetail;
 
-const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
-  options: HarnessOptions = {},
-) {
+const makeHarness = (options: HarnessOptions = {}) => Effect.gen(function* () {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;

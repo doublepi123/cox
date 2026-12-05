@@ -1,6 +1,12 @@
-import JSZip from "jszip";
+// @effect-diagnostics globalTimers:off globalDate:off - Plain promise code driving JSZip, outside an Effect runtime.
+import type JSZipType from "jszip";
+// Use JSZip's browser bundle so neutral-platform bundlers (Nitro/Rolldown) skip Node readable-stream.
+// @ts-expect-error -- jszip does not ship declaration files for its dist subpath
+import JSZipBrowser from "jszip/dist/jszip.min.js";
 import { checkZipDirectory } from "./zipDirectory.ts";
 import { ZipError } from "./zipError.ts";
+
+const JSZip = JSZipBrowser as typeof JSZipType;
 
 const CP437_HIGH_BYTES =
   "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
@@ -81,8 +87,8 @@ export async function boundedZip(
     let length = 0;
     await new Promise<void>((resolve, reject) => {
       const stream = (
-        entry as JSZip.JSZipObject & {
-          internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
+        entry as JSZipType.JSZipObject & {
+          internalStream(type: "uint8array"): JSZipType.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
       const stop = (cause: unknown) => {

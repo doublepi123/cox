@@ -78,6 +78,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
@@ -1171,6 +1172,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           IdAllocator.layer,
           McpProviderSessions.layer,
           ProcessRunner.layer,
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
           FetchHttpClient.layer,
         ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
       ),

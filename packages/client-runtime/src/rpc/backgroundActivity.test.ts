@@ -48,8 +48,8 @@ function makeAppState() {
 
 const makeActivity = (appState = makeAppState()) =>
   makeBackgroundActivity({
-    clientKind: "mobile",
-    clientId: Effect.succeed("mobile-device"),
+    clientKind: "web",
+    clientId: Effect.succeed("web-device"),
     appState: appState.source,
   });
 
@@ -233,7 +233,7 @@ describe("mobile background activity", () => {
       const appState = makeAppState();
       let clientIdCalls = 0;
       const activity = makeBackgroundActivity({
-        clientKind: "mobile",
+        clientKind: "web",
         clientId: Effect.sync(() => {
           clientIdCalls += 1;
           return `mobile-device-${clientIdCalls}`;

@@ -48,6 +48,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
@@ -216,6 +217,7 @@ export function redactServerSettingsForClient(
   );
   return redactMcpServerSecrets({
     ...redacted,
+    observability: mapObservabilityUrls(redacted.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(redacted),
     usageLimitSources: httpUsageLimitSources
       ? redacted.usageLimitSources
@@ -225,6 +227,29 @@ export function redactServerSettingsForClient(
           ),
         ),
   });
+}
+
+const mapObservabilityUrls = (
+  observability: ServerSettings["observability"],
+  f: (url: string, key: keyof ServerSettings["observability"]) => string,
+): ServerSettings["observability"] => ({
+  otlpTracesUrl: f(observability.otlpTracesUrl, "otlpTracesUrl"),
+  otlpMetricsUrl: f(observability.otlpMetricsUrl, "otlpMetricsUrl"),
+  otlpLogsUrl: f(observability.otlpLogsUrl, "otlpLogsUrl"),
+});
+
+/** A client shown a saved OTLP URL redacted can send that form back; it keeps the saved URL. */
+function withEchoedObservabilityUrls(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  return {
+    ...next,
+    observability: mapObservabilityUrls(next.observability, (url, key) => {
+      const saved = current.observability[key];
+      return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
+    }),
+  };
 }
 
 // A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
@@ -623,9 +648,13 @@ const decodeLegacySettingsJsonExit = Schema.decodeUnknownExit(LegacySettingsJson
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown) =>
+  const variables = (values: unknown, sensitive?: true) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value }))
+      ? Object.entries(values).map(([name, value]) => ({
+          name,
+          value,
+          ...(sensitive && { sensitive }),
+        }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -639,10 +668,10 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = {
       type: "http",
       url,
-      headers: variables(entry.headers),
+      headers: variables(entry.headers, true),
       oauth:
         Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
-          ? { ...oauth, clientSecret: { value: oauth.clientSecret } }
+          ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
           : oauth,
     };
     return { ...enabled, transport: withoutUndefined(transport) };
@@ -1561,9 +1590,12 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
-        const updated = withEchoedSecretReferences(
+        const updated = withEchoedObservabilityUrls(
           current,
-          withoutRedirectedSecrets(current, yield* update(current)),
+          withEchoedSecretReferences(
+            current,
+            withoutRedirectedSecrets(current, yield* update(current)),
+          ),
         );
         const persisted = yield* persistSettingsSecrets(
           current,

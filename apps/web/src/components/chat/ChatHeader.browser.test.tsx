@@ -2,7 +2,8 @@ import { EnvironmentId, ThreadId, type DesktopComputerUseState } from "@t3tools/
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-const persisted = vi.hoisted(() => ({ title: "" }));
+const persisted = vi.hoisted(() => ({ title: "", openMenu: vi.fn() }));
+const openMenu = persisted.openMenu;
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
@@ -17,7 +18,11 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
     }) as never,
 }));
 vi.mock("~/hooks/useThreadActionMenu", () => ({
-  useThreadActionMenu: () => ({ openMenu: () => {}, closeMenu: () => {}, readMenu: () => null }),
+  useThreadActionMenu: () => ({
+    openMenu: persisted.openMenu,
+    closeMenu: () => {},
+    readMenu: () => null,
+  }),
 }));
 
 import { render, stubGlobal } from "../../../test/render";

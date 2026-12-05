@@ -4,17 +4,20 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   isJavaScriptReplTool,
   truncatedCommandNotificationPrefix,
 } from "@t3tools/shared/toolActivity";
 import {
   compactDynamicToolOutput,
+  mcpToolResultOutput,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
@@ -222,10 +225,20 @@ function formatJsonValue(value: unknown): string | null {
   return json;
 }
 
-function formatToolValue(value: unknown, hasImagePreview = false): string | null {
+function formatToolValue(
+  value: unknown,
+  hasImagePreview = false,
+  previewedImageBlocks: ReadonlyArray<unknown> = toolOutputImageBlocks(value),
+): string | null {
   if (value === undefined || value === null) return null;
-  if (hasImagePreview && isRecord(value) && value.type === "image") return null;
-  const text = textFromBlocks(value, 0, toolOutputImageBlocks(value));
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // Claude pairs a structured Read image with the tool_result blocks it came from.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, true, previewedImageBlocks);
+    }
+  }
+  const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   return formatJsonValue(value);
 }
@@ -327,20 +340,16 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
   }
 }
 
-function commandOutputText(output: string): string {
-  if (!output.trimStart().startsWith('{"stdout"')) return output;
-  const parsed = parseJson(output.trim());
-  if (
-    !isRecord(parsed) ||
-    typeof parsed.stdout !== "string" ||
-    typeof parsed.stderr !== "string" ||
-    typeof parsed.interrupted !== "boolean"
-  ) {
-    return output;
+// App calls store the provider result beside the app reference; its images get no preview.
+function dynamicToolOutputText(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+): string | null {
+  const output = item.output;
+  if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
+    return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }
-  return [parsed.stdout, parsed.stderr]
-    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-    .join("\n");
+  const result = output.result;
+  return formatToolValue(isRecord(result) ? mcpToolResultOutput(result) : result, false, []);
 }
 
 export interface FileSearchResultGroup {
@@ -397,7 +406,7 @@ export function fileSearchFailureText(
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "command_execution":
-      return item.output?.trim() ? commandOutputText(item.output) || null : null;
+      return item.output?.trim() ? prettyJsonText(item.output) || null : null;
     case "dynamic_tool":
       return item.outputOmitted === true
         ? null
@@ -429,7 +438,13 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
-  if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
+  if (
+    item.type !== "dynamic_tool" ||
+    item.outputOmitted === true ||
+    viewedImagePreviewPath(item.viewedImagePath) !== undefined
+  ) {
+    return [];
+  }
   return toolOutputImages(item.output).map((_, index) => ({
     _tag: "tool-output-image",
     threadId: item.threadId,

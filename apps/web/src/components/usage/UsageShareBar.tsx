@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { formatPercent } from "@t3tools/shared/usageFormat";
 import type { ReactNode } from "react";
 
@@ -21,6 +21,7 @@ export function UsageShareBar({
   readonly aside?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
   const visible = segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
@@ -45,7 +46,7 @@ export function UsageShareBar({
             label={
               <>
                 {t(segment.label)} · {format(segment.value)} ·{" "}
-                {formatPercent(segment.value / total)}
+                {formatPercent(segment.value / total, undefined, locale)}
               </>
             }
           />
@@ -61,7 +62,9 @@ export function UsageShareBar({
             />
             <span className="text-muted-foreground">{t(segment.label)}</span>{" "}
             <span className="text-foreground tabular-nums">{format(segment.value)}</span>
-            <span className="sr-only">, {formatPercent(segment.value / total)}</span>
+            <span className="sr-only">
+              , {formatPercent(segment.value / total, undefined, locale)}
+            </span>
           </li>
         ))}
       </ul>

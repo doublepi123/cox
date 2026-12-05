@@ -3,17 +3,26 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
 } from "@t3tools/contracts";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 
 type CheckoutThread = Pick<
   OrchestrationV2ThreadShell,
   "id" | "title" | "projectId" | "worktreePath" | "activityRunStatus"
 >;
+
+const samePath = (left: string, right: string) => workspaceRelativeFilePath(left, right) === ".";
+
+const isStrictlyInside = (candidate: string, parent: string) => {
+  const relative = workspaceRelativeFilePath(candidate, parent);
+  return relative !== null && relative !== ".";
+};
 
 /** Threads with an active run whose working directory is one of `checkoutPaths`. */
 export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
@@ -21,13 +30,13 @@ export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
   readonly projectIds: ReadonlySet<ProjectId>;
   readonly threads: ReadonlyArray<T>;
 }): ReadonlyArray<T> {
-  return input.threads.filter(
-    (thread) =>
-      (thread.activityRunStatus ?? null) !== null &&
-      (thread.worktreePath === null
-        ? input.projectIds.has(thread.projectId)
-        : input.checkoutPaths.includes(thread.worktreePath)),
-  );
+  return input.threads.filter((thread) => {
+    if ((thread.activityRunStatus ?? null) === null) return false;
+    const { worktreePath } = thread;
+    return worktreePath === null
+      ? input.projectIds.has(thread.projectId)
+      : input.checkoutPaths.some((checkoutPath) => samePath(worktreePath, checkoutPath));
+  });
 }
 
 function describeBusyCheckout(titles: ReadonlyArray<string>): string {
@@ -51,33 +60,34 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
   const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+  const matchesCheckout = (folderPath: string) =>
+    checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const projects = yield* projectService.snapshot.pipe(
     Effect.map((snapshot) => snapshot.projects),
     Effect.orElseSucceed(() => []),
   );
-  // A project rooted inside the checkout shares it, as in a monorepo package, unless it is its
-  // own repository nested there.
-  const nested = yield* Effect.forEach(
-    projects.filter(
-      ({ workspaceRoot }) =>
-        root !== null &&
-        !checkoutPaths.includes(workspaceRoot) &&
-        !path.isAbsolute(path.relative(root, workspaceRoot)) &&
-        !path.relative(root, workspaceRoot).split(path.sep).includes(".."),
-    ),
+  const matchedProjectIds = yield* Effect.forEach(
+    projects,
     (project) =>
-      gitWorkflow.repositoryRoot(project.workspaceRoot).pipe(
-        Effect.map((projectRoot) => (projectRoot === root ? [project] : [])),
-        Effect.orElseSucceed(() => []),
-      ),
+      Effect.gen(function* () {
+        const paths = [project.workspaceRoot, ...(project.trackedFolders ?? []).map(({ path }) => path)];
+        if (paths.some(matchesCheckout)) return [project.id];
+        if (root === null) return [];
+        for (const folderPath of paths) {
+          const relative = path.relative(root, folderPath);
+          if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+            continue;
+          }
+          const projectRoot = yield* gitWorkflow.repositoryRoot(folderPath).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (projectRoot !== null && samePath(projectRoot, root)) return [project.id];
+        }
+        return [];
+      }),
     { concurrency: "unbounded" },
   );
-  const projectIds = new Set(
-    [
-      ...projects.filter(({ workspaceRoot }) => checkoutPaths.includes(workspaceRoot)),
-      ...nested.flat(),
-    ].map(({ id }) => id),
-  );
+  const projectIds = new Set(matchedProjectIds.flat());
   // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
   // open on its own, so one failure keeps what the others found.
   const snapshots = yield* Effect.forEach(

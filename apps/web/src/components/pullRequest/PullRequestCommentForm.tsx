@@ -13,7 +13,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 export function PullRequestCommentForm({
@@ -38,12 +38,15 @@ export function PullRequestCommentForm({
   onCommented: () => void;
   onClose: () => void;
 }) {
-  const [body, setBody] = useState("");
+  const reviewKey = pullRequestReviewKey(reference);
+  const body = usePullRequestReviewStore((state) => state.commentBodies[reviewKey] ?? "");
+  const clearCommentBody = usePullRequestReviewStore((state) => state.clearCommentBody);
+  const setCommentBody = usePullRequestReviewStore((state) => state.setCommentBody);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -62,7 +65,7 @@ export function PullRequestCommentForm({
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
-        setBody("");
+        clearCommentBody(reviewKey, trimmed);
         onClose();
       }
       setSubmitting(null);
@@ -80,7 +83,7 @@ export function PullRequestCommentForm({
       toastManager.add({ type: "error", title: "Could not post the comment" });
       return;
     }
-    setBody("");
+    clearCommentBody(reviewKey, trimmed);
     setSubmitting(null);
     onClose();
     onCommented();
@@ -97,7 +100,7 @@ export function PullRequestCommentForm({
         rows={3}
         placeholder="Leave a comment"
         aria-label={`Comment on this ${sourceControlClients.get(detail.provider).changeRequest.singular}`}
-        onValueChange={setBody}
+        onValueChange={(text) => setCommentBody(reviewKey, text)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (

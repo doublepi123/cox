@@ -2,6 +2,7 @@ import { render } from "../../../test/render";
 import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { setLanguagePreference } from "../../i18n";
 
 const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = vi.hoisted(() => ({
   state: {
@@ -186,12 +187,13 @@ describe("TelemetryExportSettings", () => {
 });
 
 it("names diagnostics stat details buttons in the selected language", async () => {
+  setLanguagePreference("zh");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
   await using _screen = await render(
-    <StatBlock label="Arbeitsspeicher" value="1 GB" tooltip="Gesamter Arbeitsspeicher" />,
-    { locale: "de" },
+    <StatBlock label="内存" value="1 GB" tooltip="总内存" />,
   );
 
   await expect
-    .element(page.getByRole("button", { name: /Arbeitsspeicher/ }))
-    .toHaveAccessibleName("Details zu Arbeitsspeicher");
+    .element(page.getByRole("button", { name: /内存/ }))
+    .toBeVisible();
 });

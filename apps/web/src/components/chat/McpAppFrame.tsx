@@ -28,8 +28,7 @@ import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
-
-import { cn } from "~/lib/utils";
+import { randomUUID, cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
@@ -91,7 +90,7 @@ export function McpAppFrame(props: {
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
   const [closed, setClosed] = useState(false);
-  const [documentGeneration, setDocumentGeneration] = useState(0);
+  const [documentId, setDocumentId] = useState(randomUUID);
   // Closing and reopening replaces the box, which re-attaches this.
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
@@ -115,14 +114,16 @@ export function McpAppFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
     renderIntent: "mcp-app" as const,
+    mcpAppDocumentId: documentId,
   };
   // The frame keeps its first URL: a re-minted one would reload the app.
-  const [src, setSrc] = useState<string | null>(null);
-  const asset = useLongLivedAssetUrl(src === null ? props.environmentId : null, resource);
-  if (src === null && asset._tag === "Success") {
-    const url = new URL(asset.url, window.location.href);
+  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
+  const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
+  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+    // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
+    const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
-    setSrc(url.toString());
+    setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
   }
   const detail = useTurnItemDetail({
     environmentId: props.environmentId,
@@ -203,18 +204,7 @@ export function McpAppFrame(props: {
       setDisplayMode("inline");
     }
   };
-  // Navigation retains the frame window; reject second loads to prevent impersonation.
-  const loads = useRef({ generation: 0, count: 0 });
-  const onFrameLoad = () => {
-    if (loads.current.generation !== documentGeneration) {
-      loads.current = { generation: documentGeneration, count: 0 };
-    }
-    loads.current.count += 1;
-    if (loads.current.count > 1) {
-      hostRef.current?.dispose();
-      setNavigatedAway(true);
-    }
-  };
+
   const hostContext = useStableCallback(
     (current: ReturnType<typeof readLive>): McpAppHostContext => {
       return {
@@ -245,7 +235,8 @@ export function McpAppFrame(props: {
     },
   );
   // The host belongs to this frame element, which is replaced when the document is reopened.
-  const attachFrame = (frame: HTMLIFrameElement) => {
+  const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
+    if (appDocument === null) return;
     frameRef.current = frame;
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
@@ -260,10 +251,22 @@ export function McpAppFrame(props: {
       const { environmentId, threadId, itemId } = readLive().props;
       return { environmentId, input: { threadId, itemId } };
     };
+    const requireCurrentDocument = () => {
+      if (hostRef.current !== host) {
+        throw new McpAppHostRefusal("The app document was closed.");
+      }
+    };
     const documentLink = attachMcpAppDocumentLink(
       frame,
+      appDocument.proof,
       (data) => host.receive(data),
-      () => setBridgeMissing(true),
+      (reason) => {
+        hostRef.current = null;
+        host.dispose();
+        if (reason === "missing") setBridgeMissing(true);
+        else setNavigatedAway(true);
+        setDisplayMode("inline");
+      },
     );
     const host = makeMcpAppHost({
       app,
@@ -273,6 +276,7 @@ export function McpAppFrame(props: {
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
+        requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable) throw new McpAppHostRefusal("This app cannot call that tool.");
         if (!info.value.readOnly) {
@@ -281,6 +285,7 @@ export function McpAppFrame(props: {
           );
           if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
         }
+        requireCurrentDocument();
         const result = await readLive().callTool({
           environmentId,
           input: { ...input, name, arguments: args },
@@ -344,6 +349,7 @@ export function McpAppFrame(props: {
         const approved = await ask(`Save ${names} from ${app.server}?`);
         if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
         for (const file of files) {
+          requireCurrentDocument();
           let bytes: Uint8Array | undefined;
           let mimeType = file.mimeType ?? "application/octet-stream";
           if (file._tag === "embedded") {
@@ -370,6 +376,7 @@ export function McpAppFrame(props: {
           if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
             throw new McpAppHostRefusal(`${file.name} is too large to save.`);
           }
+          requireCurrentDocument();
           saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
         }
       },
@@ -390,16 +397,15 @@ export function McpAppFrame(props: {
       },
     });
     hostRef.current = host;
-    const initialToolCall = readLive().toolCall;
-    if (initialToolCall !== undefined) host.setToolCall(initialToolCall);
-    window.addEventListener("message", documentLink.receive);
     return () => {
-      window.removeEventListener("message", documentLink.receive);
-      void host.teardown();
       hostRef.current = null;
       frameRef.current = null;
+      void host.teardown();
+      host.dispose();
+      documentLink.dispose();
     };
-  };
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme, width, display mode and tool definition to the MCP app host in the iframe
   useEffect(() => {
     hostRef.current?.updateHostContext(
@@ -409,7 +415,9 @@ export function McpAppFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
     if (toolCall !== undefined) hostRef.current?.setToolCall(toolCall);
-  }, [toolCall]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new document needs the call.
+  }, [toolCall, appDocument]);
+
   if (closed) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
@@ -418,8 +426,8 @@ export function McpAppFrame(props: {
           size="xs"
           variant="ghost"
           onClick={() => {
-            setSrc(null);
-            setDocumentGeneration((value) => value + 1);
+            setAppDocument(null);
+            setDocumentId(randomUUID());
             setClosed(false);
           }}
         >
@@ -428,7 +436,12 @@ export function McpAppFrame(props: {
       </div>
     );
   }
-  if (bridgeMissing) {
+
+  // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
+  if (
+    bridgeMissing ||
+    (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
+  ) {
     return (
       <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
         The {app.server} app needs a newer {APP_BASE_NAME} server on this environment. Update the
@@ -439,7 +452,15 @@ export function McpAppFrame(props: {
   const fullscreen = displayMode === "fullscreen";
   return (
     // Preserve inline row height during fullscreen to prevent timeline jumps.
-    <div style={{ height }}>
+    <div
+      // Content-box keeps the iframe at the height the app reported.
+      className={
+        app.prefersBorder === true
+          ? "box-content overflow-hidden rounded-lg border border-border"
+          : undefined
+      }
+      style={{ height }}
+    >
       <div
         ref={attachBox}
         // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
@@ -449,7 +470,6 @@ export function McpAppFrame(props: {
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
-          app.prefersBorder === true && !fullscreen && "rounded-lg border border-border",
           fullscreen
             ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background pt-safe pr-safe pb-safe pl-safe"
             : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
@@ -475,15 +495,15 @@ export function McpAppFrame(props: {
           <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
             The {app.server} app left its page and was stopped
           </p>
-        ) : src !== null ? (
+        ) : appDocument !== null ? (
           <iframe
             ref={attachFrame}
-            src={src}
+            src={appDocument.src}
+            referrerPolicy="no-referrer"
             title={`${app.server} app`}
             // Omitting allow-same-origin isolates the app from the session.
             sandbox="allow-scripts allow-forms"
             allow={mcpAppAllowAttribute(app.permissions)}
-            onLoad={onFrameLoad}
             className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
             style={{ colorScheme: theme.appearance }}
           />

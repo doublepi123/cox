@@ -13,6 +13,7 @@ import * as Duration from "effect/Duration";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { setLanguagePreference } from "../../i18n";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -182,7 +183,8 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { setLanguagePreference } from "../../i18n";
+import { providerClients } from "./providerDriverMeta";
+import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { EnvironmentProviderSettings, ProviderSettingsPanel } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -597,5 +599,44 @@ describe("EnvironmentProviderSettings routing", () => {
     await userEvent.click(updateButton);
 
     expect(state.updateProvider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ProviderSettingsForm", () => {
+  it("clears a rejected text draft when the persisted value changes", async () => {
+    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"))!;
+    const onChange = vi.fn();
+    const form = (value: unknown) => (
+      <ProviderSettingsForm
+        definition={claude}
+        value={value}
+        idPrefix="provider-instance-claudeAgent"
+        variant="settings"
+        onChange={onChange}
+      />
+    );
+
+    await using screen = await render(form({ autoCompactWindow: "300000" }));
+    const input = screen.getByRole("textbox", { name: "Auto-compact after" });
+    const error = screen.getByText("Enter a valid value. It was not saved.");
+
+    await userEvent.fill(input, "50000");
+    await userEvent.tab();
+    expect(onChange).not.toHaveBeenCalled();
+    await expect.element(input).toHaveValue("50000");
+    await expect.element(input).toHaveAttribute("aria-invalid", "true");
+    await expect.element(error).toBeVisible();
+
+    // External reset/update clears the stale rejected draft and error.
+    await screen.rerender(form(undefined));
+    await expect.element(input).toHaveValue("");
+    await expect.element(input).not.toHaveAttribute("aria-invalid");
+    await expect.element(error).not.toBeInTheDocument();
+
+    // Returning to the earlier persisted value does not resurrect the old error.
+    await screen.rerender(form({ autoCompactWindow: "300000" }));
+    await expect.element(input).toHaveValue("300000");
+    await expect.element(input).not.toHaveAttribute("aria-invalid");
+    await expect.element(error).not.toBeInTheDocument();
   });
 });

@@ -1,3 +1,4 @@
+import type * as Effect from "effect/Effect";
 import type {
   EnvironmentId,
   ProviderInstanceId,
@@ -42,6 +43,7 @@ export interface McpProviderSessionConfig {
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+  readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   /**

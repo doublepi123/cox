@@ -7,6 +7,7 @@ const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const INSIGHT_OPEN_PATTERN = /^( {0,3})★ Insight[ \t]+─{3,}/;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
@@ -36,6 +37,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   let lineStart = 0;
   let fence: string | null = null;
   let fenceIndent = 0;
+  let insightIndent: string | null = null;
   let afterBlankLine = false;
   const headingKeys = new Set<string>();
   const needsWholeHeading = (headingText: string | undefined) => {
@@ -91,6 +93,10 @@ export function splitMarkdownBlocks(text: string): string[] | null {
         blockStart = lineStart;
       }
       afterBlankLine = false;
+      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      if (insightIndent === null) insightIndent = insightOpener ?? null;
+      // The renderer skips an opener that isn't a quote's first line and may open this one instead.
+      else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }

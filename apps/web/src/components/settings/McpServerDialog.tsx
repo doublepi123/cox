@@ -1,5 +1,5 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { useTranslation } from "../../i18n";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
@@ -57,7 +57,7 @@ export function useMcpServerDialog(options: {
         if (!next) setSession(null);
       }}
     >
-      <DialogPopup className="max-w-xl">
+      <DialogPopup>
         {session === null ? null : (
           <McpServerForm
             key={session.id}
@@ -104,8 +104,8 @@ function McpServerForm({
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
+  const { t } = useTranslation();
+  const m = t;
   const formId = useId();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
@@ -148,14 +148,14 @@ function McpServerForm({
           });
     setSaving(false);
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause, m));
+      setFailure(formatEnvironmentQueryError(result.cause));
       return;
     }
     onClose();
     if (mode.kind !== "edit") onAdded?.(name, config);
     toastManager.add({
       type: "success",
-      title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,
+      title: mode.kind === "edit" ? t("Saved {server}", { server: name }) : t("Added {server}", { server: name }),
     });
   };
 
@@ -165,16 +165,16 @@ function McpServerForm({
       <DialogHeader>
         <DialogTitle>
           {mode.kind === "add"
-            ? gt`Add an MCP server`
+            ? t("Add an MCP server")
             : mode.kind === "edit"
-              ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to T3 Code`}
+              ? t("Edit {server}", { server: mode.name })
+              : t("Add {server} to Cox", { server: mode.name })}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
-            <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
+            <>{t("Every agent gets it from Cox. The agent's own config stays as it is.")}</>
           ) : (
-            <T>Every agent in this environment gets it.</T>
+            <>{t("Every agent in this environment gets it.")}</>
           )}
         </DialogDescription>
       </DialogHeader>
@@ -188,7 +188,7 @@ function McpServerForm({
             void submit();
           }}
         >
-          <Field label={<T>Name</T>} problem={problem?.field === "name" ? problem : undefined}>
+          <Field label={<>{t("Name")}</>} problem={problem?.field === "name" ? problem : undefined}>
             <Input
               value={draft.name}
               disabled={mode.kind === "edit"}
@@ -200,7 +200,7 @@ function McpServerForm({
           </Field>
           {mode.kind === "add" ? (
             <ToggleGroup
-              aria-label={gt`How T3 Code reaches it`}
+              aria-label={t("How Cox reaches it")}
               value={[draft.kind]}
               onValueChange={(values) => {
                 const kind = values[0];
@@ -208,15 +208,15 @@ function McpServerForm({
               }}
             >
               <ToggleGroupItem value="stdio">
-                <T>Command</T>
+                <>{t("Command")}</>
               </ToggleGroupItem>
               <ToggleGroupItem value="http">
-                <T>URL</T>
+                <>{t("URL")}</>
               </ToggleGroupItem>
             </ToggleGroup>
           ) : null}
           {http ? (
-            <Field label={<T>URL</T>} problem={problem?.field === "url" ? problem : undefined}>
+            <Field label={<>{t("URL")}</>} problem={problem?.field === "url" ? problem : undefined}>
               <Input
                 value={draft.url}
                 inputMode="url"
@@ -230,7 +230,7 @@ function McpServerForm({
           ) : (
             <>
               <Field
-                label={<T>Command</T>}
+                label={<>{t("Command")}</>}
                 problem={problem?.field === "command" ? problem : undefined}
               >
                 <Input
@@ -242,7 +242,7 @@ function McpServerForm({
                   onChange={(event) => update({ command: event.target.value })}
                 />
               </Field>
-              <Field label={<T>Arguments, one per line</T>}>
+              <Field label={<>{t("Arguments, one per line")}</>}>
                 <Textarea
                   value={draft.args}
                   rows={3}
@@ -255,7 +255,7 @@ function McpServerForm({
           <div className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
               <Label render={<span />}>
-                {http ? <T>Headers</T> : <T>Environment variables</T>}
+                {http ? <>{t("Headers")}</> : <>{t("Environment variables")}</>}
               </Label>
               <Button
                 type="button"
@@ -264,7 +264,7 @@ function McpServerForm({
                 onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
               >
                 <PlusIcon aria-hidden />
-                {http ? <T>Add header</T> : <T>Add variable</T>}
+                {http ? <>{t("Add header")}</> : <>{t("Add variable")}</>}
               </Button>
             </div>
             {draft.variables.map((variable) => (
@@ -282,20 +282,17 @@ function McpServerForm({
               />
             ))}
             <p className="text-xs text-muted-foreground">
-              <T>
-                Write <code>{"${NAME}"}</code> to read a value from the environment's variables
-                instead of saving it here.
-              </T>
+              <>{t("Write ${NAME} to read a value from the environment's variables instead of saving it here.")}</>
             </p>
           </div>
           {http ? (
             <div className="grid gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label render={<span />}>
-                  <T>Client registration</T>
+                  <>{t("Client registration")}</>
                 </Label>
                 <ToggleGroup
-                  aria-label={gt`Client registration`}
+                  aria-label={t("Client registration")}
                   value={[draft.oauth.manual ? "manual" : "automatic"]}
                   onValueChange={(values) => {
                     const choice = values[0];
@@ -305,30 +302,24 @@ function McpServerForm({
                   }}
                 >
                   <ToggleGroupItem value="automatic">
-                    <T>Automatic</T>
+                    <>{t("Automatic")}</>
                   </ToggleGroupItem>
                   <ToggleGroupItem value="manual">
-                    <T>Manual</T>
+                    <>{t("Manual")}</>
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>
               <p className="text-xs text-muted-foreground">
                 {draft.oauth.manual ? (
-                  <T>
-                    Use a client you registered with the server, for servers such as Google's that
-                    don't let T3 Code register one.
-                  </T>
+                  <>{t("Use a client you registered with the server, for servers such as Google's that don't let Cox register one.")}</>
                 ) : (
-                  <T>
-                    T3 Code registers a client itself when the server signs in with OAuth and allows
-                    it.
-                  </T>
+                  <>{t("Cox registers a client itself when the server signs in with OAuth and allows it.")}</>
                 )}
               </p>
               {draft.oauth.manual ? (
                 <>
                   <Field
-                    label={<T>Client ID</T>}
+                    label={<>{t("Client ID")}</>}
                     problem={problem?.field === "clientId" ? problem : undefined}
                   >
                     <Input
@@ -341,7 +332,7 @@ function McpServerForm({
                       }
                     />
                   </Field>
-                  <Field label={<T>Client secret</T>}>
+                  <Field label={<>{t("Client secret")}</>}>
                     <Input
                       type="password"
                       value={draft.oauth.clientSecret}
@@ -349,8 +340,8 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder={
                         draft.oauth.secretSaved
-                          ? gt`Saved. Type to replace it.`
-                          : gt`Only if the client has one`
+                          ? t("Saved. Type to replace it.")
+                          : t("Only if the client has one")
                       }
                       onChange={(event) =>
                         update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
@@ -358,7 +349,7 @@ function McpServerForm({
                     />
                   </Field>
                   <Field
-                    label={<T>Issuer, if not the server's own</T>}
+                    label={<>{t("Issuer, if not the server's own")}</>}
                     problem={problem?.field === "issuer" ? problem : undefined}
                   >
                     <Input
@@ -374,7 +365,7 @@ function McpServerForm({
                     />
                   </Field>
                   <Field
-                    label={<T>Token endpoint, if not on the issuer's address</T>}
+                    label={<>{t("Token endpoint, if not on the issuer's address")}</>}
                     problem={problem?.field === "tokenEndpoint" ? problem : undefined}
                   >
                     <Input
@@ -395,7 +386,7 @@ function McpServerForm({
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
-              {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+              <>{t("Cox doesn't keep these settings: {settings}.", { settings: mode.server.dropped.join(", ") })}</>
             </p>
           ) : null}
           {failure !== null ? (
@@ -407,10 +398,10 @@ function McpServerForm({
       </DialogPanel>
       <DialogFooter variant="bare">
         <Button variant="outline" onClick={onClose}>
-          <T>Cancel</T>
+          <>{t("Cancel")}</>
         </Button>
         <Button type="submit" form={formId} disabled={saving} aria-busy={saving}>
-          {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
+          {mode.kind === "edit" ? <>{t("Save")}</> : <>{t("Add server")}</>}
         </Button>
       </DialogFooter>
     </>
@@ -436,34 +427,35 @@ function Field({
 }
 
 function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
+  const { t } = useTranslation();
   const message = (() => {
     switch (problem.field) {
       case "name":
         return problem.reason === "taken" ? (
-          <T>T3 Code already has a server with this name.</T>
+          <>{t("Cox already has a server with this name.")}</>
         ) : (
-          <T>Use lowercase letters, digits, - and _, starting with a letter.</T>
+          <>{t("Use lowercase letters, digits, - and _, starting with a letter.")}</>
         );
       case "command":
-        return <T>Enter the command that starts the server.</T>;
+        return <>{t("Enter the command that starts the server.")}</>;
       case "url":
         return problem.reason === "missing" ? (
-          <T>Enter the server's URL.</T>
+          <>{t("Enter the server's URL.")}</>
         ) : (
-          <T>Enter an http:// or https:// URL.</T>
+          <>{t("Enter an http:// or https:// URL.")}</>
         );
       case "clientId":
-        return <T>Enter the client ID you registered.</T>;
+        return <>{t("Enter the client ID you registered.")}</>;
       case "issuer":
       case "tokenEndpoint":
-        return <T>Enter an http:// or https:// URL.</T>;
+        return <>{t("Enter an http:// or https:// URL.")}</>;
       case "variable":
         return problem.reason === "name" ? (
-          <T>Give it a name without spaces.</T>
+          <>{t("Give it a name without spaces.")}</>
         ) : problem.reason === "duplicate" ? (
-          <T>This name is already used above.</T>
+          <>{t("This name is already used above.")}</>
         ) : (
-          <T>Enter a value, or remove it.</T>
+          <>{t("Enter a value, or remove it.")}</>
         );
     }
   })();
@@ -487,39 +479,41 @@ function VariableRow({
   readonly onChange: (patch: Partial<McpVariableDraft>) => void;
   readonly onRemove: () => void;
 }) {
-  const gt = useGT();
+  const { t } = useTranslation();
   const saved = keepsSavedValue(variable);
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
-        <Input
-          size="sm"
-          className="sm:w-44 sm:shrink-0"
-          value={variable.name}
-          autoComplete="off"
-          spellCheck={false}
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
-          placeholder={http ? "Authorization" : "API_KEY"}
-          aria-label={http ? gt`Header name` : gt`Variable name`}
-          aria-invalid={problem?.reason === "name" || problem?.reason === "duplicate"}
-          onChange={(event) => onChange({ name: event.target.value })}
-        />
-        <Input
-          size="sm"
-          className="min-w-0 flex-1"
-          type={variable.sensitive ? "password" : "text"}
-          value={variable.value}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={saved ? gt`Saved. Type to replace it.` : gt`Value`}
-          aria-label={
-            http
-              ? gt`Value of header ${{ name: variable.name }}`
-              : gt`Value of ${{ name: variable.name }}`
-          }
-          aria-invalid={problem?.reason === "value"}
-          onChange={(event) => onChange({ value: event.target.value })}
-        />
+        <div className="sm:w-44 sm:shrink-0">
+          <Input
+            size="sm"
+            value={variable.name}
+            autoComplete="off"
+            spellCheck={false}
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
+            placeholder={http ? "Authorization" : "API_KEY"}
+            aria-label={http ? t("Header name") : t("Variable name")}
+            aria-invalid={problem?.reason === "name" || problem?.reason === "duplicate"}
+            onChange={(event) => onChange({ name: event.target.value })}
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <Input
+            size="sm"
+            type={variable.sensitive ? "password" : "text"}
+            value={variable.value}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={saved ? t("Saved. Type to replace it.") : t("Value")}
+            aria-label={
+              http
+                ? t("Value of header {name}", { name: variable.name })
+                : t("Value of {name}", { name: variable.name })
+            }
+            aria-invalid={problem?.reason === "value"}
+            onChange={(event) => onChange({ value: event.target.value })}
+          />
+        </div>
         <label className="flex shrink-0 items-center gap-2 text-sm">
           <Checkbox
             checked={variable.sensitive}
@@ -527,13 +521,13 @@ function VariableRow({
             disabled={saved}
             onCheckedChange={(checked) => onChange({ sensitive: checked })}
           />
-          <T>Secret</T>
+          <>{t("Secret")}</>
         </label>
         <Button
           type="button"
           size="icon-sm"
           variant="ghost-destructive"
-          aria-label={http ? gt`Remove header` : gt`Remove variable`}
+          aria-label={http ? t("Remove header") : t("Remove variable")}
           onClick={onRemove}
         >
           <XIcon aria-hidden />

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { useTranslation } from "../i18n";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -295,6 +296,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
   openBranchRestoreConfirm,
@@ -3193,9 +3195,10 @@ export default function ChatView(props: ChatViewProps) {
   const attachPreviewCapture = async (thread: ScopedThreadRef, download: PreviewStreamDownload) => {
     const name = download.fileName;
     const type = download.captureMimeType ?? "";
-    const limit = composerRef.current?.captureAttachmentLimit?.(thread, { name, type });
-    if (limit == null) throw new Error(t("Open the chat this capture came from and try again."));
-    if (download.sizeBytes <= 0 || download.sizeBytes > limit) {
+    const attachmentLimit = composerRef.current?.attachmentLimitFor(thread, { name, type });
+    if (!attachmentLimit) throw new Error(t("Open the chat this capture came from and try again."));
+    if ("error" in attachmentLimit) throw new Error(attachmentLimit.error);
+    if (download.sizeBytes <= 0 || download.sizeBytes > attachmentLimit.maxBytes) {
       throw new Error(t("This capture exceeds the attachment limit."));
     }
     const file = await downloadPreviewCapture(
@@ -3203,14 +3206,66 @@ export default function ChatView(props: ChatViewProps) {
       { name, type },
       t("Could not download the capture."),
     );
-    const staged = composerRef.current?.attachCapture?.(thread, file);
+    const staged = composerRef.current?.attachFilesToThread(thread, [file]);
     if (!staged) throw new Error(t("Open the chat this capture came from and try again."));
     if (!(await staged)) throw new Error(t("The capture could not be added to this draft."));
   };
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  // Read from the projection the footer renders, so the scroll below sees the new message.
-
+  const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
+    openExpandedImagePreview(routeThreadKey, preview, true);
+  };
+  const onExpandTimelineImageStable = useStableCallback(onExpandTimelineImage);
+  const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
+    openExpandedImagePreview(routeThreadKey, preview);
+  });
+  const canAttachPreviewFile =
+    canOperateThread &&
+    supportsAttachmentUploads &&
+    !isProviderSubagent &&
+    activeThreadRef !== null;
+  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
+    const draftKey = composerRef.current?.getAttachmentTargetKey();
+    if (!canAttachPreviewFile || draftKey === undefined) return;
+    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+    pendingDraftWork.begin(draftKey);
+    const attach = async () => {
+      const file = await readFile();
+      if (
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      )
+        return;
+      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+        focus: false,
+      });
+      if (staging) {
+        await staging;
+        return;
+      }
+      toastManager.add({
+        type: "error",
+        title: t("Unable to add to chat"),
+        description: t("The chat isn't ready to accept input right now."),
+      });
+    };
+    // A .finally() call, since the React Compiler cannot compile try/finally.
+    await attach()
+      .catch((error: unknown) => {
+        if (
+          currentRouteThreadKeyRef.current !== routeThreadKey ||
+          composerRef.current?.getAttachmentTargetKey() !== draftKey
+        )
+          return;
+        toastManager.add({
+          type: "error",
+          title: t("Unable to add to chat"),
+          description: thrownErrorMessage(error, t("The attachment is unavailable.")),
+        });
+      })
+      .finally(() => pendingDraftWork.end(draftKey));
+  });
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3277,10 +3332,6 @@ export default function ChatView(props: ChatViewProps) {
     setDraftThreadContext,
     workLocallyResendReady,
   ]);
-  const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
-    openExpandedImagePreview(routeThreadKey, preview);
-  };
-  const onExpandTimelineImageStable = useStableCallback(onExpandTimelineImage);
   const shownThreadSyncPhase =
     activeEnvironmentUnavailable ||
     (threadStreamError !== null && visibleThreadError === threadStreamError)
@@ -3424,6 +3475,7 @@ export default function ChatView(props: ChatViewProps) {
         availableEditors,
         pendingSurfaceIds: pendingFileSurfaceIds,
         onOpenFile: openFileSurfaceStable,
+        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
         onPendingChange: handleFilePendingChangeStable,
       }}
     />
@@ -3961,7 +4013,7 @@ export default function ChatView(props: ChatViewProps) {
                                 focusComposer={focusComposerStable}
                                 scheduleComposerFocus={scheduleComposerFocusStable}
                                 setThreadError={setThreadError}
-                                onExpandImage={onExpandTimelineImageStable}
+                                onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}
                                 editingQueuedAttachments={queuedRunEdit.editingAttachments}
                                 removedEditingQueuedAttachments={
@@ -4239,7 +4291,10 @@ export default function ChatView(props: ChatViewProps) {
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
-      <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      <ExpandedImageDialogHost
+        threadKey={routeThreadKey}
+        onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+      />
     </div>
   );
   return (

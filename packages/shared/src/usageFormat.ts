@@ -17,6 +17,10 @@ const CURRENCY = new Intl.NumberFormat("en-US", {
 
 const INTEGER = new Intl.NumberFormat("en-US");
 
+function formatLocale(locale: string | undefined): string {
+  return locale === undefined || locale === "en" ? "en-US" : locale;
+}
+
 export function formatMalformedUsageWarning(count: number): string {
   return count === 1
     ? "1 malformed or inconsistent usage record was skipped; usage may be incomplete."
@@ -63,12 +67,30 @@ export function usageSourceMessages(
   return [...messages];
 }
 
-export function formatUsd(value: number): string {
-  return CURRENCY.format(value);
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+
+function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
+  if (locale === "en-US") return currency ? CURRENCY : INTEGER;
+  const key = `${locale}:${currency}`;
+  let formatter = numberFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(
+      locale,
+      currency
+        ? { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        : undefined,
+    );
+    numberFormatters.set(key, formatter);
+  }
+  return formatter;
 }
 
-export function formatCount(value: number): string {
-  return INTEGER.format(Math.round(value));
+export function formatUsd(value: number, locale?: string): string {
+  return numberFormatter(formatLocale(locale), true).format(value);
+}
+
+export function formatCount(value: number, locale?: string): string {
+  return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }
 
 export function formatTokens(value: number): string {

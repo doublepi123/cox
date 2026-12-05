@@ -1,3 +1,5 @@
+export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
+
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */
 export function resolveProtocolRelativeMediaUrl(src: string): string {
   if (!src.startsWith("//")) return src;
@@ -37,7 +39,7 @@ function readDataUrlBlob(src: string): Blob {
   }
 }
 
-async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string): Promise<Blob> {
   if (/^data:/i.test(src)) return readDataUrlBlob(src);
   let response: Response;
   try {

@@ -1,14 +1,18 @@
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, type Screen as RenderScreen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { setLanguagePreference } from "../../i18n";
+import { page, userEvent } from "vite-plus/test/browser";
+import { AppRouteModal } from "../AppRouteModal";
+
 
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
   run: vi.fn(),
+  update: vi.fn(),
   report: null as StorageCleanupReport | null,
 }));
 
@@ -63,7 +67,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
-  useUpdateScopedSettings: () => vi.fn(),
+  useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
 vi.mock(import("./settingsLayout"), async (original) => ({
@@ -172,6 +176,237 @@ it("keeps cleanup disabled when settled retention and all other rules are off", 
   expect(button.disabled).toBe(true);
   await act(async () => button.click());
   expect(state.run).not.toHaveBeenCalled();
+});
+
+const rule = "Delete old browser artifacts";
+const ruleSwitch = (screen: RenderScreen) => screen.getByRole("switch", { name: rule });
+const daysInput = (screen: RenderScreen) => screen.getByLabelText(`${rule} in days`);
+const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
+const failSave = (index: number) => act(() => state.update.mock.calls[index]?.[1]?.onFailed?.());
+const withSavedAge = (days: number) => {
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, browserArtifactsAfterDays: days },
+  };
+};
+
+it.each([
+  { locale: "en", one: "day", other: "days" },
+  { locale: "zh", one: "天", other: "天" },
+])(
+  "labels retention ages of 1 and 8 as $one and $other in $locale",
+  async ({ locale, one, other }) => {
+    setup();
+    setRetentionValues([1], [8]);
+    setLanguagePreference(locale === "zh" ? "zh" : "en");
+    try {
+      await using screen = await render(panel());
+      const unitBesideAge = (age: string) =>
+        Array.from(screen.container.querySelectorAll("input")).find((input) => input.value === age)
+          ?.nextElementSibling?.textContent;
+      await expect.poll(() => unitBesideAge("1")).toBe(one);
+      expect(unitBesideAge("8")).toBe(other);
+    } finally {
+      setLanguagePreference("system");
+    }
+  },
+);
+
+it("saves a newly enabled retention rule only once its age is committed", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  expect(state.update).not.toHaveBeenCalled();
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+  await expect.element(daysInput(screen)).toHaveFocus();
+
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+});
+
+it("discards a retention draft on Escape, on leaving it untouched, or when switched back off", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).not.toBeInTheDocument();
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("saves an edited draft when focus leaves its row, not when it reaches the switch", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.tab();
+  await expect.element(ruleSwitch(screen)).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+  await userEvent.tab();
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+});
+
+it("discards a held retention draft on Escape from the switch without closing Settings", async () => {
+  setup();
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+
+  const toggle = page.getByRole("switch", { name: rule });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.click(toggle);
+  await userEvent.fill(input, "30");
+  await userEvent.tab();
+  await expect.element(toggle).toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(toggle).not.toBeChecked();
+  await expect.element(input).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
+  setup();
+  withSavedAge(30);
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const input = page.getByLabelText(`${rule} in days`);
+  await expect.element(settings).toHaveFocus();
+
+  for (const edit of ["1", "", "+"]) {
+    await userEvent.fill(input, edit);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(settings).toHaveAttribute("data-open");
+    await expect.element(input).toHaveValue("30");
+    await expect.element(input).toHaveFocus();
+    expect(state.update).not.toHaveBeenCalled();
+  }
+
+  await userEvent.keyboard("5");
+  await expect.element(input).toHaveValue("5");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(input).toHaveValue("30");
+  await expect.element(input).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+
+  const paste = (text: string) =>
+    act(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      input
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+    });
+
+  await paste("1");
+  await expect.element(input).toHaveValue("1");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(input).toHaveValue("30");
+  await expect.element(input).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await paste("+");
+  await expect.element(input).toHaveValue("30");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("saves a stepped first age only once it is committed", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.click(screen.getByRole("button", { name: `Increase ${rule}` }));
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(daysInput(screen)).toHaveValue("10");
+  expect(state.update).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
+});
+
+it("does not save the draft age when Enter is pressed on invalid text", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.fill(daysInput(screen), "+");
+  await userEvent.keyboard("{Enter}");
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("switching an edited saved rule off never saves its age afterwards", async () => {
+  setup();
+  withSavedAge(30);
+  await using screen = await render(panel());
+  await userEvent.click(daysInput(screen));
+  await userEvent.keyboard("{Control>}a{/Control}40");
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: null }]);
+});
+
+it("returns a newly enabled retention rule to off when its first save fails", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
+
+  await failSave(0);
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+});
+
+it("keeps a newer pending age open when an older first save fails", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  for (const age of ["30", "60"]) {
+    await userEvent.fill(daysInput(screen), age);
+    await userEvent.keyboard("{Enter}");
+  }
+  expect(saves()).toHaveLength(2);
+
+  await failSave(0);
+  await expect.element(daysInput(screen)).toHaveValue("60");
+  await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
 it("settles mixed retention statuses independently across selected machines", async () => {

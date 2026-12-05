@@ -35,6 +35,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <ToolCallVisibilityRow />
+        <McpGatewayRow />
       </SettingsSection>
       <LegacyFeaturesSection />
     </SettingsPageContainer>
@@ -132,6 +133,29 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={t("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={t(
+        "Agents reach HTTP MCP servers through Cox, which handles sign-in separately from the agent configuration. Existing server sign-ins must be repeated here. Open threads switch when their agent restarts.",
+      )}
+      control={
+        <Switch
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={t("MCP gateway")}
         />
       }
     />

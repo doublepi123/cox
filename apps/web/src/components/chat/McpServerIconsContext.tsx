@@ -1,6 +1,5 @@
 import type { EnvironmentId, ToolActivityIcon } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useMessages } from "gt-react";
 import { createContext, type ReactNode, use } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
@@ -24,7 +23,6 @@ export function McpServerIconsProvider({
     useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpGatewayEnabled === true;
   const icons = useEnvironmentQuery(
     gatewayOn ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
-    useMessages(),
   ).data?.icons;
   const byName = new Map(
     Object.entries(icons ?? {}).map(([name, logoUrl]) => [
@@ -36,7 +34,7 @@ export function McpServerIconsProvider({
 }
 
 /**
- * The icon T3 found for the MCP server a tool call came from, when T3 serves that server.
+ * The icon Cox found for the MCP server a tool call came from, when T3 serves that server.
  * `sourceKey` is the call's `toolSource.key`, such as `mcp:axiom`.
  */
 export function useMcpServerIcon(sourceKey: string | undefined): ToolActivityIcon | undefined {

@@ -83,7 +83,7 @@ const make = Effect.gen(function* () {
     readonly binaryPath: string;
     readonly environment: Record<string, string>;
   }) => {
-    if (persistence === undefined) return Effect.succeed<string | undefined>(undefined);
+    if (persistence === undefined) return Effect.undefined;
     const canonical = JSON.stringify([
       key.binaryPath,
       Object.entries(key.environment).sort(([a], [b]) => a.localeCompare(b)),

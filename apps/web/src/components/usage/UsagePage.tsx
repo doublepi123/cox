@@ -648,6 +648,7 @@ function UsageOverview({
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
   const loadingPartial = loading.partial === true;
+  const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
@@ -726,7 +727,7 @@ function UsageOverview({
                   </PopoverTrigger>
                   <PopoverPopup side="top" tooltipStyle>
                     {t("API estimate excludes {share} unpriced records.", {
-                      share: formatPercent(merged.costQuality.unpricedShare),
+                      share: unpricedShare,
                     })}
                   </PopoverPopup>
                 </Popover>
@@ -804,11 +805,11 @@ function UsageOverview({
                           ? "{share} of cost · {count} token"
                           : "{share} of cost · {count} tokens",
                         {
-                          share: formatPercent(share),
+                          share: formatPercent(share, undefined, locale),
                           count: formatTokens(totals?.totalTokens ?? 0),
                         },
                       )
-                    : `${formatPercent(share)} of tokens · ${formatUsd(totals?.costUsd ?? 0)}`}
+                    : `${formatPercent(share, undefined, locale)} of tokens · ${formatUsd(totals?.costUsd ?? 0, locale)}`}
                 </p>
               </div>
             );
@@ -984,7 +985,7 @@ function UsageOverview({
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                        {share === null ? "" : formatPercent(share)}
+                        {share === null ? "" : formatPercent(share, undefined, locale)}
                       </td>
                       <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
                         {formatTokens(model.totalTokens)}

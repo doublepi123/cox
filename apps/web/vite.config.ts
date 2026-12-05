@@ -214,13 +214,11 @@ const renderScenariosProject = {
     ...browserTestProject.test,
     name: "renders",
     include: ["test/*.renders.tsx"],
-    // App scenarios mount the whole app per test, which outlasts 15s on a loaded machine.
     hookTimeout: 60_000,
     testTimeout: 60_000,
     setupFiles: ["./test/renderCounter.ts", ...browserTestProject.test.setupFiles],
     browser: {
       ...browserTestProject.test.browser,
-      // Vitest names each instance in place, so a shared array would clash with the browser project.
       instances: [{ browser: "chromium" }],
       commands: {
         ...browserTestProject.test.browser.commands,

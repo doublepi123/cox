@@ -180,7 +180,8 @@ export function SettingsContentLayout() {
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
     pathname === "/settings/notifications" ||
-    pathname === "/settings/model-services"
+    pathname === "/settings/model-services" ||
+    pathname === "/settings/tools"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -276,7 +277,8 @@ function SettingsRouteLayout() {
         pathname === "/settings/providers" ||
         pathname === "/settings/notifications" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/model-services"
+        pathname === "/settings/model-services" ||
+        pathname === "/settings/tools"
       }
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.

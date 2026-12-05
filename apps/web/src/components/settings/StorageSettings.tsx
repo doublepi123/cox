@@ -113,53 +113,155 @@ function RetentionControl({
 }: {
   label: string;
   value: number | null;
-  onChange: (value: number | null) => void;
+  onChange: (value: number | null, onFailed?: () => void) => void;
   minimum?: number;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
+  // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft.
+  // While its first save is in flight this holds that submission.
+  const [enabling, setEnabling] = useState<"draft" | "edited" | { days: number } | null>(null);
+  // Holds an age until Enter or focus leaves the row: one edited before focus moved to the
+  // switch, so switching off never saves it first, or one stepped toward a rule's first age,
+  // so raising it from 8 never saves a shorter age on the way.
+  const [held, setHeld] = useState(false);
+  // Hides a saved rule's age once it is switched off, so no blur can save it after null.
+  const [switchedOff, setSwitchedOff] = useState(false);
+  const [edited, setEdited] = useState(false);
+  // Base UI NumberField keeps unparseable text (""/"+") internally, so Escape remounts it.
+  const [resetKey, setResetKey] = useState(0);
   if (savedValue !== value) {
     setSavedValue(value);
     setDraft(value);
   }
+  const pending = typeof enabling === "object" ? enabling : null;
+  const on = (value !== null && !switchedOff) || enabling !== null;
+  if (!on && edited) setEdited(false);
+  const row = useRef<HTMLDivElement>(null);
+  const refocusInput = useRef(false);
+
+  const commit = (next: number) => {
+    const days = Math.min(3650, Math.max(minimum, Math.round(next)));
+    setDraft(days);
+    setHeld(false);
+    if (days === pending?.days) return;
+    if (value !== null) {
+      onChange(days, () => {});
+      return;
+    }
+    const submission = { days };
+    setEnabling(submission);
+    onChange(days, () => setEnabling((current) => (current === submission ? null : current)));
+  };
+
+  const switchOff = () => {
+    setDraft(value);
+    setHeld(false);
+    setEnabling(null);
+    if (value === null && pending === null) return;
+    setSwitchedOff(true);
+    onChange(null, () => setSwitchedOff(false));
+  };
 
   return (
-    <div className="flex items-center gap-3">
-      {value !== null ? (
-        <div className="min-w-0 w-auto">
-          <NumberField
-            value={draft}
-            min={minimum}
-            max={3650}
-            step={1}
-            size="sm"
-            onValueChange={setDraft}
-            onValueCommitted={(next) => {
-              if (next === null) setDraft(value);
-              else {
-                const days = Math.min(3650, Math.max(minimum, Math.round(next)));
-                setDraft(days);
-                onChange(days);
-              }
-            }}
-          >
-            <NumberFieldGroup>
-              <NumberFieldDecrement aria-label={t("Decrease {name}", { name: label })} />
-              <NumberFieldInput
-                aria-label={t("{name} in days", { name: label })}
-                size={5}
-                fit
-                align="right"
-                onKeyDown={commitNumberFieldOnEnter}
-              />
-              <span aria-hidden="true" className="self-center pr-2 text-xs">
-                {t(draft === 1 ? "day" : "days")}
-              </span>
-              <NumberFieldIncrement aria-label={t("Increase {name}", { name: label })} />
-            </NumberFieldGroup>
-          </NumberField>
-        </div>
+    <div
+      ref={row}
+      className="flex items-center gap-3"
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (held && draft !== null) commit(draft);
+        else setEnabling((current) => (typeof current === "string" ? null : current));
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          (!held && !edited && typeof enabling !== "string")
+        ) {
+          return;
+        }
+        // An unhandled Escape closes the settings page.
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(pending?.days ?? value);
+        setHeld(false);
+        setEdited(false);
+        setEnabling((current) => (typeof current === "string" ? null : current));
+        if (edited && typeof enabling !== "string") {
+          refocusInput.current = event.target instanceof HTMLInputElement;
+          setResetKey((current) => current + 1);
+        }
+      }}
+    >
+      {on ? (
+        <NumberField
+          key={resetKey}
+          value={draft}
+          min={minimum}
+          max={3650}
+          step={1}
+          size="sm"
+          onValueChange={(next, { reason }) => {
+            setDraft(next);
+            if (reason === "input-paste") setEdited(true);
+            setEnabling((current) => (current === "draft" ? "edited" : current));
+          }}
+          onValueCommitted={(next, { reason, event }) => {
+            setEdited(false);
+            if (next === null) setDraft(value);
+            else if (
+              reason === "input-blur"
+                ? event instanceof FocusEvent &&
+                  event.relatedTarget instanceof Node &&
+                  row.current?.contains(event.relatedTarget)
+                : value === null
+            ) {
+              setDraft(next);
+              setHeld(true);
+            } else commit(next);
+          }}
+        >
+          <NumberFieldGroup>
+            <NumberFieldDecrement aria-label={t("Decrease {name}", { name: label })} />
+            <NumberFieldInput
+              ref={(node) => {
+                if (!node || !refocusInput.current) return;
+                refocusInput.current = false;
+                node.focus();
+                node.select();
+              }}
+              aria-label={t("{name} in days", { name: label })}
+              autoFocus={value === null}
+              size={5}
+              // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
+              // and text it cannot parse yet must not leave the held age to be saved.
+              onChange={() => {
+                setHeld(false);
+                setEdited(true);
+              }}
+              onPaste={() => setHeld(false)}
+              onBlur={() => setEdited(false)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Enter") {
+                  // Blurring lets NumberField parse the visible text and commit it once. It
+                  // skips an unedited value, so an untouched draft is committed here.
+                  const input = event.currentTarget;
+                  const shown =
+                    draft !== null && input.value === new Intl.NumberFormat().format(draft);
+                  if (enabling === "draft" && shown) commit(draft);
+                  commitNumberFieldOnEnter(event);
+                }
+              }}
+            />
+            <span aria-hidden="true" className="self-center pr-2 text-xs">
+              {t((draft ?? 0) === 1 ? "day" : "days")}
+            </span>
+            <NumberFieldIncrement aria-label={t("Increase {name}", { name: label })} />
+          </NumberFieldGroup>
+        </NumberField>
       ) : (
         <span className="text-xs text-muted-foreground">{t("Off")}</span>
       )}
@@ -511,12 +613,17 @@ export function WorktreeCleanupSection() {
     )
       ? t("Mixed across selected machines")
       : undefined;
-  const update = (patch: Partial<StorageCleanupSettings>) =>
-    updateSettings({ storageCleanup: patch });
-  const updateWorktree = (patch: Partial<WorktreeCleanupRules>) =>
+  const update = (
+    patch: Partial<StorageCleanupSettings>,
+    options?: Parameters<ReturnType<typeof useUpdateScopedSettings>>[1],
+  ) => updateSettings({ storageCleanup: patch }, options);
+  const updateWorktree = (
+    patch: Partial<WorktreeCleanupRules>,
+    options?: Parameters<ReturnType<typeof useUpdateScopedSettings>>[1],
+  ) =>
     isProjectScope
-      ? updateSettings({ worktreeCleanup: { mode: "custom", rules: patch } })
-      : update(patch);
+      ? updateSettings({ worktreeCleanup: { mode: "custom", rules: patch } }, options)
+      : update(patch, options);
 
   if (
     isProjectScope &&
@@ -630,7 +737,12 @@ export function WorktreeCleanupSection() {
                 <RetentionControl
                   label={t("Delete inactive worktrees")}
                   value={settings.worktreeAfterDays}
-                  onChange={(worktreeAfterDays) => updateWorktree({ worktreeAfterDays })}
+                  onChange={(worktreeAfterDays, onFailed) =>
+                    updateWorktree(
+                      { worktreeAfterDays },
+                      onFailed === undefined ? {} : { onFailed },
+                    )
+                  }
                 />
               }
             />
@@ -663,8 +775,11 @@ export function WorktreeCleanupSection() {
                         label={t("Delete settled worktrees")}
                         value={settings.worktreeSettledAfterDays}
                         minimum={0}
-                        onChange={(worktreeSettledAfterDays) =>
-                          updateWorktree({ worktreeSettledAfterDays })
+                        onChange={(worktreeSettledAfterDays, onFailed) =>
+                          updateWorktree(
+                            { worktreeSettledAfterDays },
+                            onFailed === undefined ? {} : { onFailed },
+                          )
                         }
                       />
                     }
@@ -769,8 +884,10 @@ export function StorageCleanupSections() {
       ? t("Mixed across selected machines")
       : undefined;
   if (scope.kind === "project" || scope.kind === "checkout") return null;
-  const update = (patch: Partial<StorageCleanupSettings>) =>
-    updateSettings({ storageCleanup: patch });
+  const update = (
+    patch: Partial<StorageCleanupSettings>,
+    options?: Parameters<ReturnType<typeof useUpdateScopedSettings>>[1],
+  ) => updateSettings({ storageCleanup: patch }, options);
   const databaseStorageNotice = (
     <DatabaseStorageNotice
       environments={connectedEnvironments.filter(
@@ -805,7 +922,12 @@ export function StorageCleanupSections() {
               <RetentionControl
                 label={t("Delete old browser artifacts")}
                 value={settings.browserArtifactsAfterDays}
-                onChange={(browserArtifactsAfterDays) => update({ browserArtifactsAfterDays })}
+                onChange={(browserArtifactsAfterDays, onFailed) =>
+                  update(
+                    { browserArtifactsAfterDays },
+                    onFailed === undefined ? {} : { onFailed },
+                  )
+                }
               />
             }
           />
@@ -822,7 +944,9 @@ export function StorageCleanupSections() {
               <RetentionControl
                 label={t("Delete old rotated logs")}
                 value={settings.logsAfterDays}
-                onChange={(logsAfterDays) => update({ logsAfterDays })}
+                onChange={(logsAfterDays, onFailed) =>
+                  update({ logsAfterDays }, onFailed === undefined ? {} : { onFailed })
+                }
               />
             }
           />

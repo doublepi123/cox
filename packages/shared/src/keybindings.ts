@@ -10,6 +10,8 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
+export { duplicateSymbolLetterKey } from "./keybindingMatching.ts";
+
 export interface ShortcutEventLike {
   getModifierState?: (key: "AltGraph") => boolean;
   type?: string;
@@ -52,6 +54,8 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Semicolon: ";",
   Slash: "/",
 };
+
+export type ShortcutKeyboardLayoutMap = Pick<ReadonlyMap<string, string>, "get">;
 
 export const US_SHIFTED_TO_UNSHIFTED_KEYS: ReadonlyMap<string, string> = new Map([
   ["!", "1"],
@@ -112,8 +116,6 @@ export function normalizeEventKey(key: string): string {
   if (normalized === "esc") return "escape";
   return normalized;
 }
-
-export type ShortcutKeyboardLayoutMap = Pick<ReadonlyMap<string, string>, "get">;
 
 export function shortcutKeyFromEvent(
   event: Pick<ShortcutEventLike, "key" | "code" | "shiftKey" | "altKey">,

@@ -53,10 +53,17 @@ const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhoo
 
 const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
+// Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
+function paramsObject(params: URLSearchParams): Record<string, string> {
+  const first = new Map<string, string>();
+  for (const [name, value] of params) if (!first.has(name)) first.set(name, value);
+  return Object.fromEntries(first);
+}
+
 function parseBody(request: WebhookRequest): unknown {
-  const [mediaType = ""] = (request.headers["content-type"] ?? "").split(";", 1);
-  if (mediaType.trim().toLowerCase() === "application/x-www-form-urlencoded") {
-    return Object.fromEntries(parseParams(request.bodyText));
+  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
+    return paramsObject(parseParams(request.bodyText));
   }
   // Senders mislabel content types; accept any parseable JSON body.
   try {
@@ -142,7 +149,7 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(parseParams(redactQuery(request.query)));
+          return paramsObject(parseParams(redactQuery(request.query)));
         }
         return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }

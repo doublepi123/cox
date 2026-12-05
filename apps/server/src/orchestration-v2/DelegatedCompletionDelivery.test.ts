@@ -4397,7 +4397,6 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       );
     }),
   );
-
   it.effect("holding a follow-up during runtime recovery makes its parent task idle", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -43,9 +43,9 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 
 it("the new-thread project picker follows the manual sidebar project order", async () => {
   using _environment = installFakeEnvironment([], {
-    extraProjects: [
-      { id: ProjectId.make("project-alpha"), title: "alpha" },
-      { id: ProjectId.make("project-beta"), title: "beta" },
+    projects: [
+      { id: ProjectId.make("project-alpha"), title: "alpha", workspaceRoot: "/workspace/alpha" },
+      { id: ProjectId.make("project-beta"), title: "beta", workspaceRoot: "/workspace/beta" },
     ],
   });
   __setClientSettingsForTests({
@@ -98,7 +98,7 @@ it("the new-thread project picker follows the manual sidebar project order", asy
 it("starting without a project moves focus to the newly mounted No project trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
-    extraProjects: [{ id: scratchProjectId, title: "scratch" }],
+    projects: [{ id: scratchProjectId, title: "scratch", workspaceRoot: "/workspace/scratch" }],
     scratchWorkspaceRoot: "/workspace/scratch",
   });
   using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
