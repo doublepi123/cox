@@ -972,6 +972,7 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       dispatchMode,
+      ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
@@ -1002,8 +1003,18 @@ const make = Effect.gen(function* () {
         messageId: input.messageId,
       });
     }
-    const delivery: ThreadManagementSendResult["delivery"] =
-      turnItem === null || turnItem.inputIntent === "queued_turn"
+    // A provider without interrupt-and-restart stops the turn and runs the restart as the next turn.
+    const restartedAsNextTurn =
+      mode === "restart" &&
+      dispatched.storedEvents.some(
+        ({ event }) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "run_interrupt_request" &&
+          event.payload.runId !== run.id,
+      );
+    const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
+      ? "restarted"
+      : turnItem === null || turnItem.inputIntent === "queued_turn"
         ? "queued"
         : turnItem.inputIntent === "turn_start"
           ? "started"
@@ -1989,7 +2000,10 @@ export const layer: Layer.Layer<
       markSetupPending: Effect.fn("ThreadWorktreeRestore.markSetupPending")(() => Effect.void),
       pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(() => Effect.undefined),
       setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(() => Effect.void),
-      runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(_path: string, setup: Effect.Effect<A, E, R>) {
+      runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
+        _path: string,
+        setup: Effect.Effect<A, E, R>,
+      ) {
         return yield* setup;
       }),
     }),

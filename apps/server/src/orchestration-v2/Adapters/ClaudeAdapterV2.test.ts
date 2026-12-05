@@ -14037,7 +14037,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             return {
               messages:
                 opened === 1
-                  ? firstQueryExit.pipe(Stream.ensuring(Deferred.succeed(deadStreamEnded, undefined)))
+                  ? firstQueryExit.pipe(
+                      Stream.ensuring(Deferred.succeed(deadStreamEnded, undefined)),
+                    )
                   : Stream.fromQueue(sdkMessages),
               offer: () => Effect.void,
               setModel: () => Effect.void,

@@ -294,14 +294,13 @@ const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      layerProjectService,
       layerProjectSetupScriptRunner,
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
       layerCommandReceiptStoreProvided,
       IdAllocator.layer,
       ProjectionStore.layer,
-    ),
+    ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
@@ -320,19 +319,16 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      layerProjectService,
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
       layerScheduledTaskProvided,
-    ),
+    ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
 const layerThreadWorkspaceProvided = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(
-      layerProjectService,
-      layerManagedProjectFoldersProvided,
-      layerThreadManagementProvided,
+    Layer.mergeAll(layerManagedProjectFoldersProvided, layerThreadManagementProvided).pipe(
+      Layer.provideMerge(layerProjectService),
     ),
   ),
 );
@@ -411,7 +407,9 @@ export const layer = Layer.mergeAll(
 
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided, layerProjectService),
+    Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided).pipe(
+      Layer.provideMerge(layerProjectService),
+    ),
   ),
 );
 
@@ -420,7 +418,6 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),
   layer.pipe(Layer.provide(layerProjectService)),
-  layerProjectService,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerScheduledTaskProvided,
@@ -446,6 +443,6 @@ export const layerProduction = Layer.mergeAll(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provide(Scheduler.layer),
   Layer.provide(layerProjectSetupScriptRunner),
-  Layer.provide(layerProjectService),
+  Layer.provideMerge(layerProjectService),
   Layer.provideMerge(layerEventInfrastructure),
 );

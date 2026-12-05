@@ -505,7 +505,7 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
 
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
   Effect.gen(function* () {
-    const CallerToolkit = Toolkit.make(Tool.make("reads_as_caller", probe));
+    const CallerToolkit = Toolkit.make(Tool.make("reads_as_caller", linkedProbe));
     const built = yield* Layer.build(
       McpToolAccess.HandlersLayer.layer(
         McpToolAccess.toLayer(CallerToolkit, {

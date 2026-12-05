@@ -475,7 +475,7 @@ const make = Effect.gen(function* () {
     run: (noSandbox: boolean) => Effect.Effect<A, HeadlessChrome.HtmlRenderBrowserError>,
   ) =>
     browsers.withPermits(1)(
-      run(noSandbox).pipe(
+      Effect.suspend(() => run(noSandbox)).pipe(
         Effect.catchTags({
           HtmlRenderBrowserError: (error) =>
             error.output === undefined

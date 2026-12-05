@@ -38,7 +38,10 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
-import { VcsAutomaticFetchInterval, layer as layerAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import {
+  VcsAutomaticFetchInterval,
+  layer as layerAutomaticFetchInterval,
+} from "./VcsAutomaticFetchInterval.ts";
 export { VcsAutomaticFetchInterval, layerAutomaticFetchInterval };
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
@@ -412,11 +415,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ) {
     const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd });
+    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
     // A subscriber that shows totals arrived during the read and must not receive it without them.
     if (!includeBranchChanges && wantsBranchChanges(cwd)) {
       return {
-        local: yield* workflow.localStatus({ cwd }),
+        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
         includesBranchChanges: true,
       };
     }

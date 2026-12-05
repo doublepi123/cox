@@ -3562,8 +3562,8 @@ export const layerWithOptions = (
                 threadCommands.withLock(
                   input.threadId,
                   Effect.gen(function* () {
-                    const thread = yield* projectionStore.getThreadShell(input.threadId);
-                    if (thread !== null && thread.deletedAt !== null) {
+                    const thread = yield* projectionStore.getThread(input.threadId);
+                    if (thread.deletedAt !== null) {
                       return yield* new ProviderSessionOpenError({
                         instanceId: runtime.instanceId,
                         providerSessionId: input.providerSessionId,

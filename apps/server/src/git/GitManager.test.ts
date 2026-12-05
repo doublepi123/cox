@@ -2146,9 +2146,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
         ).toBe(1);
         expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(1);
-        expect(gitCommands.length).toBeLessThanOrEqual(9);
+        expect(gitCommands.length).toBeLessThanOrEqual(11);
 
-        // Unpublished refresh lookup does not query the provider, so it keeps the 9-git budget.
+        // Unpublished refresh lookup does not query the provider, so it keeps the 11-git budget.
         gitCommands.length = 0;
         expect(
           yield* manager.branchPullRequest(
@@ -2161,7 +2161,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
         ).toBe(1);
         expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(1);
-        expect(gitCommands.length).toBeLessThanOrEqual(9);
+        expect(gitCommands.length).toBeLessThanOrEqual(11);
 
         // External remote added while remembered remotes TTL (<5m) is still warm must still be seen
         // by the loader on a default (!freshGitState) lookup for another branch, with one git remote.

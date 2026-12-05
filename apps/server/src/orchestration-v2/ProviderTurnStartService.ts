@@ -38,7 +38,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -775,8 +775,7 @@ export const layer: Layer.Layer<
       const recreated =
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
       if (recreated !== undefined) {
-        const worktreePath =
-          typeof recreated === "string" ? recreated : recreated.worktreePath;
+        const worktreePath = typeof recreated === "string" ? recreated : recreated.worktreePath;
         // Opening the setup terminal takes its own workspace lease.
         return {
           worktreeSetup: Effect.gen(function* () {
@@ -1130,11 +1129,18 @@ export const layer: Layer.Layer<
         records: message.context?.records ?? [],
       });
       const slashCommand = isSlashCommandMessage({ ...message, text: messageText });
+      const toolMessage =
+        message.createdBy === "agent" &&
+        message.creationSource === "mcp" &&
+        !/^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u.test(messageText);
+      const providerMessageText = toolMessage
+        ? `[Cox: this message came through Cox's tools, not from the user typing in this chat.]\n\n${messageText}`
+        : messageText;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || slashCommand || isProviderCommand(message)
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? providerMessageText
+          : `${providerMessageText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2427,7 +2433,12 @@ export const layer: Layer.Layer<
         });
         const providerTurn = yield* thread.worktreePath === null
           ? startWithRecovery
-          : withWorkspaceLease(path.resolve(thread.worktreePath), startWithRecovery);
+          : withTurnStartReservation(
+              fileSystem,
+              path,
+              path.resolve(thread.worktreePath),
+              withWorkspaceLease(path.resolve(thread.worktreePath), startWithRecovery),
+            );
         if (providerTurn !== undefined) {
           yield* "worktreeSetup" in providerTurn ? providerTurn.worktreeSetup : providerTurn;
         }

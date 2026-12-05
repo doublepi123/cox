@@ -1657,6 +1657,7 @@ it.effect.each(["committed", "unborn"] as const)(
 
       assert.deepStrictEqual(commands, [
         "rev-parse",
+        ...(head === "committed" ? ["log"] : []),
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
@@ -2793,7 +2794,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
     const [start, end] = [
-      ["rev-parse", "config"],
+      ["rev-parse", "log", "config"],
       ["commit-tree", "update-ref"],
     ];
     assert.deepStrictEqual(rebuilt, [

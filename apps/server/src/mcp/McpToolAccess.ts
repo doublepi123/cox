@@ -381,7 +381,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const remote = remoteCheckOf(declaration);
     if (remote === undefined)
       return yield* Effect.die(
-        `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
+        `${name} acts as its calling thread, which is here, but takes a linked environment.`,
       );
     const here = handlers[name] as (
       params: object,

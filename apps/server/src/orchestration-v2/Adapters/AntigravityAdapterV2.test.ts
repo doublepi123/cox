@@ -1380,46 +1380,44 @@ describe("AntigravityAdapterV2 html_render pages", () => {
               },
             }).pipe(
               Effect.provideService(SecureRandom.SecureRandom, crypto),
-              Effect.map(
-                (runtime): RuntimeService => ({
-                  ...runtime,
-                  handleSessionUpdate: (handler) => {
-                    sessionUpdate = handler;
-                    return runtime.handleSessionUpdate(handler);
-                  },
-                  prompt: () =>
-                    Effect.gen(function* () {
-                      if (sessionUpdate === undefined) {
-                        return yield* Effect.die("session update handler not registered");
-                      }
-                      yield* sessionUpdate({
-                        sessionId: "mock-session-1",
-                        update: {
-                          sessionUpdate: "agent_message_chunk",
-                          content: { type: "text", text: narration },
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) => {
+                  sessionUpdate = handler;
+                  return runtime.handleSessionUpdate(handler);
+                },
+                prompt: () =>
+                  Effect.gen(function* () {
+                    if (sessionUpdate === undefined) {
+                      return yield* Effect.die("session update handler not registered");
+                    }
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: narration },
+                      },
+                    });
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_thought_chunk",
+                        content: { type: "text", text: "Preparing the full summary." },
+                      },
+                    });
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: {
+                          type: "text",
+                          text: "Audited every virtualized surface across the web app and replaced DOM-unmounting lists with plain flow layout. All browser tests and visual checks are now passing.",
                         },
-                      });
-                      yield* sessionUpdate({
-                        sessionId: "mock-session-1",
-                        update: {
-                          sessionUpdate: "agent_thought_chunk",
-                          content: { type: "text", text: "Preparing the full summary." },
-                        },
-                      });
-                      yield* sessionUpdate({
-                        sessionId: "mock-session-1",
-                        update: {
-                          sessionUpdate: "agent_message_chunk",
-                          content: {
-                            type: "text",
-                            text: "Audited every virtualized surface across the web app and replaced DOM-unmounting lists with plain flow layout. ",
-                          },
-                        },
-                      });
-                      return { stopReason: "end_turn" };
-                    }),
-                }),
-              ),
+                      },
+                    });
+                    return { stopReason: "end_turn" };
+                  }),
+              })),
             ),
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,

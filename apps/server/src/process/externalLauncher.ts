@@ -911,8 +911,10 @@ export const make = Effect.gen(function* () {
             current,
           ): [
             [
-              | { readonly _tag: "value"; readonly value: A }
-              | { readonly _tag: "wait"; readonly scan: Deferred.Deferred<A> },
+              (
+                | { readonly _tag: "value"; readonly value: A }
+                | { readonly _tag: "wait"; readonly scan: Deferred.Deferred<A> }
+              ),
               Deferred.Deferred<A> | undefined,
             ],
             CacheState,

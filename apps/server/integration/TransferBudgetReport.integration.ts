@@ -70,12 +70,12 @@ const TRANSFER_BUDGETS: Readonly<Record<string, ProviderTransferBudget>> = {
   claudeAgent: TRANSFER_BUDGET,
 };
 
-// Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 7% above the
-// observed 103 KB, so a cold open without body dedupe (117 KB), the ID table, or row budgets
-// (all 920 rows) fails. Kept apart from TRANSFER_BUDGET because the PR comment validates its keys.
+// Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 15% above the
+// observed 1.08 MB history page, so a page without the ID table (1.49 MB) or row budgets fails.
+// Kept apart from TRANSFER_BUDGET because the PR comment validates its keys.
 const LONG_TURN_BUDGET = {
-  decodedBytes: 110_000,
-  rows: 75,
+  decodedBytes: 1_250_000,
+  rows: 845,
 };
 
 // About 30% above the observed 42 KB. Without the shell opt-ins it carries all 142 rows (217 KB).

@@ -61,7 +61,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
-const RATE_LIMITS_PROBE_TIMEOUT_MS = 3_000;
 
 type CodexRateLimitsProbe =
   | {
@@ -588,7 +587,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       input.skipNativeUsage || isCodexApiConnection(accountResponse)
         ? // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
           Effect.succeed(undefined)
-        : readCodexRateLimits(client, deadlineMs, RATE_LIMITS_PROBE_TIMEOUT_MS),
+        : readCodexRateLimits(client, deadlineMs),
     ],
     { concurrency: "unbounded" },
   );
@@ -656,7 +655,7 @@ export { probeCodexCliVersion };
 const readCodexRateLimits = (
   client: CodexClient.CodexAppServerClient["Service"],
   deadlineMs: number,
-  timeoutMs = RATE_LIMITS_PROBE_TIMEOUT_MS,
+  timeoutMs = Infinity,
 ) =>
   withCodexDiscoveryDeadline(
     client.request("account/rateLimits/read", null),

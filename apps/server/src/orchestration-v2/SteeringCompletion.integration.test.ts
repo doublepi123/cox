@@ -2569,7 +2569,6 @@ const goalHarness = Effect.fn("goalHarness")(function* (
   return { ...harness, send, read };
 });
 
-
 it.effect("restarts by stopping the running turn when the provider cannot interrupt-restart", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
@@ -2662,7 +2661,7 @@ it.effect("starts a restart that stops the running turn ahead of an older held q
             "first",
             ...["second", "do this instead"].map(
               (text) =>
-                `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${text}`,
+                `[Cox: this message came through Cox's tools, not from the user typing in this chat.]\n\n${text}`,
             ),
           ],
         },

@@ -636,5 +636,9 @@ export function layerWithRegistry<Error>(
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
       return orchestrator;
     }),
-  ).pipe(Layer.provideMerge(layerReplayRuntime), Layer.provideMerge(layerStores), Layer.provide(layerStartupRecovery));
+  ).pipe(
+    Layer.provideMerge(layerReplayRuntime),
+    Layer.provideMerge(layerStores),
+    Layer.provide(layerStartupRecovery),
+  );
 }

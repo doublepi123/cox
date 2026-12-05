@@ -1068,6 +1068,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
+        const hostEnvironment = yield* HostProcess.Environment;
         const trace2Monitor = yield* createTrace2Monitor(commandInput, input.progress).pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1081,8 +1082,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
         );
         const baseEnv = {
-          ...process.env,
-          ...unsetInheritedRepositoryEnv(process.env, hostPlatform),
+          ...hostEnvironment,
+          ...unsetInheritedRepositoryEnv(hostEnvironment, hostPlatform),
           // Concurrent status polls must not take index.lock to save refreshed indexes.
           GIT_OPTIONAL_LOCKS: "0",
           ...input.env,
@@ -3550,7 +3551,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.commit.addSelected",
         cwd,
         [...config, "add", "-A", ...selection.args],
-        { ...(selection.stdin === undefined ? {} : { stdin: selection.stdin }), ...(env ? { env } : {}) },
+        {
+          ...(selection.stdin === undefined ? {} : { stdin: selection.stdin }),
+          ...(env ? { env } : {}),
+        },
       );
       return { ...selection, filePaths, fromStdin };
     } else {
@@ -4252,12 +4256,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? {
           remoteName: destination.remoteName,
           branchName: destination.branchName,
-          viaPushRemote: destination.publishes && destination.upstream !== null && destination.remoteName !== destination.upstream.remoteName,
+          viaPushRemote:
+            destination.publishes &&
+            destination.upstream !== null &&
+            destination.remoteName !== destination.upstream.remoteName,
         }
       : null;
   });
-
-
 
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",

@@ -408,7 +408,7 @@ for (const capabilities of [
             Layer.provide(projectLayer),
             Layer.provide(
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-                getInstance: () => Effect.sync(() => undefined),
+                getInstance: () => Effect.succeed(undefined as never),
               }),
             ),
             Layer.orDie,

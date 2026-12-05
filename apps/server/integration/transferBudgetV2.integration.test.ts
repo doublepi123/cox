@@ -415,8 +415,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             yield* readColdOpen("compactTurnItems=1");
           const { cursor, ...longTurnColdOpen } = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
           if (cursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnHistoryPageLegacy = yield* readHistoryPage(cursor, "", true);
-          const longTurnHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY, true);
+          const longTurnHistoryPageLegacy = yield* readHistoryPage(cursor, "", false);
+          const longTurnHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY, false);
 
           // The transfer thread plus the long-turn thread.
           const earlierThreads = decodedShell.threads.length + 1;

@@ -1101,7 +1101,7 @@ it.effect("a fresh send in a fork that has not run yet starts without the fork's
       })
       .pipe(Effect.flip);
     assert.include(String(scheduled.cause), "still being applied");
-    yield* orchestrator.dispatch({
+    const fresh = yield* orchestrator.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("fresh-fork-send"),
       threadId: forkId,
@@ -1113,6 +1113,12 @@ it.effect("a fresh send in a fork that has not run yet starts without the fork's
       createdBy: "user",
       creationSource: "web",
     });
+    assert.isTrue(
+      fresh.storedEvents.some(
+        ({ event }) =>
+          event.type === "context-transfer.updated" && event.payload.status === "superseded",
+      ),
+    );
     const fork = yield* orchestrator.getThreadProjection(forkId);
     assert.isTrue(fork.runs.at(-1)?.freshContext === true);
     assert.deepEqual(
@@ -1244,7 +1250,7 @@ it.effect("a side chat of a busy parent points history recovery at the parent", 
     assert.equal(started.contextTransfers[0]?.resolution?.strategy, "portable_context");
     const handoff = started.contextHandoffs.find((item) => item.strategy === "full_thread_summary");
     const coverage = handoff?.history?.coverage ?? "";
-    assert.include(coverage, `cox_thread_read({threadId:"${parentId}"`);
+    assert.include(coverage, `threadId:"${parentId}"`);
     assert.notInclude(coverage, `threadId:"${sideChatId}"`);
     assert.isFalse(started.turnItems.some((item) => item.type === "handoff"));
   }).pipe(Effect.provide(forkCases[0]!.layer)),

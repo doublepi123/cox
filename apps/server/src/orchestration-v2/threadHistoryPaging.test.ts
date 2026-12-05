@@ -124,7 +124,10 @@ it("reads before a rolled-back history anchor even after new rows occupy its old
     snapshotSequence: 2,
   });
   expect(older.items.map((row) => row.item.ordinal)).toEqual(
-    Array.from({ length: 75 }, (_, index) => 225 + index),
+    Array.from(
+      { length: OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems },
+      (_, index) => 300 - OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + index,
+    ),
   );
 });
 

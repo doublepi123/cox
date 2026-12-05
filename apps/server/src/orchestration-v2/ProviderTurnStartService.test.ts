@@ -47,7 +47,10 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
-import { layerThreadWorktreeRestore, ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import {
+  layerThreadWorktreeRestore,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -194,7 +197,12 @@ function startWithMissingWorktree(
         }),
         layerWorktreeLocation(),
         layerNoTaskFolders,
-        Layer.mock(ThreadWorktreeRestore)({ pendingSetup: () => Effect.undefined }),
+        Layer.mock(ThreadWorktreeRestore)({
+          markSetupPending: () => Effect.void,
+          pendingSetup: () => Effect.undefined,
+          setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
+        }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
@@ -1403,7 +1411,13 @@ function makeLocalCommandHarness(input: {
             Effect.sync(() => {
               if (!recreatedBeforeDispatch.pending || !input.worktreePath) return undefined;
               recreatedBeforeDispatch.pending = false;
-              return { project: { id: projection.thread.projectId, workspaceRoot: input.workspaceRoot ?? "/repo" } as never, worktreePath: input.worktreePath };
+              return {
+                project: {
+                  id: projection.thread.projectId,
+                  workspaceRoot: input.workspaceRoot ?? "/repo",
+                } as never,
+                worktreePath: input.worktreePath,
+              };
             }),
         }),
         input.fileSystem === undefined
@@ -2538,7 +2552,9 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
         failReadsAfterRunning: true,
       });
       harness.createWorktree.mockImplementation(() =>
-        fileSystem.makeDirectory(worktreePath).pipe(Effect.as({} as never), Effect.orDie),
+        fileSystem
+          .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
+          .pipe(Effect.as({} as never), Effect.orDie),
       );
       const open = harness.open.getMockImplementation()!;
       harness.open.mockImplementation(() =>

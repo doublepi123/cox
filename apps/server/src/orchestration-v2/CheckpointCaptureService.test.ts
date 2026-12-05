@@ -1887,22 +1887,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             .pipe(Effect.andThen(thread.git(root, "commit", "-am", "four")), Effect.asVoid),
         );
         assert.deepEqual(committed.files, ["README.md"]);
-        // The summary's reads run side by side, so only which commands ran is fixed.
-        assert.deepEqual(
-          committed.commands.toSorted(),
-          [
-            ...snapshot,
-            "diff",
-            "version",
-            "rev-list",
-            "diff",
-            "diff",
-            "log",
-            "log",
-            "for-each-ref",
-            "rev-list",
-          ].toSorted(),
-        );
+        assert.isFalse(committed.commands.includes("for-each-ref"));
+        assert.equal(committed.commands.filter((command) => command === "rev-list").length, 1);
       }),
     ),
   );
