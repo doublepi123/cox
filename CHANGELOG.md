@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.64 — 2026-12-05
+
+- Port T3 upstream updates to chat orchestration, side chats, queued turns, restart and stop semantics, pull request review and markdown rendering, office/document previews, Git/VCS status broadcasting, workflow runtime, and settings navigation.
+- Preserve Cox desktop/mobile wrappers, local/password authentication boundaries, Cox i18n, and standalone model-service and provider routing; defer WSL integration by policy.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-04/README.md) for all 552 reviewed upstream commits and dispositions.
+
 ## 0.2.63 — 2026-12-04
 
 - Restore the standalone Cursor provider with Cursor SDK 1.5.4. Existing Cursor instances can use their saved settings and resume conversations.
