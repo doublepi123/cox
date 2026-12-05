@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.65 — 2026-12-05
+
+- Restore the Desktop client updates section inside the Settings About page so Cox Desktop packages show unified client and local backend update controls.
+
 ## 0.2.64 — 2026-12-05
 
 - Port T3 upstream updates to chat orchestration, side chats, queued turns, restart and stop semantics, pull request review and markdown rendering, office/document previews, Git/VCS status broadcasting, workflow runtime, and settings navigation.
