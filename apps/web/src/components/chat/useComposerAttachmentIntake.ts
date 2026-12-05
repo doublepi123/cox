@@ -249,13 +249,10 @@ export function useComposerAttachmentIntake(input: {
         toastManager.add({
           type: "info",
           title: t("Large paste attached as {name}", { name: attached.name }),
-          description: t(
-            "{size} · Use {shortcut} to keep a large paste inline.",
-            {
-              size: formatAttachmentSize(attached.sizeBytes, locale),
-              shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V",
-            },
-          ),
+          description: t("{size} · Use {shortcut} to keep a large paste inline.", {
+            size: formatAttachmentSize(attached.sizeBytes, locale),
+            shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V",
+          }),
           data: { hideCopyButton: true },
         });
       }

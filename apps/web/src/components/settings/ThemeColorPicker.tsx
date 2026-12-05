@@ -149,7 +149,7 @@ function ThemeColorPickerPanel({
     const nextHsv = hexToHsv(nextValue);
     setHsv(nextHsv);
     setRgbDraft(themeRgbValue(nextValue));
-    onChange(nextValue.toLowerCase());
+    onChange(nextValue.toLowerCase() + alphaSuffix);
   };
 
   const handleRgbChange = (nextValue: string) => {
@@ -349,6 +349,9 @@ export const ThemeColorField = memo(function ThemeColorField({
   const editorValue = value.trim().toLowerCase().startsWith("oklch(")
     ? (themeColorToHex(value) ?? value)
     : value;
+  const [isEditing, setIsEditing] = useState(false);
+  const [editorDraft, setEditorDraft] = useState(editorValue);
+  const displayedValue = isEditing ? editorDraft : editorValue;
 
   return (
     <div
@@ -399,11 +402,22 @@ export const ThemeColorField = memo(function ThemeColorField({
             font="mono"
             id={`${role}-hex`}
             nativeInput
-            onChange={(event) => onChange(role, event.currentTarget.value)}
-            onFocus={() => onSelect?.(role)}
+            onChange={(event) => {
+              setEditorDraft(event.currentTarget.value);
+              onChange(role, event.currentTarget.value);
+            }}
+            onBlur={() => {
+              setIsEditing(false);
+              setEditorDraft(editorValue);
+            }}
+            onFocus={() => {
+              setIsEditing(true);
+              setEditorDraft(editorValue);
+              onSelect?.(role);
+            }}
             onPointerDown={() => onSelect?.(role)}
             size="compact"
-            value={editorValue}
+            value={displayedValue}
           />
         </div>
       </div>

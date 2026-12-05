@@ -20,6 +20,7 @@ export function isBrowserSurfaceFocused(): boolean {
 }
 
 export function isPanelFindAvailable(): boolean {
+  if (typeof document === "undefined") return false;
   if (isBrowserSurfaceFocused()) return true;
   const panel = document.activeElement?.closest("[data-preview-panel-mode]");
   if (!panel) return false;

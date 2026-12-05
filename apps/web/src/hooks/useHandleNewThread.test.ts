@@ -166,7 +166,10 @@ vi.mock("@effect/atom-react", () => ({
       : testServerConfigs(),
 }));
 vi.mock("@t3tools/client-runtime/environment", () => ({
-  scopedProjectKey: () => "remote-project",
+  scopedProjectKey: (
+    a: string | { readonly environmentId: string; readonly projectId: string },
+    b?: string,
+  ) => (typeof a === "string" ? `${a}:${b}` : `${a.environmentId}:${a.projectId}`),
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
@@ -205,7 +208,23 @@ vi.mock("react", () => ({
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
-vi.mock("../components/Sidebar.logic", () => ({ orderItemsByPreferredIds: () => [] }));
+vi.mock("../components/Sidebar.logic", () => ({
+  getProjectOrderKey: (project: { readonly environmentId: string; readonly id: string }) =>
+    `${project.environmentId}:${project.id}`,
+  legacyProjectCwdPreferenceKey: (cwd: string) => cwd,
+  orderItemsByPreferredIds: <T>(input: {
+    items: ReadonlyArray<T>;
+    preferredIds: ReadonlyArray<string>;
+    getId: (item: T) => string;
+  }) => {
+    const order = new Map(input.preferredIds.map((id, idx) => [id, idx]));
+    return [...input.items].toSorted(
+      (a, b) =>
+        (order.get(input.getId(a)) ?? Number.POSITIVE_INFINITY) -
+        (order.get(input.getId(b)) ?? Number.POSITIVE_INFINITY),
+    );
+  },
+}));
 vi.mock("../composerDraftStore", () => {
   const useComposerDraftStore = Object.assign(() => null, {
     getState: () => testState.draftStore,
@@ -232,7 +251,8 @@ vi.mock("../lib/utils", () => ({
 }));
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "remote-project",
-  getProjectOrderKey: () => "remote-project",
+  getProjectOrderKey: (project: { readonly environmentId: string; readonly id: string }) =>
+    `${project.environmentId}:${project.id}`,
   selectProjectGroupingSettings: () => ({}),
 }));
 vi.mock("../state/entities", () => {

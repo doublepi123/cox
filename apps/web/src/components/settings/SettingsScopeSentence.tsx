@@ -1,6 +1,6 @@
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { useTranslation } from "../../i18n";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, GitBranchIcon, GlobeIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -30,10 +30,14 @@ import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { type SettingsScopeSearch } from "./settingsScope";
 import {
+  ALL_ENVIRONMENTS_VALUE,
   ALL_PROJECTS_VALUE,
+  environmentAxisValue,
   projectAxisValue,
   projectScopeMenuGroups,
+  selectEnvironmentAxis,
   selectProjectAxis,
+  settingsScopeEnvironmentLabel,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 
@@ -69,7 +73,9 @@ export function SettingsScopeSentence() {
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="shrink-0">{t("Applying settings for")}</span>
+        <EnvironmentScopeMenu {...props} />
         <ProjectScopeMenu {...props} />
+        <CheckoutScopeMenu {...props} />
       </span>
     </p>
   );
@@ -215,6 +221,75 @@ function ScopeMenu({
         </div>
       </MenuPopup>
     </Menu>
+  );
+}
+
+function EnvironmentScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
+  const { t } = useTranslation();
+  const selectedGroup = groups.find((group) => group.projectKey === value.project);
+  const memberEnvironmentIds = new Set(
+    selectedGroup?.memberProjects.map((member) => member.environmentId),
+  );
+  const options = environments
+    .filter(
+      (environment) =>
+        selectedGroup === undefined ||
+        memberEnvironmentIds.has(environment.environmentId) ||
+        value.machine === environment.environmentId,
+    )
+    .map((environment) => ({
+      value: environment.environmentId,
+      label: settingsScopeEnvironmentLabel(environment, environments),
+      ...(environment.displayUrl ? { secondary: environment.displayUrl } : {}),
+    }));
+  const selected = environments.find((environment) => environment.environmentId === value.machine);
+  const label = selected
+    ? settingsScopeEnvironmentLabel(selected, environments)
+    : t("All environments");
+  return (
+    <ScopeMenu
+      ariaLabel={t("Environment scope")}
+      icon={<GlobeIcon className="size-3.5 shrink-0" />}
+      label={label}
+      value={environmentAxisValue(value)}
+      options={options}
+      allOption={{ value: ALL_ENVIRONMENTS_VALUE, label: t("All environments") }}
+      searchLabel={t("Search environments")}
+      onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
+    />
+  );
+}
+
+function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) {
+  const { t } = useTranslation();
+  const group = groups.find((candidate) => candidate.projectKey === value.project);
+  if (!group) return null;
+  const members = group.memberProjects.filter(
+    (member) => value.machine === undefined || member.environmentId === value.machine,
+  );
+  if (members.length < 2) return null;
+  const selected = members.find((member) => member.physicalProjectKey === value.checkout);
+  return (
+    <ScopeMenu
+      ariaLabel={t("Checkout scope")}
+      icon={<GitBranchIcon className="size-3.5 shrink-0" />}
+      label={selected?.workspaceRoot.split(/[\\/]/).at(-1) ?? t("All checkouts")}
+      value={value.checkout ?? ALL_PROJECTS_VALUE}
+      options={members.map((member) => ({
+        value: member.physicalProjectKey,
+        label: member.workspaceRoot.split(/[\\/]/).at(-1) ?? member.workspaceRoot,
+        secondary: member.workspaceRoot,
+      }))}
+      allOption={{ value: ALL_PROJECTS_VALUE, label: t("All checkouts") }}
+      searchLabel={t("Search checkouts")}
+      onChange={(next) => {
+        const search: SettingsScopeSearch = {};
+        if (value.project) search.project = value.project;
+        if (value.machine) search.machine = value.machine;
+        if (next !== ALL_PROJECTS_VALUE) search.checkout = next;
+        onChange(search);
+      }}
+    />
   );
 }
 

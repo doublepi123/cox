@@ -1,10 +1,10 @@
-import { getFormattingLocale } from "../i18n";
+import { getFormattingLocale } from "../i18n/runtime";
 
 const formats = new Map<string, Intl.NumberFormat>();
 
-function formatFixed(value: number, digits: number): string {
-  const locale = getFormattingLocale();
-  const key = `${locale}:${digits}`;
+function formatFixed(value: number, digits: number, localeOverride?: string): string {
+  const locale = localeOverride ?? getFormattingLocale();
+  const key = `${locale ?? ""}:${digits}`;
   let format = formats.get(key);
   if (!format) {
     format = new Intl.NumberFormat(locale, {

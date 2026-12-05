@@ -302,7 +302,7 @@ it.each([
   async ({ switchThread, resets }) => {
     setup();
     const completions: Array<(result: unknown) => void> = [];
-    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    state.unsettle = vi.fn(() => new Promise((resolve) => completions.push(resolve))) as never;
     const resetLocalDispatch = vi.fn();
     const setThreadError = vi.fn();
     const threadA = threadInput("thread:a", "main");

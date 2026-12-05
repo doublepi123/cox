@@ -980,6 +980,7 @@ export function ThemeEditorPanel({
           <div className="min-w-0 flex-1">
             <Input
               aria-label={t("Filter colors")}
+              nativeInput
               onChange={(event) => setRoleQuery(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || !roleQuery) return;

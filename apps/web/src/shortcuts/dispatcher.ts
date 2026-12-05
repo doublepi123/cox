@@ -161,7 +161,11 @@ export function dispatchMenuAction(action: string): void {
 
 function ensureMenuActionListener() {
   if (menuActionInstalled || typeof window === "undefined") return;
-  const bridge = (window as Window & { readonly desktopBridge?: { readonly onMenuAction?: (cb: (action: string) => void) => void } }).desktopBridge;
+  const bridge = (
+    window as Window & {
+      readonly desktopBridge?: { readonly onMenuAction?: (cb: (action: string) => void) => void };
+    }
+  ).desktopBridge;
   if (typeof bridge?.onMenuAction !== "function") return;
   menuActionInstalled = true;
   bridge.onMenuAction(dispatchMenuAction);

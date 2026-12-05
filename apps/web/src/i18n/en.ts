@@ -1484,6 +1484,7 @@ export const en = {
   "Preview: Refresh": "Preview: Refresh",
   "Preview: Zoom In": "Preview: Zoom In",
   "Preview: Zoom Out": "Preview: Zoom Out",
+  "Preview: Find": "Preview: Find",
   "Preview: Reset Zoom": "Preview: Reset Zoom",
   "Command Palette: Toggle": "Command Palette: Toggle",
   "File Picker: Toggle": "File Picker: Toggle",

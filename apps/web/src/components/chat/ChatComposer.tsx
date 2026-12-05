@@ -3866,7 +3866,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
-                    showPlanFollowUpPrompt={pendingUserInputs.length === 0 && showPlanFollowUpPrompt}
+                    showPlanFollowUpPrompt={
+                      pendingUserInputs.length === 0 && showPlanFollowUpPrompt
+                    }
                     promptHasText={prompt.trim().length > 0}
                     isSendBusy={isSendBusy}
                     isSendHeld={composerSendHeld}

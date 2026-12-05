@@ -1,3 +1,4 @@
+import "~/index.css";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
@@ -94,8 +95,6 @@ import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { PullRequestFiltersMenu, PullRequestSearchInput } from "./PullRequestListFilters";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestsPage } from "./PullRequestsPage";
-
-import "~/index.css";
 
 function createColumn(maximizedAway: boolean, scrollRef: RefObject<HTMLDivElement | null>) {
   return (
@@ -330,6 +329,7 @@ describe("PullRequestsPage shortcuts", () => {
         useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} }),
     };
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await page.viewport(1280, 800);
     await using screen = await render(<PullRequestsPage />);
     const panelState = () =>
       selectThreadRightPanelState(
@@ -410,6 +410,7 @@ describe("PullRequestsPage host filter", () => {
       searchesOnHost: true,
       actions: ["close", "merge"],
       projectCount: 1,
+      projectIds: [ProjectId.make(projectId)],
       configured: true,
       detail: null,
     });

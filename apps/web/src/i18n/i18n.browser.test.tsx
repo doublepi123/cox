@@ -50,8 +50,8 @@ it("defaults to Chinese device language in real navigation and project UI", asyn
   setLanguagePreference("system");
   initializeI18n();
   await using screen = await render(<LanguageWorkspace />);
-  await expect.element(screen.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("treeitem", { name: "提供商", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "提供商", exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "添加项目", exact: true })).toBeVisible();
   await expect.element(screen.getByText("我们来做点什么？", { exact: true })).toBeVisible();
   expect(document.documentElement.lang).toBe("zh");
@@ -66,11 +66,9 @@ it("switches live, persists the preference, and keeps draft and agent content un
   setLanguagePreference("system");
   await using screen = await render(<LanguageWorkspace />);
   const draft = screen.getByRole("textbox", { name: "Unsent user draft" }).element();
-  await expect
-    .element(screen.getByRole("treeitem", { name: "General", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "General", exact: true })).toBeVisible();
   await screen.getByRole("combobox", { name: "Interface language" }).selectOptions("zh");
-  await expect.element(screen.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
   await expect.element(screen.getByRole("combobox", { name: "界面语言" })).toHaveValue("zh");
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("zh");
   expect(getLanguage()).toBe("zh");
@@ -88,10 +86,10 @@ it("switches live, persists the preference, and keeps draft and agent content un
   localStorage.setItem(LANGUAGE_STORAGE_KEY, savedPreference);
   initializeI18n();
   await using reloaded = await render(<LanguageWorkspace />);
-  await expect.element(reloaded.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
+  await expect.element(reloaded.getByRole("button", { name: "常规", exact: true })).toBeVisible();
   await reloaded.getByRole("combobox", { name: "界面语言" }).selectOptions("en");
   await expect
-    .element(reloaded.getByRole("treeitem", { name: "General", exact: true }))
+    .element(reloaded.getByRole("button", { name: "General", exact: true }))
     .toBeVisible();
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("en");
 });
@@ -101,14 +99,12 @@ it("responds to device language changes and cross-tab persisted preferences", as
   const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["ja-JP"]);
   setLanguagePreference("system");
   await using screen = await render(<LanguageWorkspace />);
-  await expect
-    .element(screen.getByRole("treeitem", { name: "General", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "General", exact: true })).toBeVisible();
   await act(() => {
     languages.mockReturnValue(["zh-TW"]);
     window.dispatchEvent(new Event("languagechange"));
   });
-  await expect.element(screen.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
   await act(() => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
     window.dispatchEvent(
@@ -119,9 +115,7 @@ it("responds to device language changes and cross-tab persisted preferences", as
       }),
     );
   });
-  await expect
-    .element(screen.getByRole("treeitem", { name: "General", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "General", exact: true })).toBeVisible();
   expect(document.documentElement.lang).toBe("en");
 });
 
@@ -133,7 +127,7 @@ it("keeps live switching usable when browser storage is blocked", async () => {
   });
   await using screen = await render(<LanguageWorkspace />);
   await screen.getByRole("combobox", { name: "Interface language" }).selectOptions("zh");
-  await expect.element(screen.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
   expect(getLanguage()).toBe("zh");
   expect(document.documentElement.lang).toBe("zh");
 });

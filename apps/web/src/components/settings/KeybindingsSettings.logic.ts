@@ -381,9 +381,9 @@ export function filterKeybindingRows(
       row.key.toLowerCase().includes(normalizedQuery) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
-      row.source.toLowerCase().includes(normalizedQuery) ||
+      normalizeSearchText(row.source).includes(normalizedQuery) ||
       (row.source !== "Default" &&
-        translateMessage?.(row.source).toLowerCase().includes(normalizedQuery))
+        normalizeSearchText(translateMessage?.(row.source) ?? "").includes(normalizedQuery))
     );
   });
 }

@@ -4,14 +4,19 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { waitForThreadShell } from "../../state/entities";
+import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -21,11 +26,19 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
  * thread's latest stable point, sends `prompt` there, and shows the side chat's tab. It
  * resolves false when the side chat did not start, or another one is still starting.
  */
+const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
+
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
+  const unconfirmedFork = useRef<{
+    threadRef: ScopedThreadRef;
+    targetThreadId: ThreadId;
+    commandId: CommandId;
+    isolated: boolean;
+  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -43,9 +56,28 @@ export function useSideChat(input: {
     threadRef: ScopedThreadRef,
     prompt: string | undefined,
     isolated: boolean,
-  ) => {
-    const targetThreadId = newThreadId();
-    const commandId = CommandId.make(randomUUID());
+    reuseUnconfirmed = true,
+  ): Promise<boolean> => {
+    const previous = unconfirmedFork.current;
+    const inMemory =
+      reuseUnconfirmed &&
+      previous?.threadRef.environmentId === threadRef.environmentId &&
+      previous.threadRef.threadId === threadRef.threadId &&
+      previous.isolated === isolated
+        ? previous
+        : null;
+    const persisted =
+      reuseUnconfirmed && !isolated && inMemory === null
+        ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
+            readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
+          )
+        : null;
+    const reused = inMemory ?? persisted;
+    const { targetThreadId, commandId } = reused ?? {
+      targetThreadId: newThreadId(),
+      commandId: CommandId.make(randomUUID()),
+    };
+    if (!isolated) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -56,7 +88,21 @@ export function useSideChat(input: {
         ...(isolated ? { isolated } : {}),
       },
     });
+    const outcomeUnknown =
+      fork._tag === "Failure" &&
+      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
+    if (!outcomeUnknown && !isolated) unconfirmedForks.write(threadRef, null);
+    unconfirmedFork.current = outcomeUnknown
+      ? { threadRef, targetThreadId, commandId, isolated }
+      : null;
     if (fork._tag === "Failure") {
+      const existing =
+        reused && !isolated
+          ? readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId))
+          : null;
+      if (existing !== null && sideChatHasStarted(existing)) {
+        return start(threadRef, prompt, isolated, false);
+      }
       reportFailure(fork, "Could not start a side chat.");
       return false;
     }
@@ -84,9 +130,6 @@ export function useSideChat(input: {
           runtimeMode: "approval-required",
           interactionMode: "default",
           createdAt: new Date().toISOString(),
-          // The server confirms a resent command id from its receipt, so a lost reply cannot
-          // restore a question it already accepted.
-          resendUntilAnswered: true,
         },
       });
       if (turn._tag === "Failure") {

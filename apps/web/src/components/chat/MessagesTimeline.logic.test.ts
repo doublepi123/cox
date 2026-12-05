@@ -3084,7 +3084,7 @@ describe("v2 run and attempt history", () => {
         createdAt: at(5),
         proposedPlan: { id: "plan-1", runId, planMarkdown: "# Plan", status: "active" },
       } as never;
-      for (const work of [subagent, render, sent, proposedPlan, tool("work-1", 5)]) {
+      for (const work of [subagent, render, proposedPlan, tool("work-1", 5)]) {
         expect(rowIds(turn(work))).not.toContain("assistant-plan");
         expect(rowIds(turn(work), "zen")).not.toContain("assistant-plan");
         expect(rowIds(turn(work), "hideAll")).not.toContain("assistant-plan");

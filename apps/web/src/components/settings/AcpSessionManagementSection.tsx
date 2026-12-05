@@ -1,9 +1,11 @@
 import { translateCurrent, useTranslation } from "../../i18n";
 import {
+  AcpRegistryOperationError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
 import type {
   AcpRegistryConfigurableProvider,
@@ -12,6 +14,7 @@ import type {
   ProjectId,
   ProviderInstanceId,
   ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -35,8 +38,15 @@ interface AcpSessionProject {
   readonly workspaceRoot: string;
 }
 
-function needsImport(session: AcpRegistrySession) {
-  return session.importedThreadId === null;
+function needsImport(session: AcpRegistrySession, historyPending: boolean) {
+  return session.importedThreadId === null || historyPending;
+}
+
+const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
+
+interface SessionOwnership {
+  readonly importedThreadId: ThreadId;
+  readonly historyPending: boolean;
 }
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -117,13 +127,20 @@ function InstanceSessionManagement(
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const { projectId } = props;
   const projectGeneration = useRef<{ readonly projectId: ProjectId | null } | null>(null);
+  const deletionsDuringList = useRef<Set<string> | null>(null);
+  const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
   useLayoutEffect(() => {
     projectGeneration.current = { projectId };
     return () => {
       projectGeneration.current = null;
+      deletionsDuringList.current = null;
+      ownershipDuringList.current = null;
     };
   }, [projectId]);
   const [sessions, setSessions] = useState<ReadonlyArray<AcpRegistrySession>>([]);
+  const [historyPendingSessionIds, setHistoryPendingSessionIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [importingSessionId, setImportingSessionId] = useState<string | null>(null);
@@ -139,6 +156,7 @@ function InstanceSessionManagement(
   if (previousProjectId !== projectId) {
     setPreviousProjectId(projectId);
     setSessions([]);
+    setHistoryPendingSessionIds(new Set());
     setNextCursor(null);
     setLoading(false);
     setImportingSessionId(null);
@@ -188,6 +206,9 @@ function InstanceSessionManagement(
     const generation = projectGeneration.current;
     if (projectId === null || loading) return;
     const deletedSessionIds = new Set<string>();
+    deletionsDuringList.current = deletedSessionIds;
+    const ownershipUpdates = new Map<string, SessionOwnership>();
+    ownershipDuringList.current = ownershipUpdates;
     setLoading(true);
     const result = await listSessions({
       environmentId: props.environmentId,
@@ -198,15 +219,50 @@ function InstanceSessionManagement(
       },
     });
     if (generation !== projectGeneration.current) return;
+    deletionsDuringList.current = null;
+    ownershipDuringList.current = null;
     setLoading(false);
     if (result._tag === "Success") {
+      const listedSessions = result.value.sessions
+        .filter((session) => !deletedSessionIds.has(session.sessionId))
+        .map((session) => {
+          const ownership = ownershipUpdates.get(session.sessionId);
+          return ownership === undefined
+            ? session
+            : { ...session, importedThreadId: ownership.importedThreadId };
+        });
       setSessions((current) =>
-        cursor === undefined ? result.value.sessions : [...current, ...result.value.sessions],
+        cursor === undefined ? listedSessions : [...current, ...listedSessions],
       );
+      setHistoryPendingSessionIds((current) => {
+        const next = cursor === undefined ? new Set<string>() : new Set(current);
+        for (const [sessionId, ownership] of ownershipUpdates) {
+          if (ownership.historyPending) next.add(sessionId);
+          else next.delete(sessionId);
+        }
+        return next;
+      });
       setNextCursor(result.value.nextCursor);
       return;
     }
     reportFailure(t("Could not list ACP sessions"), result);
+  };
+
+  const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
+    ownershipDuringList.current?.set(sessionId, ownership);
+    setSessions((current) =>
+      current.map((candidate) =>
+        candidate.sessionId === sessionId
+          ? { ...candidate, importedThreadId: ownership.importedThreadId }
+          : candidate,
+      ),
+    );
+    setHistoryPendingSessionIds((current) => {
+      const next = new Set(current);
+      if (ownership.historyPending) next.add(sessionId);
+      else next.delete(sessionId);
+      return next;
+    });
   };
 
   const importNativeSession = async (session: AcpRegistrySession) => {
@@ -231,13 +287,10 @@ function InstanceSessionManagement(
     if (generation !== projectGeneration.current) return;
     setImportingSessionId(null);
     if (result._tag === "Success") {
-      setSessions((current) =>
-        current.map((candidate) =>
-          candidate.sessionId === session.sessionId
-            ? { ...candidate, importedThreadId: result.value.threadId }
-            : candidate,
-        ),
-      );
+      recordOwnership(session.sessionId, {
+        importedThreadId: result.value.threadId,
+        historyPending: false,
+      });
       toastManager.add({
         type: "success",
         title: result.value.imported
@@ -245,6 +298,11 @@ function InstanceSessionManagement(
           : t("ACP session already imported"),
       });
       return;
+    }
+    const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
+    const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
+    if (threadId !== undefined) {
+      recordOwnership(session.sessionId, { importedThreadId: threadId, historyPending: true });
     }
     reportFailure(t("Could not import ACP session"), result);
   };
@@ -273,9 +331,15 @@ function InstanceSessionManagement(
     if (generation !== projectGeneration.current) return;
     setDeletingSessionId(null);
     if (result._tag === "Success") {
+      deletionsDuringList.current?.add(session.sessionId);
       setSessions((current) =>
         current.filter((candidate) => candidate.sessionId !== session.sessionId),
       );
+      setHistoryPendingSessionIds((current) => {
+        const next = new Set(current);
+        next.delete(session.sessionId);
+        return next;
+      });
       toastManager.add({ type: "success", title: t("ACP session deleted") });
       return;
     }
@@ -493,16 +557,17 @@ function InstanceSessionManagement(
                         disabled={
                           !canOperate ||
                           !canImport ||
-                          session.importedThreadId !== null ||
+                          (session.importedThreadId !== null &&
+                            !historyPendingSessionIds.has(session.sessionId)) ||
                           importingSessionId !== null
                         }
                         onClick={() => void importNativeSession(session)}
                       >
-                        {session.importedThreadId !== null
-                          ? t("Imported")
-                          : importingSessionId === session.sessionId
+                        {needsImport(session, historyPendingSessionIds.has(session.sessionId))
+                          ? importingSessionId === session.sessionId
                             ? t("Importing")
-                            : t("Import")}
+                            : t("Import")
+                          : t("Imported")}
                       </Button>
                       {canDelete ? (
                         <Button

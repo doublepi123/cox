@@ -813,8 +813,9 @@ export function EnvironmentProviderSettings({
     ) {
       toastManager.add({
         type: "error",
-          title: t("Could not update provider instance"),
-          description: t("This environment does not support this setting. Update Cox on it."),      });
+        title: t("Could not update provider instance"),
+        description: t("This environment does not support this setting. Update Cox on it."),
+      });
       return false;
     }
     return result._tag === "Success";

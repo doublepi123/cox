@@ -225,6 +225,7 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { taskCheckboxOffset } from "../markdown/wordsHast";
 interface ChatMarkdownProps {
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
@@ -1077,8 +1078,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
   input: function MarkdownInput({ node, type, checked, disabled, ...props }) {
     const { onTaskListChange } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
-    const start = node?.position?.start.offset;
-    const markerOffset = start === undefined ? null : taskListMarkerOffset(text, start);
+    const start = taskCheckboxOffset(node);
+    const markerOffset =
+      start !== undefined && Number.isSafeInteger(start) ? taskListMarkerOffset(text, start) : null;
     if (type !== "checkbox" || !onTaskListChange || markerOffset === null) {
       return (
         <input

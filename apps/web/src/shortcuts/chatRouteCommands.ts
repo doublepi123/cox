@@ -108,8 +108,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     (action: PreviewAction): CommandHandler =>
     (event) => {
       claim(event);
-      const threadRef = readRouteThreadRef();
-      if (threadRef && canOperatePreview(threadRef.environmentId)) dispatchPreviewAction(action);
+      const environmentId =
+        readRouteThreadRef()?.environmentId ?? readThreadContext().activeDraftThread?.environmentId;
+      if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
   return registerCommands(
@@ -161,12 +162,23 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "preview.refresh": previewCommand("refresh"),
       "preview.focusUrl": previewCommand("focus-url"),
-      "preview.zoomIn": previewCommand("zoom-in"),
-      "preview.zoomOut": previewCommand("zoom-out"),
-      "preview.resetZoom": previewCommand("reset-zoom"),
+      "preview.zoomIn": (event) => {
+        if (!isBrowserSurfaceFocused()) return false;
+        return previewCommand("zoom-in")(event);
+      },
+      "preview.zoomOut": (event) => {
+        if (!isBrowserSurfaceFocused()) return false;
+        return previewCommand("zoom-out")(event);
+      },
+      "preview.resetZoom": (event) => {
+        if (!isBrowserSurfaceFocused()) return false;
+        return previewCommand("reset-zoom")(event);
+      },
       "preview.find": (event) => {
         if (!isPanelFindAvailable()) return false;
-        const environmentId = readRouteThreadRef()?.environmentId ?? readThreadContext().activeDraftThread?.environmentId;
+        const environmentId =
+          readRouteThreadRef()?.environmentId ??
+          readThreadContext().activeDraftThread?.environmentId;
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);
         dispatchPreviewAction("find");

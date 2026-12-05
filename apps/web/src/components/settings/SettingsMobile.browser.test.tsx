@@ -129,15 +129,15 @@ describe("mobile settings", () => {
     await using screen = await render(<MobileSettingsIndex />, { router: "/settings" });
     const breadcrumb = screen.getByRole("navigation", { name: "设置面包屑" });
     await expect.element(breadcrumb).toHaveTextContent("设置");
-    const sections = screen.getByRole("tree", { name: "设置分类" });
+    const sections = screen.getByRole("navigation", { name: "设置分类" });
     await expect.element(sections).toBeVisible();
-    await expect.element(screen.getByRole("treeitem", { name: "常规", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
     await expect
-      .element(screen.getByRole("treeitem", { name: "模型服务中心", exact: true }))
+      .element(screen.getByRole("button", { name: "模型服务中心", exact: true }))
       .toBeVisible();
     await expect.element(screen.getByRole("combobox", { name: "搜索设置" })).toBeVisible();
     expect(screen.container.querySelector('[role="combobox"][aria-label="设置分类"]')).toBeNull();
-    await screen.getByRole("treeitem", { name: "外观", exact: true }).click();
+    await screen.getByRole("button", { name: "外观", exact: true }).click();
     await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/appearance");
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
   });

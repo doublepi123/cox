@@ -67,14 +67,17 @@ async function renderPanel() {
   stack.defer(() => style.remove());
   const screen = stack.use(
     await render(
-      <ThemeEditorPanel
-        open
-        onOpenChange={() => {}}
-        onSaved={() => true}
-        editingTheme={null}
-        initialAppearance="dark"
-        restoreTheme={() => {}}
-      />,
+      <>
+        <div data-testid="app-sidebar" className="bg-sidebar" />
+        <ThemeEditorPanel
+          open
+          onOpenChange={() => {}}
+          onSaved={() => true}
+          editingTheme={null}
+          initialAppearance="dark"
+          restoreTheme={() => {}}
+        />
+      </>,
     ),
   );
   const panel = screen.getByRole("dialog", { name: "Create theme" });
@@ -433,7 +436,7 @@ describe("ThemeEditorPanel", () => {
 
     const filter = (await editorElement('input[aria-label="Filter colors"]')) as HTMLInputElement;
     filter.focus();
-    await userEvent.keyboard("accent");
+    await userEvent.fill(filter, "accent");
     await expect.poll(() => filter.value).toBe("accent");
 
     await userEvent.keyboard("{Escape}");
@@ -465,7 +468,7 @@ describe("ThemeEditorPanel", () => {
 
     const filter = (await editorElement('input[aria-label="Filter colors"]')) as HTMLInputElement;
     filter.focus();
-    await userEvent.keyboard("accent");
+    await userEvent.fill(filter, "accent");
     await expect.poll(() => filter.value).toBe("accent");
 
     await pressImeEscapes(filter);

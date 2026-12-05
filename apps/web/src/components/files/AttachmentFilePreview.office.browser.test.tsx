@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";

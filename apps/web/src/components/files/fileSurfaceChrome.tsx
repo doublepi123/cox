@@ -78,7 +78,6 @@ export function FileSurfaceAction(props: {
         pressed === undefined ? (
           <Button
             type="button"
-            className="shrink-0"
             disabled={disabled && !focusable}
             aria-disabled={focusable || undefined}
             onClick={focusable ? undefined : props.onPress}

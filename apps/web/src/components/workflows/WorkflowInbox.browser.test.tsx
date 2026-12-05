@@ -128,6 +128,7 @@ vi.mock("../pullRequest/PullRequestDetailPanel", () => ({
   }) => (
     <div>
       <p>{`Pull request view ${reference.repository}#${reference.number}`}</p>
+      <button type="button">Merge pull request</button>
       {/* The real view keeps its composer mounted as a non-modal popup. */}
       <div role="dialog" aria-label="Pull request composer" />
     </div>
@@ -254,6 +255,13 @@ describe("WorkflowInbox", () => {
   });
 });
 
+const pullRequestSubjectA: WorkflowRunSubject = {
+  kind: "pullRequest",
+  key: "acme/widgets#101",
+  address: { projectId: "p1", repository: "acme/widgets", number: 101 },
+  title: "Crash on start",
+  url: "https://example.com/acme/widgets/pull/101",
+};
 const issueSubject: WorkflowRunSubject = {
   kind: "issue",
   key: "acme/widgets#101",
@@ -338,7 +346,7 @@ describe("WorkflowInbox linked items", () => {
     state.snapshot = {
       workflows: [],
       runs: [
-        { ...run("a", "#101 Crash on start"), subject: issueSubject },
+        { ...run("a", "#101 Crash on start"), subject: pullRequestSubjectA },
         { ...run("b", "PR #7 Fix the crash"), subject: pullRequestSubject },
         run("c", "Nightly report"),
       ],
@@ -356,7 +364,7 @@ describe("WorkflowInbox linked items", () => {
       ],
     };
     state.references = {
-      a: [touched(issueSubject)],
+      a: [touched(pullRequestSubjectA)],
       b: [touched(pullRequestSubject)],
     };
     state.commands = [];
@@ -389,7 +397,7 @@ describe("WorkflowInbox linked items", () => {
       .element(
         detail
           .getByRole("region", { name: "Linked item" })
-          .getByText("Issue view acme/widgets#101"),
+          .getByText("Pull request view acme/widgets#101"),
       )
       .toBeVisible();
     const after = detail.element().getBoundingClientRect();
@@ -402,13 +410,15 @@ describe("WorkflowInbox linked items", () => {
     // Keys typed in the linked view are its own: a number there arms nothing, Enter sends nothing.
     // Tab goes on into the item's own controls, not back to the list.
     await userEvent.tab();
-    await expect.element(screen.getByRole("button", { name: "Close issue" })).toHaveFocus();
+    await expect.element(screen.getByRole("button", { name: "Merge pull request" })).toHaveFocus();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
     expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
 
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Pull request view acme/widgets#101"))
+      .not.toBeInTheDocument();
     expect(selectedRow()).toContain("#101 Crash on start");
     // Focus left in the closed view comes back to the list, where the queue's keys work.
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Questions");
@@ -421,7 +431,7 @@ describe("WorkflowInbox linked items", () => {
 
     // Open, the linked view follows the selection to the next question's pull request.
     await screen.getByRole("button", { name: "#101 Crash on start" }).click();
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+    await expect.element(screen.getByText("Pull request view acme/widgets#101")).toBeVisible();
     // Reading goes on: J in the item moves to the next question, whose item takes focus.
     await userEvent.keyboard("j");
     await expect.element(screen.getByText("Pull request view acme/widgets#7")).toBeVisible();
@@ -440,9 +450,11 @@ describe("WorkflowInbox linked items", () => {
     // Opened and closed from its chip, focus goes back to the chip.
     const chip = screen.getByRole("button", { name: "#101 Crash on start" });
     await chip.click();
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+    await expect.element(screen.getByText("Pull request view acme/widgets#101")).toBeVisible();
     await screen.getByRole("button", { name: /Back to question/ }).click();
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Pull request view acme/widgets#101"))
+      .not.toBeInTheDocument();
     expect(document.activeElement).toBe(chip.element());
     expect(state.commands).toEqual([]);
   });
@@ -455,13 +467,13 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     state.snapshot = {
       workflows: [],
       runs: [
-        { ...run("a", "#101 Crash on start"), subject: issueSubject },
+        { ...run("a", "#101 Crash on start"), subject: pullRequestSubjectA },
         { ...run("b", "PR #7 Fix the crash"), subject: pullRequestSubject },
         run("c", "Nightly report"),
       ],
       questions: [question("a", 1), question("b", 2), question("c", 3)],
     };
-    state.references = { a: [touched(issueSubject)], b: [touched(pullRequestSubject)] };
+    state.references = { a: [touched(pullRequestSubjectA)], b: [touched(pullRequestSubject)] };
     state.commands = [];
     state.fail = null;
     // Opened on a run the address names, as after a reload or from Runs.
@@ -493,7 +505,7 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     // In the linked item, J from one of its buttons moves on, and reading goes on in the next.
     await userEvent.keyboard("k");
     await userEvent.keyboard("l");
-    await screen.getByRole("button", { name: "Close issue" }).click();
+    await screen.getByRole("button", { name: "Merge pull request" }).click();
     await userEvent.keyboard("j");
     await expect.element(screen.getByText("Pull request view acme/widgets#7")).toBeVisible();
     await expect.element(screen.getByRole("region", { name: "Linked item" })).toHaveFocus();
@@ -508,7 +520,7 @@ describe("WorkflowInbox run detail", () => {
     state.snapshot = {
       workflows: [],
       runs: [
-        { ...run("a", "#101 Crash on start"), subject: issueSubject },
+        { ...run("a", "#101 Crash on start"), subject: pullRequestSubjectA },
         { ...run("b", "PR #7 Fix the crash"), subject: pullRequestSubject },
       ],
       questions: [
@@ -521,7 +533,7 @@ describe("WorkflowInbox run detail", () => {
         },
       ],
     };
-    state.references = { a: [touched(issueSubject)], b: [touched(pullRequestSubject)] };
+    state.references = { a: [touched(pullRequestSubjectA)], b: [touched(pullRequestSubject)] };
     state.commands = [];
     state.fail = null;
     await using screen = await render(<QueueWithPane />);
@@ -564,7 +576,7 @@ describe("WorkflowInbox run detail", () => {
 
     // A linked item opens over the run, and Esc returns to the run, then to the decision.
     await userEvent.keyboard("l");
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+    await expect.element(screen.getByText("Pull request view acme/widgets#101")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: /Back to run/ })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("region", { name: "The run" })).toHaveFocus();
@@ -883,7 +895,7 @@ describe("WorkflowInbox all runs", () => {
     state.snapshot = {
       workflows: [],
       runs: [
-        { ...run("a", "#101 Crash on start"), subject: issueSubject },
+        { ...run("a", "#101 Crash on start"), subject: pullRequestSubjectA },
         {
           ...run("b", "Nightly report"),
           status: "completed",
@@ -893,7 +905,7 @@ describe("WorkflowInbox all runs", () => {
       ],
       questions: [question("a", 1)],
     };
-    state.references = { a: [touched(issueSubject)] };
+    state.references = { a: [touched(pullRequestSubjectA)] };
     state.commands = [];
     state.fail = null;
     await using screen = await render(<QueueWithPane scope="all" />);
@@ -922,6 +934,6 @@ describe("WorkflowInbox all runs", () => {
     expect(screen.getByRole("textbox", { name: /Reason for/ }).query()).toBeNull();
     await userEvent.keyboard("k");
     await userEvent.keyboard("l");
-    await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+    await expect.element(screen.getByText("Pull request view acme/widgets#101")).toBeVisible();
   });
 });

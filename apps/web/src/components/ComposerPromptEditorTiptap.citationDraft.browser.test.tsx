@@ -234,7 +234,6 @@ it("keeps the following word whole when typing after a citation saved mid-text",
     );
 });
 
-
 it("keeps the citation when typing after its link opens the cited text", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
   await using screen = await render(<Composer question={false} editorRef={editorRef} />);

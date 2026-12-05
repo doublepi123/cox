@@ -1306,9 +1306,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         className={cn(
           isWokeStatus
             ? "pointer-events-auto"
-            : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+            : cn(
+                "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                snoozeMenuOpen && "absolute right-0 opacity-0",
+              ),
           "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
-          snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
+          snoozeMenuOpen && !isWokeStatus && "pointer-events-none absolute right-0 opacity-0",
         )}
       >
         {pendingSync ? (
@@ -1644,7 +1647,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         showSnoozeButton &&
                         !isWoke &&
                         "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
-                      snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
+                      snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
                     )}
                   >
                     {pendingSync ? (

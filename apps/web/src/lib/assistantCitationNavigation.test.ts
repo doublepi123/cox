@@ -33,6 +33,8 @@ function createCitationRouter(initialEntry = "/environment-one/thread-one") {
   const root = createRootRoute();
   const thread = createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" });
   return createRouter({
+    isServer: false,
+    origin: "http://localhost",
     routeTree: root.addChildren([thread]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
@@ -210,5 +212,5 @@ function expectSideChatRevealedOnParent(router: ReturnType<typeof createCitation
       useRightPanelStore.getState().byThreadKey,
       scopeThreadRef(citation.environmentId, parentThreadId),
     ),
-  ).toMatchObject({ kind: "thread", threadId: sideChatCitation.threadId });
+  ).toMatchObject({ kind: "side-chat", threadId: sideChatCitation.threadId });
 }

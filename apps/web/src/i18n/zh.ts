@@ -1317,6 +1317,7 @@ export const zh = {
   "Preview: Refresh": "预览：刷新",
   "Preview: Zoom In": "预览：放大",
   "Preview: Zoom Out": "预览：缩小",
+  "Preview: Find": "预览：查找",
   "Preview: Reset Zoom": "预览：重置缩放",
   "Command Palette: Toggle": "命令面板：切换",
   "File Picker: Toggle": "文件选择器：切换",

@@ -263,6 +263,7 @@ function SpreadsheetGrid(props: {
     let sent = 0;
     let received = 0;
     let drag = false;
+    let dragPointerId: number | undefined;
     let header: "row" | "column" | "all" | undefined;
     let pressed: { row: number; col: number } | undefined;
     let end: { x: number; y: number } | undefined;
@@ -473,6 +474,7 @@ function SpreadsheetGrid(props: {
       root.focus({ preventScroll: true });
       root.setPointerCapture(event.pointerId);
       drag = true;
+      dragPointerId = event.pointerId;
       header = found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
       pressed = header || event.shiftKey ? undefined : found.cell;
       if (found.x < 0 && found.y < 0)
@@ -502,6 +504,7 @@ function SpreadsheetGrid(props: {
     };
     const pointerUp = (event: PointerEvent) => {
       drag = false;
+      dragPointerId = undefined;
       const found = hit(event);
       if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
         return;
@@ -554,6 +557,12 @@ function SpreadsheetGrid(props: {
         });
     };
     const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && drag) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+        return;
+      }
       const command = event.ctrlKey || event.metaKey;
       if (command && event.key.toLowerCase() === "c") {
         event.preventDefault();
@@ -580,6 +589,12 @@ function SpreadsheetGrid(props: {
     };
     const cancel = () => {
       drag = false;
+      const pointerId = dragPointerId;
+      dragPointerId = undefined;
+      if (pointerId === undefined) return;
+      try {
+        root.releasePointerCapture(pointerId);
+      } catch {}
     };
     root.addEventListener("scroll", schedule);
     root.addEventListener("keydown", key);

@@ -1069,7 +1069,9 @@ export function WorkflowInbox({
                   }}
                 >
                   <SelectTrigger size="sm" fit aria-label={gt("Workflow")}>
-                    <SelectValue>{section === null ? gt("All workflows") : section.name}</SelectValue>
+                    <SelectValue>
+                      {section === null ? gt("All workflows") : section.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value={EVERY_WORKFLOW}>{gt("All workflows")}</SelectItem>
@@ -1204,7 +1206,9 @@ export function WorkflowInbox({
                       : gt("{count} runs", { count: queue.length })
                   } · ${gt("{count} waiting on you", { count: waiting })}`
                 : gt("{count} waiting", { count: shownWaiting })}
-              {answered.size === 0 ? null : ` · ${gt("{count} answered", { count: answered.size })}`}
+              {answered.size === 0
+                ? null
+                : ` · ${gt("{count} answered", { count: answered.size })}`}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
@@ -1245,11 +1249,7 @@ export function WorkflowInbox({
                       runNode,
                       wide ? null : (
                         <div className="-ms-2.5 mb-2">
-                          <Button
-                            size="compact"
-                            variant="ghost"
-                            onClick={() => setReading(false)}
-                          >
+                          <Button size="compact" variant="ghost" onClick={() => setReading(false)}>
                             <ArrowLeftIcon aria-hidden />
                             {gt("Back to the list")}
                           </Button>
@@ -1572,7 +1572,11 @@ function InboxPreview({
       {/* The linked item covers the question rather than replacing it, so the question keeps
           its scroll and nothing around it moves when the item opens or closes. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <ScrollArea sizing="flex" viewportTabIndex={-1} inert={viewer !== null || runDetail !== null}>
+        <ScrollArea
+          sizing="flex"
+          viewportTabIndex={-1}
+          inert={viewer !== null || runDetail !== null}
+        >
           <div className="max-w-[72ch] px-4 py-3">
             <h3 className="text-sm font-medium">{view.title}</h3>
             {view.body ? (

@@ -712,6 +712,7 @@ export function PullRequestSummaryTab({
   const descriptionReveals = currentReveals.description;
   const stopHolding = useRef<(() => void) | null>(null);
   const restoringScroll = useRef(false);
+  const editingDescription = bodyScope?.url === detail.url;
   const revealSummary = useEffectEvent(() => {
     const root = scrollRef.current;
     if (revealUrl === undefined || !root) return;
@@ -743,7 +744,6 @@ export function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = bodyScope?.url === detail.url;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();

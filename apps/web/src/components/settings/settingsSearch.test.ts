@@ -7,7 +7,6 @@ import {
 import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 
-
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,

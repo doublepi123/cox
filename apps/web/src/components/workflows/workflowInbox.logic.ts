@@ -174,8 +174,7 @@ export interface WorkflowInboxLinks {
 }
 
 const opensInApp = (reference: WorkflowRunSubject) =>
-  workflowReferencePullRequest(reference) !== null ||
-  workflowReferenceThreadId(reference) !== null;
+  workflowReferencePullRequest(reference) !== null || workflowReferenceThreadId(reference) !== null;
 
 /** The subject, when the app can open it beside the queue: what a moved selection follows. */
 export function workflowInboxPrimaryLink(row: WorkflowInboxRow): WorkflowRunSubject | null {

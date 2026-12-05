@@ -90,7 +90,8 @@ export function MarkdownDetails({
         <CollapsibleTrigger
           variant="markdown"
           data-markdown-details-summary=""
-          // The swap replaced a focused placeholder button.          ref={armed === "focus" ? focusOnMount : undefined}
+          // The swap replaced a focused placeholder button.
+          ref={armed === "focus" ? focusOnMount : undefined}
         >
           <ChevronRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform"

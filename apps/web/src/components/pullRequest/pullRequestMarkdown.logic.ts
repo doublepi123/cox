@@ -1,11 +1,11 @@
-import {
-  changeRequestReferenceAutolinker,
-  splitPullRequestBody as splitBody,
-  type PullRequestBodySegment as BodySegment,
-} from "@t3tools/client-runtime/pull-request-markdown";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
 
+import {
+  splitPullRequestBody as splitBody,
+  type PullRequestBodySegment as BodySegment,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import {
   markdownFootnoteCitations,
   markdownFootnoteLabels,
@@ -49,8 +49,10 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
       withStubs.push(segment);
       continue;
     }
+    // The comment closes the last stub, so a segment opening with indented code stays code.
     const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
     const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
     added += prefix.length;
     if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
       const text = body.replace(/^(?:\r|\n)+/u, "");
@@ -115,6 +117,7 @@ export function pullRequestMarkdownExtensions(
         repositoryUrl,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
+      githubEmoji: changeRequest.provider === "github",
     };
     markdownExtensions.set(key, extensions);
   }
@@ -127,6 +130,10 @@ const PREVIEW_MARKDOWN = {
   escapeHtml: false,
   insights: false,
   extensions: NO_EXTENSIONS,
+};
+const GITHUB_PREVIEW_MARKDOWN = {
+  ...PREVIEW_MARKDOWN,
+  extensions: { githubEmoji: true },
 };
 
 const PREVIEW_BLOCK_TAGS = new Set([
@@ -158,11 +165,6 @@ const PREVIEW_BLOCK_TAGS = new Set([
 
 function commentPreviewText(node: Nodes): string {
   if (node.type === "text") return node.value;
-  if (
-    node.type === "element" &&
-    (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
-  )
-    return "";
   if (node.type === "element" && node.tagName === "img") {
     return typeof node.properties.alt === "string" ? node.properties.alt : "";
   }
@@ -171,6 +173,7 @@ function commentPreviewText(node: Nodes): string {
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
-export function pullRequestCommentPreview(body: string, _provider: string): string {
-  return commentPreviewText(wordsHast(body, PREVIEW_MARKDOWN)).replace(/\s+/gu, " ").trim();
+export function pullRequestCommentPreview(body: string, provider: string): string {
+  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

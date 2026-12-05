@@ -1,7 +1,14 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import {
+  assistantCitationsToPlainText,
+  splitsSurrogatePair,
+} from "@t3tools/shared/assistantCitations";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
+
 import { markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -97,7 +104,7 @@ function markdownNodeText(node: Nodes): string {
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
-  return markdownNodeText(markdownTree(markdown, options?.escapeHtml === undefined ? undefined : { skipHtml: options.escapeHtml })).replace(/\s+/g, " ").trim();
+  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
@@ -117,7 +124,15 @@ export function resolveTimelineMinimapPreview(
     ? null
     : {
         ...item,
-        userText: markdownMinimapPreview(item.userText),
-        assistantText: markdownMinimapPreview(item.assistantText, { escapeHtml: true }),
+        // Before markdown parsing, which would reduce a citation link to "Assistant quote".
+        userText: markdownMinimapPreview(
+          item.userText === null
+            ? null
+            : assistantCitationsToPlainText(
+                replaceComposerContextReferences(item.userText, (reference) => reference.label),
+              ),
+          { escapeHtml: true },
+        ),
+        assistantText: markdownMinimapPreview(item.assistantText),
       };
 }

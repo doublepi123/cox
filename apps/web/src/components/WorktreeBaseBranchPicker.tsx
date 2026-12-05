@@ -1,9 +1,10 @@
 import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
+import type { AsyncResult } from "effect/reactivity";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
@@ -16,6 +17,9 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
 import { useTranslation } from "../i18n";
+
+const hasStatusSnapshot = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  result._tag !== "Initial";
 
 export function WorktreeBaseBranchPicker({
   environmentId,
@@ -46,6 +50,17 @@ export function WorktreeBaseBranchPicker({
   const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  const statusReady = useEnvironmentQuerySelector(
+    open && cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
+    hasStatusSnapshot,
+  );
+  const reconcileRefs = useEffectEvent(() => {
+    if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the first status snapshot is the baseline for ref reconciliation
+  useEffect(() => {
+    if (statusReady) reconcileRefs();
+  }, [statusReady]);
   const deferredQuery = useDeferredValue(trimAsciiWhitespace(query));
   const branches = usePaginatedBranches({
     environmentId,
@@ -97,9 +112,6 @@ export function WorktreeBaseBranchPicker({
           : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
-    if (next && !open && cwd !== null) {
-      void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
-    }
     if (!next) setQuery("");
   };
   return (

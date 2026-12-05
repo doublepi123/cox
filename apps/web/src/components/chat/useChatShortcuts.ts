@@ -153,9 +153,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       (command === "rightPanel.close" ||
         command === "rightPanel.toggle" ||
-        command === "terminal.toggle" ||
-        (command === "thread.stop" && event.key === "Escape")) &&
+        command === "terminal.toggle") &&
       document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER)
+    )
+      return;
+    if (
+      command === "thread.stop" &&
+      event.key === "Escape" &&
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
     )
       return;
     const run =

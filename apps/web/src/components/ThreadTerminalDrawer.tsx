@@ -567,7 +567,11 @@ function TerminalSessionViewport({
   const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const hoveredMetadataQuery = (text: string | undefined) =>
-    text !== undefined && !isNetworkPath(text) && canOpenHostEditor && canReadFilesystem
+    text !== undefined &&
+    text.length <= 512 &&
+    !isNetworkPath(text) &&
+    canOpenHostEditor &&
+    canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
           resolveTerminalLinkTarget(text, cwd),
@@ -602,7 +606,8 @@ function TerminalSessionViewport({
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !readEnvironmentScope(environmentId, AuthFilesystemReadScope) ||
-      isNetworkPath(text)
+      isNetworkPath(text) ||
+      text.length > 512
     )
       return false;
     const query = getFileMetadataQueryAtom(

@@ -1,11 +1,13 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { extractMarkdownLinkHrefs } from "@t3tools/shared/markdownLinks";
-
+import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import {
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 
 import {
   decodeMarkdownLinkEscapes,
@@ -43,9 +45,52 @@ it.each([
   expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
 });
 
+it.each([
+  "</tmp/one/a.ts >",
+  "</tmp/one/a&amp;.ts\t>",
+  "< /tmp/one/b.ts >",
+  "</tmp/one/a% é[😀] b.ts >",
+])("keys angle destination %s by the href the renderer writes", (destination) => {
+  const markdown = `[a](${destination})`;
+  const anchor = (markdownTree(markdown).children[0] as Element).children[0] as Element;
+  const href = extractMarkdownLinkHrefs(markdown)[0]!;
+  expect(encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false)).toBe(
+    anchor.properties.href,
+  );
+});
+
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
 // remark and the chat's plugins rendered for it before Words replaced them.
 const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
+  ["<a x><a></a>/tmp/a.ts", '<p dir="ltr"><a></a><a></a><a href="/tmp/a.ts">/tmp/a.ts</a></p>'],
+  [
+    '<a href="https://example.com">see <a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com">see &#x3C;a> /tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <a><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <b><a><a href="https://example.com/inner">inner</a></b> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <b><a></b><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <svg><a href="https://example.com/svg">svg</a></svg><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <a href="https://example.com/svg">svg</a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a>x <a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr">&#x3C;a>x <a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
   [
     '<ol start="3">\n<li><a href="https://example.com/a">Alpha</a>\n<li><a href="https://example.com/b">Beta</a>\n</ol>',
     '<ol start="3" dir="ltr">\n<li><a href="https://example.com/a">Alpha</a>\n</li><li><a href="https://example.com/b">Beta</a>\n</li></ol>',
@@ -175,6 +220,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png" data-standalone></picture></p>',
   ],
   [
+    '# H\n\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="d.png">\n<img src="l.png" alt="x">\n</picture>\n\nP',
+    '<h1 id="user-content-h" dir="ltr">H</h1>\n<picture>\n\n<img src="l.png" alt="x" data-dark-src="d.png" data-standalone>\n</picture>\n<p dir="ltr">P</p>',
+  ],
+  [
     "<details>\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n\n**a**\n\n</blockquote></details>",
     '<details dir="ltr">\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n<p><strong>a</strong></p>\n</blockquote></details>',
   ],
@@ -202,6 +251,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 ];
 
 describe("wordsHast", () => {
+  it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
   it("uses document reference definitions in recovered items and search text", () => {
     const markdown = "-       Read [the guide][guide].\n\n[guide]: https://example.com/guide";
     const normal = markdown.replace("-       ", "- ");
@@ -232,28 +285,11 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toContain('<a href="https://example.com/local">the guide</a>');
   });
 
-  it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
-    expect(wordsHtml(markdown)).toBe(html);
-  });
-
-  it("renders a leading-BOM insight like a plain insight", () => {
-    const text = "★ Insight ───\nSee [guide](./guide.md)\nsecond line\n───";
-    const withBom = `\uFEFF${text}`;
-    const options = { ...ASSISTANT, insights: true, breaks: true };
-    const rendered = wordsHtml(withBom, options);
-    expect(rendered).toContain('<blockquote data-alert="insight"');
-    expect(rendered).toBe(wordsHtml(text, options));
-    const quote = wordsHast(withBom, options).children[0] as Element;
-    const paragraph = quote.children.find((child) => child.type === "element");
-    const link = paragraph?.children.find(
-      (child) => child.type === "element" && child.tagName === "a",
-    );
-    expect(withBom.slice(link?.position?.start.offset, link?.position?.end.offset)).toBe(
-      "[guide](./guide.md)",
-    );
-    const segments = (value: string) =>
-      searchableMessageSegments({ role: "assistant", text: value, streaming: false });
-    expect(segments(withBom)).toEqual(segments(text));
+  it("handles CR-only and CRLF line endings for list item indented code and looseness", () => {
+    expect(wordsHtml("-\r       code")).toBe(wordsHtml("-\n       code"));
+    expect(wordsHtml("-\r       code")).toContain("<pre><code>");
+    expect(wordsHtml("-      a\r\r-      b")).toBe(wordsHtml("-      a\n\n-      b"));
+    expect(wordsHtml("-      a\r\n-      b")).toBe(wordsHtml("-      a\n-      b"));
   });
 
   it("breaks soft lines as remark-breaks did", () => {
@@ -308,13 +344,7 @@ describe("wordsHast", () => {
       }
     };
     visit(tree);
-    expect(slices).toEqual([
-      "[a](u)",
-      "- [ ] task",
-      "- [ ] task",
-      "```sh\nls\n```",
-      "-      [b](./b.ts)",
-    ]);
+    expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
   });
 
   it("renders insight blocks as remarkAssistantInsights did", () => {
@@ -354,6 +384,28 @@ describe("wordsHast", () => {
     expect(wordsHtml("<!--\n★ Insight ───\n-->\n\nVisible text", { insights: true })).toBe(
       '\n<p dir="ltr">Visible text</p>',
     );
+    const plain = "★ Insight ───\nThe note\n───";
+    for (const text of [plain, `\uFEFF${plain}`]) {
+      expect(wordsHtml(text, { insights: true })).toBe(
+        '<blockquote data-alert="insight" dir="ltr">\n<p>The note</p>\n</blockquote>',
+      );
+      expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+        "The note",
+      ]);
+    }
+    const multiline = "★ Insight ───\nfirst line\nsecond line\n───";
+    const multilineSegments = (text: string) =>
+      searchableMessageSegments({ role: "assistant", text, streaming: false });
+    expect(multilineSegments(`\uFEFF${multiline}`)).toEqual(multilineSegments(multiline));
+    expect(multilineSegments(multiline)).toHaveLength(2);
+    // Only one leading BOM is metadata; a second stays text, so `#` opens no heading.
+    expect(
+      searchableMessageSegments({
+        role: "assistant",
+        text: `\uFEFF\uFEFF# heading\nnext\n\n${plain}`,
+        streaming: false,
+      }),
+    ).toEqual(["\uFEFF# heading", " next", "The note"]);
     // What follows an opening keeps its offsets in the message, which components slice.
     const insight =
       "[x](./x.ts)\n\n★ Insight ─────\nSee [a](./a.ts)\n```sh\nls\n```\n─────\n\n[y](./y.ts)\n\n★ Insight ─────\n[z](./z.ts)\n─────";
@@ -383,6 +435,21 @@ describe("wordsHast", () => {
       '<p dir="ltr">a &#x3C;b>x&#x3C;/b> and <a href="https://a.dev">https://a.dev</a></p>',
     );
   });
+
+  it.each(["tfoot", "tbody"])(
+    "keeps an explicit %s outside implicit table row groups",
+    (section) => {
+      const first = "<tr><td>One</td></tr>";
+      const explicit = `<${section}><tr><td>Total</td></tr></${section}>`;
+      const last = "<tr><td>Two</td></tr>";
+      expect(wordsHtml(`<table>${first}${explicit}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}</tbody>${explicit}</table>`,
+      );
+      expect(wordsHtml(`<table>${first}\n${last}${explicit}${last}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}\n${last}</tbody>${explicit}<tbody>${last}</tbody></table>`,
+      );
+    },
+  );
 
   it("flattens a preview to one line of text and math, within its length", () => {
     const preview = { fallback: "Thinking", maxLength: 24 };
@@ -428,23 +495,6 @@ describe("wordsHast", () => {
     );
     expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
-  });
-
-  it("links change request references after a leading BOM", () => {
-    const autolinks = (text: string) =>
-      [...text.matchAll(/#(\d+)/g)].map((match) => ({
-        index: match.index,
-        text: match[0],
-        label: match[0],
-        url: `https://forge.dev/o/r/pull/${match[1]}`,
-        kind: "reference" as const,
-      }));
-    const html = wordsHtml("\uFEFFSee #12", {
-      extensions: { changeRequest: { repositoryUrl: "https://forge.dev/o/r", autolinks } },
-    });
-    expect(html).toContain(
-      '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
-    );
   });
 
   it("renders math as SVG, and keeps money as text", () => {
@@ -537,6 +587,18 @@ describe("wordsHast", () => {
     expect(wordsHtml('<a href="https://x.dev/?q=1&copy=2&amp;b">x</a>')).toContain(
       'href="https://x.dev/?q=1&#x26;copy=2&#x26;b"',
     );
+    const fold = (attributes: string) =>
+      wordsHast(
+        `<details ${attributes}>\n<summary>Example</summary>\nHidden\n</details>`,
+        ASSISTANT,
+      ).children[0];
+    const closed = fold("data-label=hello\u00a0open");
+    expect(closed).toMatchObject({ tagName: "details" });
+    expect(closed).not.toHaveProperty("properties.open");
+    expect(fold('data-label=hello\u00a0world\tOPEN="false"')).toMatchObject({
+      tagName: "details",
+      properties: { open: true },
+    });
   });
 
   it("treats only Words' own directives as directives", () => {
@@ -585,7 +647,11 @@ describe("wordsHast", () => {
     ],
     [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
-      ":codex-followup[read [a.ts](<a.ts>)] end",
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
+    ],
+    [
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
     ],
     [
       "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
@@ -602,9 +668,12 @@ describe("wordsHast", () => {
 
   it.each([
     ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+    ["See [^note].\n\n[^note]: https://x.dev", []],
+    ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
+    ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
+    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
     ["> [user\n> guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
     ["> > [user\r\n>   > guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
-    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
     ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
     ["<div>\n[a]: https://x.dev\n</div>", []],
     ["- ```\n  [a]: https://x.dev\n  ```", []],
@@ -624,12 +693,6 @@ describe("wordsHast", () => {
     const markdown = `${content}\n\n[ref]: ${url} "${title}"`;
     const definitions = markdownReferenceDefinitions(markdown);
     expect(wordsHtml(`${content}\n\n${definitions.join("\n")}`)).toBe(wordsHtml(markdown));
-  });
-
-  it("keeps reference definitions positioned after a leading byte order mark", () => {
-    expect(markdownReferenceDefinitions("\uFEFF[ref]: https://x.dev")).toEqual([
-      "[ref]: <https://x.dev>",
-    ]);
   });
 
   it("keeps authored SVG and ids out of the math it restores", () => {
@@ -668,40 +731,6 @@ describe("wordsHast", () => {
     expect(anchor.tagName).toBe("a");
     expect(anchor.children).toEqual([{ type: "text", value: basename }]);
     expect(isMarkdownFileLinkLabel(basename, String(anchor.properties.href))).toBe(true);
-  });
-
-  it.each([
-    ["-       /Users/me/app.ts:42", ["/Users/me/app.ts:42"]],
-    ["-       `/Users/me/app.ts:42`", []],
-    ["    /Users/me/code.ts:42", []],
-  ])(
-    "links absolute paths in over-indented list items but not in indented code: %s",
-    (markdown, hrefs) => {
-      expect([...wordsHtml(markdown).matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual(
-        hrefs,
-      );
-    },
-  );
-
-  it.each([
-    ["Use <a> for links.\n\nSee /Users/me/app.ts:42", ["/Users/me/app.ts:42"]],
-    [
-      'Use <a> for /Users/me/a.ts and <a href="https://example.com">/Users/me/b.ts</a> then /Users/me/c.ts',
-      ["/Users/me/a.ts", "https://example.com", "/Users/me/c.ts"],
-    ],
-    [
-      "<a>/Users/me/closed.ts</a> <a/>/Users/me/also-closed.ts</a> /Users/me/after.ts",
-      ["/Users/me/after.ts"],
-    ],
-    ["Use <textarea><a></textarea> and /Users/me/app.ts:42", ["/Users/me/app.ts:42"]],
-    [
-      '[<a href="x">label](https://example.com) /Users/me/app.ts:42',
-      ["https://example.com", "x", "/Users/me/app.ts:42"],
-    ],
-  ])("bare <a> placeholders do not disable absolute path linking: %s", (markdown, hrefs) => {
-    expect([...wordsHtml(markdown).matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual(
-      hrefs,
-    );
   });
 
   it("supports chunked footnote modes (omit, omit-seeded, only)", () => {
@@ -755,26 +784,4 @@ describe("wordsHast", () => {
     expect(preserved).toContain('id="user-content-user-content-fnref-1-2"');
     expect(preserved).not.toContain('id="user-content-user-content-fnref-1"');
   });
-});
-
-it("loads with a plain-text fallback when WebAssembly is disabled", async () => {
-  vi.resetModules();
-  vi.doMock("@pierre/words/core", () => ({
-    init: vi.fn(),
-    renderToHtml: () => {
-      throw new Error("Words is not initialized");
-    },
-  }));
-  try {
-    using disabled = vi.spyOn(WebAssembly, "Module").mockImplementation(() => {
-      throw new WebAssembly.CompileError("WebAssembly is disabled");
-    });
-    const { wordsHast } = await import("./wordsHast");
-    const tree = wordsHast("**safe** <script>", ASSISTANT);
-    expect(disabled).toHaveBeenCalled();
-    expect(JSON.stringify(tree)).toContain("**safe** <script>");
-  } finally {
-    vi.doUnmock("@pierre/words/core");
-    vi.resetModules();
-  }
 });

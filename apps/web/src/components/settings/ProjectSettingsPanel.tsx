@@ -28,6 +28,7 @@ import { useEnvironments } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { refreshProjectFaviconUrl } from "../../state/assets";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -237,9 +238,17 @@ function ProjectDetail({
     if (savingFaviconRef.current) return;
     savingFaviconRef.current = true;
     setIsSavingFavicon(true);
-    await updateAllMembers(input, t("Failed to update project icon"));
+    const result = await updateAllMembers(input, t("Failed to update project icon"));
+    for (const member of group.memberProjects) {
+      refreshProjectFaviconUrl({
+        environmentId: member.environmentId,
+        cwd: member.workspaceRoot,
+        faviconPath: member.faviconPath,
+      });
+    }
     savingFaviconRef.current = false;
     setIsSavingFavicon(false);
+    return result;
   };
   const hasMultipleCheckouts = group.memberProjects.length > 1;
   const canResetScratchTitle =

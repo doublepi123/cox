@@ -16,7 +16,8 @@ export function MiddleTruncate({
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
 }) {
-  const split = splitForMiddleTruncate(value, tail);
+  const raw = splitForMiddleTruncate(value, tail);
+  const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
@@ -42,10 +43,12 @@ export function MiddleTruncate({
       {split ? (
         <>
           {/* The tail carries the ellipsis so it sits flush; a CSS ellipsis leaves a ragged gap. */}
-          <span ref={headRef} className="peer min-w-0 overflow-hidden">
+          <span ref={headRef} className="peer min-w-0 overflow-hidden whitespace-pre">
             {split.head}
           </span>
-          <span className="shrink-0 peer-data-overflow:before:content-['…']">{split.tail}</span>
+          <span className="shrink-0 whitespace-pre peer-data-overflow:before:content-['…']">
+            {split.tail}
+          </span>
         </>
       ) : (
         // Keyed so React does not reuse the head node and its imperative clip.
@@ -57,8 +60,10 @@ export function MiddleTruncate({
   );
 }
 
+// Fitting heads one by one forces a layout per row, since each read follows the previous
+// head's write. Heads queued in one commit or resize delivery fit together in a microtask,
+// still before paint: all reads, then all writes.
 const pendingFits = new Set<HTMLElement>();
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function scheduleFit(head: HTMLElement) {
   if (pendingFits.size === 0) queueMicrotask(fitPendingHeads);
@@ -101,14 +106,28 @@ function measureSlack(head: HTMLElement) {
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-  const boundary = graphemes.segment(text.data).containing(fits)?.index ?? fits;
-  return Math.max(0, width - widthTo(boundary));
+  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
+  return Math.max(0, width - widthTo(fits));
+}
+
+// The segments render pre so the space at the cut survives, so collapse here what CSS
+// would have (not \s: em and no-break spaces are kept). Split first, so the tail length
+// still counts the raw value.
+function collapseSegments(split: { head: string; tail: string }) {
+  const collapse = (text: string) => text.replace(/[ \t\n\r\f]+/g, " ");
+  const head = collapse(split.head).replace(/^ /, "");
+  const tail = collapse(split.tail).replace(/ $/, "");
+  return { head, tail: head.endsWith(" ") ? tail.replace(/^ /, "") : tail };
 }
 
 const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
+// Unicode 17 Indic_Conjunct_Break=Linker.
+const INDIC_LINKER =
+  /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
+let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -146,7 +165,25 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  const offset = chars.slice(0, cut).join("").length;
-  const boundary = graphemes.segment(value).containing(offset)?.index ?? offset;
+  // Never start the tail on a combining mark cut off its base letter.
+  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
+  // Regional indicators pair up from the start of their run, so an odd count
+  // before the cut means it would split a flag.
+  if (/\p{RI}/u.test(chars[cut] ?? "")) {
+    let pairedIndicators = 0;
+    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
+      pairedIndicators += 1;
+    }
+    cut -= pairedIndicators % 2;
+  }
+  let boundary = chars.slice(0, cut).join("").length;
+  if (/[^\x00-\x7F]/.test(value)) {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const cluster = graphemes.segment(value).containing(boundary);
+    if (cluster && cluster.index < boundary) {
+      if (cluster.index === 0) return null;
+      boundary = cluster.index;
+    }
+  }
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }

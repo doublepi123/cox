@@ -150,7 +150,7 @@ function archivePath(base: string, href: string): string | null {
   return parts.join("/");
 }
 function imageFits(bytes: Uint8Array) {
-  const size = readImageDimensions(bytes.subarray(0, IMAGE_DIMENSIONS_HEADER_BYTES));
+  const size = readImageDimensions(bytes);
   return size !== null && size.width <= 16_777_216 / size.height;
 }
 function base64ImageFits(base64: string) {

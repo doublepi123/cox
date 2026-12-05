@@ -21,6 +21,7 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  useNavigate,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -227,7 +228,7 @@ function projectKey() {
   })[0]!.projectKey;
 }
 
-async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
+async function mountPanel(search: SettingsScopeSearch = {}, scoped = false) {
   const key = projectKey();
   const rootRoute = createRootRoute();
   const settingsRoute = createRoute({
@@ -239,15 +240,29 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
   const projectsRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: "projects",
-    component: () => (
-      <ProjectSettingsPanel
-        projectKey={key}
-        environmentId={search.machine ? EnvironmentId.make(search.machine) : null}
-        checkoutKey={search.checkout ?? null}
-      />
-    ),
+    component: () => {
+      if (!scoped) {
+        return (
+          <ProjectSettingsPanel
+            projectKey={key}
+            environmentId={search.machine ? EnvironmentId.make(search.machine) : null}
+            checkoutKey={search.checkout ?? null}
+          />
+        );
+      }
+      const routeSearch = projectsRoute.useSearch();
+      const navigate = useNavigate({ from: "/settings/projects" });
+      return (
+        <SettingsScopeProvider
+          search={routeSearch}
+          onChange={(next) => void navigate({ search: next })}
+        >
+          <ProjectsSettings />
+        </SettingsScopeProvider>
+      );
+    },
   });
-  const query = new URLSearchParams({ project: key });
+  const query = new URLSearchParams(scoped ? {} : { project: key });
   for (const [name, value] of Object.entries(search)) {
     if (value !== undefined) query.set(name, value);
   }
@@ -266,7 +281,7 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
       { router: false },
     ),
   );
-  await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
+  if (!scoped) await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
   stack.move();
   return { ...screen, router };
 }
@@ -626,8 +641,7 @@ it("opens the fallback search target across all environments from a checkout", a
 
 describe("project settings scope", () => {
   const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const mountSettings = (search: SettingsScopeSearch = {}) =>
-    mountPanel(Object.fromEntries(Object.entries(search).filter(([key]) => key !== "project")) as Omit<SettingsScopeSearch, "project">);
+  const mountSettings = (search: SettingsScopeSearch = {}) => mountPanel(search, true);
   const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
   const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
 
@@ -661,12 +675,13 @@ describe("project settings scope", () => {
     ];
     await using screen = await mountSettings({ machine: primaryId });
 
-    await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: /^Project scope:/ }));
+    await expect.element(page.getByRole("menuitemradio", { name: /^Shared repo/ })).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: /^Remote only/ }))
+      .element(page.getByRole("menuitemradio", { name: /^Remote only/ }))
       .not.toBeInTheDocument();
 
-    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: /^Shared repo/ }));
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({
         project: projectKey(),

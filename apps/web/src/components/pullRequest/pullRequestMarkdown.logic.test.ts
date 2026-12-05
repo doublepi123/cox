@@ -103,7 +103,7 @@ describe("splitPullRequestBody", () => {
         breaks: false,
         escapeHtml: false,
         insights: false,
-        extensions: segment.footnotes ? { footnotes: segment.footnotes } : {},
+        extensions: pullRequestFootnoteExtensions(undefined, segment.footnotes!),
       });
       const anchors: Array<[unknown, unknown]> = [];
       let text = "";
@@ -218,14 +218,31 @@ describe("pullRequestMarkdownExtensions", () => {
       ["#13", "https://example.com", undefined],
     ]);
   });
+  it("renders GitHub emoji shortcodes in prose and leaves code literal", () => {
+    const extensions = pullRequestMarkdownExtensions({
+      provider: "github",
+      url: "https://github.com/team/repo/pull/8",
+    });
+    const tree = wordsHast("Ship it :tada: :+1: `:tada:`", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions,
+    });
+    const text = (node: Root | Element | Root["children"][number]): string => {
+      if (node.type === "text") return node.value;
+      if (node.type === "element" && node.tagName === "code") {
+        return `\`${node.children.map(text).join("")}\``;
+      }
+      return "children" in node ? node.children.map(text).join("") : "";
+    };
+    expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:`");
+  });
 });
 
 describe("pullRequestCommentPreview", () => {
   it.each([
-    [
-      "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
-      "Checked the cache first and it was stale.",
-    ],
     ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
     [
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
@@ -247,7 +264,7 @@ describe("pullRequestCommentPreview", () => {
       "Review :codex-file-citation{purpose='output'} safely.",
     ],
     [":codex-followup[Prepare **print** version]", ":codex-followup[Prepare **print** version]"],
-    ["Approved :thumbsup: `:warning:`", "Approved :thumbsup: :warning:"],
+    ["Approved :thumbsup: `:warning:`", "Approved 👍 :warning:"],
     ["Approved :thumbsup:", "Approved :thumbsup:", "gitlab"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);

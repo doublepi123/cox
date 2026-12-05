@@ -109,14 +109,17 @@ function PullRequestBodySegmentView({
   if (segment.kind === "table") {
     return (
       <div className="space-y-3">
-        {segment.rows.map((cells) => (
+        {segment.rows.map((cells, rowIndex) => (
           <div
-            key={cells[0]?.id}
+            key={cells[0]?.segments[0]?.id ?? rowIndex}
             className="grid gap-3"
             style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}
           >
-            {cells.map((cell) => (
-              <div key={cell.id} className={cn("min-w-0 space-y-3", cell.header && "font-medium")}>
+            {cells.map((cell, cellIndex) => (
+              <div
+                key={cell.segments[0]?.id ?? cellIndex}
+                className={cn("min-w-0 space-y-3", cell.header && "font-medium")}
+              >
                 {cell.segments.map((cellSegment) => (
                   <PullRequestBodySegmentView
                     key={cellSegment.id}

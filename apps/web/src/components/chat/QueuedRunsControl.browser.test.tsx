@@ -387,6 +387,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
 
 it("lays out mixed Hebrew and English queued text from right to left", async () => {
   setup();
+  state.projection = { projection: { messages: [] } };
   const text = "PR נפתח עם תיקון חשוב.";
   state.workflow = {
     activeRun: null,

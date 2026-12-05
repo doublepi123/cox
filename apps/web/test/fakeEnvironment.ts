@@ -79,6 +79,45 @@ const auth = {
   sessionCookieName: "cox_session",
 };
 
+const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+let settingsOverride: Record<string, unknown> = {};
+const buildServerConfig = (settings: Record<string, unknown> = {}): ServerConfig => ({
+  ...decodeServerConfig({
+    environment: descriptor,
+    auth,
+    cwd: "/workspace/render",
+    keybindingsConfigPath: "/workspace/.cox/keybindings.json",
+    keybindings: [],
+    issues: [],
+    providers: [
+      {
+        instanceId: CODEX,
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-03-17T19:12:28.000Z",
+        models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+        slashCommands: [{ name: "compact", description: "Compact context" }],
+      },
+    ],
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/workspace/.cox/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    },
+    settings: { providerInstances: { [CODEX]: { driver: "codex" } }, ...settings },
+    threadSnapshotPagination: true,
+    threadResumeCompletionMarker: true,
+    shellResumeCompletionMarker: true,
+  }),
+  keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+});
+const getServerConfig = () => buildServerConfig(settingsOverride);
 const serverConfig: ServerConfig = {
   ...Schema.decodeUnknownSync(ServerConfig)({
     environment: descriptor,
@@ -516,7 +555,7 @@ const subscribeConfig = () =>
   Stream.unwrap(
     awaitConfig.pipe(
       Effect.as(
-        subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+        subscribe([{ version: 1 as const, type: "snapshot" as const, config: getServerConfig() }]),
       ),
     ),
   );
@@ -640,7 +679,7 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: awaitConfig.pipe(Effect.as(serverConfig)),
+  initialConfig: awaitConfig.pipe(Effect.map(getServerConfig)),
   subscribeServerConfig: subscribeConfig,
   ready: awaitConfig,
   probe: Effect.void,
@@ -688,11 +727,26 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
-  projectsOrOptions?: typeof additionalProjects | { readonly projects?: typeof additionalProjects; readonly holdConfig?: boolean },
+  projectsOrOptions?:
+    | typeof additionalProjects
+    | {
+        readonly projects?: typeof additionalProjects;
+        readonly holdConfig?: boolean;
+        readonly settings?: Record<string, unknown>;
+      },
 ): Disposable {
-  const options = Array.isArray(projectsOrOptions) ? undefined : (projectsOrOptions as { readonly projects?: typeof additionalProjects; readonly holdConfig?: boolean } | undefined);
+  const options = Array.isArray(projectsOrOptions)
+    ? undefined
+    : (projectsOrOptions as
+        | {
+            readonly projects?: typeof additionalProjects;
+            readonly holdConfig?: boolean;
+            readonly settings?: Record<string, unknown>;
+          }
+        | undefined);
   const projects = Array.isArray(projectsOrOptions) ? projectsOrOptions : (options?.projects ?? []);
   const holdConfig = options?.holdConfig === true;
+  settingsOverride = options?.settings ?? {};
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
   threads = fixtures;
   additionalProjects = projects;
@@ -732,6 +786,7 @@ export function installFakeEnvironment(
       threads = [];
       additionalProjects = [];
       configGate = null;
+      settingsOverride = {};
     },
   };
 }

@@ -655,19 +655,20 @@ export function BranchToolbarBranchSelector({
           value={itemValue}
           onClick={() => selectPickerItem(itemValue)}
         >
-          <PickerRowContent
-            className="my-1"
-            icon={<SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-            title={
-              <span className="truncate font-medium">
-                {t("Checkout")}
-                {sourceControlPresentation.terminology.singular}
-              </span>
-            }
-            description={
-              <span className="truncate text-muted-foreground text-xs">{prReference}</span>
-            }
-          />
+          <div className="my-1 w-full min-w-0">
+            <PickerRowContent
+              icon={<SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+              title={
+                <span className="truncate font-medium">
+                  {t("Checkout")}
+                  {sourceControlPresentation.terminology.singular}
+                </span>
+              }
+              description={
+                <span className="truncate text-muted-foreground text-xs">{prReference}</span>
+              }
+            />
+          </div>
         </ComboboxItem>
       );
     }

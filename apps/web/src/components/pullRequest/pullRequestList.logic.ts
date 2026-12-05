@@ -644,6 +644,8 @@ export function mergePullRequestLists(
       viewers[`${environmentId} ${host}`] = login;
     }
     for (const provider of answer.providers) {
+      for (const id of provider.projectIds ?? [])
+        refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
       const held = providers.get(provider.host);
       providers.set(
         provider.host,
@@ -659,10 +661,7 @@ export function mergePullRequestLists(
     }
     for (const entry of answer.entries) {
       const held = entries.get(entry.url);
-      if (
-        held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
-      ) {
+      if (held === undefined || entry.updatedAt > held.updatedAt) {
         entries.set(entry.url, { ...entry, environmentId });
       }
     }

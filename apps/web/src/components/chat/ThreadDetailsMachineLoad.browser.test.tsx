@@ -57,7 +57,10 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
         const presentations = new Map([[environmentId, { connection: { phase: state.phase } }]]);
         return select ? select(presentations) : presentations;
       }
-      if (atom === state.hostPressureAtom) return undefined;
+      if (atom === state.hostPressureAtom) {
+        const pressures = new Map(state.pressure ? [[environmentId, state.pressure]] : []);
+        return select ? select(pressures) : pressures;
+      }
       return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, select);
     },
   };

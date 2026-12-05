@@ -51,7 +51,6 @@ import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
-import { useSettingsSectionNavigation } from "./useSettingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const SETTINGS_SECTION_ICONS: Readonly<
@@ -93,7 +92,7 @@ function scrollResultIntoView(row: HTMLElement | null) {
 
 function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   const Icon = SETTINGS_SECTION_ICONS[to];
-  return <Icon className="size-4 h-5 shrink-0 text-(--sidebar-icon-color)" />;
+  return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
 export function SettingsSidebarNav({
@@ -111,18 +110,13 @@ export function SettingsSidebarNav({
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
-  const navPaths = navGroups.flatMap((group) => group.paths);
-  const sectionNavigation = useSettingsSectionNavigation(
-    navPaths.find((to) => activePath === to || activePath.startsWith(`${to}/`)) ??
-      navPaths[0] ??
-      "",
-  );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   // Below md the sidebar is an icon rail; searching expands it over the page.
   // The phone menu layout keeps labels visible and starts with search closed.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const results = searchSettings(query, searchableItems, language);
   const isSearching = query.trim().length > 0;
@@ -130,6 +124,7 @@ export function SettingsSidebarNav({
   const maxResultIndex = Math.max(results.length - 1, 0);
   // Persist the clamp so a shrink-then-recover of results keeps the clamped highlight.
   if (activeResultIndex > maxResultIndex) {
+    setScrollActiveResult(true);
     setActiveResultIndex(maxResultIndex);
   }
 
@@ -138,12 +133,15 @@ export function SettingsSidebarNav({
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const isFindShortcut =
-        event.key.toLowerCase() === "f" &&
+        (event.code === "KeyF" || event.key.toLowerCase() === "f") &&
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
         !event.shiftKey;
       const isSlashShortcut =
-        event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
+        (event.code === "Slash" ? event.key !== "?" : event.key === "/") &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
       const target = event.target;
@@ -186,6 +184,7 @@ export function SettingsSidebarNav({
 
   const clearSearch = () => {
     setQuery("");
+    setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
   const handleSearchResultClick = (item: SettingsSearchItem) => {
@@ -218,6 +217,7 @@ export function SettingsSidebarNav({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       const next = (activeResultIndex + 1) % results.length;
+      setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
       if (result) preloadSection(result.to);
@@ -226,6 +226,7 @@ export function SettingsSidebarNav({
     if (event.key === "ArrowUp") {
       event.preventDefault();
       const next = (activeResultIndex - 1 + results.length) % results.length;
+      setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
       if (result) preloadSection(result.to);
@@ -258,6 +259,7 @@ export function SettingsSidebarNav({
           value={query}
           onChange={(event) => {
             setQuery(event.currentTarget.value);
+            setScrollActiveResult(true);
             setActiveResultIndex(0);
           }}
           onKeyDown={handleSearchKeyDown}
@@ -337,7 +339,11 @@ export function SettingsSidebarNav({
                     <SidebarMenuItem
                       key={item.id}
                       role="presentation"
-                      ref={index === activeResultIndex ? scrollResultIntoView : undefined}
+                      ref={
+                        scrollActiveResult && index === activeResultIndex
+                          ? scrollResultIntoView
+                          : undefined
+                      }
                     >
                       <button
                         type="button"
@@ -347,7 +353,10 @@ export function SettingsSidebarNav({
                         tabIndex={-1}
                         data-active={index === activeResultIndex}
                         className="flex min-h-11 w-full cursor-pointer items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs text-sidebar-muted-foreground/80 outline-hidden hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset data-[active=true]:bg-sidebar-row-selected [&>svg]:size-4 [&>svg]:shrink-0"
-                        onMouseMove={() => setActiveResultIndex(index)}
+                        onMouseMove={() => {
+                          setScrollActiveResult(false);
+                          setActiveResultIndex(index);
+                        }}
                         onPointerEnter={() => preloadSection(item.to)}
                         onClick={() => handleSearchResultClick(item)}
                       >
@@ -380,73 +389,69 @@ export function SettingsSidebarNav({
                       </SidebarMenu>
                     </div>
                   ) : null}
-                  <div
-                    {...sectionNavigation.containerProps}
-                    role="tree"
-                    aria-label={t("Settings sections")}
-                    className="flex flex-col gap-4"
-                  >
+                  <div aria-label={t("Settings sections")} className="flex flex-col gap-4">
                     {navGroups
                       .filter((group) => group.paths.length > 0)
-                      .map((group, index) => (
-                        <div
-                          key={group.heading ?? index}
-                          role="group"
-                          aria-label={group.heading ? t(group.heading) : undefined}
-                          className={cn(
-                            "flex flex-col gap-1",
-                            !isMenuLayout &&
-                              "max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0",
-                            isMenuLayout && index > 0 && "border-t border-sidebar-border pt-4",
-                          )}
-                        >
-                          {group.heading ? (
-                            // The group carries this label; a heading is not a valid tree child.
+                      .map((group, index) => {
+                        const heading = group.heading ?? SETTINGS_SECTION_LABELS[group.paths[0]!];
+                        return (
+                          <div
+                            key={group.heading ?? index}
+                            className={cn(
+                              "flex flex-col gap-1",
+                              !isMenuLayout &&
+                                "max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0",
+                              isMenuLayout && index > 0 && "border-t border-sidebar-border pt-4",
+                            )}
+                          >
                             <h3
-                              aria-hidden="true"
+                              id={`settings-section-heading-${index}`}
                               className={cn(
                                 "px-2 text-xs font-medium text-sidebar-muted-foreground",
                                 !showLabels && "max-md:hidden",
                               )}
                             >
-                              {t(group.heading)}
+                              {t(heading)}
                             </h3>
-                          ) : null}
-                          <SidebarMenu role="presentation">
-                            {group.paths
-                              .filter((to) => !isMenuLayout || to !== "/settings/about")
-                              .map((to) => {
-                                const Icon = SETTINGS_SECTION_ICONS[to];
-                                const isActive =
-                                  !isMenuLayout &&
-                                  (activePath === to || activePath.startsWith(`${to}/`));
-                                return (
-                                  <SidebarMenuItem key={to} role="presentation">
-                                    <SidebarMenuButton
-                                      data-settings-section={to}
-                                      role="treeitem"
-                                      tabIndex={sectionNavigation.tabIndexFor(to)}
-                                      aria-selected={isActive}
-                                      aria-current={isActive ? "page" : undefined}
-                                      isActive={isActive}
+                            <div role="group" aria-labelledby={`settings-section-heading-${index}`}>
+                              <SidebarMenu role="presentation">
+                                {group.paths
+                                  .filter((to) => !isMenuLayout || to !== "/settings/about")
+                                  .map((to) => {
+                                    const Icon = SETTINGS_SECTION_ICONS[to];
+                                    const isActive =
+                                      !isMenuLayout &&
+                                      (activePath === to || activePath.startsWith(`${to}/`));
+                                    return (
+                                      <SidebarMenuItem key={to} role="presentation">
+                                        <SidebarMenuButton
+                                          data-settings-section={to}
+                                          tabIndex={0}
+                                          aria-current={isActive ? "page" : undefined}
+                                          isActive={isActive}
 
-                                      onPointerEnter={() => preloadSection(to)}
-                                      onFocus={() => preloadSection(to)}
-                                      onClick={() => handleSectionClick(to)}
-                                    >
-                                      <Icon />
-                                      <span
-                                        className={cn("truncate", !showLabels && "max-md:sr-only")}
-                                      >
-                                        {t(SETTINGS_SECTION_LABELS[to])}
-                                      </span>
-                                    </SidebarMenuButton>
-                                  </SidebarMenuItem>
-                                );
-                              })}
-                          </SidebarMenu>
-                        </div>
-                      ))}
+                                          onPointerEnter={() => preloadSection(to)}
+                                          onFocus={() => preloadSection(to)}
+                                          onClick={() => handleSectionClick(to)}
+                                        >
+                                          <Icon />
+                                          <span
+                                            className={cn(
+                                              "truncate",
+                                              !showLabels && "max-md:sr-only",
+                                            )}
+                                          >
+                                            {t(SETTINGS_SECTION_LABELS[to])}
+                                          </span>
+                                        </SidebarMenuButton>
+                                      </SidebarMenuItem>
+                                    );
+                                  })}
+                              </SidebarMenu>
+                            </div>
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
               )}
