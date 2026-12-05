@@ -170,20 +170,13 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
             env: launch.env,
           });
           const waitFor = <T, E>(lookup: () => Effect.Effect<T | undefined, E>) =>
-            Effect.promise(async () => {
-              let value: T | undefined;
-              await expect
-                .poll(
-                  async () => {
-                    value = await Effect.runPromise(lookup());
-                    return value !== undefined;
-                  },
-                  { timeout: 20_000, interval: 100 },
-                )
-                .toBe(true);
-              assert.isDefined(value, "Native workflow milestone missing");
-              return value as T;
-            });
+            Effect.gen(function* () {
+              while (true) {
+                const value = yield* lookup();
+                if (value !== undefined) return value;
+                yield* Effect.sleep("100 millis");
+              }
+            }).pipe(Effect.timeout("20 seconds"));
           yield* connection.request({
             type: "prompt",
             message: "mass ulw Run two parallel workers followed by their dependent worker.",
