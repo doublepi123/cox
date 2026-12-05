@@ -1252,7 +1252,9 @@ function ScheduledTaskDestination({
   const shells = useThreadShells(open && !disabled);
   useThreadSearch(open && !disabled && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
-    projectIds: [projectId as ProjectId],
+    ...(projectId
+      ? { projectIdsByEnvironment: { [environmentId]: [projectId as ProjectId] } }
+      : {}),
   });
   const threads = scheduledTaskDestinationThreads(shells, {
     environmentId,

@@ -394,6 +394,7 @@ export function backgroundWorkNowItem(input: {
           tasks={input.tasks}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
+          lineLabel={only?.task.label}
         />
         {onlyThreadId === undefined ? null : (
           <InlineButton tone="muted" onClick={() => onOpenThread(onlyThreadId)}>

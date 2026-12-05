@@ -36,6 +36,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -193,6 +194,7 @@ const layerPullRequestsTest = McpHttpServer.layerPullRequestsToolkit.pipe(
       Layer.mock(PullRequestService.PullRequestService)({}),
       Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
       Layer.mock(GitManager.GitManager)({}),
+      Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
       Layer.mock(Orchestrator.OrchestratorV2)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -1267,6 +1269,7 @@ it.effect(
               Layer.mock(PullRequestService.PullRequestService)({}),
               Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
               Layer.mock(GitManager.GitManager)({}),
+              Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
               Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -1393,6 +1396,7 @@ it.effect("lists pull request watch tools only to threads that are not delegated
             Layer.mock(PullRequestService.PullRequestService)({}),
             Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
             Layer.mock(GitManager.GitManager)({}),
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),

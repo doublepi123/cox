@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import * as Tracer from "effect/Tracer";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
@@ -521,7 +522,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }),
       Effect.ignoreCause({ log: true }),
     ),
-  ).pipe(Effect.forkScoped);
+  ).pipe(
+    // Runs for the provider's lifetime; under this span every check would join one endless trace.
+    Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
+    Effect.forkScoped,
+  );
 
   yield* applySnapshot(initialSettings, { forceRefresh: true }).pipe(
     Effect.ignoreCause({ log: true }),
