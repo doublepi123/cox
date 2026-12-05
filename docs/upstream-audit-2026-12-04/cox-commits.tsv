@@ -15,3 +15,5 @@ f7d93df94ff8bd5e6c91a1a6e9f0ac03ccdb041b	2026-12-04	port(t3): integrate c-web-ch
 d35eff087c7bd324d333471e47f789327678e799	2026-12-05	fix(packages): align pull request markdown, keybindings, and ACP adapter tests
 c48342100523be9de0d5ce43aac6cd16dc7d879a	2026-12-05	fix(web): finalize upstream chat, preview, pull request, workflow, and settings adaptation
 e08978b79a40db4e051b53a159ac93d5dd6dfff4	2026-12-05	fix(server): align orchestration, VCS broadcaster, workflow, and provider tests with upstream ports
+356cdf64b06a8ff83a3667c4d63f638d29a65a57	2026-12-05	docs(audit): record T3 upstream commit-by-commit ledger for 2026-12-04
+5278d48211c5774a9a73db29faab7e2a5c188789	2026-12-05	fix(server): restore ACP mock scenarios, Codex replay prompt prefix, and context budget
