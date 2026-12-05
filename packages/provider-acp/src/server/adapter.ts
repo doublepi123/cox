@@ -8350,8 +8350,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context === null ||
                       context.finalized ||
                       context.interrupted ||
-                      context.nativeThreadId !== notice.sessionId ||
-                      !(yield* Deferred.isDone(context.promptDispatched))
+                      context.nativeThreadId !== notice.sessionId
                     )
                       return;
                     if (notice.state === "running") {

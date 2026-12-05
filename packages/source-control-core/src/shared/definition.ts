@@ -103,7 +103,7 @@ export interface SourceControlMediaUrl {
   /** A file name for the media, safe to put in a path or a download. */
   readonly fileName: string;
   /** Set when the URL alone says what the media is, as an extensionless upload can. */
-  readonly kind?: "image" | "video";
+  readonly kind?: "image" | "video" | "unknown";
   readonly immutable?: true;
 }
 

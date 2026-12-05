@@ -959,7 +959,9 @@ export function workflowStepTime(
       });
       stepDecimalFormats.set(locale, fmt);
     }
-    return resolve("{seconds}s", { seconds: fmt.format(Number((Math.max(ms, 100) / 1000).toFixed(1))) });
+    return resolve("{seconds}s", {
+      seconds: fmt.format(Number((Math.max(ms, 100) / 1000).toFixed(1))),
+    });
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve("{seconds}s", { seconds });

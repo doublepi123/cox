@@ -490,6 +490,18 @@
     "./turn-fold-replies": {
       "types": "./dist/turnFoldReplies.d.ts",
       "default": "./src/turnFoldReplies.ts"
+    },
+    "./zip/error": {
+      "types": "./src/zip/zipError.ts",
+      "default": "./src/zip/zipError.ts"
+    },
+    "./unconfirmed-side-chat-fork": {
+      "types": "./src/unconfirmedSideChatFork.ts",
+      "default": "./src/unconfirmedSideChatFork.ts"
+    },
+    "./state/environmentHttpAuth": {
+      "types": "./src/state/environmentHttpAuth.ts",
+      "default": "./src/state/environmentHttpAuth.ts"
     }
   },
   "scripts": {

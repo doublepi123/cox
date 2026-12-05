@@ -33,6 +33,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import {
+  remarkAssistantInsights,
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
@@ -82,11 +83,13 @@ export const THREAD_FIND_BLOCK_TAGS = new Set([
 
 const assistantProcessor = unified()
   .use(remarkParse)
+  .use(remarkAssistantInsights)
   .use(CHAT_MARKDOWN_REMARK_PLUGINS)
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 const assistantBreaksProcessor = unified()
   .use(remarkParse)
+  .use(remarkAssistantInsights)
   .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
@@ -120,7 +123,7 @@ function markdownThreadFindText(
     : lineBreaks
       ? assistantBreaksProcessor
       : assistantProcessor;
-  const tree = processor.runSync(processor.parse(markdown), markdown);
+  const tree = processor.runSync(processor.parse(markdown), { value: markdown });
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
       encodeMarkdownLinkBoundaryWhitespace(href, true),

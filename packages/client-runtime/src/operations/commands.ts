@@ -324,45 +324,39 @@ const dispatch = (command: OrchestrationV2Command) =>
 const MAX_LOST_TRANSPORT_RESENDS = 2;
 const MESSAGE_DISPATCH_TIMEOUT = "60 seconds" as const;
 
-export const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
-  A,
-  E,
-  R,
->(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
-  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  for (let resends = 0; ; resends += 1) {
-    const attemptSession = yield* SubscriptionRef.get(supervisor.session);
-    const exit = yield* Effect.exit(attempt);
-    if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
-    const replacement = yield* Effect.raceFirst(
-      SubscriptionRef.changes(supervisor.session).pipe(
-        Stream.filter(
-          (session) =>
-            Option.isSome(session) &&
-            !(Option.isSome(attemptSession) && session.value === attemptSession.value),
+export const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(
+  function* <A, E, R>(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    for (let resends = 0; ; resends += 1) {
+      const attemptSession = yield* SubscriptionRef.get(supervisor.session);
+      const exit = yield* Effect.exit(attempt);
+      if (Exit.isSuccess(exit)) return exit.value;
+      if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
+      const replacement = yield* Effect.raceFirst(
+        SubscriptionRef.changes(supervisor.session).pipe(
+          Stream.filter(
+            (session) =>
+              Option.isSome(session) &&
+              !(Option.isSome(attemptSession) && session.value === attemptSession.value),
+          ),
+          Stream.runHead,
         ),
-        Stream.runHead,
-      ),
-      SubscriptionRef.changes(supervisor.state).pipe(
-        Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
-        Stream.runHead,
-        Effect.as(Option.none()),
-      ),
-    );
-    if (Option.isNone(replacement)) return yield* exit;
-  }
-});
+        SubscriptionRef.changes(supervisor.state).pipe(
+          Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
+          Stream.runHead,
+          Effect.as(Option.none()),
+        ),
+      );
+      if (Option.isNone(replacement)) return yield* exit;
+    }
+  },
+);
 
 const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecovery")(function* <
   A,
   E,
   R,
->(
-  requestEffect: Effect.Effect<A, E, R>,
-  resend = true,
-  maxResends = MAX_LOST_TRANSPORT_RESENDS,
-) {
+>(requestEffect: Effect.Effect<A, E, R>, resend = true, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = requestEffect.pipe(
     Effect.timeoutOrElse({

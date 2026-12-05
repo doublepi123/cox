@@ -2,8 +2,8 @@ import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-
-import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
+import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
 export type PullRequestBodySegment =
@@ -11,6 +11,10 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "markdown";
       readonly text: string;
+      /**
+       * `sourceOffset + i` is where `text[i]` sits in the body, so an edit can be written back.
+       * Holds past the body's reference definitions, which `text` may lead with.
+       */
       readonly sourceOffset: number;
     }
   | {
@@ -27,11 +31,11 @@ export type PullRequestBodySegment =
     };
 
 type PullRequestBodyTableCell = {
-  readonly id: string;
   readonly header: boolean;
   readonly segments: ReadonlyArray<PullRequestBodySegment>;
 };
 
+// `.` stops at the `\r` of a CRLF body, which is how GitHub stores one written in its web editor.
 // The marker is the whole run, so a line that is no fence is given up on in one pass.
 // A fence may open right after a list marker: `- ```ts` starts code inside the item.
 const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
@@ -43,12 +47,14 @@ function indentColumns(line: string): number {
   for (const char of /^[ \t]*/u.exec(line)![0]) column += char === "\t" ? 4 - (column % 4) : 1;
   return column;
 }
+
 /**
  * How far a `<video>` tag may reach for its closing tag. Real embeds are one to three lines,
  * and the bound keeps an unclosed tag from making each one rescan the rest of the body.
  */
 const VIDEO_TAG_MAX_LINES = 8;
 
+// A tab after up to three spaces still reaches the fourth column.
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
@@ -81,15 +87,19 @@ const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
 
+/** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
 const TABLE_MAX_LINES = 64;
 const TABLE_START_PATTERN = /^\s*<table\b/iu;
 const TABLE_END_PATTERN = /<\/table>\s*$/iu;
 const TABLE_OPEN_PATTERN = /<table\b/giu;
 const TABLE_CLOSE_PATTERN = /<\/table\s*>/giu;
-
+/**
+ * Quoted attribute values may hold `>`. The alternatives start on disjoint characters and an
+ * unquoted run stops at the next `<`, so a run of unterminated tags stays linear.
+ */
 const TABLE_STRUCTURE_TAG_PATTERN =
   /<(\/?)(table|thead|tbody|tfoot|tr|td|th)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
-
+/** Rows are laid out independently, so a spanning cell would shift the cells after it. */
 const CELL_SPAN_PATTERN = /\b(?:col|row)span\b/iu;
 
 function webUrl(url: string): URL | null {
@@ -211,15 +221,14 @@ function attachmentFromLine(
   const link = standaloneMarkdownLink(trimmed);
   const url = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
   if (url === undefined) return null;
-  const pathname = webUrl(url)?.pathname;
-  if (pathname === undefined) return null;
-  const media = VIDEO_EXTENSION_PATTERN.test(pathname)
+  // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
+  const path = webUrl(url)?.pathname;
+  if (path === undefined) return null;
+  const media = VIDEO_EXTENSION_PATTERN.test(path)
     ? "video"
-    : IMAGE_EXTENSION_PATTERN.test(pathname)
+    : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
-      : sourceControlClients.mediaUrl(url) === null
-        ? undefined
-        : "unknown";
+      : sourceControlClients.mediaUrl(url)?.kind;
   if (media === undefined) return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
@@ -253,6 +262,10 @@ export function makePullRequestMediaKindAtom(
 
 type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
 
+/**
+ * Cells of a table made only of rows and cells, or null when anything else is in it: a caption,
+ * text between cells, a nested table. Cell contents are split on their own, so tables never nest.
+ */
 function tableRows(html: string, htmlOffset: number): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
@@ -266,10 +279,10 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
     if (cell !== null) {
       if (!closing || tag !== cell.tag) return null;
       const content = html.slice(cell.contentStart, match.index);
+      // Indented HTML would render as a code block once the cell is markdown on its own.
       if (content.split("\n").some((line) => INDENTED_CODE_PATTERN.test(line) && line.trim()))
         return null;
       row!.push({
-        id: `cell:${htmlOffset + cell.contentStart}`,
         header: tag === "th",
         segments: splitBodyAt(content, htmlOffset + cell.contentStart),
       });
@@ -298,6 +311,10 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
   return rows.filter((cells) => cells.length > 0);
 }
 
+/**
+ * The table opening at `start`, through its matching close. `end` is the last line looked at
+ * even when the table is not usable, so the caller never re-reads an inner table on its own.
+ */
 function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
@@ -314,6 +331,7 @@ function mediaTableAt(
     if (depth <= 0 || end === lastCandidate) break;
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
+  // Lifting attachment links out of a table's cells would tear the table apart.
   const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
@@ -321,6 +339,10 @@ function mediaTableAt(
   return { end, rows: hasMedia ? rows : null };
 }
 
+/**
+ * Each markdown segment renders as its own document, so it leads with the body's definitions.
+ * Leading, they win over a later redefinition in the segment, as the first one does in the body.
+ */
 function withDefinitions(
   segment: PullRequestBodySegment,
   definitions: string,
@@ -369,14 +391,16 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
 
 export function splitPullRequestBody(
   body: string,
-  findDefinitions?: FindReferenceDefinitions,
+  findDefinitions: FindReferenceDefinitions = () => [],
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments = splitBodyAt(body, 0);
+  // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
-  if (whole || findDefinitions === undefined || !body.includes("]:")) return segments;
+  if (whole || !body.includes("]:")) return segments;
   const definitions = findDefinitions(body);
   if (definitions.length === 0) return segments;
   const leading = `${definitions.join("\n")}\n\n`;
+  // Past the budget the body renders as one document: its media stays links, its references resolve.
   if (leading.length * segmentsWithReferences(segments) > DEFINITIONS_MAX_ADDED_LENGTH) {
     const text = body.replace(/^(?:\r|\n)+/u, "");
     return [
@@ -391,6 +415,7 @@ export function splitPullRequestBody(
   return segments.map((segment) => withDefinitions(segment, leading));
 }
 
+/** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
 function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
@@ -398,6 +423,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   let openFence: {
     readonly marker: string;
     readonly flushLeft: boolean;
+    /** Columns of a list item the fence opened in; a less indented line ends the item and fence. */
     readonly itemIndent: number;
   } | null = null;
   let openComment = false;
@@ -580,28 +606,40 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   flushMarkdown();
   return segments;
 }
+let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
+const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
 
-/**
- * Finds the references the change request's host links in plain text, resolved against the change
- * request's repository. Null when the host links none.
- */
-export function changeRequestReferenceAutolinker(
-  changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
-): ((text: string) => ReadonlyArray<ReferenceAutolink>) | null {
-  if (!changeRequest) return null;
-  const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  return find === undefined || repositoryUrl === undefined
-    ? null
-    : (text) => find(text, repositoryUrl);
-}
-
-export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: string): string {
-  if (!/^\/(?![/\\])/u.test(url)) return url;
-  try {
-    return new URL(url, changeRequestUrl).href;
-  } catch {
-    return url;
+/** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
+export function githubEmojiAliases(
+  text: string,
+): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+  githubEmojiByAlias ??= new Map(
+    GITHUB_EMOJI_ALIASES.trim()
+      .split("\n")
+      .map((line) => {
+        const space = line.indexOf(" ");
+        return [line.slice(0, space), line.slice(space + 1)] as const;
+      }),
+  );
+  const found: { index: number; text: string; emoji: string }[] = [];
+  let end = 0;
+  for (const match of text.matchAll(githubEmojiAlias)) {
+    const emoji = githubEmojiByAlias.get(match[1]!);
+    if (emoji === undefined || match.index < end) continue;
+    end = match.index + match[0].length + 1;
+    found.push({ index: match.index, text: `${match[0]}:`, emoji });
   }
+  return found;
 }
+
+export function expandGithubEmojiAliases(text: string): string {
+  let expanded = "";
+  let start = 0;
+  for (const alias of githubEmojiAliases(text)) {
+    expanded += text.slice(start, alias.index) + alias.emoji;
+    start = alias.index + alias.text.length;
+  }
+  return start === 0 ? text : expanded + text.slice(start);
+}
+
+export * from "./pullRequestReferences.ts";

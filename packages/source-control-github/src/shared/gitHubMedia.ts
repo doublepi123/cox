@@ -31,7 +31,7 @@ function fileName(fetchUrl: string): string {
   return name.length > 0 ? name : "github-media";
 }
 
-function media(fetchUrl: string, kind?: "video"): SourceControlMediaUrl {
+function media(fetchUrl: string, kind?: "video" | "image" | "unknown"): SourceControlMediaUrl {
   const url = new URL(fetchUrl);
   const ref = url.pathname.split("/")[url.hostname === LFS_HOST ? 4 : 3] ?? "";
   const immutable =
@@ -53,7 +53,7 @@ export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
   if (!WEB_HOSTS.has(host)) return null;
   // GitHub links an uploaded video bare, with no extension, and an image as markdown.
   if (ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
-    return media(`https://github.com${url.pathname}`);
+    return media(`https://github.com${url.pathname}`, "unknown");
   }
   if (LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
     return media(`https://github.com${url.pathname}`);

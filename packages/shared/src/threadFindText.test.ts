@@ -130,10 +130,8 @@ it("keeps fence paths literal and indexes file-chip labels in user messages", ()
 
 it("keeps insight line breaks for backticked openers on their own line, not in prose", () => {
   expect(assistantSegments("`★ Insight ─────`\nfirst line\nsecond line\n`─────`")).toEqual([
-    "★ Insight ─────",
-    " first line",
+    "first line",
     " second line",
-    " ─────",
   ]);
   expect(assistantSegments("`★ Insight ─────` opens a callout.\nfirst line\nsecond line")).toEqual([
     "★ Insight ───── opens a callout. first line second line",

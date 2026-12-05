@@ -196,10 +196,7 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
-export function formatAttachmentSize(
-  sizeBytes: number,
-  locale?: string | undefined,
-): string {
+export function formatAttachmentSize(sizeBytes: number, locale?: string | undefined): string {
   if (sizeBytes === 0) return "0 bytes";
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   if (kilobytes < 1024) return `${kilobytes} KB`;

@@ -238,7 +238,7 @@ describe("extractInlineCodeSpans", () => {
   });
 
   it.each([
-['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
+    ['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
     ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["example", "/tmp/current/main.ts"]],
   ])("ignores backticks in accepted link tails: %s", (link, spans) => {
     expect(extractInlineCodeSpans(`${link} and \`/tmp/current/main.ts\``)).toEqual(spans);

@@ -150,7 +150,7 @@ describe("makeKeyedCoalescingWorker", () => {
     ),
   );
 
-it.effect("flushes a key only after its in-flight batch finishes", () =>
+  it.effect("flushes a key only after its in-flight batch finishes", () =>
     Effect.gen(function* () {
       const processed: string[] = [];
       const firstStarted = yield* Deferred.make<void>();
