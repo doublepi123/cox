@@ -1,0 +1,17 @@
+sha	date	subject
+d8f184871073f5490e30b97ae7ad729eb2ab8c35	2026-12-04	fix(server): restart deleted launcher sockets and isolate late spawn replies
+1bf7951bc556e90e3f64bdac908ae43e8a7673c5	2026-12-04	chore(port): stage clean 3-way upstream merge baseline (8ec64250..f12f1531)
+441fe3f4707eaff5633628594e595f508de1107c	2026-12-04	fix(tests): keep ChildProcessSpawner mocks compatible with Effect 4.1.6
+0ecafd862fd8db6fec688f24cb7f47b0508ae68c	2026-12-04	chore(terminal): include new libghostty-vt 1.0.2 headers
+598e43f6e9c1b64f939d5388f38fdddee7b7a887	2026-12-04	chore(port): integrate resolved source-control, Git and VCS conflicts
+4a22808a59e6fb02224ce69d888948ffa6915b90	2026-12-04	chore(port): integrate resolved web shell/settings conflicts and ghostty version
+6e31d4e745ee518b51d25fbfeb6ec48bdf6fd810	2026-12-04	chore(port): integrate resolved provider, ACP and adapter conflicts
+9a8767507b092bb2f39c8cf25a265742c8beea08	2026-12-04	chore(port): integrate resolved diff, file, PR, terminal and workflow panel conflicts
+cabd3228e35e27c44fed588a29961b726e444c08	2026-12-04	fix(web): adapt formatBytes and WorkflowInbox helpers to Cox exports
+047481dc4d1280352a5e0c6caf17d1289b211f0e	2026-12-04	chore(port): sync final c-providers batch edit
+6896c04f4537dd4b9b93bc9c862c60b71a8a7501	2026-12-04	port(t3): integrate c-shared conflict resolutions (shared, contracts, client-runtime, scm)
+5accc2a5b621b84eef2d056090d250094637a24c	2026-12-04	port(t3): integrate c-server conflict resolutions and zero apps/server typecheck
+f7d93df94ff8bd5e6c91a1a6e9f0ac03ccdb041b	2026-12-04	port(t3): integrate c-web-chat and achieve zero-error workspace typecheck
+d35eff087c7bd324d333471e47f789327678e799	2026-12-05	fix(packages): align pull request markdown, keybindings, and ACP adapter tests
+c48342100523be9de0d5ce43aac6cd16dc7d879a	2026-12-05	fix(web): finalize upstream chat, preview, pull request, workflow, and settings adaptation
+e08978b79a40db4e051b53a159ac93d5dd6dfff4	2026-12-05	fix(server): align orchestration, VCS broadcaster, workflow, and provider tests with upstream ports
