@@ -2,6 +2,7 @@ import {
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ThreadId,
   type OrchestrationV2ProviderRef,
 } from "@t3tools/contracts";
@@ -57,6 +58,7 @@ function subagent(overrides: Partial<OmoDagProjectionSubagent> = {}): OmoDagProj
     origin: "provider_native",
     driver: ProviderDriverKind.make("omo"),
     providerInstanceId,
+    providerThreadId: ProviderThreadId.make("provider-thread"),
     childThreadId: null,
     nativeTaskRef: null,
     model: null,
@@ -108,6 +110,12 @@ describe("OMO dependency graph projection", () => {
     });
     const runs = deriveOmoDagRuns([
       subagent({ workflow: { phases: [], agents: [], graph: graph() } }),
+      subagent({
+        id: NodeId.make("wrong-session"),
+        providerThreadId: ProviderThreadId.make("old-provider-thread"),
+        nativeTaskRef: nativeRef("task-build"),
+        model: "wrong-session-model",
+      }),
       matching,
       subagent({
         id: NodeId.make("wrong-instance"),
@@ -147,6 +155,7 @@ describe("OMO dependency graph projection", () => {
       model: "service/actual-model",
       progress: "Editing the graph",
       childThreadId: "child-build",
+      subagentId: "worker",
       state: "running",
       attempt: 2,
     });
@@ -192,6 +201,7 @@ describe("OMO dependency graph projection", () => {
       childThreadId: "projection-child",
     });
     expect(run?.nodes[1]?.childThreadId).toBeUndefined();
+    expect(run?.nodes[1]?.subagentId).toBeUndefined();
     expect(run?.nodes[1]?.model).toBeUndefined();
   });
 

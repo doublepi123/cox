@@ -8,6 +8,7 @@ import {
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { OMO_MODEL_PROFILE_IDS, OMO_MODEL_PROFILE_LABELS } from "./modelProfiles.ts";
 
 export { OmoRoleName } from "@t3tools/contracts";
 const isOmoRoleName = Schema.is(OmoRoleName);
@@ -41,6 +42,21 @@ export const OmoSettings = makeProviderSettingsSchema(
         title: "Default model",
         description: "OMO model ID or provider/model. Leave empty to inherit the native default.",
         providerSettingsForm: { placeholder: "provider/model", clearWhenEmpty: "omit" },
+      }),
+    ),
+    modelProfile: Schema.Literals(OMO_MODEL_PROFILE_IDS).pipe(
+      Schema.withDecodingDefault(Effect.succeed("manual")),
+      Schema.annotateKey({
+        title: "Main agent model profile",
+        description:
+          "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.",
+        providerSettingsForm: {
+          control: "select",
+          options: OMO_MODEL_PROFILE_IDS.map((value) => ({
+            value,
+            label: OMO_MODEL_PROFILE_LABELS[value],
+          })),
+        },
       }),
     ),
     apiKey: PiSettings.fields.apiKey.pipe(
@@ -88,6 +104,10 @@ export const OmoSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    modelServiceUpstreamIds: Schema.Record(Schema.String, Schema.String).pipe(
+      Schema.withDecodingDefault(Effect.succeed({})),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     modelServiceWarning: Schema.optionalKey(TrimmedString).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
@@ -96,6 +116,7 @@ export const OmoSettings = makeProviderSettingsSchema(
     order: [
       "provider",
       "model",
+      "modelProfile",
       "automaticMemory",
       "apiKey",
       "agentDir",

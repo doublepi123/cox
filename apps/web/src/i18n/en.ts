@@ -1,4 +1,25 @@
 export const en = {
+  "Start a parallel workflow": "Start a parallel workflow",
+  "Open workflow subagent": "Open workflow subagent",
+  "OmO subagent console": "OmO subagent console",
+  "Refresh details": "Refresh details",
+  "Loading subagent details…": "Loading subagent details…",
+  "OmO subagent details are unavailable.": "OmO subagent details are unavailable.",
+  "Message accepted for this subagent.": "Message accepted for this subagent.",
+  "Stop requested for this subagent.": "Stop requested for this subagent.",
+  "Outcome unknown. Refresh details before trying again.":
+    "Outcome unknown. Refresh details before trying again.",
+  "Subagent action was not confirmed. Refresh details before trying again.":
+    "Subagent action was not confirmed. Refresh details before trying again.",
+  "Total tokens: {count}": "Total tokens: {count}",
+  "Output tokens: {count}": "Output tokens: {count}",
+  "No subagent transcript was reported.": "No subagent transcript was reported.",
+  "The engine returned only part of this transcript.":
+    "The engine returned only part of this transcript.",
+  "This subagent is read-only.": "This subagent is read-only.",
+  "Message this subagent": "Message this subagent",
+  "Send to subagent": "Send to subagent",
+  "Stop only this subagent": "Stop only this subagent",
   "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
     "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.",
   "Legacy Cursor endpoint retained for migration.":
@@ -5094,4 +5115,7 @@ export const en = {
   "Show extension folder": "Show extension folder",
   "Revoke Chrome link": "Revoke Chrome link",
   "Generate pairing code": "Generate pairing code",
+  "Main agent model profile": "Main agent model profile",
+  "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.":
+    "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.",
 } as const;

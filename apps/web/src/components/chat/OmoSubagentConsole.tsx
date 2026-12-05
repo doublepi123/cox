@@ -1,0 +1,203 @@
+import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  NodeId,
+  OrchestrationV2OmoSubagentConsoleResult,
+  ThreadId,
+} from "@t3tools/contracts";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { useFormattingLocale, useTranslation } from "../../i18n";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
+
+const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
+
+export function OmoSubagentConsole({
+  environmentId,
+  threadId,
+  subagentId,
+  inactive = false,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly subagentId: NodeId;
+  readonly inactive?: boolean;
+}) {
+  const { t } = useTranslation();
+  const locale = useFormattingLocale();
+  const runConsole = useAtomCommand(threadEnvironment.omoSubagentConsole, COMMAND_OPTIONS);
+  const interrupt = useAtomCommand(threadEnvironment.interruptTurn, COMMAND_OPTIONS);
+  const [snapshot, setSnapshot] = useState<OrchestrationV2OmoSubagentConsoleResult | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [feedback, setFeedback] = useState<{ readonly text: string; readonly error?: boolean }>();
+  const lock = useRef(false);
+  const generation = useRef(0);
+  const messageId = useId();
+  const inspect = useStableCallback(
+    async (
+      targetEnvironmentId: EnvironmentId,
+      targetThreadId: ThreadId,
+      targetSubagentId: NodeId,
+    ) => {
+      if (lock.current) return;
+      const current = ++generation.current;
+      lock.current = true;
+      setBusy(true);
+      setFeedback(undefined);
+      const result = await runConsole({
+        environmentId: targetEnvironmentId,
+        input: { threadId: targetThreadId, subagentId: targetSubagentId, action: "inspect" },
+      });
+      if (current !== generation.current) return;
+      lock.current = false;
+      setBusy(false);
+      if (result._tag === "Success") {
+        setSnapshot(result.value);
+      } else {
+        setSnapshot(null);
+        setFeedback({ text: t("OmO subagent details are unavailable."), error: true });
+      }
+    },
+  );
+  useEffect(() => {
+    void inspect(environmentId, threadId, subagentId);
+    return () => {
+      generation.current++;
+      lock.current = false;
+    };
+  }, [inspect, environmentId, threadId, subagentId]);
+
+  const act = async (action: "send" | "stop") => {
+    if (lock.current || inactive || snapshot === null) return;
+    const text = message.trim();
+    if (action === "send" && (!snapshot.canSend || !text)) return;
+    if (action === "stop" && !snapshot.canStop) return;
+    lock.current = true;
+    setBusy(true);
+    setFeedback(undefined);
+    const current = ++generation.current;
+    const result =
+      action === "send"
+        ? await runConsole({
+            environmentId,
+            input: { threadId, subagentId, action, message: text },
+          })
+        : await interrupt({ environmentId, input: { threadId, subagentId } });
+    if (current !== generation.current) return;
+    lock.current = false;
+    setBusy(false);
+    if (result._tag === "Success") {
+      if (action === "send") setMessage("");
+      else setSnapshot({ ...snapshot, canSend: false, canStop: false });
+      setFeedback({
+        text:
+          action === "send"
+            ? t("Message accepted for this subagent.")
+            : t("Stop requested for this subagent."),
+      });
+    } else {
+      setSnapshot({ ...snapshot, canSend: false, canStop: false });
+      setFeedback({
+        text: isAtomCommandOutcomeUnknown(result)
+          ? t("Outcome unknown. Refresh details before trying again.")
+          : t("Subagent action was not confirmed. Refresh details before trying again."),
+        error: true,
+      });
+    }
+  };
+
+  const transcript = snapshot?.transcript;
+  const formatNumber = (value: number | undefined) =>
+    value === undefined ? t("Not reported") : value.toLocaleString(locale);
+  return (
+    <section
+      aria-label={t("OmO subagent console")}
+      className="space-y-2 border-t border-border/60 px-2.5 py-2 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="font-medium">{t("OmO subagent console")}</span>
+        <Button
+          type="button"
+          size="compact"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void inspect(environmentId, threadId, subagentId)}
+        >
+          {t("Refresh details")}
+        </Button>
+      </div>
+      {busy && snapshot === null ? <p role="status">{t("Loading subagent details…")}</p> : null}
+      {snapshot ? (
+        <div className="space-y-1 text-muted-foreground">
+          <div>{t("Total tokens: {count}", { count: formatNumber(snapshot.totalTokens) })}</div>
+          <div>{t("Output tokens: {count}", { count: formatNumber(snapshot.outputTokens) })}</div>
+          {transcript?.entries.length ? (
+            <ol className="max-h-48 overflow-y-auto overscroll-contain rounded-md border border-border/60 p-2">
+              {transcript.entries.map((entry) => (
+                <li
+                  key={entry.index}
+                  className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                >
+                  {entry.kind === "tool" ? (entry.toolName ?? entry.text) : entry.text}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p>{t("No subagent transcript was reported.")}</p>
+          )}
+          {transcript?.truncated ? (
+            <p>{t("The engine returned only part of this transcript.")}</p>
+          ) : null}
+          {!snapshot.canSend && !snapshot.canStop ? (
+            <p>{t("This subagent is read-only.")}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {!inactive && (snapshot?.canSend || snapshot?.canStop) ? (
+        <div className="space-y-1">
+          {snapshot.canSend ? (
+            <div>
+              <label htmlFor={messageId}>{t("Message this subagent")}</label>
+              <textarea
+                id={messageId}
+                className="mt-1 min-h-12 w-full rounded-md border border-border bg-background p-1.5"
+                value={message}
+                maxLength={32_000}
+                disabled={busy}
+                onChange={(event) => setMessage(event.currentTarget.value)}
+              />
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {snapshot.canSend ? (
+              <Button
+                type="button"
+                size="compact"
+                disabled={busy || !message.trim()}
+                onClick={() => void act("send")}
+              >
+                {t("Send to subagent")}
+              </Button>
+            ) : null}
+            {snapshot.canStop ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="destructive-outline"
+                disabled={busy}
+                onClick={() => void act("stop")}
+              >
+                {t("Stop only this subagent")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {feedback ? <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p> : null}
+    </section>
+  );
+}

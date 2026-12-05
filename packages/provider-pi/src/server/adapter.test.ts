@@ -735,6 +735,7 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       let launchedModel: string | undefined;
+      let freshPreparations = 0;
       const native: NonNullable<PiAdapterV2Options["runtime"]> = {
         driver: PI_PROVIDER,
         label: "Pi",
@@ -744,6 +745,11 @@ describe("PiAdapterV2", () => {
           launchedModel = input.modelSelection?.model;
           return buildPiRpcLaunch(input);
         },
+        prepareFreshThread: () =>
+          Effect.sync(() => {
+            freshPreparations++;
+            return true;
+          }),
         prepareThread: (connection, input) =>
           connection
             .request({
@@ -772,6 +778,7 @@ describe("PiAdapterV2", () => {
         providerThread,
         modelSelection: modelSelection("cox/selected"),
       });
+      assert.equal(freshPreparations, 1, "Resuming must not prepare a fresh model profile");
       const requests = fake.allRequests();
       const prepared = requests.findIndex((request) => request.name === "fixture.prepare");
       const switched = requests.findIndex((request) => request.type === "switch_session");

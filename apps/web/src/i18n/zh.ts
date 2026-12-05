@@ -1,4 +1,23 @@
 export const zh = {
+  "Start a parallel workflow": "启动并行工作流",
+  "Open workflow subagent": "打开工作流子 Agent",
+  "OmO subagent console": "OmO 子 Agent 控制台",
+  "Refresh details": "刷新详情",
+  "Loading subagent details…": "正在加载子 Agent 详情…",
+  "OmO subagent details are unavailable.": "无法获取 OmO 子 Agent 详情。",
+  "Message accepted for this subagent.": "此子 Agent 的消息已受理。",
+  "Stop requested for this subagent.": "已请求停止此子 Agent。",
+  "Outcome unknown. Refresh details before trying again.": "执行结果未知。重试前请先刷新详情。",
+  "Subagent action was not confirmed. Refresh details before trying again.":
+    "未能确认子 Agent 操作。重试前请先刷新详情。",
+  "Total tokens: {count}": "总 token：{count}",
+  "Output tokens: {count}": "输出 token：{count}",
+  "No subagent transcript was reported.": "没有可显示的子 Agent 对话记录。",
+  "The engine returned only part of this transcript.": "引擎仅返回了部分对话记录。",
+  "This subagent is read-only.": "此子 Agent 仅可查看。",
+  "Message this subagent": "给此子 Agent 发消息",
+  "Send to subagent": "发送给子 Agent",
+  "Stop only this subagent": "只停止此子 Agent",
   "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
     "Grok Build 2.x 可执行文件的路径。留空可由 Cox 管理运行时。",
   "Legacy Cursor endpoint retained for migration.": "保留旧版 Cursor 端点供迁移参考。",
@@ -4916,4 +4935,7 @@ export const zh = {
   "Show extension folder": "打开扩展文件夹",
   "Revoke Chrome link": "断开 Chrome 连接",
   "Generate pairing code": "生成配对码",
+  "Main agent model profile": "主 Agent 模型档位",
+  "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.":
+    "对在模型选择器中使用档位的新对话生效。手动指定的模型和已有对话保持原样。",
 } as const;

@@ -730,6 +730,40 @@ describe("instance-scoped model selection", () => {
     ).toEqual(createModelSelection(instanceId, "openai/gpt-5.5"));
   });
 
+  it("preserves the native model of an existing bound OmO profile chat after Manual is selected", () => {
+    const driver = ProviderDriverKind.make("omo");
+    const instanceId = ProviderInstanceId.make("omo_bound");
+    const providers: ServerProvider[] = [
+      {
+        ...provider({ provider: driver, instanceId, models: ["cox/current"] }),
+        modelCatalogSource: "model-service",
+      },
+    ];
+    const input = {
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      projectModelSelection: null,
+      settings: DEFAULT_UNIFIED_SETTINGS,
+    };
+    const threadModelSelection = createModelSelection(instanceId, "default");
+    expect(
+      deriveEffectiveComposerModelState({ ...input, threadModelSelection }).selectedModel,
+    ).toBe("default");
+    expect(
+      deriveEffectiveComposerModelState({ ...input, threadModelSelection: null }).selectedModel,
+    ).toBe("cox/current");
+    const explicit = createModelSelection(instanceId, "cox/current");
+    expect(
+      deriveEffectiveComposerModelState({
+        ...input,
+        threadModelSelection,
+        draft: { activeProvider: instanceId, modelSelectionByProvider: { [instanceId]: explicit } },
+      }).selectedModel,
+    ).toBe("cox/current");
+  });
+
   it("keeps a default instance draft model off a custom instance of the same driver", () => {
     const driver = ProviderDriverKind.make("opencode");
     const defaultInstanceId = ProviderInstanceId.make("opencode");

@@ -246,6 +246,17 @@ export function getAppModelOptionsForInstance(
         ...(target && !isModelServiceTargetAvailable(target) ? { isUnavailable: true } : {}),
       };
     });
+  // An existing managed OmO profile chat saves the inherited-model selection. Keep that
+  // selection after the instance switches back to Manual; the native session owns its model.
+  // Do not add this option to a new draft's catalog when the profile is disabled.
+  if (
+    bound &&
+    entry.driverKind === "omo" &&
+    selectedModel === "default" &&
+    !options.some((option) => option.slug === "default")
+  ) {
+    options.push({ slug: "default", name: "OMO default", isCustom: false });
+  }
   const selectedTarget = selectedModel ? targets?.get(selectedModel) : undefined;
   if (
     binding &&

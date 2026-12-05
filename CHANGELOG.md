@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.66 — 2026-12-05
+
+- Control individual OmO Native subagents from thread details: inspect their available records and token usage, direct a message, or stop one subagent without stopping the parent.
+- Start a parallel OmO workflow from the chat draft and open the assigned subagent from a task graph node.
+- Pick an opt-in OmO main-agent model profile for new sessions without overriding existing sessions, explicit picks, or gateway bindings. See [OmO Native in Cox](docs/user/omo-desktop-workflows.md).
+
 ## 0.2.65 — 2026-12-05
 
 - Restore the Desktop client updates section inside the Settings About page so Cox Desktop packages show unified client and local backend update controls.

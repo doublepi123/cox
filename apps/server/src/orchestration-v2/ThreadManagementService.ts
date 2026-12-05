@@ -17,6 +17,9 @@ import {
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
+  OrchestrationV2OmoSubagentConsoleError,
+  type OrchestrationV2OmoSubagentConsoleInput,
+  type OrchestrationV2OmoSubagentConsoleResult,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type ModelSelection,
@@ -42,6 +45,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -505,6 +509,12 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  readonly omoSubagentConsole: (
+    input: OrchestrationV2OmoSubagentConsoleInput,
+  ) => Effect.Effect<
+    OrchestrationV2OmoSubagentConsoleResult,
+    OrchestrationV2OmoSubagentConsoleError
+  >;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -616,6 +626,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isProviderAdapterProtocolError = Schema.is(ProviderAdapterProtocolError);
 
 const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -1700,6 +1711,91 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  const omoSubagentConsole: ThreadManagementServiceShape["omoSubagentConsole"] = Effect.fn(
+    "ThreadManagementService.omoSubagentConsole",
+  )(
+    function* (input) {
+      const fail = (message: string) => new OrchestrationV2OmoSubagentConsoleError({ message });
+      const readonly = { canSend: false, canStop: false };
+      const records = yield* orchestrator
+        .getThreadRecords(input.threadId, ["providerThreads", "subagents"])
+        .pipe(Effect.mapError(() => fail("The OmO subagent could not be found.")));
+      const task = records.subagents.find((candidate) => candidate.id === input.subagentId);
+      const unavailable = () => fail("This subagent has no matching live OmO session.");
+      if (
+        records.thread.deletedAt !== null ||
+        task?.threadId !== input.threadId ||
+        task.origin !== "provider_native" ||
+        task.driver !== "omo" ||
+        task.workflow !== undefined ||
+        task.nativeTaskRef?.strength !== "strong" ||
+        task.nativeTaskRef.driver !== "omo" ||
+        task.nativeTaskRef.nativeId == null
+      )
+        return yield* unavailable();
+      const providerThread = records.providerThreads.find(
+        (candidate) =>
+          candidate.id === task.providerThreadId &&
+          candidate.id === records.thread.activeProviderThreadId &&
+          candidate.appThreadId === input.threadId &&
+          candidate.providerInstanceId === task.providerInstanceId &&
+          candidate.driver === "omo",
+      );
+      if (providerThread?.providerSessionId == null) {
+        if (input.action === "inspect") return readonly;
+        return yield* unavailable();
+      }
+      const runtime = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(Effect.mapError(unavailable));
+      if (
+        Option.isNone(runtime) ||
+        runtime.value.instanceId !== task.providerInstanceId ||
+        runtime.value.omoSubagentConsole === undefined
+      ) {
+        if (input.action === "inspect") return readonly;
+        return yield* unavailable();
+      }
+      if (input.action === "send") {
+        if (
+          !["pending", "running", "waiting"].includes(task.status) ||
+          input.message.trim() === ""
+        ) {
+          return yield* fail("Only an active OmO subagent can receive a message.");
+        }
+        const limit = yield* DispatchModeLimit;
+        if (limit !== undefined && exceededDispatchModeLimit(limit, records.thread) !== undefined) {
+          return yield* fail(
+            "This connection cannot send to the subagent in the current thread mode.",
+          );
+        }
+      }
+      const requestedAt = yield* DateTime.now;
+      const result = yield* runtime.value
+        .omoSubagentConsole({
+          providerThread,
+          nativeTaskId: task.nativeTaskRef.nativeId,
+          requestedAt,
+          action: input.action,
+          ...(input.action === "send" ? { message: input.message } : {}),
+        })
+        .pipe(
+          Effect.timeout("12 seconds"),
+          Effect.mapError((cause) =>
+            fail(
+              isProviderAdapterProtocolError(cause)
+                ? cause.detail
+                : input.action === "send"
+                  ? "OmO did not confirm delivery. Check the subagent before trying again."
+                  : "OmO could not load this subagent’s details.",
+            ),
+          ),
+        );
+      return task.runId === null ? { ...result, canStop: false } : result;
+    },
+    (effect, input) => threadDispatch.withLock(input.threadId, effect),
+  );
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -1962,6 +2058,7 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    omoSubagentConsole,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

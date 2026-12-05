@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2PlanStep,
   type OrchestrationV2Subagent,
+  OrchestrationV2OmoSubagentConsoleResult,
   OrchestrationV2SubagentWorkflow,
   PlanId,
 } from "@t3tools/contracts";
@@ -234,8 +235,16 @@ export interface PiAdapterV2Options {
       connection: PiRpcConnection,
       input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
     ) => Effect.Effect<void, PiRpcError | PiRpcTimeoutError>;
+    /** Apply a runtime-specific default to the new native session, never a resume or a fork. */
+    readonly prepareFreshThread?: (
+      connection: PiRpcConnection,
+      input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+    ) => Effect.Effect<boolean, PiRpcError | PiRpcTimeoutError>;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
-    readonly nativeSubagents?: { readonly requestName: string };
+    readonly nativeSubagents?: {
+      readonly requestName: string;
+      readonly consoleRequestName?: string;
+    };
     readonly modelTimingEventName?: string;
     readonly applyRuntimePolicy?: (
       connection: PiRpcConnection,
@@ -861,6 +870,60 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const request = (record: PiRpcRecord, timeoutMs = PI_REQUEST_TIMEOUT_MS) =>
         connection.request(record, timeoutMs);
+
+      const nativeSubagentConsole = Effect.fn("PiAdapter.nativeSubagentConsole")(
+        function* (control: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly nativeTaskId: string;
+          readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+          readonly action: "inspect" | "send" | "stop";
+          readonly message?: string;
+        }) {
+          const name = options.runtime?.nativeSubagents?.consoleRequestName;
+          const state = threadState;
+          const inputThread = control.providerThread;
+          const nativeThreadId = inputThread.nativeThreadRef?.nativeId;
+          if (
+            name === undefined ||
+            state === null ||
+            nativeThreadId == null ||
+            state.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+            state.providerThread.id !== inputThread.id ||
+            state.providerThread.appThreadId !== inputThread.appThreadId ||
+            state.providerThread.providerInstanceId !== inputThread.providerInstanceId
+          ) {
+            return yield* protocolError(
+              "This provider session does not own the requested subagent.",
+            );
+          }
+          return yield* request(
+            {
+              type: "extension_request",
+              name,
+              data: {
+                nativeThreadId,
+                taskId: control.nativeTaskId,
+                action: control.action,
+                requestedAt:
+                  control.requestedAt === undefined
+                    ? undefined
+                    : DateTime.toEpochMillis(control.requestedAt),
+                message: control.message,
+              },
+            },
+            10_000,
+          ).pipe(
+            Effect.mapError((cause) =>
+              protocolError(
+                cause._tag === "PiRpcError" && cause.detail !== undefined
+                  ? cause.detail
+                  : "OmO did not confirm the subagent action. Check its details before trying again.",
+              ),
+            ),
+          );
+        },
+        (effect) => sessionEventPermit.withPermits(1)(effect),
+      );
 
       const applyRuntimePolicy = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
         options.runtime?.applyRuntimePolicy?.(connection, policy) ?? Effect.void;
@@ -3278,6 +3341,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return yield* protocolError("A Pi extension cancelled the session switch");
           }
         }
+        const freshBaseline =
+          resumeId == null && options.runtime?.prepareFreshThread !== undefined
+            ? yield* options.runtime.prepareFreshThread(connection, threadInput)
+            : false;
         const stateData = yield* request({ type: "get_state" });
         yield* applyRuntimePolicy(threadInput.runtimePolicy);
         if (discoveredModels === null) yield* discoverModels();
@@ -3285,7 +3352,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
         if (baselineModel === null && appliedModel === null) {
           const stateModel =
-            recordField(stateData, "coxBaselineModel") ?? recordField(stateData, "model");
+            (freshBaseline ? undefined : recordField(stateData, "coxBaselineModel")) ??
+            recordField(stateData, "model");
           const provider = recordString(stateModel, "provider");
           const modelId = recordString(stateModel, "id");
           if (provider !== undefined && modelId !== undefined) {
@@ -3294,7 +3362,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         if (baselineThinking === null && appliedThinking === null) {
           baselineThinking =
-            recordString(stateData, "coxBaselineThinking") ??
+            (freshBaseline ? undefined : recordString(stateData, "coxBaselineThinking")) ??
             recordString(stateData, "thinkingLevel") ??
             null;
           appliedThinking = recordString(stateData, "thinkingLevel") ?? null;
@@ -3926,6 +3994,31 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ),
             ),
         ),
+        ...(options.runtime?.nativeSubagents?.consoleRequestName === undefined
+          ? {}
+          : {
+              omoSubagentConsole: (
+                input: Parameters<
+                  NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["omoSubagentConsole"]>
+                >[0],
+              ) =>
+                nativeSubagentConsole(input).pipe(
+                  Effect.flatMap((response) =>
+                    Schema.decodeUnknownEffect(OrchestrationV2OmoSubagentConsoleResult)(
+                      response,
+                    ).pipe(
+                      Effect.mapError(() =>
+                        protocolError("Invalid OmO subagent console response."),
+                      ),
+                    ),
+                  ),
+                ),
+              stopSubagent: (
+                input: Parameters<
+                  NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]>
+                >[0],
+              ) => nativeSubagentConsole({ ...input, action: "stop" }).pipe(Effect.asVoid),
+            }),
         readThreadSnapshot: Effect.fn("PiAdapter.readThreadSnapshot")(
           function* (snapshotInput) {
             const state = threadState;

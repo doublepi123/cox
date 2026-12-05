@@ -32,6 +32,58 @@ export function omoTaskIsQuiescent(value: unknown): boolean {
   );
 }
 
+export function omoOwnedConsoleTask(value: unknown, parentSessionId: string, taskId: string) {
+  const snapshot = record(value);
+  return snapshot.parent_session_id === parentSessionId && Array.isArray(snapshot.tasks)
+    ? snapshot.tasks
+        .map(record)
+        .find(
+          (task) =>
+            task.task_id === taskId &&
+            (task.parent_session_id === undefined || task.parent_session_id === parentSessionId),
+        )
+    : undefined;
+}
+
+export function omoTaskCanControl(value: unknown, requestedAt: number): boolean {
+  const task = record(value);
+  const started = [task.created_at, task.execution_started_at, task.started_at, task.run_started_at]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => Date.parse(value))
+    .filter(Number.isFinite);
+  return (
+    started.length > 0 &&
+    Math.max(...started) <= requestedAt &&
+    (task.status === "pending" || task.status === "running")
+  );
+}
+
+function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+export function omoConsoleUsage(value: unknown) {
+  const task = record(value);
+  const live = record(task.live_progress);
+  const stats = record(task.run_stats);
+  const totalTokens = count(live.total_tokens) ?? count(stats.total_tokens);
+  const outputTokens = count(live.output_tokens) ?? count(stats.output_tokens);
+  return {
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+  };
+}
+
+export function omoConsoleReceipt(value: unknown, taskId: string, action: "send" | "stop") {
+  const result = record(value);
+  return (
+    result.task_id === taskId &&
+    (action === "send"
+      ? ["steered", "queued", "held"].includes(String(result.kind))
+      : ["cancelled", "cancel_pending", "released", "noop"].includes(String(result.kind)))
+  );
+}
+
 export function omoTaskEvent(value: unknown, nativeThreadId?: string): PiRpcRecord | undefined {
   const data = record(value);
   if (!Array.isArray(data.tasks)) return undefined;
@@ -279,6 +331,129 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         },
         2_000,
       );
+    const taskConsole = Effect.fnUntraced(function* (value: unknown) {
+      const request = record(value);
+      const { action, taskId, nativeThreadId, requestedAt, message } = request;
+      const denied = (detail: string) => new PiRpcError({ operation: "subagent-console", detail });
+      const readonly = { canSend: false, canStop: false };
+      if (
+        (action !== "inspect" && action !== "send" && action !== "stop") ||
+        typeof taskId !== "string" ||
+        !/^st_[0-9a-f]{8}$/.test(taskId) ||
+        typeof nativeThreadId !== "string" ||
+        typeof requestedAt !== "number" ||
+        !Number.isFinite(requestedAt) ||
+        (action === "send" &&
+          (typeof message !== "string" || !message.trim() || message.length > 32_000))
+      ) {
+        return yield* denied("Invalid OmO subagent console request.");
+      }
+      const state = record(yield* connection.request({ type: "get_state" }, 2_000));
+      if (state.sessionFile !== nativeThreadId || typeof state.sessionId !== "string") {
+        if (action === "inspect") return readonly;
+        return yield* denied("The owning OmO session is no longer active.");
+      }
+      bindState(state);
+      const generation = bindingGeneration;
+      const parent = state.sessionId;
+      const snapshot = yield* snapshotTasks(parent).pipe(Effect.orElseSucceed(() => undefined));
+      const task = omoOwnedConsoleTask(snapshot, parent, taskId);
+      if (task === undefined || bindingGeneration !== generation) {
+        if (action === "inspect") return readonly;
+        return yield* denied("The subagent is no longer owned by this live OmO session.");
+      }
+      const active = omoTaskCanControl(task, requestedAt);
+      if (action === "inspect") {
+        const output = record(
+          yield* connection
+            .request(
+              {
+                type: "extension_request",
+                name: "omo.task.output",
+                data: { task_id: taskId, mode: "full" },
+              },
+              2_000,
+            )
+            .pipe(Effect.orElseSucceed(() => undefined)),
+        );
+        if (bindingGeneration !== generation) return readonly;
+        const outputTask = record(output.snapshot);
+        const supported = outputTask.task_id === taskId && outputTask.parent_session_id === parent;
+        const activeSnapshot =
+          active && supported && omoTaskCanControl({ ...task, ...outputTask }, requestedAt);
+        const transcript =
+          supported && typeof output.transcript === "string" && output.transcript.trim().length > 0
+            ? {
+                entries: [
+                  { index: 0, kind: "assistant", text: output.transcript.slice(0, 48_000) },
+                ],
+                truncated: output.truncated === true || output.transcript.length > 48_000,
+              }
+            : undefined;
+        return {
+          canSend: activeSnapshot,
+          canStop: activeSnapshot,
+          ...omoConsoleUsage(task),
+          ...(transcript === undefined ? {} : { transcript }),
+        };
+      }
+      if (!active)
+        return yield* denied("The OmO subagent is no longer running on the requested attempt.");
+      // All native console handlers register together. Status mode is a consumable
+      // progress read, so use bounded full mode for a fresh ownership and status check.
+      const latest = record(
+        yield* connection
+          .request(
+            {
+              type: "extension_request",
+              name: "omo.task.output",
+              data: { task_id: taskId, mode: "full" },
+            },
+            2_000,
+          )
+          .pipe(Effect.orElseSucceed(() => undefined)),
+      );
+      const liveTask = record(latest.snapshot);
+      if (
+        bindingGeneration !== generation ||
+        liveTask.task_id !== taskId ||
+        liveTask.parent_session_id !== parent ||
+        (typeof task.child_session_id === "string" &&
+          liveTask.child_session_id !== task.child_session_id) ||
+        !omoTaskCanControl({ ...task, ...liveTask }, requestedAt)
+      ) {
+        return yield* denied("The owning OmO engine no longer confirms this active subagent.");
+      }
+      const answer = yield* connection
+        .request(
+          {
+            type: "extension_request",
+            name: action === "send" ? "omo.task.send" : "omo.task.cancel",
+            data:
+              action === "send"
+                ? { to: taskId, message }
+                : { task_id: taskId, reason: "Stopped by the user in Cox." },
+          },
+          4_000,
+        )
+        .pipe(
+          Effect.mapError(() =>
+            denied(
+              action === "send"
+                ? "OmO did not confirm delivery. Check the subagent before trying again."
+                : "OmO did not confirm cancellation. Check the subagent before trying again.",
+            ),
+          ),
+        );
+      if (bindingGeneration !== generation || !omoConsoleReceipt(answer, taskId, action)) {
+        return yield* denied(
+          action === "send"
+            ? "OmO did not confirm delivery. Check the subagent before trying again."
+            : "OmO did not confirm cancellation. Check the subagent before trying again.",
+        );
+      }
+      return action === "stop" ? readonly : { canSend: true, canStop: true };
+    });
     const translateTasks = Effect.fnUntraced(function* (value: unknown) {
       const snapshot = record(value);
       const generation = bindingGeneration;
@@ -530,6 +705,9 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
           boundState = {};
           selectionBaseline = {};
           taskTranscripts.clear();
+        }
+        if (input.type === "extension_request" && input.name === "cox.omo.task-console") {
+          return yield* taskConsole(input.data);
         }
         if (input.type === "extension_request" && input.name === "cox.omo.tasks") {
           const state = record(yield* connection.request({ type: "get_state" }, timeoutMs));
