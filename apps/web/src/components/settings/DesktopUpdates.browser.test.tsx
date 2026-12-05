@@ -4,9 +4,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { render, stubGlobal } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
+import { SidebarProvider } from "../ui/sidebar";
 import { DesktopUpdates } from "./DesktopUpdates";
+import { AboutSettingsPanel } from "./SettingsPanels";
+import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 const mocks = vi.hoisted(() => ({
   clientState: null as DesktopClientUpdateState | null,
@@ -323,5 +327,22 @@ describe("desktop update actions", () => {
     await page.getByRole("switch", { name: "Automatic update checks" }).click();
     expect(mocks.setClientPolicy).toHaveBeenCalledWith("never");
     expect(mocks.setBackendPolicy).toHaveBeenCalledWith("never");
+  });
+
+  it("renders the Desktop client updates section inside AboutSettingsPanel", async () => {
+    setup();
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <SettingsScopeProvider search={{}} onChange={() => undefined}>
+            <AboutSettingsPanel />
+          </SettingsScopeProvider>
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+      { router: "/settings/about" },
+    );
+    await expect
+      .element(screen.getByRole("heading", { name: "Desktop client", exact: true }))
+      .toBeVisible();
   });
 });

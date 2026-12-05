@@ -24,6 +24,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AboutVersionTitle } from "./AboutVersionTitle";
+import { DesktopUpdates } from "./DesktopUpdates";
 import { LocalServiceUpdates } from "./LocalServiceUpdates";
 
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -1812,6 +1813,7 @@ export function AboutSettingsPanel() {
         </SettingsSection>
       ) : null}
       <LocalServiceUpdates />
+      <DesktopUpdates />
       <SettingsSection id="legal" title={translateUi("Legal")}>
         <SettingsRow
           {...searchableSetting("privacy-policy")}
