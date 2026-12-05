@@ -5115,6 +5115,10 @@ export const en = {
   "Show extension folder": "Show extension folder",
   "Revoke Chrome link": "Revoke Chrome link",
   "Generate pairing code": "Generate pairing code",
+  "Daily · Normal": "Daily · Normal",
+  "Daily · Heavy": "Daily · Heavy",
+  "Obsessive · Normal": "Obsessive · Normal",
+  "Obsessive · Heavy": "Obsessive · Heavy",
   "Main agent model profile": "Main agent model profile",
   "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.":
     "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.",

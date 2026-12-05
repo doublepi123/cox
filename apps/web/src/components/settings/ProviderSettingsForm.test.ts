@@ -70,12 +70,14 @@ describe("ProviderSettingsForm helpers", () => {
       customModels: [],
       agentModels: {},
       categoryModels: {},
+      modelProfile: "manual",
       automaticMemory: true,
       modelServiceManaged: false,
     });
     expect(deriveProviderSettingsFields(omo!).map((field) => field.key)).toEqual([
       "provider",
       "model",
+      "modelProfile",
       "automaticMemory",
       "apiKey",
       "agentDir",

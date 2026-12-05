@@ -4935,6 +4935,10 @@ export const zh = {
   "Show extension folder": "打开扩展文件夹",
   "Revoke Chrome link": "断开 Chrome 连接",
   "Generate pairing code": "生成配对码",
+  "Daily · Normal": "Daily · Normal",
+  "Daily · Heavy": "Daily · Heavy",
+  "Obsessive · Normal": "Obsessive · Normal",
+  "Obsessive · Heavy": "Obsessive · Heavy",
   "Main agent model profile": "主 Agent 模型档位",
   "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.":
     "对在模型选择器中使用档位的新对话生效。手动指定的模型和已有对话保持原样。",
