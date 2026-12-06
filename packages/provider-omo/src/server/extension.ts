@@ -179,52 +179,6 @@ export default async function coxOmo(pi) {
           if (tool.name === "task") nativeTaskRegistered = true;
         };
       }
-      if (key === "registerCommand") {
-        const register = target.registerCommand.bind(target);
-        return (name, command) => register(name, name !== "btw" ? command : {
-          ...command,
-          handler: (args, ctx) => {
-            if (ctx.mode === "tui") return command.handler(args, ctx);
-            const question = args.trim();
-            if (!question) {
-              ctx.ui.setWidget("btw", undefined);
-              const ui = new Proxy(ctx.ui, {
-                get(targetUi, property) {
-                  if (property === "notify") return () => undefined;
-                  const value = Reflect.get(targetUi, property, targetUi);
-                  return typeof value === "function" ? value.bind(targetUi) : value;
-                },
-              });
-              return command.handler(args, new Proxy(ctx, {
-                get(targetContext, property) {
-                  if (property === "ui") return ui;
-                  const value = Reflect.get(targetContext, property, targetContext);
-                  return typeof value === "function" ? value.bind(targetContext) : value;
-                },
-              }));
-            }
-            const ui = new Proxy(ctx.ui, {
-              get(targetUi, property) {
-                if (property === "notify") return (message, level) => {
-                  if (level === "info")
-                    ctx.ui.setWidget("btw", ["/btw: " + question, ...String(message).split("\\n")], { placement: "aboveEditor" });
-                  else ctx.ui.notify(message, level);
-                };
-                const value = Reflect.get(targetUi, property, targetUi);
-                return typeof value === "function" ? value.bind(targetUi) : value;
-              },
-            });
-            const rpcContext = new Proxy(ctx, {
-              get(targetContext, property) {
-                if (property === "ui") return ui;
-                const value = Reflect.get(targetContext, property, targetContext);
-                return typeof value === "function" ? value.bind(targetContext) : value;
-              },
-            });
-            return command.handler(args, rpcContext);
-          },
-        });
-      }
       if (key === "on") return (name, handler, options) => target.on(name, (event, ctx) => {
         const scoped = !managed || !ctx ? ctx : new Proxy(ctx, {
           get(context, property) {

@@ -277,7 +277,27 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
     const dagUpdates = new OmoDagUpdates();
     let boundState: PiRpcRecord = {};
     let bindingGeneration = 0;
+    let pendingBtwQuestion: string | undefined;
     const dagHeads = new Map<string, number>();
+    const observeBtwInput = (input: PiRpcRecord) => {
+      if (!["prompt", "steer", "follow_up"].includes(String(input.type))) return undefined;
+      if (typeof input.message !== "string") return undefined;
+      const trimmed = input.message.trim();
+      if (trimmed === "/btw") {
+        pendingBtwQuestion = undefined;
+        return {
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "btw",
+          widgetLines: undefined,
+        } satisfies PiRpcRecord;
+      }
+      const match = /^\/btw\s+([\s\S]+)$/.exec(trimmed);
+      if (match?.[1]?.trim()) {
+        pendingBtwQuestion = match[1].trim();
+      }
+      return undefined;
+    };
     const bindState = (state: unknown) => {
       const next = record(state);
       if (next.sessionId !== boundState.sessionId || next.sessionFile !== boundState.sessionFile) {
@@ -548,6 +568,26 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         let event = yield* Queue.take(connection.events);
         const permission = omoPermissionRequest(event);
         if (permission !== undefined) event = permission;
+        if (
+          pendingBtwQuestion !== undefined &&
+          event.type === "extension_ui_request" &&
+          event.method === "notify" &&
+          typeof event.message === "string"
+        ) {
+          if (event.notifyType === "info" && event.message.length > 0) {
+            const question = pendingBtwQuestion;
+            pendingBtwQuestion = undefined;
+            yield* Queue.offer(events, {
+              type: "extension_ui_request",
+              method: "setWidget",
+              widgetKey: "btw",
+              widgetLines: [`/btw: ${question}`, ...event.message.split("\n")],
+              widgetPlacement: "aboveEditor",
+            });
+          } else if (event.message.startsWith("/btw")) {
+            pendingBtwQuestion = undefined;
+          }
+        }
         if (event.type === "extension_event" && event.name === "omo.browser.state") {
           yield* Queue.offer(events, event);
           continue;
@@ -696,8 +736,15 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
     return {
       ...connection,
       events,
-      send: (input: PiRpcRecord) => connection.send(input),
+      send: (input: PiRpcRecord): ReturnType<(typeof connection)["send"]> => {
+        const cleared = observeBtwInput(input);
+        return cleared === undefined
+          ? connection.send(input)
+          : Queue.offer(events, cleared).pipe(Effect.andThen(connection.send(input)));
+      },
       request: Effect.fn("OmoRpc.request")(function* (input: PiRpcRecord, timeoutMs?: number) {
+        const cleared = observeBtwInput(input);
+        if (cleared !== undefined) yield* Queue.offer(events, cleared);
         if (
           managed &&
           input.type === "set_model" &&
@@ -713,6 +760,7 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
           taskUpdates.reset();
           dagUpdates.reset();
           bindingGeneration++;
+          pendingBtwQuestion = undefined;
           dagHeads.clear();
           boundState = {};
           selectionBaseline = {};
