@@ -172,6 +172,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const target = RELEASE_TARGETS[`${platform}-${arch}`] ?? null;
   const managedDirectory = path.join(options.baseDir, "tools", "codex");
   const activePath = path.join(managedDirectory, "active.json");
+  const currentPath = path.join(managedDirectory, "current");
   const localProbePath = path.join(options.baseDir, "caches", "codex-local-probe.json");
   const executableName = platform === "win32" ? "codex.exe" : "codex";
   const gate = yield* Semaphore.make(1);
@@ -257,6 +258,18 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       );
     return yield* fromDirectory(directory, version, record.target);
   });
+  const syncCurrentLink = (version: string) =>
+    platform === "win32"
+      ? Effect.void
+      : Effect.gen(function* () {
+          const temporary = yield* fs.makeTempDirectoryScoped({
+            directory: managedDirectory,
+            prefix: ".active-",
+          });
+          const link = path.join(temporary, "current");
+          yield* fs.symlink(version, link);
+          yield* fs.rename(link, currentPath);
+        }).pipe(Effect.scoped, Effect.ignore);
   const compatibility = Effect.fn("CodexInstallation.compatibility")(function* (version: string) {
     const manifest = yield* manifestService.current;
     return (
@@ -576,6 +589,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
             flag: "wx",
           });
           yield* fs.rename(pointer, activePath);
+          yield* syncCurrentLink(release.version);
           yield* SubscriptionRef.update(
             state,
             (current) =>
@@ -909,6 +923,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     if (!(yield* fs.exists(activePath))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
     const installed = yield* completedRelease(active.version);
+    yield* syncCurrentLink(installed.version);
     yield* SubscriptionRef.update(
       state,
       (current) =>

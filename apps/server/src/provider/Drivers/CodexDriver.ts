@@ -277,12 +277,28 @@ export const CodexDriver: ProviderDriver<
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       homePath: homeLayout.effectiveHomePath ?? "",
     } satisfies CodexSettings;
+    const isManagedExecutablePath = Effect.fn("CodexDriver.isManagedExecutablePath")(function* (
+      candidatePath: string,
+    ) {
+      const realCandidate = yield* fileSystem
+        .realPath(candidatePath)
+        .pipe(Effect.orElseSucceed(() => candidatePath));
+      const realManaged = yield* fileSystem
+        .realPath(installation.managedDirectory)
+        .pipe(Effect.orElseSucceed(() => installation.managedDirectory));
+      return (
+        candidatePath.startsWith(`${installation.managedDirectory}${pathService.sep}`) ||
+        realCandidate.startsWith(`${realManaged}${pathService.sep}`)
+      );
+    });
     const resolveBinaryPath = Effect.gen(function* () {
       if (!canInstall) return effectiveConfig.binaryPath;
       const command = effectiveConfig.binaryPath || "codex";
       if (config.setupMode !== "managed") {
         const external = yield* resolveCommandPath(command, { env: processEnv });
-        if (external !== null) return command;
+        if (external !== null && !(yield* isManagedExecutablePath(external))) {
+          return command;
+        }
         return yield* installation.resolve().pipe(
           Effect.map((executable) =>
             executable.source === "managed" ? executable.executablePath : command,
@@ -317,9 +333,11 @@ export const CodexDriver: ProviderDriver<
     const resolveMaintenance = (options?: { readonly fresh?: boolean }) =>
       resolveBinaryPath.pipe(
         Effect.flatMap((binaryPath) =>
-          binaryPath.startsWith(`${installation.managedDirectory}${pathService.sep}`)
-            ? Effect.succeed(managedMaintenance)
-            : resolvePackageMaintenance(options),
+          isManagedExecutablePath(binaryPath).pipe(
+            Effect.flatMap((managed) =>
+              managed ? Effect.succeed(managedMaintenance) : resolvePackageMaintenance(options),
+            ),
+          ),
         ),
       );
 

@@ -52,6 +52,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as CodexProvider from "../CodexProvider.ts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
@@ -586,6 +587,92 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
         Effect.scoped,
       ),
+  );
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "ignores a PATH symlink into an older Cox-managed Codex release and uses the active managed runtime",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const installation = yield* CodexInstallation.CodexInstallation;
+        const tempDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-codex-driver-managed-link-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const managedDirectory = NodePath.join(tempDir, "tools", "codex");
+        const staleBinary = NodePath.join(managedDirectory, "0.166.0", "bin", "codex");
+        const activeBinary = NodePath.join(managedDirectory, "0.174.0", "bin", "codex");
+        const pathDir = NodePath.join(tempDir, "local-bin");
+        yield* fs.makeDirectory(NodePath.dirname(staleBinary), { recursive: true });
+        yield* fs.makeDirectory(NodePath.dirname(activeBinary), { recursive: true });
+        yield* fs.makeDirectory(pathDir, { recursive: true });
+        for (const [binary, version] of [
+          [staleBinary, "0.166.0"],
+          [activeBinary, "0.174.0"],
+        ] as const) {
+          yield* fs.writeFileString(binary, `#!/bin/sh\nprintf 'codex-cli ${version}\\n'\n`);
+          yield* fs.chmod(binary, 0o755);
+        }
+        yield* fs.symlink(staleBinary, NodePath.join(pathDir, "codex"));
+
+        const spawnedBinaries: string[] = [];
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_2"),
+          displayName: "Codex bound",
+          enabled: true,
+          environment: [{ name: "PATH", value: pathDir, sensitive: false }],
+          modelService: {
+            serviceId: ModelServiceId.make("service"),
+            modelIds: [],
+            defaultModel: "gpt-5.4",
+          },
+          config: {
+            ...CodexDriver.defaultConfig(),
+            setupMode: "existing",
+            baseUrl: "http://127.0.0.1:9/v1",
+            apiKey: "test-only",
+            homePath: NodePath.join(tempDir, "codex-home"),
+          },
+        }).pipe(
+          Effect.provideService(
+            CodexInstallation.CodexInstallation,
+            CodexInstallation.CodexInstallation.of({
+              ...installation,
+              managedDirectory,
+              latestVersion: Effect.succeed("0.175.0"),
+              resolve: () =>
+                Effect.succeed({
+                  executablePath: activeBinary,
+                  source: "managed",
+                  version: "0.174.0",
+                  managedVersionDirectory: NodePath.dirname(NodePath.dirname(activeBinary)),
+                }),
+            }),
+          ),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              if (ChildProcess.isStandardCommand(command)) {
+                spawnedBinaries.push(command.command);
+              }
+              return PlatformError.badArgument({
+                module: "ChildProcessSpawner",
+                method: "spawn",
+                description: "Stop probe after recording command",
+              });
+            }),
+          ),
+        );
+
+        yield* instance.snapshot.refresh;
+        expect(spawnedBinaries.length).toBeGreaterThan(0);
+        expect(spawnedBinaries.every((binary) => binary === activeBinary)).toBe(true);
+
+        const capabilities = yield* instance.snapshot.resolveMaintenance();
+        expect(capabilities.latestVersionCacheKey).toBe("codex-managed-release");
+        expect(capabilities.update).toBeNull();
+        expect(capabilities.lookupLatestVersion).toBeDefined();
+        expect(yield* capabilities.lookupLatestVersion!).toBe("0.175.0");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>

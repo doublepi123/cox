@@ -3,12 +3,14 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  canOneClickManagedUpdateProviderCandidate,
   canOneClickUpdateProviderCandidate,
   getProviderUpdateRunToastView,
   getProviderUpdateSidebarPillView,
@@ -144,6 +146,68 @@ describe("provider update launch notification logic", () => {
 
     expect(hasOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(true);
     expect(canOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(false);
+  });
+
+  it("allows one-click managed updates across sibling instances sharing the active managed version", () => {
+    const first: ProviderUpdateCandidate = {
+      ...updateCandidate({
+        driver: driver("codex"),
+        instanceId: instanceId("codex"),
+        version: "0.174.0",
+        latestVersion: "0.175.0",
+        canUpdate: false,
+        updateCommand: null,
+      }),
+      setup: { canInstall: true, canAuthenticate: true },
+    };
+    const second: ServerProvider = {
+      ...provider({
+        driver: driver("codex"),
+        instanceId: instanceId("codex_2"),
+        version: "0.174.0",
+        latestVersion: "0.175.0",
+        canUpdate: false,
+        updateCommand: null,
+      }),
+      setup: { canInstall: true, canAuthenticate: false },
+    };
+    const installState: ProviderInstallState = {
+      driver: driver("codex"),
+      operationId: null,
+      phase: "idle",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: null,
+      installedVersion: "0.174.0",
+      source: "managed",
+      canRemove: true,
+      message: null,
+    };
+    const installations = new Map<ProviderInstanceId, ProviderInstallState | null>([
+      [first.instanceId, installState],
+      [second.instanceId, installState],
+    ]);
+
+    expect(canOneClickManagedUpdateProviderCandidate(first, [first, second], installations)).toBe(
+      true,
+    );
+    expect(
+      canOneClickManagedUpdateProviderCandidate(
+        first,
+        [first, second],
+        new Map([
+          [first.instanceId, { ...installState, phase: "downloading" }],
+          [second.instanceId, { ...installState, phase: "downloading" }],
+        ]),
+      ),
+    ).toBe(false);
+    expect(
+      canOneClickManagedUpdateProviderCandidate(
+        first,
+        [first, { ...second, version: "0.166.0" }],
+        installations,
+      ),
+    ).toBe(false);
   });
 
   it("shows the active sidebar pill for an update on a non-default instance", () => {
@@ -398,6 +462,7 @@ describe("getProviderUpdateRunToastView", () => {
         }),
       ),
       run("Laptop", "codex", AsyncResult.failure(Cause.die(new Error("WebSocket closed")))),
+      run("Server", "omo", { _tag: "ManagedStarted" }),
       run("Server", "codex", AsyncResult.failure(Cause.interrupt())),
     ]);
 

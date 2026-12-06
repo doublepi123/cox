@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as CodexInstallation from "./CodexInstallation.ts";
 
 const archive = Buffer.from(
@@ -600,14 +601,25 @@ it.effect(
       expect(requests().at(-1)).toBe(downloadUrl);
       const executable = yield* installation.resolve();
       expect(executable.executablePath).toBe(`${baseDir}/tools/codex/0.156.1/bin/codex`);
+      if (symlinksSupported) {
+        expect(yield* fs.readLink(`${installation.managedDirectory}/current`)).toBe("0.156.1");
+      }
       expect(
         yield* fs.readFileString(`${executable.managedVersionDirectory}/bin/codex-code-mode-host`),
       ).toBe("host");
       expect(yield* fs.readFileString(`${executable.managedVersionDirectory}/codex-path/rg`)).toBe(
         "rg",
       );
+      if (symlinksSupported) {
+        yield* fs.remove(`${installation.managedDirectory}/current`, { force: true });
+      }
       const restarted = yield* makeHarness({ baseDir });
       expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
+      if (symlinksSupported) {
+        expect(yield* fs.readLink(`${restarted.installation.managedDirectory}/current`)).toBe(
+          "0.156.1",
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

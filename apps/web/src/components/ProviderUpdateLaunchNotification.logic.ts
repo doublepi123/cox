@@ -3,6 +3,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderDriverKind,
+  type ProviderInstallState,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -177,6 +178,64 @@ export function canOneClickUpdateProviderCandidate(
   );
 }
 
+export function isManagedInstallRunning(
+  installation: Pick<ProviderInstallState, "phase"> | null | undefined,
+): boolean {
+  return (
+    installation?.phase === "downloading" ||
+    installation?.phase === "extracting" ||
+    installation?.phase === "verifying"
+  );
+}
+
+export function isManagedProviderUpdateEligible(
+  provider: ServerProvider,
+  installation: ProviderInstallState | null | undefined,
+): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.setup?.canInstall === true &&
+    provider.versionAdvisory?.status === "behind_latest" &&
+    provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
+    provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
+    installation?.source === "managed" &&
+    installation.installedVersion !== null &&
+    provider.version?.replace(/^v/i, "") === installation.installedVersion.replace(/^v/i, "")
+  );
+}
+
+export function canOneClickManagedUpdateProviderCandidate(
+  candidate: ProviderUpdateCandidate,
+  providers: ReadonlyArray<ServerProvider>,
+  installationsByInstanceId: ReadonlyMap<ProviderInstanceId, ProviderInstallState | null>,
+): boolean {
+  const installation = installationsByInstanceId.get(candidate.instanceId);
+  if (
+    isManagedInstallRunning(installation) ||
+    !isManagedProviderUpdateEligible(candidate, installation)
+  ) {
+    return false;
+  }
+
+  const driverProviders = providers.filter((provider) => provider.driver === candidate.driver);
+  if (driverProviders.length === 0) {
+    return false;
+  }
+
+  for (const provider of driverProviders) {
+    if (!isProviderUpdateCandidate(provider)) {
+      continue;
+    }
+    const siblingInstallation = installationsByInstanceId.get(provider.instanceId);
+    if (!isManagedProviderUpdateEligible(provider, siblingInstallation)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function formatProviderList(providers: ReadonlyArray<Pick<ServerProvider, "driver">>) {
   const names = providers.map(
     (provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
@@ -192,17 +251,18 @@ export interface ProviderUpdateRun {
   readonly machineLabel: string;
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
-  readonly result: AtomCommandResult<
-    { readonly providers: ReadonlyArray<ServerProvider> },
-    unknown
-  >;
+  readonly result:
+    | AtomCommandResult<{ readonly providers: ReadonlyArray<ServerProvider> }, unknown>
+    | Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>
+    | { readonly _tag: "ManagedStarted" };
 }
 
 export function getProviderUpdateRunOutcome(
   run: ProviderUpdateRun,
 ):
-  | { readonly status: "interrupted" | "updated" }
+  | { readonly status: "interrupted" | "started" | "updated" }
   | { readonly status: "failed"; readonly line: string } {
+  if (run.result._tag === "ManagedStarted") return { status: "started" };
   if (isAtomCommandInterrupted(run.result)) return { status: "interrupted" };
   const label = `${run.machineLabel} · ${PROVIDER_DISPLAY_NAMES[run.driver] ?? run.driver}`;
   if (run.result._tag === "Failure") {
@@ -230,7 +290,7 @@ export function getProviderUpdateRunToastView(runs: ReadonlyArray<ProviderUpdate
 } | null {
   const settled = runs
     .map(getProviderUpdateRunOutcome)
-    .filter((outcome) => outcome.status !== "interrupted");
+    .filter((outcome) => outcome.status !== "interrupted" && outcome.status !== "started");
   if (settled.length === 0) {
     return null;
   }

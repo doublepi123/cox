@@ -4,6 +4,7 @@ import {
   type AuthSessionState,
   EnvironmentId,
   ProviderDriverKind,
+  type ProviderInstallState,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -21,6 +22,8 @@ const state = vi.hoisted(() => ({
   }[],
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   requests: [] as EnvironmentId[],
+  installRequests: [] as { environmentId: EnvironmentId; instanceId: ProviderInstanceId }[],
+  installStates: new Map<string, Atom.Writable<AsyncResult.AsyncResult<ProviderInstallState>>>(),
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
@@ -41,14 +44,45 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   };
 });
 vi.mock(import("~/state/server"), () => ({
-  serverEnvironment: { updateProvider: {} } as never,
+  serverEnvironment: {
+    updateProvider: { label: "update" },
+    startProviderInstall: { label: "install" },
+    providerInstallState: ({
+      environmentId,
+      input,
+    }: {
+      environmentId: EnvironmentId;
+      input: { instanceId: ProviderInstanceId };
+    }) => {
+      const key = `${environmentId}:${input.instanceId}`;
+      let atom = state.installStates.get(key);
+      if (!atom) {
+        atom = Atom.make<AsyncResult.AsyncResult<ProviderInstallState>>(
+          AsyncResult.initial<ProviderInstallState>(),
+        );
+        state.installStates.set(key, atom);
+      }
+      return atom;
+    },
+  } as never,
 }));
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: (() =>
-    async ({ environmentId }: { environmentId: EnvironmentId }) => {
-      state.requests.push(environmentId);
-      return AsyncResult.success(undefined);
-    }) as never,
+  useAtomCommand: ((command: { label?: string }) =>
+    command.label === "install"
+      ? async ({
+          environmentId,
+          input,
+        }: {
+          environmentId: EnvironmentId;
+          input: { instanceId: ProviderInstanceId };
+        }) => {
+          state.installRequests.push({ environmentId, instanceId: input.instanceId });
+          return AsyncResult.success(undefined);
+        }
+      : async ({ environmentId }: { environmentId: EnvironmentId }) => {
+          state.requests.push(environmentId);
+          return AsyncResult.success(undefined);
+        }) as never,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -102,6 +136,8 @@ function setup() {
     state.environments.map(({ environmentId }) => [environmentId, [provider]]),
   );
   state.requests = [];
+  state.installRequests = [];
+  state.installStates.clear();
   const sessions = new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(
     [
       [state.environments[0]!.environmentId, Atom.make(session(["orchestration:read"]))],
@@ -149,5 +185,68 @@ it("bulk provider updates exclude connections without a confirmed management gra
   await act(async () => {
     await updates.updateAll({ quiet: true });
   });
+  expect(state.requests).toEqual([]);
+});
+
+it("includes eligible Cox-managed runtimes in bulk provider updates", async () => {
+  setup();
+  const writableId = state.environments[1]!.environmentId;
+  const managedCodex: ServerProvider = {
+    ...provider,
+    setup: { canInstall: true, canAuthenticate: true },
+    versionAdvisory: {
+      ...provider.versionAdvisory!,
+      canUpdate: false,
+      updateCommand: null,
+    },
+  };
+  const siblingCodex: ServerProvider = {
+    ...managedCodex,
+    instanceId: ProviderInstanceId.make("codex_2"),
+    setup: { canInstall: true, canAuthenticate: false },
+  };
+  state.providers = new Map([[writableId, [managedCodex, siblingCodex]]]);
+  const installState: ProviderInstallState = {
+    driver: ProviderDriverKind.make("codex"),
+    operationId: null,
+    phase: "idle",
+    downloadedBytes: 0,
+    totalBytes: null,
+    version: null,
+    installedVersion: "1.0.0",
+    source: "managed",
+    canRemove: true,
+    message: null,
+  };
+  for (const instanceId of [managedCodex.instanceId, siblingCodex.instanceId]) {
+    state.installStates.set(
+      `${writableId}:${instanceId}`,
+      Atom.make<AsyncResult.AsyncResult<ProviderInstallState>>(
+        AsyncResult.success<ProviderInstallState>(installState),
+      ),
+    );
+  }
+
+  let updates!: ReturnType<typeof useProviderUpdates>;
+  function Probe() {
+    const nextUpdates = useProviderUpdates();
+    useEffect(() => {
+      updates = nextUpdates;
+    }, [nextUpdates]);
+    return null;
+  }
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Probe />
+    </RegistryContext.Provider>,
+  );
+
+  expect(updates.machines).toHaveLength(1);
+  await act(async () => {
+    await updates.updateAll({ quiet: true });
+  });
+  expect(state.installRequests).toEqual([
+    { environmentId: writableId, instanceId: managedCodex.instanceId },
+  ]);
   expect(state.requests).toEqual([]);
 });
