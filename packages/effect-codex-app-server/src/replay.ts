@@ -181,6 +181,13 @@ function normalizeReplayFrame(value: unknown): unknown {
   );
 
   if (
+    typeof normalized.id === "number" &&
+    (typeof normalized.method === "string" || "result" in normalized || "error" in normalized)
+  ) {
+    delete normalized.id;
+  }
+
+  if (
     normalized.method === "initialize" &&
     typeof normalized.params === "object" &&
     normalized.params !== null
@@ -245,6 +252,14 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
   if (typeof frame !== "object" || frame === null) return frame;
   const record = frame as Record<string, unknown>;
   if (
+    record.method === "config/read" &&
+    typeof record.params === "object" &&
+    record.params !== null
+  ) {
+    const { cwd: _cwd, ...params } = record.params as Record<string, unknown>;
+    return { ...record, params };
+  }
+  if (
     (record.method !== "thread/start" &&
       record.method !== "thread/resume" &&
       record.method !== "thread/fork") ||
@@ -263,6 +278,7 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
       ([key]) =>
         key !== "mcp_servers" &&
         !key.startsWith("mcp_servers.") &&
+        key !== "shell_environment_policy.set.COX_THREAD_ID" &&
         key !== "shell_environment_policy.set.T3CODE_THREAD_ID",
     ),
   );
@@ -400,6 +416,7 @@ const makeReplayClientWithState = Effect.fn(
   const ignoredThreadConfigKeys = recorderThreadConfigKeys(transcript);
   const input = yield* Queue.unbounded<Uint8Array, Cause.Done<void>>();
   const state = driver.state;
+  const replayRequestIds = new Map<number | string, number | string>();
   const outboundRemainder = yield* Ref.make("");
   const decoder = new TextDecoder();
 
@@ -428,7 +445,12 @@ const makeReplayClientWithState = Effect.fn(
         if (entry.afterMs !== undefined && entry.afterMs > 0) {
           yield* Effect.sleep(Duration.millis(entry.afterMs));
         }
-        yield* Queue.offer(input, encodeInboundFrame(entry.frame));
+        const frame = entry.frame;
+        const remappedFrame =
+          typeof frame === "object" && frame !== null && "id" in frame
+            ? { ...frame, id: replayRequestIds.get(frame.id as number | string) ?? frame.id }
+            : frame;
+        yield* Queue.offer(input, encodeInboundFrame(remappedFrame));
         yield* Ref.update(state, (latest) => ({ ...latest, cursor: latest.cursor + 1 }));
         continue;
       }
@@ -464,6 +486,24 @@ const makeReplayClientWithState = Effect.fn(
           }
 
           const entry = transcript.entries[current.cursor];
+          if (
+            typeof actual === "object" &&
+            actual !== null &&
+            "method" in actual &&
+            actual.method === "config/read" &&
+            (entry?.type !== "expect_outbound" ||
+              typeof entry.frame !== "object" ||
+              entry.frame === null ||
+              !("method" in entry.frame) ||
+              entry.frame.method !== "config/read")
+          ) {
+            const id = "id" in actual ? actual.id : undefined;
+            yield* Queue.offer(
+              input,
+              encodeInboundFrame({ id, result: { config: {}, origins: {}, layers: [] } }),
+            );
+            return;
+          }
           if (!entry) {
             yield* failReplay(
               new CodexAppServerReplayExhaustedError({
@@ -500,6 +540,19 @@ const makeReplayClientWithState = Effect.fn(
             return;
           }
 
+          if (typeof entry.frame === "object" && entry.frame !== null && "id" in entry.frame) {
+            const expectedId = entry.frame.id;
+            const actualId =
+              typeof actual === "object" && actual !== null && "id" in actual
+                ? actual.id
+                : undefined;
+            if (
+              (typeof expectedId === "number" || typeof expectedId === "string") &&
+              (typeof actualId === "number" || typeof actualId === "string")
+            ) {
+              replayRequestIds.set(expectedId, actualId);
+            }
+          }
           yield* Ref.update(state, (latest) => ({ ...latest, cursor: latest.cursor + 1 }));
           yield* drainInbound();
         }),
