@@ -91,9 +91,15 @@ export function useMcpSignInDialog(options: {
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle><>{t("Sign in to {server}", { server: server })}</></DialogTitle>
+          <DialogTitle>
+            <>{t("Sign in to {server}", { server: server })}</>
+          </DialogTitle>
           <DialogDescription>
-            <>{t("Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.")}</>
+            <>
+              {t(
+                "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
+              )}
+            </>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

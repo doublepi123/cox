@@ -19,7 +19,10 @@ import {
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, MAX_TOOL_OUTPUT_IMAGES } from "@t3tools/shared/toolOutput";
+import {
+  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
+  MAX_TOOL_OUTPUT_IMAGES,
+} from "@t3tools/shared/toolOutput";
 import {
   extractMcpToolCallIdentity,
   type AcpToolCallState,

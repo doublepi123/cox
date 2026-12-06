@@ -400,16 +400,14 @@ it.live(
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
 
       const create = vi.spyOn(FileFinder, "create");
-      const scanProgress = vi
-        .spyOn(FileFinder.prototype, "getScanProgressAsync")
-        .mockResolvedValue(
-          ok({
-            scannedFilesCount: 0,
-            isScanning: true,
-            isWatcherReady: false,
-            isWarmupComplete: false,
-          }),
-        );
+      const scanProgress = vi.spyOn(FileFinder.prototype, "getScanProgressAsync").mockResolvedValue(
+        ok({
+          scannedFilesCount: 0,
+          isScanning: true,
+          isWatcherReady: false,
+          isWarmupComplete: false,
+        }),
+      );
       const gitGrep = vi.spyOn(vcsProcess, "run");
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
       const search = (query: string, wholeWordRegex = false) =>

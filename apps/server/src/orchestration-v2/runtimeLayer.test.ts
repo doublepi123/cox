@@ -9258,7 +9258,6 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       assert.equal(rollbackThread.mock.calls.length, 0);
     }),
   );
-
 });
 
 it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) => {

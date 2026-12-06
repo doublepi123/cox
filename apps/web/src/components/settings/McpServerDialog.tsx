@@ -155,7 +155,10 @@ function McpServerForm({
     if (mode.kind !== "edit") onAdded?.(name, config);
     toastManager.add({
       type: "success",
-      title: mode.kind === "edit" ? t("Saved {server}", { server: name }) : t("Added {server}", { server: name }),
+      title:
+        mode.kind === "edit"
+          ? t("Saved {server}", { server: name })
+          : t("Added {server}", { server: name }),
     });
   };
 
@@ -282,7 +285,11 @@ function McpServerForm({
               />
             ))}
             <p className="text-xs text-muted-foreground">
-              <>{t("Write ${NAME} to read a value from the environment's variables instead of saving it here.")}</>
+              <>
+                {t(
+                  "Write ${NAME} to read a value from the environment's variables instead of saving it here.",
+                )}
+              </>
             </p>
           </div>
           {http ? (
@@ -311,9 +318,17 @@ function McpServerForm({
               </div>
               <p className="text-xs text-muted-foreground">
                 {draft.oauth.manual ? (
-                  <>{t("Use a client you registered with the server, for servers such as Google's that don't let Cox register one.")}</>
+                  <>
+                    {t(
+                      "Use a client you registered with the server, for servers such as Google's that don't let Cox register one.",
+                    )}
+                  </>
                 ) : (
-                  <>{t("Cox registers a client itself when the server signs in with OAuth and allows it.")}</>
+                  <>
+                    {t(
+                      "Cox registers a client itself when the server signs in with OAuth and allows it.",
+                    )}
+                  </>
                 )}
               </p>
               {draft.oauth.manual ? (
@@ -386,7 +401,11 @@ function McpServerForm({
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
-              <>{t("Cox doesn't keep these settings: {settings}.", { settings: mode.server.dropped.join(", ") })}</>
+              <>
+                {t("Cox doesn't keep these settings: {settings}.", {
+                  settings: mode.server.dropped.join(", "),
+                })}
+              </>
             </p>
           ) : null}
           {failure !== null ? (

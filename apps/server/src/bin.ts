@@ -49,6 +49,18 @@ if (
       import("@t3tools/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
+  } else if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
+    const [NodeRuntime, NodeServices, Effect, { Command }, packageJson] = await Promise.all([
+      import("@effect/platform-node/NodeRuntime"),
+      import("@effect/platform-node/NodeServices"),
+      import("effect/Effect"),
+      import("effect/cli"),
+      import("../package.json", { with: { type: "json" } }),
+    ]);
+    Command.run(Command.make("cox"), { version: packageJson.default.version }).pipe(
+      Effect.provide(NodeServices.layer),
+      NodeRuntime.runMain,
+    );
   } else {
     enableCliCompileCache();
     const { runCli } = await import("./binCli.ts");

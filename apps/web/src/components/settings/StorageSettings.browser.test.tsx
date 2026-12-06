@@ -7,7 +7,6 @@ import { setLanguagePreference } from "../../i18n";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AppRouteModal } from "../AppRouteModal";
 
-
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,

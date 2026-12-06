@@ -189,11 +189,7 @@ describe("TelemetryExportSettings", () => {
 it("names diagnostics stat details buttons in the selected language", async () => {
   setLanguagePreference("zh");
   using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
-  await using _screen = await render(
-    <StatBlock label="内存" value="1 GB" tooltip="总内存" />,
-  );
+  await using _screen = await render(<StatBlock label="内存" value="1 GB" tooltip="总内存" />);
 
-  await expect
-    .element(page.getByRole("button", { name: /内存/ }))
-    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: /内存/ })).toBeVisible();
 });

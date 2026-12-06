@@ -790,8 +790,18 @@ process.exit(1);
         const html =
           '<!doctype html><html><style>body{margin:0}h1{height:50px}</style><h1>中文 report</h1><script>console.log(document.querySelector("h1").textContent,matchMedia("(prefers-color-scheme:dark)").matches)</script></html>';
         yield* fileSystem.writeFileString(file, html);
-        const inline = yield* htmlRender.preview({ html, width: 390, appearance: "light", localImages: true });
-        const fromFile = yield* htmlRender.preview({ path: file, width: 390, appearance: "light", localImages: true });
+        const inline = yield* htmlRender.preview({
+          html,
+          width: 390,
+          appearance: "light",
+          localImages: true,
+        });
+        const fromFile = yield* htmlRender.preview({
+          path: file,
+          width: 390,
+          appearance: "light",
+          localImages: true,
+        });
         expect(fromFile).toMatchObject({
           width: inline.width,
           contentHeight: inline.contentHeight,

@@ -381,7 +381,9 @@ function McpGatewayServerRow({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle><>{t("Remove {server}?", { server: server.name })}</></AlertDialogTitle>
+            <AlertDialogTitle>
+              <>{t("Remove {server}?", { server: server.name })}</>
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
                 <>{t("Agents stop getting it from Cox, and Cox signs out of it.")}</>
@@ -484,7 +486,11 @@ function AgentMcpServerRows({
       id="agent-mcp-servers"
       title={t("Found in your agents")}
       description={
-        <>{t("Servers your agents load from their own configs. Add one to Cox and every agent gets it, with one sign-in kept by Cox. The agent's own config stays as it is.")}</>
+        <>
+          {t(
+            "Servers your agents load from their own configs. Add one to Cox and every agent gets it, with one sign-in kept by Cox. The agent's own config stays as it is.",
+          )}
+        </>
       }
       headerAction={filter}
     >
@@ -544,7 +550,11 @@ function AgentMcpServerRows({
       <SettingsRow
         title={<>{t("No MCP servers found")}</>}
         description={
-          <>{t("None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.")}</>
+          <>
+            {t(
+              "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
+            )}
+          </>
         }
       />,
     );

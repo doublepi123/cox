@@ -374,7 +374,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   cox_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   cox_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  cox_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  cox_project_create: tool(
+    ["Register", "Registering", "Registered", "a project"],
+    "project-create",
+  ),
   cox_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   cox_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   cox_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),

@@ -52,25 +52,21 @@ export const layer = McpToolAccess.toLayer(
             : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
         }),
       ),
-      cox_attachment_discard: McpToolAccess.writes(
-        (input) =>
-          Effect.gen(function* () {
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            if (
-              !uploadOwners.owns(
-                input.attachmentId,
-                McpInvocationContext.pendingUploadOwner(scope),
-              )
-            ) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: "Only the caller that prepared a pending upload can discard it.",
-              });
-            }
-            yield* Upload.deletePendingAttachment(input.attachmentId);
-            yield* uploadOwners.forget(input.attachmentId);
-            return {};
-          }),
+      cox_attachment_discard: McpToolAccess.writes((input) =>
+        Effect.gen(function* () {
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          if (
+            !uploadOwners.owns(input.attachmentId, McpInvocationContext.pendingUploadOwner(scope))
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Only the caller that prepared a pending upload can discard it.",
+            });
+          }
+          yield* Upload.deletePendingAttachment(input.attachmentId);
+          yield* uploadOwners.forget(input.attachmentId);
+          return {};
+        }),
       ),
       cox_thread_send_attachments: McpToolAccess.writesThreads(
         (input) => [input.threadId],

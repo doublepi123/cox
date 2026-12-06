@@ -676,9 +676,7 @@ const withListedDelegate = <A, E>(
 it.effect("task_status accepts the id for a running delegate", () =>
   withListedDelegate(({ service, parentThreadId, taskId, scopeOf }) =>
     Effect.gen(function* () {
-      const status = yield* service
-        .taskStatus(scopeOf(parentThreadId), taskId)
-        .pipe(Effect.result);
+      const status = yield* service.taskStatus(scopeOf(parentThreadId), taskId).pipe(Effect.result);
       assert.isTrue(
         Result.isSuccess(status),
         `task_status rejected the task id ${taskId}: ${Result.isFailure(status) ? status.failure.message : ""}`,

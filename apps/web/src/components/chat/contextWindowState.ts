@@ -22,7 +22,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function usageFrom(value: unknown): TokenUsage | null {
-  if (!isRecord(value) || typeof value.usedTokens !== "number" || !Number.isFinite(value.usedTokens))
+  if (
+    !isRecord(value) ||
+    typeof value.usedTokens !== "number" ||
+    !Number.isFinite(value.usedTokens)
+  )
     return null;
   if (typeof value.updatedAt !== "string") return null;
   return {
@@ -92,7 +96,11 @@ export function latestProviderTurnTokenUsage(
 
   if (!isRecord(projection) || !isRecord(projection.thread)) return null;
   const thread = projection.thread;
-  if (!isRecord(thread.forkedFrom) || thread.modelSelection === null || !isRecord(thread.modelSelection))
+  if (
+    !isRecord(thread.forkedFrom) ||
+    thread.modelSelection === null ||
+    !isRecord(thread.modelSelection)
+  )
     return null;
   if (!Array.isArray(projection.contextTransfers)) return null;
   const fork = thread.forkedFrom;
@@ -125,7 +133,9 @@ export function deriveLatestContextWindowSnapshot(
     const maxTokens = latestUsage.maxTokens;
     return {
       ...latestUsage,
-      ...(maxTokens === undefined ? {} : { remainingTokens: Math.max(0, maxTokens - latestUsage.usedTokens) }),
+      ...(maxTokens === undefined
+        ? {}
+        : { remainingTokens: Math.max(0, maxTokens - latestUsage.usedTokens) }),
       usedPercentage:
         maxTokens === undefined || maxTokens <= 0
           ? null
@@ -151,6 +161,8 @@ export function deriveLatestContextWindowSnapshot(
     updatedAt,
     usedPercentage: null,
     totalProcessedTokens:
-      typeof item.beforeTokenCount === "number" ? item.beforeTokenCount : (item.afterTokenCount as number),
+      typeof item.beforeTokenCount === "number"
+        ? item.beforeTokenCount
+        : (item.afterTokenCount as number),
   };
 }

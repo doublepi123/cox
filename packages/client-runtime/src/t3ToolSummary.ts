@@ -364,10 +364,18 @@ export function summarizeT3ToolCalls(
       label = phrase("Checked", "check", quantity(selected.length, "MCP server"));
       break;
     case "mcp-server-update":
-      label = phrase("Set up", "set up", quantity(countEntities(entityIds("serverName")), "MCP server"));
+      label = phrase(
+        "Set up",
+        "set up",
+        quantity(countEntities(entityIds("serverName")), "MCP server"),
+      );
       break;
     case "mcp-server-remove":
-      label = phrase("Removed", "remove", quantity(countEntities(entityIds("serverName")), "MCP server"));
+      label = phrase(
+        "Removed",
+        "remove",
+        quantity(countEntities(entityIds("serverName")), "MCP server"),
+      );
       break;
     case "environment-read":
       label = phrase("Checked", "check", `environment preferences ${times}`);

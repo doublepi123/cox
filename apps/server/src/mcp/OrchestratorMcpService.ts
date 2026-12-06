@@ -3231,16 +3231,19 @@ const make = Effect.gen(function* () {
           ? new Set(
               (yield* threadManagement
                 .listActiveShellIndex()
-                .pipe(Effect.mapError((error) =>
-                  failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`),
-                ))).flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])),
+                .pipe(
+                  Effect.mapError((error) =>
+                    failure(
+                      "orchestration_error",
+                      `Unable to list threads: ${errorMessage(error)}`,
+                    ),
+                  ),
+                )).flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])),
             )
           : null;
       const candidates = projectThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
-        .filter(
-          (thread) => statuses === null || statuses.has(threadStatus(thread)),
-        );
+        .filter((thread) => statuses === null || statuses.has(threadStatus(thread)));
       const filtered = candidates
         .filter(
           (thread) =>

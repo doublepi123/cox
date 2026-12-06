@@ -557,7 +557,13 @@ export class UsageAggregator {
     record: UsageRecord,
     serviceRate?: ModelServiceUsagePrice["pricing"],
   ): void {
-    accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides, serviceRate);
+    accumulateRecord(
+      bucket,
+      record,
+      this.#options.rates,
+      this.#options.priceOverrides,
+      serviceRate,
+    );
   }
 
   // Aliases use the target's rate, replacing provider-specific rateModel.

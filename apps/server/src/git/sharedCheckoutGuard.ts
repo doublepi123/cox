@@ -70,17 +70,24 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     projects,
     (project) =>
       Effect.gen(function* () {
-        const paths = [project.workspaceRoot, ...(project.trackedFolders ?? []).map(({ path }) => path)];
+        const paths = [
+          project.workspaceRoot,
+          ...(project.trackedFolders ?? []).map(({ path }) => path),
+        ];
         if (paths.some(matchesCheckout)) return [project.id];
         if (root === null) return [];
         for (const folderPath of paths) {
           const relative = path.relative(root, folderPath);
-          if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+          if (
+            relative === ".." ||
+            relative.startsWith(`..${path.sep}`) ||
+            path.isAbsolute(relative)
+          ) {
             continue;
           }
-          const projectRoot = yield* gitWorkflow.repositoryRoot(folderPath).pipe(
-            Effect.orElseSucceed(() => null),
-          );
+          const projectRoot = yield* gitWorkflow
+            .repositoryRoot(folderPath)
+            .pipe(Effect.orElseSucceed(() => null));
           if (projectRoot !== null && samePath(projectRoot, root)) return [project.id];
         }
         return [];

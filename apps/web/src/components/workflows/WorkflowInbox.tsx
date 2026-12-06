@@ -999,7 +999,7 @@ export function WorkflowInbox({
       description={
         !lookupFailed ? (
           <>
-            {t("This environment has no run with that link.")} {" "}
+            {t("This environment has no run with that link.")}{" "}
             <button
               type="button"
               className="cursor-pointer underline underline-offset-2 hover:text-foreground"
@@ -1010,7 +1010,7 @@ export function WorkflowInbox({
           </>
         ) : (
           <>
-            {unlisted.error} {" "}
+            {unlisted.error}{" "}
             <button
               type="button"
               className="cursor-pointer underline underline-offset-2 hover:text-foreground"
@@ -1278,9 +1278,7 @@ export function WorkflowInbox({
                       : t("{count} runs", { count: queue.length })
                   } · ${t("{count} waiting on you", { count: waiting })}`
                 : t("{count} waiting", { count: shownWaiting })}
-              {answered.size === 0
-                ? null
-                : ` · ${t("{count} answered", { count: answered.size })}`}
+              {answered.size === 0 ? null : ` · ${t("{count} answered", { count: answered.size })}`}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>

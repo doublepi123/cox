@@ -48,7 +48,9 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
     return yield* session.getClient.pipe(
       Effect.flatMap((client) => client.elicit(request)),
       Effect.scoped,
-      Effect.map(({ action }) => (action === "accept" ? "accepted" as const : "declined" as const)),
+      Effect.map(({ action }) =>
+        action === "accept" ? ("accepted" as const) : ("declined" as const),
+      ),
       Effect.catchCause(() => Effect.succeed("declined" as const)),
     );
   }

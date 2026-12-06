@@ -280,7 +280,9 @@ function isSubfolderOfRepositoryGroup(
 function singleGroupRenameTitle(
   groupKey: string,
   members: ReadonlyArray<
-    (Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & { readonly hasCustomTitle?: boolean | undefined })
+    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
+      readonly hasCustomTitle?: boolean | undefined;
+    }
   >,
 ): string | null {
   // A rename reaches only the checkouts that exist at that moment; one added later, on any
@@ -300,7 +302,9 @@ export function deriveProjectGroupLabel(input: {
   readonly groupKey: string;
   readonly representative: Pick<EnvironmentProject, "title" | "repositoryIdentity">;
   readonly members: ReadonlyArray<
-    (Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & { readonly hasCustomTitle?: boolean | undefined })
+    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
+      readonly hasCustomTitle?: boolean | undefined;
+    }
   >;
 }): string {
   const renamedTitle = singleGroupRenameTitle(input.groupKey, input.members);
@@ -455,7 +459,9 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 
 function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   entry: ResolvedPhysicalProject<TProject>,
-): (Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & { readonly hasCustomTitle?: boolean | undefined }) {
+): Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
+  readonly hasCustomTitle?: boolean | undefined;
+} {
   return {
     title: entry.winner.title,
     hasCustomTitle: (entry.winner as { readonly hasCustomTitle?: boolean }).hasCustomTitle,
@@ -464,14 +470,12 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   };
 }
 
-export function buildProjectGroups<TProject extends EnvironmentProject>(
-  input: {
-    readonly projects: ReadonlyArray<TProject>;
-    readonly settings: ProjectGroupingSettings;
-    readonly preferredEnvironmentId?: EnvironmentId | null;
-    readonly groupScratchProjects?: boolean;
-  },
-): ReadonlyArray<ProjectGroup<TProject>> {
+export function buildProjectGroups<TProject extends EnvironmentProject>(input: {
+  readonly projects: ReadonlyArray<TProject>;
+  readonly settings: ProjectGroupingSettings;
+  readonly preferredEnvironmentId?: EnvironmentId | null;
+  readonly groupScratchProjects?: boolean;
+}): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,
     input.settings,
@@ -560,11 +564,11 @@ export function sortProjectsByGroupOrder<
   groups
     .filter((group) => group.archived !== true)
     .forEach((group, rank) => {
-    for (const ref of group.memberProjectRefs) {
-      const key = `${ref.environmentId}\0${ref.projectId}`;
-      if (!rankByProject.has(key)) rankByProject.set(key, rank);
-    }
-  });
+      for (const ref of group.memberProjectRefs) {
+        const key = `${ref.environmentId}\0${ref.projectId}`;
+        if (!rankByProject.has(key)) rankByProject.set(key, rank);
+      }
+    });
   const rankOf = (project: TProject) =>
     rankByProject.get(`${project.environmentId}\0${project.id}`) ?? groups.length;
   return [...projects].sort((left, right) => rankOf(left) - rankOf(right));
@@ -575,7 +579,11 @@ export function resolveProjectDisplayTitle(
   projects: ReadonlyArray<EnvironmentProject>,
   settings: ProjectGroupingSettings,
 ): string {
-  if ((project as { readonly hasCustomTitle?: boolean }).hasCustomTitle === true || project.isScratch || projects.length <= 1) {
+  if (
+    (project as { readonly hasCustomTitle?: boolean }).hasCustomTitle === true ||
+    project.isScratch ||
+    projects.length <= 1
+  ) {
     return project.title;
   }
   const resolved = resolvePhysicalProjects(projects, settings);
@@ -584,7 +592,9 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   const groupMembers: Array<
-    (Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & { readonly hasCustomTitle?: boolean | undefined })
+    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
+      readonly hasCustomTitle?: boolean | undefined;
+    }
   > = [];
   for (const entry of resolved.values()) {
     if (entry.logicalKey !== target.logicalKey) continue;

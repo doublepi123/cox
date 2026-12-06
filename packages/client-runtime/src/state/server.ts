@@ -628,7 +628,10 @@ export function createServerEnvironmentAtoms<R, E>(
     ]),
   );
   const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => [get(settingsValueAtom(environmentId)), get(mcpGatewayRevision(environmentId))]),
+    Atom.make((get) => [
+      get(settingsValueAtom(environmentId)),
+      get(mcpGatewayRevision(environmentId)),
+    ]),
   );
   const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {

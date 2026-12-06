@@ -109,7 +109,9 @@ export function McpSignInCard({
         </div>
       </div>
       <p className="text-sm text-muted-foreground">
-        <>{t("The agent needs this sign-in to use the server. You'll finish it in your browser.")}</>
+        <>
+          {t("The agent needs this sign-in to use the server. You'll finish it in your browser.")}
+        </>
       </p>
       {dialog}
     </div>

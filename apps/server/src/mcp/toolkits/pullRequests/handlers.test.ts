@@ -178,97 +178,101 @@ const DETAIL = {
   updatedAt: "2026-11-30T00:00:00.000Z",
 } as unknown as PullRequestDetail;
 
-const makeHarness = (options: HarnessOptions = {}) => Effect.gen(function* () {
-  const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
-  const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
-  const thread = options.thread === undefined ? makeThread([]) : options.thread;
-  const project = options.project === undefined ? makeProject() : options.project;
-  const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
-    Effect.gen(function* () {
-      const rejection = options.reject?.(command) ?? null;
-      if (rejection !== null)
-        return yield* new Orchestrator.OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: rejection,
-        });
-      yield* Ref.update(commands, (recorded) => [...recorded, command]);
-      return { sequence: 1, storedEvents: [] };
-    });
-  const layerDependencies = Layer.mergeAll(
-    Layer.mock(ProjectService.ProjectService)({
-      getShell: () => Effect.succeed(Option.fromNullishOr(project)),
-      listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
-    }),
-    Layer.mock(PullRequestService.PullRequestService)({
-      addressedProject: (id) =>
-        Effect.succeed(
-          (options.projects ?? (project ? [project] : [])).find((item) => item.id === id),
-        ),
-      summary:
-        options.summary ??
-        (() =>
+const makeHarness = (options: HarnessOptions = {}) =>
+  Effect.gen(function* () {
+    const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
+    const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+    const thread = options.thread === undefined ? makeThread([]) : options.thread;
+    const project = options.project === undefined ? makeProject() : options.project;
+    const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+      Effect.gen(function* () {
+        const rejection = options.reject?.(command) ?? null;
+        if (rejection !== null)
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: rejection,
+          });
+        yield* Ref.update(commands, (recorded) => [...recorded, command]);
+        return { sequence: 1, storedEvents: [] };
+      });
+    const layerDependencies = Layer.mergeAll(
+      Layer.mock(ProjectService.ProjectService)({
+        getShell: () => Effect.succeed(Option.fromNullishOr(project)),
+        listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
+      }),
+      Layer.mock(PullRequestService.PullRequestService)({
+        addressedProject: (id) =>
+          Effect.succeed(
+            (options.projects ?? (project ? [project] : [])).find((item) => item.id === id),
+          ),
+        summary:
+          options.summary ??
+          (() =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "summary",
+                detail: "Unavailable in fixture",
+              }),
+            )),
+        detail: () =>
           Effect.fail(
             new PullRequestOperationError({
-              operation: "summary",
+              operation: "detail",
               detail: "Unavailable in fixture",
             }),
-          )),
-      detail: () =>
-        Effect.fail(
-          new PullRequestOperationError({ operation: "detail", detail: "Unavailable in fixture" }),
-        ),
-    }),
-    Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
-      get: () => Effect.succeed(NO_GUIDE),
-      generate: (input) =>
-        Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
-          Effect.andThen(
-            options.generate?.(input) ??
-              Effect.succeed({
-                ...NO_GUIDE,
-                run: {
-                  _tag: "Running" as const,
-                  headSha: "head-1",
-                  startedAt: "2026-10-11T00:00:00.000Z",
-                },
-                started: true,
-              }),
           ),
-        ),
-    }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) =>
-        Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
-      dispatch,
-    }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
-    Layer.succeed(SecureRandom.SecureRandom, testCrypto),
-    McpToolAccessTestkit.liveThreadsLayer,
-  );
-  const toolkit = yield* PullRequestsToolkit.pipe(
-    Effect.provide(
-      McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
-        Layer.provide(layerDependencies),
-      ),
-    ),
-  );
-  const call = <Name extends keyof typeof PullRequestsToolkit.tools>(
-    name: Name,
-    params: Parameters<typeof toolkit.handle<Name>>[1],
-    capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["pull-requests"],
-  ) =>
-    toolkit.handle(name, params).pipe(
-      Stream.unwrap,
-      Stream.runCollect,
-      Effect.map(
-        (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
-      ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
-      Effect.provide(layerDependencies),
+      }),
+      Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
+        get: () => Effect.succeed(NO_GUIDE),
+        generate: (input) =>
+          Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
+            Effect.andThen(
+              options.generate?.(input) ??
+                Effect.succeed({
+                  ...NO_GUIDE,
+                  run: {
+                    _tag: "Running" as const,
+                    headSha: "head-1",
+                    startedAt: "2026-10-11T00:00:00.000Z",
+                  },
+                  started: true,
+                }),
+            ),
+          ),
+      }),
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadShell: (id) =>
+          Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+        dispatch,
+      }),
+      Layer.mock(GitManager.GitManager)(options.git ?? {}),
+      Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+      McpToolAccessTestkit.liveThreadsLayer,
     );
-  return { commands, guideRequests, call };
-});
+    const toolkit = yield* PullRequestsToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
+          Layer.provide(layerDependencies),
+        ),
+      ),
+    );
+    const call = <Name extends keyof typeof PullRequestsToolkit.tools>(
+      name: Name,
+      params: Parameters<typeof toolkit.handle<Name>>[1],
+      capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["pull-requests"],
+    ) =>
+      toolkit.handle(name, params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map(
+          (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
+        ),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+        Effect.provide(layerDependencies),
+      );
+    return { commands, guideRequests, call };
+  });
 
 describe("pull request toolkit handlers", () => {
   it.effect("says when repository is not owner/repo on a known host", () =>
