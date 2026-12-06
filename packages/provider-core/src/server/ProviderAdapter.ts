@@ -770,9 +770,12 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;
     readonly requestedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
-    readonly action: "inspect" | "send";
+    readonly action: "inspect" | "send" | "redispatch";
     readonly message?: string;
   }) => Effect.Effect<OrchestrationV2OmoSubagentConsoleResult, ProviderAdapterV2Error>;
+  readonly stopOmoBrowser?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<{ readonly stopped: boolean }, ProviderAdapterV2Error>;
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;

@@ -6,6 +6,7 @@ import {
   OMO_NATIVE_CATEGORY_ROLES,
   omoRoleInfo,
   officialOmoAssignment,
+  officialOmoFallbackChain,
   type OmoCatalogModel,
   type OmoRoleInfo,
 } from "./omoRoles.ts";
@@ -49,6 +50,29 @@ describe("officialOmoAssignment", () => {
     expect(officialOmoAssignment([{ model: "deepseek-flash", reasoning: "off" }], catalog)).toEqual(
       { model: "cox/deepseek-v4.1-flash", reasoning: "off" },
     );
+  });
+
+  it("returns up to three distinct official fallback slugs after the primary", () => {
+    const role = [
+      { model: "gpt-6.2-sol", reasoning: "medium" as const },
+      { model: "gpt-6.2-sol-fast", reasoning: "medium" as const },
+      { model: "gpt-6.1-sol", reasoning: "medium" as const },
+      { model: "gpt-6.1-sol-fast", reasoning: "medium" as const },
+      { model: "gpt-5.6-sol", reasoning: "medium" as const },
+      { model: "gpt-5.5-sol", reasoning: "medium" as const },
+    ];
+    const models = [
+      { slug: "cox/gpt-6-2-sol" },
+      { slug: "cox/gpt-6-1-sol" },
+      { slug: "cox/gpt-5-6-sol" },
+      { slug: "cox/gpt-5-5-sol" },
+    ];
+
+    expect(officialOmoFallbackChain(role, models, "cox/gpt-6-2-sol")).toEqual([
+      "cox/gpt-6-1-sol",
+      "cox/gpt-5-6-sol",
+      "cox/gpt-5-5-sol",
+    ]);
   });
 
   it("snaps unsupported reasoning to the nearest supported level, ties going higher", () => {

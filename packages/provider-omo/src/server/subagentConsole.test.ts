@@ -73,7 +73,11 @@ const harness = (options?: {
             }
             if (request.name === "omo.task.send") {
               data = {
-                kind: options?.uncertain ? "delivery_uncertain" : "steered",
+                kind: options?.uncertain
+                  ? "delivery_uncertain"
+                  : request.data.redispatch
+                    ? "redispatched"
+                    : "steered",
                 task_id: request.data.to,
               };
             }
@@ -108,7 +112,11 @@ const harness = (options?: {
       cwd: undefined,
       env: {},
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-    const act = (taskId: string, action: "inspect" | "send" | "stop", message?: string) =>
+    const act = (
+      taskId: string,
+      action: "inspect" | "send" | "stop" | "redispatch",
+      message?: string,
+    ) =>
       connection.request({
         type: "extension_request",
         name: "cox.omo.task-console",
@@ -125,6 +133,7 @@ describe("OmO native subagent console", () => {
       assert.deepEqual(result, {
         canSend: true,
         canStop: true,
+        canRedispatch: false,
         totalTokens: 42,
         outputTokens: 7,
         transcript: {
@@ -145,6 +154,31 @@ describe("OmO native subagent console", () => {
       assert.equal(status[A], "cancelled");
       assert.equal(status[B], "running");
       assert.isFalse(calls.some((call) => call.type === "abort"));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("redispatches a paused owned child after confirming its task record", () =>
+    Effect.gen(function* () {
+      const { act, calls, status } = yield* harness();
+      status[A] = "paused";
+      const inspection = yield* act(A, "inspect");
+      assert.deepEqual(inspection, {
+        canSend: true,
+        canStop: true,
+        canRedispatch: true,
+        totalTokens: 42,
+        outputTokens: 7,
+        transcript: {
+          entries: [{ index: 0, kind: "assistant", text: "assistant: child progress" }],
+          truncated: true,
+        },
+      });
+      const result = yield* act(A, "redispatch");
+      assert.deepEqual(result, { canSend: true, canStop: true, canRedispatch: true });
+      assert.deepEqual(
+        calls.filter((call) => call.name === "omo.task.send").map((call) => call.data),
+        [{ to: A, redispatch: true }],
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -170,7 +204,10 @@ describe("OmO native subagent console", () => {
   it.effect("refuses to send or stop when the child ends before the second validation", () =>
     Effect.gen(function* () {
       const { act, calls } = yield* harness({ endedAtRead: true });
-      assert.match(JSON.stringify(yield* act(A, "inspect")), /"canSend":false,"canStop":false/);
+      assert.match(
+        JSON.stringify(yield* act(A, "inspect")),
+        /"canSend":false,"canStop":false,"canRedispatch":false/,
+      );
       yield* act(A, "send", "Do not revive").pipe(Effect.asVoid, Effect.flip);
       yield* act(A, "stop").pipe(Effect.asVoid, Effect.flip);
       assert.isFalse(
@@ -185,6 +222,7 @@ describe("OmO native subagent console", () => {
       assert.deepEqual(yield* old.act(A, "inspect"), {
         canSend: false,
         canStop: false,
+        canRedispatch: false,
         totalTokens: 42,
         outputTokens: 7,
       });

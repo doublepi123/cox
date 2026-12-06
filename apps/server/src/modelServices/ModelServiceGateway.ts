@@ -328,14 +328,19 @@ export const make = Effect.gen(function* () {
               ? [
                   record(instance.config).agentModels,
                   record(instance.config).categoryModels,
+                  record(instance.config).agentFallbacks,
+                  record(instance.config).categoryFallbacks,
                 ].flatMap((roleModels, index) =>
-                  Object.entries(record(roleModels)).flatMap(([role, slug]) =>
-                    slug !== "" &&
-                    (typeof slug !== "string" ||
-                      !activeModels.some((model) => `cox/${model.id}` === slug))
-                      ? [`${index === 0 ? "agent" : "category"} ${role} (${String(slug)})`]
-                      : [],
-                  ),
+                  Object.entries(record(roleModels)).flatMap(([role, selection]) => {
+                    const slugs = Array.isArray(selection) ? selection : [selection];
+                    return slugs.flatMap((slug) =>
+                      slug !== "" &&
+                      (typeof slug !== "string" ||
+                        !activeModels.some((model) => `cox/${model.id}` === slug))
+                        ? [`${index % 2 === 0 ? "agent" : "category"} ${role} (${String(slug)})`]
+                        : [],
+                    );
+                  }),
                 )
               : [];
           if (activeModels.length === 0) {
@@ -552,7 +557,24 @@ export const make = Effect.gen(function* () {
                   ...retry,
                   ...(maxRetries === undefined || maxRetries === 0 ? {} : { maxRetries }),
                   enabled: true,
-                  ...(instance.driver === "omo" ? { modelFallback: false } : {}),
+                  ...(instance.driver === "omo"
+                    ? {
+                        modelFallback: [
+                          record(native).agentFallbacks,
+                          record(native).categoryFallbacks,
+                        ].some((roles) =>
+                          Object.values(record(roles)).some(
+                            (slugs) =>
+                              Array.isArray(slugs) &&
+                              slugs.some(
+                                (slug) =>
+                                  typeof slug === "string" &&
+                                  activeModels.some((model) => `cox/${model.id}` === slug),
+                              ),
+                          ),
+                        ),
+                      }
+                    : {}),
                   provider: {
                     ...record(retry.provider),
                     ...(instance.driver === "pi"

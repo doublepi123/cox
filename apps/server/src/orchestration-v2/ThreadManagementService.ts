@@ -18,6 +18,9 @@ import {
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
+  OrchestrationV2StopOmoBrowserError,
+  type OrchestrationV2StopOmoBrowserInput,
+  type OrchestrationV2StopOmoBrowserResult,
   type OrchestrationV2OmoSubagentConsoleInput,
   type OrchestrationV2OmoSubagentConsoleResult,
   type OrchestrationV2ForceStopThreadInput,
@@ -510,6 +513,9 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  readonly stopOmoBrowser: (
+    input: OrchestrationV2StopOmoBrowserInput,
+  ) => Effect.Effect<OrchestrationV2StopOmoBrowserResult, OrchestrationV2StopOmoBrowserError>;
   readonly omoSubagentConsole: (
     input: OrchestrationV2OmoSubagentConsoleInput,
   ) => Effect.Effect<
@@ -1784,11 +1790,11 @@ const make = Effect.gen(function* () {
         if (input.action === "inspect") return readonly;
         return yield* unavailable();
       }
-      if (input.action === "send") {
-        if (
-          !["pending", "running", "waiting"].includes(task.status) ||
-          input.message.trim() === ""
-        ) {
+      if (input.action !== "inspect") {
+        if (!["pending", "running", "waiting"].includes(task.status)) {
+          return yield* fail("Only an active OmO subagent can receive a message.");
+        }
+        if (input.action === "send" && input.message.trim() === "") {
           return yield* fail("Only an active OmO subagent can receive a message.");
         }
         const limit = yield* DispatchModeLimit;
@@ -1820,6 +1826,43 @@ const make = Effect.gen(function* () {
           ),
         );
       return task.runId === null ? { ...result, canStop: false } : result;
+    },
+    (effect, input) => threadDispatch.withLock(input.threadId, effect),
+  );
+
+  const stopOmoBrowser: ThreadManagementServiceShape["stopOmoBrowser"] = Effect.fn(
+    "ThreadManagementService.stopOmoBrowser",
+  )(
+    function* (input) {
+      const fail = () =>
+        new OrchestrationV2StopOmoBrowserError({
+          message: "This thread has no live OMO browser session.",
+        });
+      const records = yield* orchestrator
+        .getThreadRecords(input.threadId, ["providerThreads"])
+        .pipe(Effect.mapError(fail));
+      const providerThread = records.providerThreads.find(
+        (candidate) =>
+          candidate.id === records.thread.activeProviderThreadId &&
+          candidate.appThreadId === input.threadId &&
+          candidate.driver === "omo" &&
+          candidate.providerSessionId !== null,
+      );
+      if (providerThread?.providerSessionId === null || providerThread === undefined) {
+        return yield* fail();
+      }
+      const runtime = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(Effect.mapError(fail));
+      if (
+        Option.isNone(runtime) ||
+        runtime.value.instanceId !== providerThread.providerInstanceId ||
+        runtime.value.stopOmoBrowser === undefined
+      )
+        return yield* fail();
+      return yield* runtime.value
+        .stopOmoBrowser({ providerThread })
+        .pipe(Effect.timeout("12 seconds"), Effect.mapError(fail));
     },
     (effect, input) => threadDispatch.withLock(input.threadId, effect),
   );
@@ -2088,6 +2131,7 @@ const make = Effect.gen(function* () {
     stopWorkflow,
     forceStopThread,
     omoSubagentConsole,
+    stopOmoBrowser,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

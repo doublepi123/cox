@@ -82,6 +82,13 @@ describe("OMO model service validation", () => {
         "OMO role models",
       );
   });
+  it.each(["agentFallbacks", "categoryFallbacks"])(
+    "rejects fallback role models outside the binding: %s",
+    (field) =>
+      expect(validateModelServiceBindings(settings({ [field]: { oracle: ["cox/missing"] } }))).toBe(
+        "OMO role models must exist in the bound model service. Clear or reassign roles before removing their models.",
+      ),
+  );
   it.each(["cox/unavailable", "cox/no-tools", "cox/wrong-protocol"])(
     "preserves role selection when model availability changes: %s",
     (slug) => {

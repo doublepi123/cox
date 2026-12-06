@@ -950,6 +950,31 @@ describe("OMO native roles", () => {
     );
   });
 
+  it("persists selected fallback models, nesting depth, and worktree isolation", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
+    );
+    await screen
+      .getByRole("group", { name: "Codebase search explore", exact: true })
+      .getByRole("combobox", { name: "Add fallback model" })
+      .selectOptions("cox/other");
+    await screen.getByRole("combobox", { name: "Subagent nesting depth" }).click();
+    await screen.getByRole("option", { name: "3", exact: true }).click();
+    await screen.getByRole("switch", { name: "Subagent worktree isolation" }).click();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentFallbacks: { explore: ["cox/other"] },
+          taskMaxDepth: 3,
+          taskWorktreeIsolation: true,
+        }),
+      }),
+    );
+  });
+
   it("lists saved legacy agents separately and removes them only from the draft", async () => {
     setLanguagePreference("en");
     const save = vi.fn();

@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2ExtensionWidget,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
@@ -26,6 +27,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2PlanStep,
+  OrchestrationV2OmoBrowserState,
   type OrchestrationV2Subagent,
   OrchestrationV2OmoSubagentConsoleResult,
   OrchestrationV2SubagentWorkflow,
@@ -52,10 +54,6 @@ import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/s
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
-
-const decodeOmoSubagentConsoleResult = Schema.decodeUnknownEffect(
-  OrchestrationV2OmoSubagentConsoleResult,
-);
 import {
   mergeProviderInstanceEnvironment,
   scopeModelServiceEnvironment,
@@ -122,6 +120,10 @@ const decodeNativeTranscript = Schema.decodeUnknownOption(
   ProviderAdapter.ProviderNativeSubagentTranscript,
 );
 const decodeNativeWorkflow = Schema.decodeUnknownOption(OrchestrationV2SubagentWorkflow);
+const decodeOmoBrowserState = Schema.decodeUnknownOption(OrchestrationV2OmoBrowserState);
+const decodeOmoSubagentConsoleResult = Schema.decodeUnknownEffect(
+  OrchestrationV2OmoSubagentConsoleResult,
+);
 
 export const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -250,6 +252,8 @@ export interface PiAdapterV2Options {
       readonly consoleRequestName?: string;
     };
     readonly modelTimingEventName?: string;
+    readonly browserStateEventName?: string;
+    readonly stopBrowserRequestName?: string;
     readonly applyRuntimePolicy?: (
       connection: PiRpcConnection,
       policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -461,11 +465,13 @@ interface PiTurnTreeRefs {
 
 interface PendingPiPrompt {
   readonly nativeRequestId: string;
-  readonly method: "select" | "confirm" | "input" | "editor";
+  readonly method: "select" | "confirm" | "input" | "editor" | "question";
+  readonly waitForAnswer: boolean;
+  readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
   readonly questionId: string;
   readonly approvalKey: string;
   readonly nativeSessionApproval: boolean;
-  readonly expiresAt: number | null;
+  expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
   readonly node: OrchestrationV2ExecutionNode;
@@ -640,6 +646,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         model: input.modelSelection.model,
         capabilities: options.runtime?.capabilities ?? PiProviderCapabilitiesV2,
         extensionStatuses: [],
+        extensionWidgets: [],
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -762,7 +769,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             lastError,
             updatedAt,
             ...(status === "stopped" || runtimeRetired || unsolicitedActivityDetected
-              ? { extensionStatuses: [] }
+              ? { extensionStatuses: [], extensionWidgets: [], omoBrowserState: null }
               : {}),
           };
           yield* emit({
@@ -850,6 +857,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         yield* updateProviderSession(sessionEntity.status);
       });
 
+      const clearExtensionWidgets = Effect.fn("PiAdapter.clearExtensionWidgets")(function* () {
+        if ((sessionEntity.extensionWidgets?.length ?? 0) === 0) return;
+        sessionEntity = { ...sessionEntity, extensionWidgets: [] };
+        yield* updateProviderSession(sessionEntity.status);
+      });
+
+      const clearOmoBrowserState = Effect.fn("PiAdapter.clearOmoBrowserState")(function* () {
+        if (sessionEntity.omoBrowserState == null) return;
+        sessionEntity = { ...sessionEntity, omoBrowserState: null };
+        yield* updateProviderSession(sessionEntity.status);
+      });
+
       const updateProviderThread =
         /* Provider events include streaming deltas; avoid a span for each update. */
         Effect.fnUntraced(function* (
@@ -883,7 +902,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly nativeTaskId: string;
           readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
-          readonly action: "inspect" | "send" | "stop";
+          readonly action: "inspect" | "send" | "redispatch" | "stop";
           readonly message?: string;
         }) {
           const name = options.runtime?.nativeSubagents?.consoleRequestName;
@@ -1923,9 +1942,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const cancelPendingPrompts = Effect.fn("PiAdapter.cancelPendingPrompts")(function* (
         resolvedAt: DateTime.Utc,
+        includeAsync = false,
       ) {
-        const pending = Array.from(pendingPrompts.values());
-        pendingPrompts.clear();
+        const pending = Array.from(pendingPrompts.values()).filter(
+          (prompt) => includeAsync || prompt.waitForAnswer,
+        );
+        for (const prompt of pending) pendingPrompts.delete(String(prompt.runtimeRequest.id));
         yield* Effect.forEach(pending, (prompt) => cancelPrompt(prompt, resolvedAt), {
           discard: true,
         });
@@ -2000,11 +2022,56 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           );
           return;
         }
+        if (method === "setWidget") {
+          const key = recordString(event, "widgetKey");
+          if (key === undefined || key.length === 0 || key.length > 256) return;
+          const widgets = sessionEntity.extensionWidgets ?? [];
+          const lines = event["widgetLines"];
+          if (lines === undefined || (Array.isArray(lines) && lines.length === 0)) {
+            if (!widgets.some((widget) => widget.key === key)) return;
+            sessionEntity = {
+              ...sessionEntity,
+              extensionWidgets: widgets.filter((widget) => widget.key !== key),
+            };
+          } else if (Array.isArray(lines) && lines.every((line) => typeof line === "string")) {
+            const widget: OrchestrationV2ExtensionWidget = {
+              key,
+              lines: lines.slice(0, 128).map((line) => line.slice(0, 4096)),
+              ...(event["widgetPlacement"] === "aboveEditor" ||
+              event["widgetPlacement"] === "belowEditor"
+                ? { placement: event["widgetPlacement"] }
+                : {}),
+              ...(Array.isArray(event["widgetActions"])
+                ? {
+                    actions: event["widgetActions"]
+                      .flatMap((action) => {
+                        const label = recordString(action, "label")?.trim();
+                        const command = recordString(action, "command")?.trim();
+                        return label && command
+                          ? [{ label: label.slice(0, 120), command: command.slice(0, 4096) }]
+                          : [];
+                      })
+                      .slice(0, 16),
+                  }
+                : {}),
+            };
+            const next: ReadonlyArray<OrchestrationV2ExtensionWidget> = [
+              ...widgets.filter((widget) => widget.key !== key),
+              widget,
+            ].slice(-16);
+            sessionEntity = { ...sessionEntity, extensionWidgets: next };
+          } else {
+            return;
+          }
+          yield* updateProviderSession(sessionEntity.status);
+          return;
+        }
         if (
           method !== "select" &&
           method !== "confirm" &&
           method !== "input" &&
-          method !== "editor"
+          method !== "editor" &&
+          method !== "question"
         ) {
           yield* Effect.logDebug("Ignoring pi extension UI update.", { method });
           return;
@@ -2085,6 +2152,40 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           completedAt: null,
           updatedAt: createdAt,
         };
+        const questionSpecs =
+          method === "question" && Array.isArray(event["questions"])
+            ? event["questions"].flatMap((value) => {
+                const id = recordString(value, "id");
+                const header = recordString(value, "header");
+                const question = recordString(value, "question");
+                if (id === undefined || header === undefined || question === undefined) return [];
+                const rawOptions = recordField(value, "options");
+                const options = Array.isArray(rawOptions)
+                  ? rawOptions.flatMap((option) => {
+                      const label = recordString(option, "label");
+                      return label === undefined
+                        ? []
+                        : [
+                            {
+                              label,
+                              description: recordString(option, "description")?.trim() || label,
+                              value: label,
+                            },
+                          ];
+                    })
+                  : [];
+                return [
+                  {
+                    id,
+                    header: header.trim() || "Question",
+                    question: question.trim() || "Question",
+                    options,
+                    ...(recordField(value, "multiSelect") === true ? { multiSelect: true } : {}),
+                    allowCustomAnswer: true,
+                  },
+                ];
+              })
+            : [];
         const turnItem: OrchestrationV2TurnItem =
           method === "confirm"
             ? {
@@ -2098,11 +2199,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ...itemBase,
                 type: "user_input_request",
                 requestId,
-                questions: [piQuestion(nativeRequestId, method, title, event)],
+                questions:
+                  method === "question"
+                    ? questionSpecs
+                    : [piQuestion(nativeRequestId, method, title, event)],
               };
         const pending: PendingPiPrompt = {
           nativeRequestId,
           method,
+          waitForAnswer: method !== "question" || event["waitForAnswer"] !== false,
+          questions: turnItem.type === "user_input_request" ? turnItem.questions : [],
           questionId: nativeRequestId,
           approvalKey,
           nativeSessionApproval,
@@ -2407,11 +2513,107 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (pendingWake !== wake || threadState !== wake.state || closed) return;
         pendingWake = null;
         stopRequested = true;
-        yield* cancelPendingPrompts(yield* DateTime.now);
+        yield* cancelPendingPrompts(yield* DateTime.now, true);
         yield* connection.terminate;
       });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
+        if (
+          options.runtime?.browserStateEventName !== undefined &&
+          event.type === "extension_event" &&
+          event.name === options.runtime.browserStateEventName
+        ) {
+          const status = recordString(event.data, "status");
+          if (event.data === null || status === "closed") {
+            sessionEntity = { ...sessionEntity, omoBrowserState: null };
+            yield* updateProviderSession(sessionEntity.status);
+          } else {
+            const decoded = decodeOmoBrowserState(event.data);
+            if (Option.isSome(decoded)) {
+              sessionEntity = { ...sessionEntity, omoBrowserState: decoded.value };
+              yield* updateProviderSession(sessionEntity.status);
+            }
+          }
+          return;
+        }
+        if (event.type === "question_updated") {
+          const pending = Array.from(pendingPrompts.values()).find(
+            (candidate) =>
+              candidate.method === "question" &&
+              candidate.nativeRequestId === recordString(event, "id"),
+          );
+          const deadline = recordNumber(event, "deadlineAtMs");
+          const remaining = recordNumber(event, "remainingMs");
+          const now = yield* DateTime.now;
+          const deadlineAtMs =
+            deadline ??
+            (remaining === undefined ? undefined : DateTime.toEpochMillis(now) + remaining);
+          if (pending !== undefined && deadlineAtMs !== undefined) {
+            pending.expiresAt = deadlineAtMs;
+            if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
+            const now = yield* DateTime.now;
+            pending.expirationFiber = yield* Effect.sleep(
+              Duration.millis(Math.max(0, deadlineAtMs - DateTime.toEpochMillis(now))),
+            ).pipe(
+              Effect.andThen(
+                Queue.offer(connection.events, {
+                  type: "t3.ui_request_expired",
+                  requestId: String(pending.runtimeRequest.id),
+                  pending,
+                }),
+              ),
+              Effect.asVoid,
+              Effect.forkIn(scope),
+            );
+          }
+          return;
+        }
+        if (event.type === "question_resolved") {
+          const pending = Array.from(pendingPrompts.values()).find(
+            (candidate) =>
+              candidate.method === "question" &&
+              candidate.nativeRequestId === recordString(event, "id"),
+          );
+          if (pending !== undefined) {
+            pendingPrompts.delete(String(pending.runtimeRequest.id));
+            if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
+            const resolvedAt = yield* DateTime.now;
+            const resolved = ["answered", "comment-submitted"].includes(
+              recordString(event, "outcome") ?? "",
+            );
+            pending.runtimeRequest = {
+              ...pending.runtimeRequest,
+              status: resolved ? "resolved" : "cancelled",
+              resolvedAt,
+            };
+            yield* emit({
+              type: "runtime_request.updated",
+              driver: PI_PROVIDER,
+              threadId: pending.node.threadId,
+              runtimeRequest: pending.runtimeRequest,
+            });
+            yield* emit({
+              type: "node.updated",
+              driver: PI_PROVIDER,
+              node: {
+                ...pending.node,
+                status: resolved ? "completed" : "cancelled",
+                completedAt: resolvedAt,
+              },
+            });
+            yield* emit({
+              type: "turn_item.updated",
+              driver: PI_PROVIDER,
+              turnItem: {
+                ...pending.turnItem,
+                status: resolved ? "completed" : "cancelled",
+                completedAt: resolvedAt,
+                updatedAt: resolvedAt,
+              },
+            });
+          }
+          return;
+        }
         if (
           options.runtime?.todo !== undefined &&
           event.type === "extension_event" &&
@@ -2426,6 +2628,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             reset.previous = sessionEntity.extensionStatuses ?? [];
             reset.touched.clear();
             yield* clearExtensionStatuses();
+            yield* clearExtensionWidgets();
+            yield* clearOmoBrowserState();
             yield* Deferred.succeed(reset.ready, undefined);
           }
           return;
@@ -2437,7 +2641,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Model hooks can show dialogs before turn ownership; keep requests session-scoped and buffer output.
         const interactiveUiRequest =
           event["type"] === "extension_ui_request" &&
-          ["select", "confirm", "input", "editor"].includes(String(event["method"]));
+          ["select", "confirm", "input", "editor", "question"].includes(String(event["method"]));
         if (
           threadState?.activeTurn === null &&
           pendingWake !== null &&
@@ -3065,9 +3269,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       class: "transport_error",
                     }));
                 yield* finalizeTurn(state, false);
-              } else {
-                yield* cancelPendingPrompts(yield* DateTime.now);
               }
+              yield* cancelPendingPrompts(yield* DateTime.now, true);
               if (unsolicitedActivityDetected) {
                 yield* updateProviderSession("error", PI_UNSOLICITED_ACTIVITY_ERROR);
                 yield* Queue.end(events);
@@ -3568,6 +3771,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return { message, images };
       });
 
+      const stopBrowserRequestName = options.runtime?.stopBrowserRequestName;
       const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
         instanceId: options.instanceId,
         driver: PI_PROVIDER,
@@ -3893,6 +4097,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            yield* cancelPendingPrompts(yield* DateTime.now, true);
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
@@ -3963,12 +4168,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               );
             }
             const response = piUiResponse(pending, requestInput.decision, requestInput.answers);
-            yield* connection.send({
-              type: "extension_ui_response",
-              id: pending.nativeRequestId,
-              ...response,
-              ...(pending.nativeSessionApproval ? { decision: requestInput.decision } : {}),
-            });
+            if (
+              pending.method === "question" &&
+              (requestInput.decision === "cancel" || requestInput.decision === "decline")
+            ) {
+              yield* connection.send({
+                type: "extension_ui_response",
+                id: pending.nativeRequestId,
+                cancelled: true,
+              });
+            } else {
+              yield* connection.send({
+                type: "extension_ui_response",
+                id: pending.nativeRequestId,
+                ...response,
+                ...(pending.nativeSessionApproval ? { decision: requestInput.decision } : {}),
+              });
+            }
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (
@@ -4041,6 +4257,34 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]>
                 >[0],
               ) => nativeSubagentConsole({ ...input, action: "stop" }).pipe(Effect.asVoid),
+            }),
+        ...(stopBrowserRequestName === undefined
+          ? {}
+          : {
+              stopOmoBrowser: Effect.fn("PiAdapter.stopOmoBrowser")(function* ({ providerThread }) {
+                yield* request({
+                  type: "extension_request",
+                  name: stopBrowserRequestName,
+                  data: { nativeThreadId: providerThread.nativeThreadRef?.nativeId },
+                }).pipe(
+                  Effect.mapError((cause) =>
+                    protocolError(
+                      cause._tag === "PiRpcError" && cause.detail !== undefined
+                        ? cause.detail
+                        : "OmO did not confirm the browser stop request.",
+                    ),
+                  ),
+                );
+                sessionEntity = {
+                  ...sessionEntity,
+                  omoBrowserState:
+                    sessionEntity.omoBrowserState == null
+                      ? null
+                      : { ...sessionEntity.omoBrowserState, stopped: true },
+                };
+                yield* updateProviderSession(sessionEntity.status);
+                return { stopped: true };
+              }),
             }),
         readThreadSnapshot: Effect.fn("PiAdapter.readThreadSnapshot")(
           function* (snapshotInput) {
@@ -4915,6 +5159,31 @@ function piUiResponse(
     if (decision === "accept" || decision === "acceptForSession") return { confirmed: true };
     if (decision === "decline") return { confirmed: false };
     return { cancelled: true };
+  }
+  if (pending.method === "question") {
+    if (decision === "cancel" || decision === "decline") return { cancelled: true };
+    const questionAnswers: Record<string, { selected: string[]; text?: string }> = {};
+    for (const question of pending.questions) {
+      const raw = answers?.[question.id];
+      const known = new Set(question.options.map((option) => option.label));
+      if (Array.isArray(raw)) {
+        const strings = raw.filter((value): value is string => typeof value === "string");
+        const selected = strings.filter((value) => known.has(value));
+        const text = strings
+          .filter((value) => !known.has(value) && value.trim().length > 0)
+          .join("\n");
+        questionAnswers[question.id] = { selected, ...(text.length > 0 ? { text } : {}) };
+      } else if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        questionAnswers[question.id] =
+          !question.multiSelect && known.has(trimmed)
+            ? { selected: [trimmed] }
+            : { selected: [], ...(trimmed.length > 0 ? { text: raw } : {}) };
+      } else {
+        questionAnswers[question.id] = { selected: [] };
+      }
+    }
+    return { answers: questionAnswers };
   }
   const answer = answers?.[pending.questionId];
   // RPC distinguishes empty dialog values from cancellation (undefined).

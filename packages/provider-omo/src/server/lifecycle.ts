@@ -24,7 +24,8 @@ function omoSyntheticHumanWait(value: unknown): boolean {
 function omoIdleUiClear(state: PiRpcRecord): boolean {
   return (
     (!Array.isArray(state.pendingDialogs) || state.pendingDialogs.length === 0) &&
-    (!Array.isArray(state.pendingQuestions) || state.pendingQuestions.length === 0)
+    (!Array.isArray(state.pendingQuestions) ||
+      state.pendingQuestions.every((question) => record(question).waitForAnswer === false))
   );
 }
 

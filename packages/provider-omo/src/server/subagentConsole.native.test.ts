@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local HTTP fixtures exercise native launcher transport.
 import { createServer, type ServerResponse } from "node:http";
@@ -165,14 +164,20 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
             cwd: temporary,
             env: launch.env,
           });
+          const ctx = yield* Effect.context<never>();
+          const runWithServices = Effect.runPromiseWith(ctx);
           const waitFor = <T, E>(lookup: () => Effect.Effect<T | undefined, E>) =>
-            Effect.gen(function* () {
-              while (true) {
-                const value = yield* lookup();
-                if (value !== undefined) return value;
-                yield* Queue.take(connection.events);
-              }
-            }).pipe(Effect.timeout("20 seconds"));
+            Effect.promise(async () => {
+              let found: T | undefined;
+              await expect
+                .poll(async () => {
+                  found = await runWithServices(lookup());
+                  return found !== undefined;
+                })
+                .toBe(true);
+              if (found === undefined) throw new Error("Milestone was not reached");
+              return found;
+            });
           yield* connection.request({ type: "prompt", message: "Run the two fixture workers." });
           const state = (yield* connection.request({ type: "get_state" })) as {
             sessionFile: string;

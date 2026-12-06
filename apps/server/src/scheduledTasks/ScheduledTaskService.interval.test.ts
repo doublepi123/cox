@@ -66,6 +66,50 @@ it.effect("stores a root launch for an ordinary folder", () =>
 
 it.effect.each([
   {
+    firstRunAt: "2026-04-01T12:02:00.000Z",
+    now: "2026-04-01T12:01:00.000Z",
+    initial: "2026-04-01T12:02:00.000Z",
+    afterDueRun: "2026-04-01T12:03:00.000Z",
+  },
+  {
+    firstRunAt: "2026-04-01T12:00:01.000Z",
+    now: "2026-04-01T12:00:00.000Z",
+    initial: "2026-04-01T12:00:01.000Z",
+    afterDueRun: "2026-04-01T12:01:01.000Z",
+  },
+  {
+    firstRunAt: "2026-04-01T11:58:01.000Z",
+    now: "2026-04-01T12:00:00.000Z",
+    initial: "2026-04-01T12:00:01.000Z",
+    afterDueRun: "2026-04-01T12:01:01.000Z",
+  },
+] as const)(
+  "uses firstRunAt recurrence from $firstRunAt at $now",
+  ({ firstRunAt, now, initial, afterDueRun }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(now));
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const decoded = yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000, firstRunAt },
+        });
+        const created = yield* service.upsert(decoded);
+        expect(created.task.nextRunAt).toBe(initial);
+        const earlyManual = yield* service.runNow({ id: created.task.id });
+        expect(earlyManual.task.nextRunAt).toBe(initial);
+        yield* TestClock.setTime(Date.parse(initial));
+        const completed = yield* service.runNow({ id: created.task.id });
+        expect(completed.task.nextRunAt).toBe(afterDueRun);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(
+      Effect.provideService(ServerActivation, Effect.never),
+      Effect.provide(SqlitePersistence.layerMemory),
+    ),
+);
+
+it.effect.each([
+  {
     zone: "America/New_York",
     from: "2026-03-08T06:30:00.000Z",
     everyMs: 7_200_000,

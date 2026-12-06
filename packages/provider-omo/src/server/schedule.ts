@@ -65,9 +65,10 @@ export const OMO_SCHEDULE_BRIDGE_SOURCE = `
               if (params.everySeconds * 1000 > maxAhead)
                 throw new Error("everySeconds must be at most " + maxAhead / 1000 + " (366 days).");
             }
+            const firstRunAt = new Date(Math.max(due, now)).toISOString();
             const schedule = params.everySeconds === undefined
-              ? { type: "once", runAt: new Date(Math.max(due, now)).toISOString() }
-              : { type: "interval", everyMs: params.everySeconds * 1000 };
+              ? { type: "once", runAt: firstRunAt }
+              : { type: "interval", everyMs: params.everySeconds * 1000, firstRunAt };
             const { tasks, jobs } = await readSchedule(signal);
             if (tasks.filter(task => task.enabled).length >= 1000)
               throw new Error("the schedule already holds 1000 pending jobs; cancel some first.");
@@ -77,9 +78,9 @@ export const OMO_SCHEDULE_BRIDGE_SOURCE = `
               prompt, schedule, title: "Scheduled prompt: " + prompt.split("\\n")[0].slice(0, 60),
               bindToCurrentThread: true,
             }, signal);
-            let text = "Scheduled " + describeSchedule(task) + (params.everySeconds === undefined ? " (once)" : " (every " + params.everySeconds + "s)");
-            if (params.everySeconds !== undefined && due - now !== params.everySeconds * 1000)
-              text += "\\nCox starts the interval now and the first run comes after one interval.";
+            const text = "Scheduled " + describeSchedule(task) + (params.everySeconds === undefined
+              ? " (once)"
+              : " (every " + params.everySeconds + "s; first run at " + firstRunAt + ")");
             return { content: [{ type: "text", text }], details: { action: "create", jobs: [task] } };
           }
           case "list": {

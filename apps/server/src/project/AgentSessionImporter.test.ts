@@ -92,10 +92,13 @@ function candidate(
 }
 
 const PI_MODEL_SELECTION = { instanceId: ProviderInstanceId.make("pi"), model: "default" };
+const OMO_MODEL_SELECTION = { instanceId: ProviderInstanceId.make("omo"), model: "cox/default" };
 
-// Pi threads are owned by their session file path, not the session UUID.
+// Pi and OMO threads are owned by their session file path, not the session UUID.
 const nativeId = ({ source }: ReturnType<typeof candidate>) =>
-  source.provider === "pi" ? source.filePath : source.providerSessionId;
+  source.provider === "pi" || source.provider === "omo"
+    ? source.filePath
+    : source.providerSessionId;
 
 function importId(source: ReturnType<typeof candidate>) {
   return ThreadId.make(
@@ -336,6 +339,28 @@ it.effect(
         });
       }
     }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("imports OMO sessions using their transcript path as the native thread ID", () =>
+  Effect.gen(function* () {
+    const source = candidate(OMO_MODEL_SELECTION, "omo-session", "omo");
+    const importer = yield* makeImporter([source]);
+    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    const threadId = importId(source);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["providerThreads"])).providerThreads[0],
+    ).toMatchObject({
+      driver: "omo",
+      providerInstanceId: OMO_MODEL_SELECTION.instanceId,
+      nativeThreadRef: { nativeId: source.source.filePath, strength: "strong" },
+    });
+    expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+      providerInstanceId: OMO_MODEL_SELECTION.instanceId,
+      resumeCursor: { threadId: source.source.filePath },
+    });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect("shows how much history an imported transcript left out", () =>

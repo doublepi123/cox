@@ -54,8 +54,20 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
 
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
+    if (
+      b.type !== "interval" ||
+      effectiveIntervalMs(a.everyMs) !== effectiveIntervalMs(b.everyMs)
+    ) {
+      return false;
+    }
+    if (a.firstRunAt === undefined && b.firstRunAt === undefined) return true;
+    if (a.firstRunAt === undefined || b.firstRunAt === undefined) return false;
+    const aFirst = DateTime.make(a.firstRunAt);
+    const bFirst = DateTime.make(b.firstRunAt);
     return (
-      b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs)
+      Option.isSome(aFirst) &&
+      Option.isSome(bFirst) &&
+      DateTime.toEpochMillis(aFirst.value) === DateTime.toEpochMillis(bFirst.value)
     );
   }
   if (a.type === "webhook") return b.type === "webhook";

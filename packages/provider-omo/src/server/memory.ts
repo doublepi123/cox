@@ -149,7 +149,7 @@ async function createCoxOmoMemoryComponent(options) {
       if (typeof module.source !== "string" || Buffer.byteLength(module.source, "utf8") > 2 * 1024 * 1024)
         throw new Error("The OMO memory module exceeds the source limit.");
       let source = module.source;
-      if (source.includes('name:"post-commit",script:')) {
+      if (name === "omo.js") {
         source = applyPattern(source, /name:"post-commit",script:(?:'(?:\\.|[^'\\])*'|[A-Za-z_$][\w$]*)/g,
           'name:"post-commit",script:"#!/bin/sh\\nexit 0\\n"', "post-commit hook");
       }
@@ -185,6 +185,7 @@ async function createCoxOmoMemoryComponent(options) {
       const url = module.url ?? resolveModule(name);
       modules.set(url, { name, source });
     }
+    if (diagnostics.length > 0) throw new Error(diagnostics.join(" "));
     const privateDirectory = join(home, "runtime", "cox");
     const privateWrite = async (name, source) => {
       const file = join(privateDirectory, name);
@@ -238,6 +239,7 @@ async function createCoxOmoMemoryComponent(options) {
         "supervisor env"));
       for (const key of ["OMO_CODING_AGENT_DIR", "SENPI_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"]) memoryEnv[key] = privateDirectory;
     }
+    if (diagnostics.length > 0) throw new Error(diagnostics.join(" "));
     const entryUrl = resolveModule("omo.js");
     const token = createHash("sha256").update(home).digest("hex").slice(0, 16);
     const nativeUrls = new Map([...modules].map(([url]) => [url, url + "?cox-memory=" + token]));

@@ -8,6 +8,7 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
   toolOutputIndicatesFailure,
+  htmlRenderFromToolItem,
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
@@ -209,6 +210,29 @@ describe("toolOutputIndicatesFailure", () => {
       "is not recognized",
     ]) {
       expect(toolOutputIndicatesFailure(text)).toBe(false);
+    }
+  });
+});
+
+describe("htmlRenderFromToolItem", () => {
+  it("recognizes show_html_page tool names carrying an HTML render reference", () => {
+    const reference = {
+      attachmentId: "page.html",
+      title: "Page",
+      height: 420,
+      heights: [
+        [320, 300],
+        [728, 420],
+      ],
+    };
+    for (const toolName of [
+      "show_html_page",
+      "t3-code.show_html_page",
+      "mcp__senpi__show_html_page",
+    ]) {
+      expect(htmlRenderFromToolItem({ toolName, output: { htmlRender: reference } })).toEqual(
+        reference,
+      );
     }
   });
 });

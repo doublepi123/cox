@@ -6423,6 +6423,268 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("maps native OMO question choices and custom answers to the RPC answer shape", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "omo-question",
+        method: "question",
+        waitForAnswer: true,
+        questions: [
+          {
+            id: "single",
+            header: "Pick",
+            question: "One?",
+            multiSelect: false,
+            options: [{ label: "A", description: "first" }],
+          },
+          {
+            id: "multi",
+            header: "Choose",
+            question: "Many?",
+            multiSelect: true,
+            options: [{ label: "B", description: "second" }, { label: "C" }],
+          },
+        ],
+      });
+      const event = yield* takeEvent(
+        (value) =>
+          value.type === "turn_item.updated" && value.turnItem.type === "user_input_request",
+      );
+      if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request")
+        return assert.fail("expected question input");
+      const questions = decodeUserInputQuestions(event.turnItem.questions);
+      assert.lengthOf(questions, 2);
+      assert.deepEqual(
+        questions.map((question) => question.options),
+        [
+          [{ label: "A", description: "first", value: "A" }],
+          [
+            { label: "B", description: "second", value: "B" },
+            { label: "C", description: "C", value: "C" },
+          ],
+        ],
+      );
+      assert.isTrue(questions[1]?.multiSelect);
+      assert.isTrue(questions.every((question) => question.allowCustomAnswer));
+      yield* runtime.respondToRuntimeRequest({
+        requestId: event.turnItem.requestId,
+        answers: { single: "A", multi: ["B", "custom", "C"] },
+      });
+      const response = yield* fake.takeRequest("extension_ui_response");
+      assert.deepEqual(response, {
+        type: "extension_ui_response",
+        id: "omo-question",
+        answers: { single: { selected: ["A"] }, multi: { selected: ["B", "C"], text: "custom" } },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps nonblocking OMO questions answerable after turn settlement", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "omo-async",
+        method: "question",
+        waitForAnswer: false,
+        timeout: 5000,
+        questions: [
+          {
+            id: "choice",
+            header: "Pick",
+            question: "Pick one",
+            multiSelect: false,
+            options: [{ label: "Yes" }],
+          },
+        ],
+      });
+      const request = yield* takeEvent(
+        (value) =>
+          value.type === "runtime_request.updated" && value.runtimeRequest.status === "pending",
+      );
+      if (request.type !== "runtime_request.updated")
+        return assert.fail("expected pending question");
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((value) => value.type === "turn.terminal");
+      assert.equal(runtime.providerSession.status, "ready");
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request.runtimeRequest.id,
+        answers: { choice: "Yes" },
+      });
+      assert.deepEqual(yield* fake.takeRequest("extension_ui_response"), {
+        type: "extension_ui_response",
+        id: "omo-async",
+        answers: { choice: { selected: ["Yes"] } },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("upserts and removes native extension widgets", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "plan",
+        widgetLines: ["First"],
+        widgetPlacement: "aboveEditor",
+        widgetActions: [{ label: "Run", command: "/run" }],
+      });
+      yield* takeEvent(
+        (value) =>
+          value.type === "provider_session.updated" &&
+          value.providerSession.extensionWidgets?.length === 1,
+      );
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "plan",
+        widgetLines: ["Updated"],
+      });
+      yield* takeEvent(
+        (value) =>
+          value.type === "provider_session.updated" &&
+          value.providerSession.extensionWidgets?.[0]?.lines[0] === "Updated",
+      );
+      assert.deepEqual(runtime.providerSession.extensionWidgets, [
+        { key: "plan", lines: ["Updated"] },
+      ]);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "plan",
+        widgetLines: [],
+      });
+      yield* takeEvent(
+        (value) =>
+          value.type === "provider_session.updated" &&
+          value.providerSession.extensionWidgets?.length === 0,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes OMO browser state and exposes its stop hook", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          driver: "omo" as NonNullable<PiAdapterV2Options["runtime"]>["driver"],
+          label: "OMO",
+          connect: makePiRpcConnection,
+          buildLaunch: buildPiRpcLaunch,
+          materializeExtension: materializePiT3McpExtension,
+          browserStateEventName: "omo.browser.state",
+          stopBrowserRequestName: "cox.omo.browser-stop",
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({
+        type: "extension_event",
+        name: "omo.browser.state",
+        data: {
+          engine: "playwright",
+          status: "open",
+          url: "https://example.com",
+          title: "Example",
+        },
+      });
+      yield* takeEvent(
+        (value) =>
+          value.type === "provider_session.updated" &&
+          value.providerSession.omoBrowserState?.status === "open",
+      );
+      const stopOmoBrowser = runtime.stopOmoBrowser;
+      assert.isDefined(stopOmoBrowser);
+      assert.deepEqual(yield* stopOmoBrowser({ providerThread }), { stopped: true });
+      assert.isTrue(runtime.providerSession.omoBrowserState?.stopped);
+      const stopRequest = fake
+        .allRequests()
+        .find((request) => request.name === "cox.omo.browser-stop");
+      assert.deepEqual(stopRequest?.data, {
+        nativeThreadId: providerThread.nativeThreadRef?.nativeId,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("preserves redispatch capability from the OMO subagent console", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePiWithResponses((request, response) =>
+        Effect.succeed(
+          request.type === "extension_request" && request.name === "cox.omo.subagent-console"
+            ? { ...response, data: { canSend: true, canStop: true, canRedispatch: true } }
+            : response,
+        ),
+      );
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          driver: "omo" as NonNullable<PiAdapterV2Options["runtime"]>["driver"],
+          label: "OMO",
+          connect: makePiRpcConnection,
+          buildLaunch: buildPiRpcLaunch,
+          materializeExtension: materializePiT3McpExtension,
+          nativeSubagents: {
+            requestName: "cox.omo.tasks",
+            consoleRequestName: "cox.omo.subagent-console",
+          },
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const omoSubagentConsole = runtime.omoSubagentConsole;
+      assert.isDefined(omoSubagentConsole);
+      const result = yield* omoSubagentConsole({
+        providerThread,
+        nativeTaskId: "task-1",
+        requestedAt: at(5),
+        action: "redispatch",
+      });
+      assert.isTrue(result?.canRedispatch);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("reads a thread snapshot from pi's active branch", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

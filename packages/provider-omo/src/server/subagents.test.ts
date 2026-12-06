@@ -15,7 +15,6 @@ describe("OMO native transcript snapshots", () => {
       { entries, truncated: "false" },
       { entries: [...entries, entries[0]], truncated: false },
       { entries: [{ index: 0, kind: "tool", text: "x" }], truncated: false },
-      { entries: [{ index: 0, kind: "assistant", text: "x".repeat(48_001) }], truncated: false },
       {
         entries: Array.from({ length: 201 }, (_, index) => ({
           index,
@@ -26,6 +25,15 @@ describe("OMO native transcript snapshots", () => {
       },
     ])
       expect(omoTaskTranscript(invalid)).toBeUndefined();
+  });
+
+  it("clamps oversized transcripts while preserving the visible prefix", () => {
+    const transcript = omoTaskTranscript({
+      entries: [{ index: 0, kind: "assistant", text: "x".repeat(48_001) }],
+      truncated: false,
+    });
+    expect(transcript?.entries[0]?.text).toHaveLength(48_000);
+    expect(transcript?.truncated).toBe(true);
   });
 
   it("reads only owned native tasks and retires access before a session switch", () => {
@@ -56,7 +64,7 @@ describe("OMO native transcript snapshots", () => {
           return {
             entries: [
               { kind: "assistant", text: "result" },
-              { kind: "tool", tool: "read", is_error: false },
+              { kind: "tool", tool: "read", input: { path: "src/index.ts" }, is_error: false },
             ],
             truncated: false,
           };
@@ -82,7 +90,7 @@ describe("OMO native transcript snapshots", () => {
           childSessionId: "child",
           entries: [
             { index: 0, kind: "assistant", text: "result" },
-            { index: 1, kind: "tool", toolName: "read" },
+            { index: 1, kind: "tool", toolName: "read", text: "read src/index.ts" },
           ],
         },
       ],

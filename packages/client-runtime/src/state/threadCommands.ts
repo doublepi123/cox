@@ -370,6 +370,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:omo-subagent-console",
       tag: ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole,
     }),
+    stopOmoBrowser: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:stop-omo-browser",
+      tag: ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser,
+    }),
     interruptTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:interrupt-turn",
       execute: interruptTurn,

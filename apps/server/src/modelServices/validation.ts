@@ -17,9 +17,11 @@ import {
   sameModelServiceRef,
 } from "@t3tools/shared/modelServices";
 import { OmoSettings } from "@t3tools/provider-omo/settings";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const decodeOmoSettings = Schema.decodeUnknownExit(OmoSettings);
+const decodeOmoSettingsOption = Schema.decodeUnknownOption(OmoSettings);
 
 export function validateModelServiceBindings(settings: ServerSettings): string | null {
   for (const service of Object.values(settings.modelServices)) {
@@ -71,10 +73,19 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
     if (defaultModel && !models.some((model) => sameModelServiceRef(model.ref, defaultModel)))
       return "The default model must be included in the agent binding.";
     if (instance.driver === "omo") {
+      const decoded = decodeOmoSettingsOption(instance.config);
+      const fallbackSlugs = Option.isSome(decoded)
+        ? [decoded.value.agentFallbacks, decoded.value.categoryFallbacks].flatMap((roles) =>
+            Object.values(roles)
+              .flat()
+              .filter((slug) => slug !== ""),
+          )
+        : [];
       if (
         modelServiceRoleReferences(instance).some(
           (slug) => !models.some((model) => `cox/${model.id}` === slug),
-        )
+        ) ||
+        fallbackSlugs.some((slug) => !models.some((model) => `cox/${model.id}` === slug))
       )
         return "OMO role models must exist in the bound model service. Clear or reassign roles before removing their models.";
     }

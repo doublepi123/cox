@@ -29,6 +29,8 @@ export function OmoRoleCard({
   role,
   info,
   slug,
+  fallbacks,
+  onFallbackChange,
   level,
   levels,
   models,
@@ -44,6 +46,8 @@ export function OmoRoleCard({
   readonly role: string;
   readonly info: OmoRoleInfo | undefined;
   readonly slug: string;
+  readonly fallbacks: readonly string[];
+  readonly onFallbackChange: (selected: readonly string[]) => void;
   readonly level: string;
   readonly levels: ReadonlyArray<OmoReasoningLevel>;
   readonly models: readonly OmoRoleModel[];
@@ -194,6 +198,55 @@ export function OmoRoleCard({
             </span>
           ) : null}
         </div>
+      </div>
+      <div className="grid min-w-0 gap-1.5">
+        <span className="text-xs text-muted-foreground">{t("Fallback models")}</span>
+        {fallbacks.length > 0 ? (
+          <ul className="grid min-w-0 gap-1">
+            {fallbacks.map((fallback) => (
+              <li
+                key={fallback}
+                className="flex min-h-9 min-w-0 items-center gap-2 rounded-md border border-border/60 px-2"
+              >
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                  {models.find((model) => model.slug === fallback)?.name ?? fallback}
+                </span>
+                {!readOnly ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    aria-label={t("Remove fallback model {model}", { model: fallback })}
+                    onClick={() => onFallbackChange(fallbacks.filter((item) => item !== fallback))}
+                  >
+                    {t("Remove")}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t("No fallback models")}</p>
+        )}
+        {!readOnly && fallbacks.length < 4 ? (
+          <select
+            aria-label={t("Add fallback model")}
+            className={selectClassName}
+            value=""
+            onChange={(event) => {
+              if (event.target.value) onFallbackChange([...fallbacks, event.target.value]);
+            }}
+          >
+            <option value="">{t("Add fallback model")}</option>
+            {models
+              .filter((model) => model.slug !== slug && !fallbacks.includes(model.slug))
+              .map((model) => (
+                <option key={model.slug} value={model.slug}>
+                  {model.name}
+                </option>
+              ))}
+          </select>
+        ) : null}
       </div>
       {managed && info ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">

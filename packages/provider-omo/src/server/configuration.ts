@@ -50,8 +50,19 @@ export function omoEnvironment(
   if (settings.agentDir?.trim()) {
     next.OMO_CODING_AGENT_DIR = settings.agentDir.trim();
     next.SENPI_CODING_AGENT_DIR = settings.agentDir.trim();
+  } else {
+    delete next.OMO_CODING_AGENT_DIR;
+    delete next.SENPI_CODING_AGENT_DIR;
+    delete next.PI_CODING_AGENT_DIR;
   }
+  delete next.COX_OMO_SESSION_SELECTION;
+  delete next.COX_OMO_MANAGED_MODELS;
+  delete next.COX_OMO_ALLOWED_MODELS;
+  delete next.COX_OMO_TASK_CONFIG;
+  delete next.COX_OMO_FIXED_ROLES;
+  delete next.COX_OMO_PROFILE_UPSTREAM_IDS;
   next.COX_NATIVE_PERMISSIONS = "1";
+  next.SENPI_PROMPT_SURFACE ??= "app";
   delete next.OMO_MEMORY_PUSH_SYNC;
   delete next.OMO_MEMORY_HOME;
   delete next.OMO_MEMORY_RUN_SUPERVISOR_PATH;
@@ -65,7 +76,7 @@ export function omoTaskConfiguration(settings: OmoSettings, stateDir: string) {
   return buildOmoTaskConfiguration(settings, stateDir).config;
 }
 
-function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
+export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
   const ignoredReasoning: Array<string> = [];
   const selected =
     settings.provider &&
@@ -86,15 +97,26 @@ function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
     kind: "agent" | "category",
     names: ReadonlyArray<string>,
     overrides: Readonly<Record<string, string>>,
+    fallbacks: Readonly<Record<string, ReadonlyArray<string>>>,
     reasoning: Readonly<Record<string, string>>,
   ) =>
     Object.fromEntries(
-      [...new Set([...names, ...Object.keys(overrides), ...Object.keys(reasoning)])].map((name) => {
+      [
+        ...new Set([
+          ...names,
+          ...Object.keys(overrides),
+          ...Object.keys(fallbacks),
+          ...Object.keys(reasoning),
+        ]),
+      ].map((name) => {
         if (!isOmoRoleName(name))
           throw new Error(
             "OMO role names must start with a letter and use letters, numbers, underscores or hyphens; reserved names are not allowed.",
           );
         const model = resolve(overrides[name]);
+        const resolvedModels = [
+          ...new Set([model, ...(fallbacks[name] ?? []).map(resolve)]),
+        ].filter((candidate): candidate is string => candidate !== undefined);
         let level = reasoning[name];
         if (level && !isOmoReasoningLevel(level))
           throw new Error("Unsupported OMO thinking strength.");
@@ -117,8 +139,8 @@ function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
         return [
           name,
           {
-            models: model === undefined ? [] : [model],
-            models_distribution: "round_robin",
+            models: resolvedModels,
+            models_distribution: resolvedModels.length > 1 ? "sequential" : "round_robin",
             ...(level ? { reasoning: level } : {}),
           },
         ];
@@ -140,9 +162,24 @@ function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
         ? { "deep-low": settings.categoryReasoning.deep! }
         : {}),
   };
+  const categoryFallbacks = {
+    ...settings.categoryFallbacks,
+    ...(Object.hasOwn(settings.categoryFallbacks, "deep-low")
+      ? { deep: settings.categoryFallbacks["deep-low"]! }
+      : Object.hasOwn(settings.categoryFallbacks, "deep")
+        ? { "deep-low": settings.categoryFallbacks.deep! }
+        : {}),
+  };
+  const agentFallbacks = settings.agentFallbacks;
   const config = {
-    agents: assign("agent", agents, settings.agentModels, settings.agentReasoning),
-    categories: assign("category", categories, categoryModels, categoryReasoning),
+    agents: assign("agent", agents, settings.agentModels, agentFallbacks, settings.agentReasoning),
+    categories: assign(
+      "category",
+      categories,
+      categoryModels,
+      categoryFallbacks,
+      categoryReasoning,
+    ),
     memory: {
       enabled: settings.automaticMemory,
       agent: "cox-global",
@@ -152,7 +189,7 @@ function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
     task: {
       state_dir: stateDir,
       isolation: {
-        enabled: false,
+        enabled: settings.taskWorktreeIsolation,
         backend: "auto",
         apply: true,
         merge: "patch",
@@ -164,11 +201,11 @@ function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
       host_shard_prewarm: "off",
       default_concurrency: 5,
       global_concurrency: 8,
-      max_depth: 1,
+      max_depth: Math.max(1, Math.min(4, settings.taskMaxDepth ?? 2)),
       residency_max_children: "unlimited",
       resident_idle_timeout_ms: 900_000,
       ttl_ms: 86_400_000,
-      resume_children: false,
+      resume_children: true,
       warnings: { unavailable_categories: true },
       wait: { min_ms: 5_000, default_ms: 60_000, max_ms: 600_000 },
       team: { max_members: 8, max_parallel_members: 4, max_wall_clock_minutes: 120 },
@@ -238,19 +275,38 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
   ].join(" ");
   env.COX_OMO_TASK_CONFIG = yield* encodeJson(config);
   env.COX_OMO_FIXED_ROLES = yield* encodeJson({
-    agents: Object.entries(settings.agentModels)
-      .filter(([, model]) => model !== "")
-      .map(([name]) => name),
-    categories: Object.entries({
-      ...settings.categoryModels,
-      ...(Object.hasOwn(settings.categoryModels, "deep-low")
-        ? { deep: settings.categoryModels["deep-low"]! }
-        : Object.hasOwn(settings.categoryModels, "deep")
-          ? { "deep-low": settings.categoryModels.deep! }
-          : {}),
-    })
-      .filter(([, model]) => model !== "")
-      .map(([name]) => name),
+    agents: [
+      ...new Set([
+        ...Object.entries(settings.agentModels)
+          .filter(([, model]) => model !== "")
+          .map(([name]) => name),
+        ...Object.entries(settings.agentFallbacks)
+          .filter(([, models]) => models.length > 0)
+          .map(([name]) => name),
+      ]),
+    ],
+    categories: [
+      ...new Set([
+        ...Object.entries({
+          ...settings.categoryModels,
+          ...(Object.hasOwn(settings.categoryModels, "deep-low")
+            ? { deep: settings.categoryModels["deep-low"]! }
+            : Object.hasOwn(settings.categoryModels, "deep")
+              ? { "deep-low": settings.categoryModels.deep! }
+              : {}),
+        })
+          .filter(([, model]) => model !== "")
+          .map(([name]) => name),
+        ...Object.entries(settings.categoryFallbacks)
+          .filter(([, models]) => models.length > 0)
+          .map(([name]) => name),
+        ...(Object.hasOwn(settings.categoryFallbacks, "deep-low")
+          ? ["deep"]
+          : Object.hasOwn(settings.categoryFallbacks, "deep")
+            ? ["deep-low"]
+            : []),
+      ]),
+    ],
   });
   env.COX_OMO_MANAGED_MODELS = configured.modelServiceManaged ? "1" : "0";
   env.COX_OMO_ALLOWED_MODELS = yield* encodeJson(

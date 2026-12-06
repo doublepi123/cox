@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ScheduledTask,
@@ -316,11 +317,25 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
+  afterRun = false,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    const { schedule } = task;
+    const next =
+      schedule.type === "interval" && schedule.firstRunAt !== undefined
+        ? (() => {
+            const firstRun = DateTime.makeUnsafe(schedule.firstRunAt);
+            const intervalMs = Math.max(schedule.everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+            const elapsedMs = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(firstRun);
+            const periods = Math.max(
+              0,
+              afterRun ? Math.floor(elapsedMs / intervalMs) + 1 : Math.ceil(elapsedMs / intervalMs),
+            );
+            return DateTime.addDuration(firstRun, periods * intervalMs);
+          })()
+        : nextScheduledRunAt(schedule, from);
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -344,6 +359,7 @@ function nextRunAfterRun(
     task.schedule.type === "once"
       ? startedAt.value
       : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
+    task.schedule.type === "interval" && task.schedule.firstRunAt !== undefined,
   );
 }
 function errorMessage(error: unknown): string {

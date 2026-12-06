@@ -239,9 +239,16 @@ export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
+  const toolName = item.toolName ?? "";
+  const resolved = resolveT3McpToolId(toolName);
+  const isShowHtmlPage =
+    toolName === "show_html_page" ||
+    toolName.endsWith(".show_html_page") ||
+    /^mcp__.+__show_html_page$/i.test(toolName);
   if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
+    toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    resolved !== HTML_RENDER_TOOL_NAME &&
+    !isShowHtmlPage
   ) {
     return undefined;
   }

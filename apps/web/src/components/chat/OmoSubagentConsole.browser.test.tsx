@@ -43,7 +43,10 @@ it("shows reported details and targets only the selected child for send and stop
       canStop: true,
       totalTokens: 42,
       transcript: {
-        entries: [{ index: 0, kind: "assistant", text: "Worker output" }],
+        entries: [
+          { index: 0, kind: "assistant", text: "Worker output" },
+          { index: 1, kind: "tool", toolName: "Read", text: "path: .cache" },
+        ],
         truncated: true,
       },
     },
@@ -58,6 +61,8 @@ it("shows reported details and targets only the selected child for send and stop
     />,
   );
   await expect.element(screen.getByText("Worker output")).toBeVisible();
+  await expect.element(screen.getByText("Read")).toBeVisible();
+  await expect.element(screen.getByText("path: .cache")).toBeVisible();
   await expect.element(screen.getByText("Total tokens: 42")).toBeVisible();
   await expect
     .element(screen.getByText("The engine returned only part of this transcript."))
@@ -75,6 +80,32 @@ it("shows reported details and targets only the selected child for send and stop
   expect(commands.stop).toHaveBeenCalledExactlyOnceWith({
     environmentId,
     input: { threadId, subagentId },
+  });
+});
+
+it("redispatches a subagent when the server allows it", async () => {
+  using _commands = commandScope();
+  commands.console
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { canSend: false, canStop: false, canRedispatch: true },
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { canSend: false, canStop: false, canRedispatch: false },
+    });
+  await using screen = await render(
+    <OmoSubagentConsole
+      environmentId={environmentId}
+      threadId={threadId}
+      subagentId={subagentId}
+    />,
+  );
+  await screen.getByRole("button", { name: "Redispatch subagent" }).click();
+  await expect.element(screen.getByText("Redispatch requested for this subagent.")).toBeVisible();
+  expect(commands.console).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { threadId, subagentId, action: "redispatch" },
   });
 });
 

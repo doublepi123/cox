@@ -522,6 +522,15 @@ it.effect("denies manual cleanup before the handler without settings permission"
   }).pipe(Effect.scoped),
 );
 
+it("assigns OMO memory and browser RPCs to their intended scopes", () => {
+  expect(RPC_REQUIRED_SCOPES[WS_METHODS.omoMemoryList]).toBe(AuthOrchestrationReadScope);
+  expect(RPC_REQUIRED_SCOPES[WS_METHODS.omoMemoryRead]).toBe(AuthOrchestrationReadScope);
+  expect(RPC_REQUIRED_SCOPES[WS_METHODS.omoMemoryWrite]).toBe(AuthOrchestrationOperateScope);
+  expect(RPC_REQUIRED_SCOPES[ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]).toBe(
+    AuthOrchestrationOperateScope,
+  );
+});
+
 it.effect("denies an OmO subagent mutation before its handler without operate permission", () =>
   Effect.gen(function* () {
     const tag = ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole;

@@ -29,6 +29,11 @@ const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 const ScheduledTaskIntervalSchedule = Schema.Struct({
   type: Schema.Literal("interval"),
   everyMs: ScheduledTaskIntervalMs,
+  firstRunAt: Schema.optional(
+    IsoDateTime.annotate({
+      description: "ISO date-time with offset for the first run before repeating everyMs.",
+    }),
+  ),
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -203,6 +208,11 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     ).annotate({
       description: "Min 60000.",
     }),
+    firstRunAt: Schema.optional(
+      IsoDateTime.annotate({
+        description: "ISO date-time with offset for the first run before repeating everyMs.",
+      }),
+    ),
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskUpsertWebhookSchedule,
