@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.69 — 2026-12-06
+
+- Port T3 upstream updates across bounded orchestration reads, ACP/Claude/Cursor/Muse provider lifecycles and usage history, model mentions (`model:provider/slug`), pending-question custom answer and attachment preservation, command palette thread drag and shortcut numbering, file/archive/Office/HTML previews, Forgejo deleted-branch pull request lookup, `cox --version` fast path, and SQLite message search index maintenance.
+- Preserve Cox desktop/mobile wrappers, local/password authentication boundaries, Cox i18n, OmO Native P0–P2 runtime/subagent/workflow/memory features, and provider runtime updates; defer WSL integration by policy.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-05/README.md) for all 249 reviewed upstream commits and dispositions.
+
 ## 0.2.68 — 2026-12-06
 
 - Support native multi-question, multi-select, and non-blocking `ask_user_question` prompts, preserve session and path permission options, set `SENPI_PROMPT_SURFACE="app"`, and fail closed on OMO memory security patches.
