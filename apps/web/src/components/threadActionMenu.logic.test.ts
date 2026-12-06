@@ -48,15 +48,15 @@ describe("buildThreadActionMenuItems", () => {
       "在对话中查找",
       "在分支 feature/Copy 上新建对话",
       "置顶对话",
-      "归档对话",
-      "暂缓",
+      "搞定",
+      "稍后处理",
       "重命名对话",
       "移动到项目…",
       "重新生成标题",
       "标为未读",
       "仅显示项目 Settings",
       "转换为项目",
-      "自动归档行为",
+      "自动标为已搞定",
       "复制",
       "项目设置",
       "存档对话",
@@ -93,7 +93,7 @@ describe("buildThreadActionMenuItems", () => {
       label: "取消置顶对话",
       disabled: true,
     });
-    expect(items.find((item) => item.id === "unsettle")?.label).toBe("取消归档对话");
+    expect(items.find((item) => item.id === "unsettle")?.label).toBe("恢复对话");
     expect(items.find((item) => item.id === "unsnooze")?.label).toBe("唤醒对话");
     expect(items.find((item) => item.id === "regenerate-title")?.label).toBe("正在重新生成…");
     expect(items.find((item) => item.id === "filter-by-project")?.label).toBe("显示所有项目");
