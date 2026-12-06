@@ -32,6 +32,15 @@ import {
   ModelServiceTestInput,
   ModelServiceTestResult,
 } from "./modelService.ts";
+import {
+  OmoMemoryError,
+  OmoMemoryListInput,
+  OmoMemoryListResult,
+  OmoMemoryReadInput,
+  OmoMemoryReadResult,
+  OmoMemoryWriteInput,
+  OmoMemoryWriteResult,
+} from "./omoMemory.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -241,6 +250,7 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
+  OrchestrationV2StopOmoBrowserError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
@@ -466,6 +476,9 @@ export const WS_METHODS = {
   providerInstallStart: "provider.install.start",
   modelServiceDiscover: "modelService.discover",
   modelServiceTest: "modelService.test",
+  omoMemoryList: "omoMemory.list",
+  omoMemoryRead: "omoMemory.read",
+  omoMemoryWrite: "omoMemory.write",
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
@@ -1823,6 +1836,30 @@ const WsOrchestrationV2OmoSubagentConsoleRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2StopOmoBrowserRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser, {
+  payload: OrchestrationV2RpcSchemas.stopOmoBrowser.input,
+  success: OrchestrationV2RpcSchemas.stopOmoBrowser.output,
+  error: Schema.Union([OrchestrationV2StopOmoBrowserError, EnvironmentAuthorizationError]),
+});
+
+const WsOmoMemoryListRpc = Rpc.make(WS_METHODS.omoMemoryList, {
+  payload: OmoMemoryListInput,
+  success: OmoMemoryListResult,
+  error: Schema.Union([OmoMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsOmoMemoryReadRpc = Rpc.make(WS_METHODS.omoMemoryRead, {
+  payload: OmoMemoryReadInput,
+  success: OmoMemoryReadResult,
+  error: Schema.Union([OmoMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsOmoMemoryWriteRpc = Rpc.make(WS_METHODS.omoMemoryWrite, {
+  payload: OmoMemoryWriteInput,
+  success: OmoMemoryWriteResult,
+  error: Schema.Union([OmoMemoryError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.forceStopThread, {
   payload: OrchestrationV2RpcSchemas.forceStopThread.input,
   success: OrchestrationV2RpcSchemas.forceStopThread.output,
@@ -2255,6 +2292,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2OmoSubagentConsoleRpc,
+  WsOrchestrationV2StopOmoBrowserRpc,
+  WsOmoMemoryListRpc,
+  WsOmoMemoryReadRpc,
+  WsOmoMemoryWriteRpc,
   WsOrchestrationV2GetTurnItemRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,

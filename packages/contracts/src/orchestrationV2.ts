@@ -1246,6 +1246,31 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 });
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
+export const OrchestrationV2ExtensionWidgetAction = Schema.Struct({
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  command: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+});
+export type OrchestrationV2ExtensionWidgetAction = typeof OrchestrationV2ExtensionWidgetAction.Type;
+
+export const OrchestrationV2ExtensionWidget = Schema.Struct({
+  key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  lines: Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(128)),
+  placement: Schema.optional(Schema.Literals(["aboveEditor", "belowEditor"])),
+  actions: Schema.optional(
+    Schema.Array(OrchestrationV2ExtensionWidgetAction).check(Schema.isMaxLength(16)),
+  ),
+});
+export type OrchestrationV2ExtensionWidget = typeof OrchestrationV2ExtensionWidget.Type;
+
+export const OrchestrationV2OmoBrowserState = Schema.Struct({
+  engine: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  status: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  url: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  stopped: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2OmoBrowserState = typeof OrchestrationV2OmoBrowserState.Type;
+
 export const OrchestrationV2ProviderSession = Schema.Struct({
   id: ProviderSessionId,
   driver: ProviderDriverKind,
@@ -1262,6 +1287,10 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
       }),
     ).check(Schema.isMaxLength(32)),
   ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  extensionWidgets: Schema.optional(
+    Schema.Array(OrchestrationV2ExtensionWidget).check(Schema.isMaxLength(16)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  omoBrowserState: Schema.optionalKey(Schema.NullOr(OrchestrationV2OmoBrowserState)),
   /**
    * The slow step a provider is in while it starts a turn, such as `plugins`. A string, because
    * clients already released reject a literal they do not know; they show the ones they do.
@@ -3996,6 +4025,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   omoSubagentConsole: "orchestration.omoSubagentConsole",
+  stopOmoBrowser: "orchestration.stopOmoBrowser",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -4414,6 +4444,7 @@ export const OrchestrationV2OmoSubagentConsoleInput = Schema.Union([
     action: Schema.Literal("send"),
     message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32_000)),
   }),
+  Schema.Struct({ ...OmoSubagentConsoleTarget, action: Schema.Literal("redispatch") }),
 ]);
 export type OrchestrationV2OmoSubagentConsoleInput =
   typeof OrchestrationV2OmoSubagentConsoleInput.Type;
@@ -4421,6 +4452,7 @@ export type OrchestrationV2OmoSubagentConsoleInput =
 export const OrchestrationV2OmoSubagentConsoleResult = Schema.Struct({
   canSend: Schema.Boolean,
   canStop: Schema.Boolean,
+  canRedispatch: Schema.optional(Schema.Boolean),
   transcript: Schema.optional(
     Schema.Struct({
       entries: Schema.Array(
@@ -4443,6 +4475,21 @@ export type OrchestrationV2OmoSubagentConsoleResult =
 
 export class OrchestrationV2OmoSubagentConsoleError extends Schema.TaggedError<OrchestrationV2OmoSubagentConsoleError>()(
   "OrchestrationV2OmoSubagentConsoleError",
+  { message: Schema.String },
+) {}
+
+export const OrchestrationV2StopOmoBrowserInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2StopOmoBrowserInput = typeof OrchestrationV2StopOmoBrowserInput.Type;
+
+export const OrchestrationV2StopOmoBrowserResult = Schema.Struct({
+  stopped: Schema.Boolean,
+});
+export type OrchestrationV2StopOmoBrowserResult = typeof OrchestrationV2StopOmoBrowserResult.Type;
+
+export class OrchestrationV2StopOmoBrowserError extends Schema.TaggedError<OrchestrationV2StopOmoBrowserError>()(
+  "OrchestrationV2StopOmoBrowserError",
   { message: Schema.String },
 ) {}
 
@@ -4674,6 +4721,10 @@ export const OrchestrationV2RpcSchemas = {
   omoSubagentConsole: {
     input: OrchestrationV2OmoSubagentConsoleInput,
     output: OrchestrationV2OmoSubagentConsoleResult,
+  },
+  stopOmoBrowser: {
+    input: OrchestrationV2StopOmoBrowserInput,
+    output: OrchestrationV2StopOmoBrowserResult,
   },
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,

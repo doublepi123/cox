@@ -18,6 +18,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.modelServiceDiscover]: AuthProvidersManageScope,
   [WS_METHODS.modelServiceTest]: AuthProvidersManageScope,
+  [WS_METHODS.omoMemoryList]: AuthProvidersManageScope,
+  [WS_METHODS.omoMemoryRead]: AuthProvidersManageScope,
+  [WS_METHODS.omoMemoryWrite]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
@@ -81,6 +84,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;

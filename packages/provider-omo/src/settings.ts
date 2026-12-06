@@ -20,6 +20,20 @@ const OmoRoleModels = Schema.Record(Schema.String, TrimmedString)
     Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
   );
 
+const OmoRoleFallbackModels = Schema.Record(
+  Schema.String,
+  Schema.Array(TrimmedString).check(Schema.isMaxLength(8)),
+)
+  .check(Schema.makeFilter((roles) => Object.keys(roles).every(isOmoRoleName)))
+  .pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+    Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+  );
+
+export const OMO_TASK_MAX_DEPTH_MIN = 1;
+export const OMO_TASK_MAX_DEPTH_MAX = 4;
+export const OMO_TASK_DEFAULT_MAX_DEPTH = 2;
+
 export const OmoSettings = makeProviderSettingsSchema(
   {
     ...PiSettings.fields,
@@ -92,12 +106,24 @@ export const OmoSettings = makeProviderSettingsSchema(
     ),
     agentModels: OmoRoleModels,
     categoryModels: OmoRoleModels,
+    agentFallbacks: OmoRoleFallbackModels,
+    categoryFallbacks: OmoRoleFallbackModels,
     agentReasoning: OmoRoleReasoning.pipe(
       Schema.withDecodingDefault(Effect.succeed({})),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     categoryReasoning: OmoRoleReasoning.pipe(
       Schema.withDecodingDefault(Effect.succeed({})),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    taskMaxDepth: Schema.Int.check(
+      Schema.isBetween({ minimum: OMO_TASK_MAX_DEPTH_MIN, maximum: OMO_TASK_MAX_DEPTH_MAX }),
+    ).pipe(
+      Schema.withDecodingDefault(Effect.succeed(OMO_TASK_DEFAULT_MAX_DEPTH)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    taskWorktreeIsolation: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     modelServiceManaged: Schema.Boolean.pipe(
