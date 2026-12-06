@@ -19,6 +19,12 @@ A healthy session is retained; a stalled setup can be cancelled and replaced,
 while an in-progress snapshot synchronization is not restarted for duplicate
 network notices.
 
+A socket that died while the app was suspended gives no close event, so a
+mobile resume whose probe is still unanswered after 500 ms connects a
+replacement beside it. Whichever answers first wins: the live socket keeps
+its session and the replacement is closed, or the connected replacement takes
+over without the session on screen reading as disconnected.
+
 The ordinary descriptor, connection setup and snapshot synchronization budgets
 remain unchanged. Shortening retry backoff does not make an unavailable server
 reachable or bypass authentication. Session recovery only reconnects transport
