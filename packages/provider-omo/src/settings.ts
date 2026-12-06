@@ -1,6 +1,8 @@
 import {
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
+  OMO_REASONING_LEVELS,
+  OmoReasoningLevel,
   TrimmedString,
   OmoRoleName,
   OmoRoleReasoning,
@@ -20,9 +22,33 @@ const OmoRoleModels = Schema.Record(Schema.String, TrimmedString)
     Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
   );
 
+export const OmoRoleFallbackObject = Schema.Struct({
+  model: TrimmedString,
+  reasoning: Schema.optionalKey(OmoReasoningLevel),
+});
+export type OmoRoleFallbackObject = typeof OmoRoleFallbackObject.Type;
+
+export const OmoRoleFallbackEntry = Schema.Union([TrimmedString, OmoRoleFallbackObject]);
+export type OmoRoleFallbackEntry = typeof OmoRoleFallbackEntry.Type;
+
+export function omoFallbackModelSlug(entry: OmoRoleFallbackEntry): string {
+  return typeof entry === "string" ? entry : entry.model;
+}
+
+export function omoFallbackReasoning(entry: OmoRoleFallbackEntry): OmoReasoningLevel | undefined {
+  return typeof entry === "string" ? undefined : entry.reasoning;
+}
+
+export function normalizeOmoFallbackEntry(
+  model: string,
+  reasoning?: OmoReasoningLevel | "",
+): OmoRoleFallbackEntry {
+  return reasoning ? { model, reasoning } : model;
+}
+
 const OmoRoleFallbackModels = Schema.Record(
   Schema.String,
-  Schema.Array(TrimmedString).check(Schema.isMaxLength(8)),
+  Schema.Array(OmoRoleFallbackEntry).check(Schema.isMaxLength(8)),
 )
   .check(Schema.makeFilter((roles) => Object.keys(roles).every(isOmoRoleName)))
   .pipe(
@@ -56,6 +82,20 @@ export const OmoSettings = makeProviderSettingsSchema(
         title: "Default model",
         description: "OMO model ID or provider/model. Leave empty to inherit the native default.",
         providerSettingsForm: { placeholder: "provider/model", clearWhenEmpty: "omit" },
+      }),
+    ),
+    defaultReasoning: Schema.optionalKey(OmoReasoningLevel).pipe(
+      Schema.annotateKey({
+        title: "Default thinking strength",
+        description: "Default thinking strength for the default model and roles that inherit it.",
+        providerSettingsForm: {
+          control: "select",
+          clearWhenEmpty: "omit",
+          options: [
+            { value: "", label: "Model default" },
+            ...OMO_REASONING_LEVELS.map((value) => ({ value, label: value })),
+          ],
+        },
       }),
     ),
     modelProfile: Schema.Literals(OMO_MODEL_PROFILE_IDS).pipe(
@@ -142,6 +182,7 @@ export const OmoSettings = makeProviderSettingsSchema(
     order: [
       "provider",
       "model",
+      "defaultReasoning",
       "modelProfile",
       "automaticMemory",
       "apiKey",

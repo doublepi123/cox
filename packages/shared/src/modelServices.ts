@@ -9,6 +9,7 @@ import type {
   ModelServiceModelRef,
   ModelServiceProtocol,
   ModelServiceSource,
+  ProviderOptionDescriptor,
   ServerProviderModel,
   ProviderInstanceConfig,
   ServerSettings,
@@ -257,6 +258,19 @@ export function isModelServiceTargetAvailable(target: ModelServiceTarget): boole
   return target.model.available !== false && isModelServiceTargetCompatible(target);
 }
 
+export function modelServiceEffectiveDefaultTarget(
+  services: ServerSettings["modelServices"],
+  binding: ModelServiceBinding,
+): ModelServiceTarget | undefined {
+  const targets = modelServiceTargets(services, binding);
+  const defaultId = modelServiceDefaultRuntimeId(binding);
+  return (
+    (defaultId
+      ? targets.find((target) => target.id === defaultId && isModelServiceTargetAvailable(target))
+      : undefined) ?? targets.find(isModelServiceTargetAvailable)
+  );
+}
+
 export function isModelServiceTargetCompatible(target: ModelServiceTarget): boolean {
   return (
     target.service.enabled &&
@@ -306,6 +320,7 @@ export function multiSourceModelServiceBinding(
     modelIds: [],
     sources: [source],
     ...(defaultModelRef ? { defaultModelRef } : {}),
+    ...(binding.defaultReasoning ? { defaultReasoning: binding.defaultReasoning } : {}),
     legacyAliases: modelServiceTargets(services, binding).map((target) => ({
       id: target.id,
       model: target.ref,
@@ -382,9 +397,56 @@ export function modelServiceProviderModels(
   }));
 }
 
+const MODEL_SERVICE_REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
+  "reasoningEffort",
+  "effort",
+  "thinking",
+  "reasoning_effort",
+  "variant",
+]);
+
+export function modelServiceReasoningDescriptor(
+  driver: string,
+  capabilities: ModelCapabilities | null | undefined,
+): Extract<ProviderOptionDescriptor, { type: "select" }> | undefined {
+  return modelServiceAgentCapabilities(driver, capabilities ?? null)?.optionDescriptors?.find(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+      descriptor.type === "select" && MODEL_SERVICE_REASONING_DESCRIPTOR_IDS.has(descriptor.id),
+  );
+}
+
+function applyDefaultReasoningToCapabilities(
+  capabilities: ModelCapabilities | undefined,
+  defaultReasoning: string | undefined,
+): ModelCapabilities | undefined {
+  if (!capabilities?.optionDescriptors || !defaultReasoning) return capabilities;
+  const target = capabilities.optionDescriptors.find(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+      descriptor.type === "select" && MODEL_SERVICE_REASONING_DESCRIPTOR_IDS.has(descriptor.id),
+  );
+  if (!target || !target.options.some((option) => option.id === defaultReasoning))
+    return capabilities;
+  return {
+    ...capabilities,
+    optionDescriptors: capabilities.optionDescriptors.map((descriptor) =>
+      descriptor !== target
+        ? descriptor
+        : {
+            ...target,
+            currentValue: defaultReasoning,
+            options: target.options.map((option) => {
+              const { isDefault: _previous, ...rest } = option;
+              return option.id === defaultReasoning ? { ...rest, isDefault: true } : rest;
+            }),
+          },
+    ),
+  };
+}
+
 export function modelServiceAgentCapabilities(
   driver: string,
   capabilities: ModelCapabilities | null,
+  defaultReasoning?: string,
 ): ModelCapabilities | undefined {
   const nativeThinkingDriver =
     driver === "pi" || driver === "omo" || driver === "omp" || driver === "dsh";
@@ -452,9 +514,11 @@ export function modelServiceAgentCapabilities(
           ],
         }),
   };
-  return driver === "codex"
-    ? withCodexUltraCapabilities(mapped)
-    : driver === "claudeAgent"
-      ? (withClaudeUltracodeCapabilities(mapped) ?? undefined)
-      : mapped;
+  const resolved =
+    driver === "codex"
+      ? withCodexUltraCapabilities(mapped)
+      : driver === "claudeAgent"
+        ? (withClaudeUltracodeCapabilities(mapped) ?? undefined)
+        : mapped;
+  return applyDefaultReasoningToCapabilities(resolved, defaultReasoning);
 }

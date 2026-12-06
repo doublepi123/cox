@@ -7,9 +7,12 @@ import {
   modelServiceAgentCapabilities,
   modelServiceCandidateProtocols,
   modelServiceDisplayName,
+  modelServiceEffectiveDefaultTarget,
   modelServiceProviderModels,
   modelServiceModelSlug,
+  modelServiceReasoningDescriptor,
   modelServiceUpstreamProtocol,
+  multiSourceModelServiceBinding,
 } from "./modelServices.ts";
 
 const id = ModelServiceId.make("shared");
@@ -431,5 +434,67 @@ describe("central model settings", () => {
           (descriptor) => descriptor.id === "ultracode",
         ),
       ).not.toBe(true);
+  });
+
+  it("applies defaultReasoning to supported agent reasoning descriptors and preserves it across multi-source promotion", () => {
+    const capabilities = {
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select" as const,
+          currentValue: "medium",
+          options: [
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+            { id: "max", label: "Max" },
+          ],
+        },
+      ],
+    };
+    const omoCaps = modelServiceAgentCapabilities("omo", capabilities, "high");
+    expect(omoCaps?.optionDescriptors?.[0]).toEqual({
+      id: "thinking",
+      label: "Reasoning",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High", isDefault: true },
+        { id: "max", label: "Max" },
+      ],
+    });
+    const codexUltra = modelServiceAgentCapabilities("codex", capabilities, "ultra");
+    expect(codexUltra?.optionDescriptors?.[0]).toMatchObject({
+      id: "reasoningEffort",
+      currentValue: "ultra",
+      options: [
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+        { id: "max", label: "Max" },
+        { id: "ultra", isDefault: true },
+      ],
+    });
+    expect(
+      modelServiceAgentCapabilities("omo", capabilities, "unsupported")?.optionDescriptors?.[0],
+    ).toMatchObject({
+      currentValue: "medium",
+      options: [{ id: "medium", isDefault: true }, { id: "high" }, { id: "max" }],
+    });
+
+    const promoted = multiSourceModelServiceBinding(
+      {
+        serviceId: id,
+        modelIds: [],
+        defaultModel: "Vendor/Exact",
+        defaultReasoning: "high",
+      },
+      { [id]: service },
+    );
+    expect(promoted.defaultReasoning).toBe("high");
+    expect(modelServiceEffectiveDefaultTarget({ [id]: service }, promoted)?.id).toBe(
+      promoted.legacyAliases?.[0]?.id,
+    );
+    expect(modelServiceReasoningDescriptor("omo", capabilities)?.id).toBe("thinking");
   });
 });

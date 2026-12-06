@@ -107,6 +107,79 @@ describe("bound text generation defaults", () => {
     ).toBe(selection);
   });
 
+  it("attaches bound and independent defaultReasoning options to default selections when supported", () => {
+    const omoInstance = ProviderInstanceId.make("omo");
+    const omoDriver = ProviderDriverKind.make("omo");
+    const reasoningService = decodeModelService({
+      ...service,
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thinking",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                  { id: "xhigh", label: "Extra High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const bound = textGenerationModelSelectionForInstance(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        modelServices: { [serviceId]: reasoningService },
+        providerInstances: {
+          [omoInstance]: {
+            driver: omoDriver,
+            enabled: true,
+            config: {},
+            modelService: {
+              serviceId,
+              modelIds: [],
+              defaultModel: "gpt-6.2-sol",
+              defaultReasoning: "xhigh",
+            },
+          },
+        },
+      },
+      omoInstance,
+      omoDriver,
+    );
+    expect(bound).toEqual(
+      createModelSelection(omoInstance, "cox/gpt-6.2-sol", [{ id: "thinking", value: "xhigh" }]),
+    );
+
+    const independent = textGenerationModelSelectionForInstance(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [omoInstance]: {
+            driver: omoDriver,
+            enabled: true,
+            config: {
+              provider: "openai",
+              model: "gpt-6.2-sol",
+              defaultReasoning: "high",
+            },
+          },
+        },
+      },
+      omoInstance,
+      omoDriver,
+    );
+    expect(independent).toEqual(
+      createModelSelection(omoInstance, "openai/gpt-6.2-sol", [{ id: "thinking", value: "high" }]),
+    );
+  });
+
   it("selects an enabled OMP binding when the default text provider is disabled", () => {
     const ompId = ProviderInstanceId.make("omp");
     const bound = settings.providerInstances[instanceId];

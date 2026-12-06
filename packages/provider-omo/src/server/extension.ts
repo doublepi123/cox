@@ -98,7 +98,14 @@ export default async function coxOmo(pi) {
         const model = ctx.modelRegistry.getAvailable().find(model => model.provider + "/" + model.id === selection.model);
         if (!model || !(await pi.setSessionModel(model))) throw new Error("OMO Native could not restore the selected Cox model.");
       }
-      if (selection.thinking) pi.setSessionThinkingLevel(selection.thinking);
+      if (selection.thinking) {
+        pi.setSessionThinkingLevel(selection.thinking);
+      } else if (process.env.COX_OMO_DEFAULT_REASONING) {
+        const entries = (await ctx.sessionManager?.getEntries?.()) || [];
+        if (!entries.some(entry => entry.type === "message")) {
+          pi.setSessionThinkingLevel(process.env.COX_OMO_DEFAULT_REASONING);
+        }
+      }
     } catch (error) {
       selectionError = error instanceof Error ? error.message : String(error);
       ctx.abort("system");
@@ -251,7 +258,21 @@ export default async function coxOmo(pi) {
       for (const group of ["agents", "categories"]) {
         const explicit = new Set(fixed[group] || []);
         for (const [name, role] of Object.entries(config[group] || {})) {
-          if (!explicit.has(name) && Array.isArray(role.models)) role.models.splice(0, role.models.length, selected);
+          if (!explicit.has(name) && Array.isArray(role.models)) {
+            const first = role.models[0];
+            const firstReasoning = first && typeof first === "object" ? first.reasoning : undefined;
+            const tail = role.models
+              .slice(1)
+              .filter(entry => (typeof entry === "string" ? entry : entry?.model) !== selected);
+            role.models.splice(
+              0,
+              role.models.length,
+              ...(tail.length > 0
+                ? [firstReasoning ? { model: selected, reasoning: firstReasoning } : selected, ...tail]
+                : [selected]),
+            );
+            role.models_distribution = role.models.length > 1 ? "sequential" : "round_robin";
+          }
         }
       }
     }

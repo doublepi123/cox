@@ -82,6 +82,7 @@ const loadFactory = async () => {
 
 async function fixture(
   options: {
+    readonly config?: object;
     readonly environment?: NodeJS.ProcessEnv;
     readonly register?: (pi: Pi) => void;
     readonly lifecycle?: object;
@@ -93,7 +94,10 @@ async function fixture(
   const rpcs = new Map<string, () => unknown>();
   const factory = await loadFactory();
   const component = await factory({
-    config: { categories: { quick: { models: ["cox/configured"] } }, memory: { enabled: false } },
+    config: options.config ?? {
+      categories: { quick: { models: ["cox/configured"] } },
+      memory: { enabled: false },
+    },
     env: {
       COX_OMO_MEMORY_HOME: "/fixture/cox/instance/memory",
       COX_OMO_ALLOWED_MODELS: JSON.stringify(["cox/main", "cox/switched", "cox/configured"]),
@@ -351,6 +355,24 @@ describe("Cox native global memory", () => {
       },
     });
     expect(() => foreign.component.loadConfig()).toThrow("outside");
+
+    const objectQuick = await fixture({
+      config: {
+        categories: {
+          quick: {
+            models: [{ model: "cox/configured", reasoning: "low" }, "cox/main"],
+            models_distribution: "sequential",
+          },
+        },
+      },
+      environment: { COX_OMO_FIXED_ROLES: '{"categories":["quick"]}' },
+    });
+    expect(objectQuick.component.loadConfig().config.memory.facts.model).toBe("cox/configured");
+    expect(objectQuick.component.loadConfig().config.categories["cox-memory"]).toEqual({
+      models: ["cox/configured"],
+      models_distribution: "round_robin",
+      reasoning: "low",
+    });
   });
 
   it("does not allow independent configurations to use ambient background model credentials", async () => {

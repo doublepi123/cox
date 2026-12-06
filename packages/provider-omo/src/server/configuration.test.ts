@@ -5,7 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { OmoSettings } from "../settings.ts";
-import { omoEnvironment, omoTaskConfiguration, prepareOmoConfiguration } from "./configuration.ts";
+import {
+  buildOmoTaskConfiguration,
+  omoEnvironment,
+  omoTaskConfiguration,
+  prepareOmoConfiguration,
+} from "./configuration.ts";
 
 const settings = Schema.decodeSync(OmoSettings);
 const unknownSettings = Schema.decodeUnknownSync(OmoSettings);
@@ -236,6 +241,89 @@ describe("OMO model configuration", () => {
       isolation: { enabled: true },
       resume_children: true,
     });
+  });
+
+  it("serializes per-fallback thinking strengths without leaking primary reasoning and inherits defaultReasoning", () => {
+    const result = buildOmoTaskConfiguration(
+      settings({
+        provider: "cox",
+        model: "gpt-sol",
+        defaultReasoning: "high",
+        modelServiceManaged: true,
+        customModels: [
+          {
+            slug: "cox/gpt-sol",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thinking",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                    { id: "xhigh", label: "Extra High" },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            slug: "cox/claude-backup",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thinking",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            slug: "cox/plain-backup",
+          },
+        ],
+        agentModels: { explore: "cox/gpt-sol" },
+        agentReasoning: { explore: "xhigh" },
+        agentFallbacks: {
+          explore: [
+            { model: "cox/claude-backup", reasoning: "medium" },
+            { model: "cox/plain-backup", reasoning: "xhigh" },
+          ],
+          librarian: ["cox/claude-backup"],
+        },
+      }),
+      "/tasks",
+    );
+
+    expect(result.config.agents.explore).toEqual({
+      models: [
+        { model: "cox/gpt-sol", reasoning: "xhigh" },
+        { model: "cox/claude-backup", reasoning: "medium" },
+        "cox/plain-backup",
+      ],
+      models_distribution: "sequential",
+    });
+    expect(result.config.agents.librarian).toEqual({
+      models: [{ model: "cox/gpt-sol", reasoning: "high" }, "cox/claude-backup"],
+      models_distribution: "sequential",
+    });
+    expect(result.config.categories.quick).toEqual({
+      models: ["cox/gpt-sol"],
+      models_distribution: "round_robin",
+      reasoning: "high",
+    });
+    expect(result.ignoredReasoning).toEqual(["agent explore (xhigh on cox/plain-backup)"]);
+    expect(
+      omoEnvironment(settings({ defaultReasoning: "xhigh" }), {
+        COX_OMO_DEFAULT_REASONING: "low",
+      }).COX_OMO_DEFAULT_REASONING,
+    ).toBe("xhigh");
   });
 
   it("assigns both native deep lanes and preserves saved deep selections through the alias", () => {

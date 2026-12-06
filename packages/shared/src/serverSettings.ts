@@ -31,6 +31,7 @@ import {
   isModelServiceTargetAvailable,
   modelServiceDefaultRuntimeId,
   modelServiceModelSlug,
+  modelServiceReasoningDescriptor,
   modelServiceTargets,
 } from "./modelServices.ts";
 import * as Equal from "effect/Equal";
@@ -90,14 +91,25 @@ export function textGenerationModelSelectionForInstance(
       .filter(isModelServiceTargetAvailable)
       .map((model) => ({ ...model, slug: modelServiceModelSlug(driver, model.id) }));
     if (selection && available.some((model) => model.slug === selection.model)) return selection;
+    const defaultRuntimeId = modelServiceDefaultRuntimeId(binding);
     const model =
-      available.find((model) => model.id === modelServiceDefaultRuntimeId(binding)) ??
+      available.find((model) => model.id === defaultRuntimeId) ??
       available.find(
         (model) => threadDefault?.instanceId === instanceId && model.slug === threadDefault.model,
       ) ??
       available.find((model) => model.slug === preferred) ??
       available[0];
-    return model ? createModelSelection(instanceId, model.slug) : null;
+    if (!model) return null;
+    const defaultReasoning = binding.defaultReasoning;
+    const descriptor =
+      defaultReasoning && model.id === (defaultRuntimeId ?? available[0]?.id)
+        ? modelServiceReasoningDescriptor(driver, model.model.capabilities)
+        : undefined;
+    const defaultOptions =
+      defaultReasoning && descriptor?.options.some((option) => option.id === defaultReasoning)
+        ? [{ id: descriptor.id, value: defaultReasoning }]
+        : undefined;
+    return createModelSelection(instanceId, model.slug, defaultOptions);
   }
   if (
     selection &&
@@ -106,19 +118,41 @@ export function textGenerationModelSelectionForInstance(
       resolveSelectableModel(driver, selection.model, models) !== null)
   )
     return selection;
-  const config = instance?.config as { customModels?: unknown } | undefined;
+  const config = instance?.config as
+    | { customModels?: unknown; model?: unknown; provider?: unknown; defaultReasoning?: unknown }
+    | undefined;
   if (
     threadDefault?.instanceId === instanceId &&
     readCustomModelEntries(config?.customModels).some((entry) => entry.slug === threadDefault.model)
   ) {
     return threadDefault;
   }
+  const configuredModel =
+    typeof config?.model === "string" && config.model.trim()
+      ? typeof config.provider === "string" &&
+        config.provider.trim() &&
+        !config.model.trim().startsWith(`${config.provider.trim()}/`)
+        ? `${config.provider.trim()}/${config.model.trim()}`
+        : config.model.trim()
+      : undefined;
   const model =
+    (configuredModel
+      ? (resolveSelectableModel(driver, configuredModel, models ?? []) ??
+        (!models?.length ? configuredModel : null))
+      : null) ??
     resolveSelectableModel(driver, preferred, models ?? []) ??
     models?.find((model) => model.isDefault)?.slug ??
     models?.[0]?.slug ??
     preferred;
-  return createModelSelection(instanceId, model);
+  const configuredReasoning =
+    typeof config?.defaultReasoning === "string" && config.defaultReasoning.trim()
+      ? config.defaultReasoning.trim()
+      : undefined;
+  const independentOptions =
+    configuredReasoning && (driver === "omo" || driver === "pi" || driver === "omp")
+      ? [{ id: "thinking", value: configuredReasoning }]
+      : undefined;
+  return createModelSelection(instanceId, model, independentOptions);
 }
 
 export function fallbackTextGenerationModelSelection(

@@ -8,8 +8,11 @@ import { createServer } from "node:http";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "@t3tools/provider-pi/server";
+import * as Schema from "effect/Schema";
 import { buildOmoLaunch, OMO_EXTENSION_SOURCE } from "./extension.ts";
+import { omoTaskConfiguration } from "./configuration.ts";
 import { makeOmoRpcConnection } from "./runtime.ts";
+import { OmoSettings } from "../settings.ts";
 
 const sseText = (content: string) =>
   `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "selected", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n` +
@@ -244,6 +247,273 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
             }
           }
           expect(sawBrowserStopEvent).toBe(true);
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      );
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
+
+it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
+  "applies defaultReasoning on fresh session startup and executes per-fallback thinking strength on 429 fallback",
+  async () => {
+    const decodeOmoSettings = Schema.decodeSync(OmoSettings);
+    const seenRequests: Array<{ readonly model: string; readonly reasoningEffort: unknown }> = [];
+    let mainTurn = 0;
+
+    const server = createServer((request, response) => {
+      let body = "";
+      request.setEncoding("utf8").on("data", (chunk) => {
+        body += String(chunk);
+      });
+      request.on("end", () => {
+        const parsed = JSON.parse(body) as {
+          readonly model?: string;
+          readonly reasoning_effort?: unknown;
+        };
+        seenRequests.push({
+          model: String(parsed.model ?? ""),
+          reasoningEffort: parsed.reasoning_effort,
+        });
+
+        if (parsed.model === "primary") {
+          response.writeHead(429, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({
+              error: { type: "rate_limit_error", message: "primary rate limited" },
+            }),
+          );
+          return;
+        }
+
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        if (parsed.model === "backup") {
+          response.end(sseText("FALLBACK_MEDIUM_OK"));
+          return;
+        }
+
+        mainTurn += 1;
+        if (mainTurn === 1) {
+          response.end(
+            sseToolCall("call_task_1", "task", {
+              subagent_type: "explore",
+              prompt: "Check fallback reasoning effort",
+              task_summary: "Check fallback reasoning effort",
+              run_in_background: false,
+            }),
+          );
+          return;
+        }
+        response.end(sseText("MAIN_AFTER_FALLBACK_OK"));
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Fixture port missing");
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const temporary = yield* fs.makeTempDirectoryScoped({
+            prefix: "cox-omo-fallback-reasoning-",
+          });
+          const agent = path.join(temporary, "agent");
+          yield* fs.makeDirectory(agent);
+          const extensionPath = path.join(temporary, "cox.ts");
+          yield* fs.writeFileString(extensionPath, OMO_EXTENSION_SOURCE);
+          yield* fs.writeFileString(
+            path.join(temporary, "pi-t3-mcp-extension.ts"),
+            PI_T3_MCP_EXTENSION_SOURCE,
+          );
+          yield* fs.writeFileString(
+            path.join(agent, "settings.json"),
+            JSON.stringify({
+              enabledBuiltinExtensions: ["permission-system"],
+              retry: { enabled: true, modelFallback: true, maxRetries: 0, baseDelayMs: 1 },
+              defaultProvider: "cox",
+              defaultModel: "main",
+            }),
+          );
+          const thinkingLevelMap = {
+            off: "none",
+            minimal: "minimal",
+            low: "low",
+            medium: "medium",
+            high: "high",
+            xhigh: "xhigh",
+            max: "max",
+          };
+          yield* fs.writeFileString(
+            path.join(agent, "models.json"),
+            JSON.stringify({
+              providers: {
+                cox: {
+                  baseUrl: `http://127.0.0.1:${address.port}/v1`,
+                  api: "openai-completions",
+                  apiKey: "offline-fixture",
+                  models: [
+                    {
+                      id: "main",
+                      name: "main",
+                      reasoning: true,
+                      defaultThinkingLevel: "high",
+                      thinkingLevelMap,
+                      contextWindow: 200000,
+                      maxTokens: 1024,
+                    },
+                    {
+                      id: "primary",
+                      name: "primary",
+                      reasoning: true,
+                      thinkingLevelMap,
+                      contextWindow: 200000,
+                      maxTokens: 1024,
+                    },
+                    {
+                      id: "backup",
+                      name: "backup",
+                      reasoning: true,
+                      thinkingLevelMap,
+                      contextWindow: 200000,
+                      maxTokens: 1024,
+                    },
+                  ],
+                },
+              },
+            }),
+          );
+
+          const taskConfig = omoTaskConfiguration(
+            decodeOmoSettings({
+              provider: "cox",
+              model: "main",
+              defaultReasoning: "high",
+              modelServiceManaged: true,
+              customModels: [
+                {
+                  slug: "cox/main",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "thinking",
+                        label: "Reasoning",
+                        type: "select",
+                        options: [
+                          { id: "medium", label: "Medium" },
+                          { id: "high", label: "High" },
+                          { id: "xhigh", label: "Extra High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+                {
+                  slug: "cox/primary",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "thinking",
+                        label: "Reasoning",
+                        type: "select",
+                        options: [
+                          { id: "high", label: "High" },
+                          { id: "xhigh", label: "Extra High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+                {
+                  slug: "cox/backup",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "thinking",
+                        label: "Reasoning",
+                        type: "select",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "medium", label: "Medium" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+              agentModels: { explore: "cox/primary" },
+              agentReasoning: { explore: "xhigh" },
+              agentFallbacks: {
+                explore: [{ model: "cox/backup", reasoning: "medium" }],
+              },
+            }),
+            path.join(agent, "tasks"),
+          );
+
+          const launch = buildOmoLaunch({
+            launchArgs: ["--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes"],
+            environment: {
+              HOME: temporary,
+              USERPROFILE: temporary,
+              PATH: process.env.PATH,
+              TMPDIR: process.env.TMPDIR,
+              XDG_CONFIG_HOME: temporary,
+              XDG_CACHE_HOME: temporary,
+              OMO_CODING_AGENT_DIR: agent,
+              SENPI_CODING_AGENT_DIR: agent,
+              OMO_RUNTIME: "node",
+              COX_OMO_AUTOMATIC_MEMORY: "0",
+              COX_OMO_MANAGED_MODELS: "1",
+              COX_OMO_DEFAULT_REASONING: "high",
+              COX_OMO_ALLOWED_MODELS: JSON.stringify(["cox/main", "cox/primary", "cox/backup"]),
+              COX_OMO_TASK_CONFIG: JSON.stringify(taskConfig),
+              COX_OMO_FIXED_ROLES: JSON.stringify({ agents: ["explore"], categories: [] }),
+              CI: "1",
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: path.join(temporary, "gitconfig"),
+            },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("omo"),
+              model: "cox/main",
+              options: [],
+            },
+            mcpSession: undefined,
+            extensionPath,
+            runtimeMode: "full-access",
+            disableTools: false,
+          });
+
+          const connection = yield* makeOmoRpcConnection({
+            command: process.execPath,
+            args: [process.env.COX_OMO_NPM_TEST_LAUNCHER!, ...launch.args],
+            cwd: temporary,
+            env: launch.env,
+          });
+
+          const state = (yield* connection.request({ type: "get_state" })) as {
+            readonly thinkingLevel?: string;
+          };
+          expect(state.thinkingLevel).toBe("high");
+
+          yield* connection.request({ type: "prompt", message: "Delegate explore with fallback" });
+          while (true) {
+            const event = yield* Queue.take(connection.events);
+            if (event.type === "agent_settled") break;
+          }
+
+          expect(seenRequests.find((entry) => entry.model === "main")?.reasoningEffort).toBe(
+            "high",
+          );
+          expect(seenRequests.filter((entry) => entry.model === "primary")).toContainEqual({
+            model: "primary",
+            reasoningEffort: "xhigh",
+          });
+          expect(seenRequests.filter((entry) => entry.model === "backup")).toContainEqual({
+            model: "backup",
+            reasoningEffort: "medium",
+          });
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
     } finally {

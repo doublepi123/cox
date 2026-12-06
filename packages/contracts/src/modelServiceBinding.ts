@@ -27,6 +27,7 @@ export const ModelServiceBinding = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   defaultModel: Schema.optionalKey(TrimmedNonEmptyString),
+  defaultReasoning: Schema.optionalKey(TrimmedNonEmptyString),
   sources: Schema.optionalKey(Schema.NonEmptyArray(ModelServiceSource)),
   defaultModelRef: Schema.optionalKey(ModelServiceModelRef),
   legacyAliases: Schema.optionalKey(

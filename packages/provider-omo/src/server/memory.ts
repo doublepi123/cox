@@ -26,7 +26,10 @@ async function createCoxOmoMemoryComponent(options) {
   const memoryConfig = native => {
     const quick = config.categories?.quick;
     const fixed = new Set(JSON.parse(environment.COX_OMO_FIXED_ROLES || "{}").categories || []);
-    const explicit = fixed.has("quick") ? quick?.models?.[0] : undefined;
+    const rawExplicit = fixed.has("quick") ? quick?.models?.[0] : undefined;
+    const explicit = typeof rawExplicit === "string" ? rawExplicit : rawExplicit?.model;
+    const quickReasoning =
+      quick?.reasoning ?? (typeof rawExplicit === "object" ? rawExplicit?.reasoning : undefined);
     const model = managed ? explicit || selected : undefined;
     if (managed && model && !allowed.has(model)) throw new Error("The memory model is outside this Cox binding.");
     const background = enabled && managed && typeof model === "string";
@@ -50,7 +53,7 @@ async function createCoxOmoMemoryComponent(options) {
           "cox-memory": {
             models: model ? [model] : [],
             models_distribution: "round_robin",
-            ...(quick?.reasoning ? { reasoning: quick.reasoning } : {}),
+            ...(quickReasoning ? { reasoning: quickReasoning } : {}),
           },
         },
       },
