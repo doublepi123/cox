@@ -1421,6 +1421,7 @@ function ProviderInstanceRow({
             <ModelServiceBindingSection
               key={instanceId}
               environmentId={environmentId}
+              instanceId={instanceId}
               instance={instance}
               readOnly={readOnly}
               onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}

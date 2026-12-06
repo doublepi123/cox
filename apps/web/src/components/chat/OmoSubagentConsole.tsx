@@ -71,33 +71,42 @@ export function OmoSubagentConsole({
     };
   }, [inspect, environmentId, threadId, subagentId]);
 
-  const act = async (action: "send" | "stop") => {
+  const act = async (action: "send" | "stop" | "redispatch") => {
     if (lock.current || inactive || snapshot === null) return;
     const text = message.trim();
     if (action === "send" && (!snapshot.canSend || !text)) return;
     if (action === "stop" && !snapshot.canStop) return;
+    if (action === "redispatch" && snapshot.canRedispatch !== true) return;
     lock.current = true;
     setBusy(true);
     setFeedback(undefined);
     const current = ++generation.current;
     const result =
-      action === "send"
-        ? await runConsole({
-            environmentId,
-            input: { threadId, subagentId, action, message: text },
-          })
-        : await interrupt({ environmentId, input: { threadId, subagentId } });
+      action === "stop"
+        ? await interrupt({ environmentId, input: { threadId, subagentId } })
+        : action === "send"
+          ? await runConsole({
+              environmentId,
+              input: { threadId, subagentId, action: "send", message: text },
+            })
+          : await runConsole({
+              environmentId,
+              input: { threadId, subagentId, action: "redispatch" },
+            });
     if (current !== generation.current) return;
     lock.current = false;
     setBusy(false);
     if (result._tag === "Success") {
       if (action === "send") setMessage("");
-      else setSnapshot({ ...snapshot, canSend: false, canStop: false });
+      else if (action === "stop") setSnapshot({ ...snapshot, canSend: false, canStop: false });
+      else setSnapshot({ ...snapshot, canRedispatch: false });
       setFeedback({
         text:
           action === "send"
             ? t("Message accepted for this subagent.")
-            : t("Stop requested for this subagent."),
+            : action === "stop"
+              ? t("Stop requested for this subagent.")
+              : t("Redispatch requested for this subagent."),
       });
     } else {
       setSnapshot({ ...snapshot, canSend: false, canStop: false });
@@ -142,7 +151,18 @@ export function OmoSubagentConsole({
                   key={entry.index}
                   className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
                 >
-                  {entry.kind === "tool" ? (entry.toolName ?? entry.text) : entry.text}
+                  {entry.kind === "tool" ? (
+                    <span className="grid gap-0.5">
+                      {entry.toolName ? (
+                        <span className="font-medium">{entry.toolName}</span>
+                      ) : null}
+                      {entry.text !== entry.toolName ? (
+                        <span className="font-mono text-2xs">{entry.text}</span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    entry.text
+                  )}
                 </li>
               ))}
             </ol>
@@ -152,12 +172,12 @@ export function OmoSubagentConsole({
           {transcript?.truncated ? (
             <p>{t("The engine returned only part of this transcript.")}</p>
           ) : null}
-          {!snapshot.canSend && !snapshot.canStop ? (
+          {!snapshot.canSend && !snapshot.canStop && !snapshot.canRedispatch ? (
             <p>{t("This subagent is read-only.")}</p>
           ) : null}
         </div>
       ) : null}
-      {!inactive && (snapshot?.canSend || snapshot?.canStop) ? (
+      {!inactive && (snapshot?.canSend || snapshot?.canStop || snapshot?.canRedispatch) ? (
         <div className="space-y-1">
           {snapshot.canSend ? (
             <div>
@@ -192,6 +212,17 @@ export function OmoSubagentConsole({
                 onClick={() => void act("stop")}
               >
                 {t("Stop only this subagent")}
+              </Button>
+            ) : null}
+            {snapshot.canRedispatch ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void act("redispatch")}
+              >
+                {t("Redispatch subagent")}
               </Button>
             ) : null}
           </div>

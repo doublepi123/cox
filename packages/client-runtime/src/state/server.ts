@@ -703,6 +703,18 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverPrepareTriage,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    omoMemoryList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:omo-memory-list",
+      tag: WS_METHODS.omoMemoryList,
+    }),
+    omoMemoryRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:omo-memory-read",
+      tag: WS_METHODS.omoMemoryRead,
+    }),
+    omoMemoryWrite: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:omo-memory-write",
+      tag: WS_METHODS.omoMemoryWrite,
+    }),
     databaseStorage,
     databaseCompactionRecommendations,
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {

@@ -7,6 +7,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { Button } from "./ui/button";
+import { XIcon } from "lucide-react";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { announcedRun, isDetailBehindShell } from "./chat/threadActivityAnnouncement";
 import {
@@ -306,6 +308,7 @@ import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+import { OmoSubagentConsole } from "./chat/OmoSubagentConsole";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
@@ -562,6 +565,10 @@ export default function ChatView(props: ChatViewProps) {
     label: "load earlier thread history",
     reportFailure: false,
   });
+  const stopOmoBrowser = useAtomCommand(threadEnvironment.stopOmoBrowser, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -599,6 +606,10 @@ export default function ChatView(props: ChatViewProps) {
           updatedAt: fallbackUpdatedAt,
           lastVisitedAt: fallbackLastVisitedAt,
         });
+  const [dismissedOmoWidgets, setDismissedOmoWidgets] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [omoBrowserStopFeedback, setOmoBrowserStopFeedback] = useState("");
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
@@ -1463,8 +1474,24 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderStatus;
   const activeProviderSession =
     serverProjection?.providerSessions.findLast(
+      (session) =>
+        activeProviderThread?.providerSessionId != null &&
+        session.id === activeProviderThread.providerSessionId,
+    ) ??
+    serverProjection?.providerSessions.findLast(
       (session) => session.providerInstanceId === conversationProviderStatus?.instanceId,
-    ) ?? null;
+    ) ??
+    null;
+  const omoChildConsoleTarget =
+    activeThread?.lineage.relationshipToParent === "subagent" &&
+    activeThread.lineage.parentThreadId !== null &&
+    activeThread.forkedFrom?.type === "node" &&
+    activeProviderSession?.driver === "omo"
+      ? {
+          threadId: activeThread.lineage.parentThreadId,
+          subagentId: activeThread.forkedFrom.nodeId,
+        }
+      : null;
   const supportsConversationRollback =
     canOperateThread &&
     conversationProviderStatus !== null &&
@@ -2814,6 +2841,87 @@ export default function ChatView(props: ChatViewProps) {
       )?.displayName,
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
+    const omoWidgetItems = (activeProviderSession?.extensionWidgets ?? []).flatMap((widget) => {
+      const signature = JSON.stringify(widget.lines);
+      const dismissalKey = `${widget.key}:${signature}`;
+      if (dismissedOmoWidgets.has(dismissalKey)) return [];
+      return [
+        {
+          id: `omo-widget:${dismissalKey}`,
+          variant: "info" as const,
+          icon: <span aria-hidden>◎</span>,
+          title: t("Extension widget"),
+          children: <div className="whitespace-pre-wrap text-xs">{widget.lines.join("\n")}</div>,
+          actions: (
+            <div className="flex flex-wrap gap-2">
+              {(widget.actions ?? []).map((action) => (
+                <Button
+                  key={action.command}
+                  size="compact"
+                  variant="outline"
+                  onClick={() => {
+                    composerRef.current?.insertTextAtEnd(action.command);
+                  }}
+                >
+                  {action.label}
+                </Button>
+              ))}
+              <Button
+                size="compact"
+                variant="ghost"
+                aria-label={t("Dismiss widget")}
+                onClick={() =>
+                  setDismissedOmoWidgets((current) => new Set(current).add(dismissalKey))
+                }
+              >
+                <XIcon aria-hidden className="size-3.5" />
+              </Button>
+            </div>
+          ),
+        } satisfies ComposerBannerStackItem,
+      ];
+    });
+    const browserState = activeProviderSession?.omoBrowserState ?? null;
+    const omoBrowserItems: ComposerBannerStackItem[] = browserState
+      ? [
+          {
+            id: `omo-browser:${browserState.engine}:${browserState.status}:${browserState.url ?? ""}`,
+            variant: "info",
+            icon: <span aria-hidden>◎</span>,
+            title: t("OMO Browser Bridge · {engine} · {status}", {
+              engine: browserState.engine,
+              status: browserState.status,
+            }),
+            description: [browserState.title, browserState.url].filter(Boolean).join(" · "),
+            actions:
+              !browserState.stopped &&
+              browserState.status !== "stopped" &&
+              activeThreadId !== null ? (
+                <Button
+                  size="compact"
+                  variant="destructive-outline"
+                  onClick={async () => {
+                    const result = await stopOmoBrowser({
+                      environmentId,
+                      input: { threadId: activeThreadId },
+                    });
+                    setOmoBrowserStopFeedback(
+                      result._tag === "Success"
+                        ? t("Browser stop requested.")
+                        : t("Could not stop browser."),
+                    );
+                  }}
+                >
+                  {t("Stop browser")}
+                </Button>
+              ) : omoBrowserStopFeedback ? (
+                <span role="status" className="text-xs">
+                  {omoBrowserStopFeedback}
+                </span>
+              ) : undefined,
+          },
+        ]
+      : [];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const freshSessionItems =
       freshSessionAvailable && freshSessionArmed && activePendingApproval === null
@@ -2825,6 +2933,8 @@ export default function ChatView(props: ChatViewProps) {
         ...fallbackItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
+        ...omoBrowserItems,
+        ...omoWidgetItems,
         ...usageLimitsItems,
         ...freshSessionItems,
         ...systemComposerBannerItems,
@@ -2835,6 +2945,8 @@ export default function ChatView(props: ChatViewProps) {
       ...fallbackItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
+      ...omoBrowserItems,
+      ...omoWidgetItems,
       ...usageLimitsItems,
       ...freshSessionItems,
       ...systemComposerBannerItems,
@@ -3778,6 +3890,13 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {omoChildConsoleTarget ? (
+                      <OmoSubagentConsole
+                        environmentId={environmentId}
+                        threadId={omoChildConsoleTarget.threadId}
+                        subagentId={omoChildConsoleTarget.subagentId}
+                      />
+                    ) : null}
                     <div className="relative w-full">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

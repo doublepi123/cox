@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type ModelServiceBinding,
   type ProviderInstanceConfig,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -20,11 +21,13 @@ import { OmoSettingsSection, omoBoundRoleModels } from "./OmoSettingsSection";
 
 export function ModelServiceBindingSection({
   environmentId,
+  instanceId,
   instance,
   readOnly,
   onUpdate,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly instanceId?: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly readOnly: boolean;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean> | void;
@@ -89,6 +92,8 @@ export function ModelServiceBindingSection({
       </SettingsRow>
       {instance.driver === "omo" ? (
         <OmoSettingsSection
+          environmentId={environmentId}
+          {...(instanceId === undefined ? {} : { instanceId })}
           savedInstance={instance}
           onSavingChange={setSaving}
           onReset={() => setBinding(instance.modelService)}

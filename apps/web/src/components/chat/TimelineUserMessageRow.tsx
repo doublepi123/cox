@@ -40,6 +40,7 @@ import {
   PencilIcon,
 } from "lucide-react";
 import { Link as LinkIconNode } from "lucide";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -1225,22 +1226,72 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { t } = useTranslation();
   if (props.text.length === 0) {
     return null;
   }
-  return (
-    <ChatMarkdown
-      text={props.text}
-      cwd={props.markdownCwd}
-      threadRef={ctx.threadRef ?? undefined}
-      skills={props.skills}
-      className="text-foreground"
-      lineBreaks
-      parseRawHtml={false}
-      extensions={USER_MESSAGE_MARKDOWN}
-      renderContextReference={props.renderContextReference}
-      headingLevelOffset={MESSAGE_HEADING_LEVEL}
-    />
-  );
+  const recalls = [
+    ...props.text.matchAll(
+      /<recalled-memory source="([^"]*)">([\s\S]*?)<\/recalled-memory>|<memory_notice>([\s\S]*?)<\/memory_notice>/g,
+    ),
+  ];
+  if (recalls.length === 0) {
+    return (
+      <ChatMarkdown
+        text={props.text}
+        cwd={props.markdownCwd}
+        threadRef={ctx.threadRef ?? undefined}
+        skills={props.skills}
+        className="text-foreground"
+        lineBreaks
+        parseRawHtml={false}
+        extensions={USER_MESSAGE_MARKDOWN}
+        renderContextReference={props.renderContextReference}
+        headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      />
+    );
+  }
+  const renderProse = (text: string) =>
+    text.length > 0 ? (
+      <ChatMarkdown
+        text={text}
+        cwd={props.markdownCwd}
+        threadRef={ctx.threadRef ?? undefined}
+        skills={props.skills}
+        className="text-foreground"
+        lineBreaks
+        parseRawHtml={false}
+        extensions={USER_MESSAGE_MARKDOWN}
+        renderContextReference={props.renderContextReference}
+        headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      />
+    ) : null;
+  const blocks: ReactNode[] = [];
+  let cursor = 0;
+  recalls.forEach((match) => {
+    const start = match.index ?? cursor;
+    blocks.push(renderProse(props.text.slice(cursor, start)));
+    const source = match[1];
+    const body = match[2] ?? match[3] ?? "";
+    blocks.push(
+      <Collapsible key={`memory-${start}`}>
+        <div className="my-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs">
+          <CollapsibleTrigger variant="omo-roles">
+            <ChevronDownIcon aria-hidden className="size-3.5" />
+            <span>{t("Memory recall")}</span>
+            {source ? <span className="truncate font-mono">{source}</span> : null}
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="mt-2 whitespace-pre-wrap border-t border-border/50 pt-2 text-foreground">
+              {body}
+            </div>
+          </CollapsiblePanel>
+        </div>
+      </Collapsible>,
+    );
+    cursor = start + match[0].length;
+  });
+  blocks.push(renderProse(props.text.slice(cursor)));
+  return <>{blocks}</>;
 });
 import { rememberCopiedComposerContext } from "../composerInlineTokenPaste";
