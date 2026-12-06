@@ -164,14 +164,20 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
             cwd: temporary,
             env: launch.env,
           });
+          const ctx = yield* Effect.context<never>();
+          const runWithServices = Effect.runPromiseWith(ctx);
           const waitFor = <T, E>(lookup: () => Effect.Effect<T | undefined, E>) =>
-            Effect.gen(function* () {
-              while (true) {
-                const value = yield* lookup();
-                if (value !== undefined) return value;
-                yield* Effect.sleep("100 millis");
-              }
-            }).pipe(Effect.timeout("20 seconds"));
+            Effect.promise(async () => {
+              let found: T | undefined;
+              await expect
+                .poll(async () => {
+                  found = await runWithServices(lookup());
+                  return found !== undefined;
+                })
+                .toBe(true);
+              if (found === undefined) throw new Error("Milestone was not reached");
+              return found;
+            });
           yield* connection.request({ type: "prompt", message: "Run the two fixture workers." });
           const state = (yield* connection.request({ type: "get_state" })) as {
             sessionFile: string;
