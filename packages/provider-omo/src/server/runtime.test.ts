@@ -9,8 +9,35 @@ import {
   omoStartupFailure,
   omoMemoryWarningEvent,
   omoTaskIsQuiescent,
+  omoTaskCanControl,
+  omoTaskCanRedispatch,
   OMO_WAIT_STATUS_KEY,
 } from "./runtime.ts";
+
+describe("OMO task controls", () => {
+  it("allows controlling paused tasks and redispatching only waiting attempts", () => {
+    const requestedAt = Date.parse("2026-01-02T00:00:00.000Z");
+    const paused = { status: "paused", started_at: "2026-01-01T00:00:00.000Z" };
+    const waiting = {
+      status: "running",
+      started_at: "2026-01-01T00:00:00.000Z",
+      status_detail: "waiting for input",
+    };
+
+    expect(omoTaskCanControl(paused, requestedAt)).toBe(true);
+    expect(omoTaskCanRedispatch(paused, requestedAt)).toBe(true);
+    expect(omoTaskCanRedispatch(waiting, requestedAt)).toBe(true);
+    expect(
+      omoTaskCanRedispatch({ ...paused, started_at: "2026-01-03T00:00:00.000Z" }, requestedAt),
+    ).toBe(false);
+    expect(
+      omoTaskCanRedispatch(
+        { status: "running", started_at: "2026-01-01T00:00:00.000Z" },
+        requestedAt,
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("OMO stranded provider failure", () => {
   const state = {
@@ -448,6 +475,13 @@ describe("OMO root work lifecycle", () => {
     ).toMatchObject({
       isStreaming: false,
     });
+    expect(
+      omoSessionState({
+        isStreaming: false,
+        pendingQuestions: [{ id: "question-1", waitForAnswer: false }],
+        lifecycle: blocked(1).lifecycle,
+      }),
+    ).toMatchObject({ isStreaming: false });
     for (const state of [
       { isStreaming: true, lifecycle: blocked(1).lifecycle },
       { isStreaming: false, lifecycle: blocked(1, { activity: { kind: "tool" } }).lifecycle },
@@ -682,11 +716,13 @@ describe("OMO native task snapshots", () => {
         toolCallId: "call",
         options: ["Allow once", "Allow always", "Deny"],
       }),
-    ).toMatchObject({
-      method: "confirm",
-      title: "Allow edit?",
-      message: title,
+    ).toEqual({
+      type: "extension_ui_request",
+      method: "select",
+      id: "approval",
+      title,
       toolCallId: "call",
+      options: ["Allow once", "Allow always", "Deny"],
     });
     expect(
       omoPermissionRequest({

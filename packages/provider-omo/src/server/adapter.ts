@@ -96,6 +96,8 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
             requestName: "cox.omo.tasks",
             consoleRequestName: "cox.omo.task-console",
           },
+          browserStateEventName: "omo.browser.state",
+          stopBrowserRequestName: "cox.omo.browser-stop",
           modelTimingEventName: OMO_MODEL_TIMING_EVENT,
           applyRuntimePolicy: applyOmoRuntimePolicy,
           todo: {

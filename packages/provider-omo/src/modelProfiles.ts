@@ -48,8 +48,8 @@ export const OMO_MODEL_PROFILE_CANDIDATES: Record<
   "geeky-normal": [
     ["gpt-6.2-astra", "medium", astra],
     ["gpt-6-astra", "medium", gpt],
-    ["gpt-6.2-sol-fast", "medium", sol],
     ["gpt-6.2-sol", "medium", sol],
+    ["gpt-6.2-sol-fast", "medium", sol],
     ["gpt-6.1-sol-fast", "medium", sol],
     ["gpt-6.1-sol", "medium", sol],
     ["gpt-5.6-sol", "medium", gpt],

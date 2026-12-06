@@ -205,6 +205,39 @@ describe("OMO model configuration", () => {
     });
   });
 
+  it("orders valid role fallbacks sequentially and applies task controls", () => {
+    const native = omoTaskConfiguration(
+      settings({
+        provider: "cox",
+        model: "main",
+        modelServiceManaged: true,
+        customModels: [{ slug: "cox/main" }, { slug: "cox/other" }],
+        agentModels: { explore: "cox/main" },
+        agentFallbacks: { explore: ["cox/other", "cox/main", "cox/missing", "cox/other"] },
+        categoryModels: { "deep-low": "cox/main" },
+        categoryFallbacks: { "deep-low": ["cox/other", "cox/missing"] },
+        taskMaxDepth: 4,
+        taskWorktreeIsolation: true,
+      }),
+      "/tasks",
+    );
+
+    expect(native.agents.explore).toEqual({
+      models: ["cox/main", "cox/other"],
+      models_distribution: "sequential",
+    });
+    expect(native.categories.deep).toEqual(native.categories["deep-low"]);
+    expect(native.categories["deep-low"]).toEqual({
+      models: ["cox/main", "cox/other"],
+      models_distribution: "sequential",
+    });
+    expect(native.task).toMatchObject({
+      max_depth: 4,
+      isolation: { enabled: true },
+      resume_children: true,
+    });
+  });
+
   it("assigns both native deep lanes and preserves saved deep selections through the alias", () => {
     const native = omoTaskConfiguration(
       settings({

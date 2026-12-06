@@ -112,7 +112,7 @@ describe("Cox scheduled prompts", () => {
     expect(result.content[0]?.text).toContain("2026-11-14T00:10:00.000Z");
   });
 
-  it("maps recurrence to a Cox interval and explains a different first-run delay", async () => {
+  it("sets the first run on a Cox interval explicitly", async () => {
     const test = fixture();
     const result = await test.execute({
       action: "create",
@@ -120,8 +120,12 @@ describe("Cox scheduled prompts", () => {
       delaySeconds: 600,
       everySeconds: 120,
     });
-    expect(test.calls.at(-1)?.args.schedule).toEqual({ type: "interval", everyMs: 120000 });
-    expect(result.content[0]?.text).toContain("first run comes after one interval");
+    expect(test.calls.at(-1)?.args.schedule).toEqual({
+      type: "interval",
+      everyMs: 120000,
+      firstRunAt: "2026-11-14T00:10:00.000Z",
+    });
+    expect(result.content[0]?.text).toContain("first run at 2026-11-14T00:10:00.000Z");
   });
 
   it("accepts offset dates and clamps tolerated past dates to now", async () => {

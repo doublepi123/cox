@@ -54,7 +54,22 @@ export function omoTaskCanControl(value: unknown, requestedAt: number): boolean 
   return (
     started.length > 0 &&
     Math.max(...started) <= requestedAt &&
-    (task.status === "pending" || task.status === "running")
+    (task.status === "pending" || task.status === "running" || task.status === "paused")
+  );
+}
+
+export function omoTaskCanRedispatch(value: unknown, requestedAt: number): boolean {
+  const task = record(value);
+  const started = [task.created_at, task.execution_started_at, task.started_at, task.run_started_at]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => Date.parse(value))
+    .filter(Number.isFinite);
+  return (
+    started.length > 0 &&
+    Math.max(...started) <= requestedAt &&
+    (task.status === "paused" ||
+      task.awaiting_input !== undefined ||
+      String(task.status_detail ?? "").includes("waiting for input"))
   );
 }
 
@@ -74,13 +89,19 @@ export function omoConsoleUsage(value: unknown) {
   };
 }
 
-export function omoConsoleReceipt(value: unknown, taskId: string, action: "send" | "stop") {
+export function omoConsoleReceipt(
+  value: unknown,
+  taskId: string,
+  action: "send" | "stop" | "redispatch",
+) {
   const result = record(value);
   return (
     result.task_id === taskId &&
     (action === "send"
       ? ["steered", "queued", "held"].includes(String(result.kind))
-      : ["cancelled", "cancel_pending", "released", "noop"].includes(String(result.kind)))
+      : action === "redispatch"
+        ? ["redispatched", "steered", "queued", "held", "started"].includes(String(result.kind))
+        : ["cancelled", "cancel_pending", "released", "noop"].includes(String(result.kind)))
   );
 }
 
@@ -198,14 +219,7 @@ export function omoPermissionRequest(event: PiRpcRecord): PiRpcRecord | undefine
   const permission = /^(?:[^\r\n]{1,256}:\s*)?Permission required:\s*([^\s\n]+)/.exec(
     event.title,
   )?.[1];
-  return permission === undefined
-    ? undefined
-    : {
-        ...event,
-        method: "confirm",
-        title: `Allow ${permission}?`,
-        message: event.title,
-      };
+  return permission === undefined ? undefined : event;
 }
 
 export function omoStartupFailure(value: unknown): string | undefined {
@@ -321,7 +335,6 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
       string,
       { readonly signature: string; readonly transcript: unknown }
     >();
-    const permissions = new Set<string>();
     const snapshotTasks = (sessionId: string) =>
       connection.request(
         {
@@ -335,9 +348,12 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
       const request = record(value);
       const { action, taskId, nativeThreadId, requestedAt, message } = request;
       const denied = (detail: string) => new PiRpcError({ operation: "subagent-console", detail });
-      const readonly = { canSend: false, canStop: false };
+      const readonly = { canSend: false, canStop: false, canRedispatch: false };
       if (
-        (action !== "inspect" && action !== "send" && action !== "stop") ||
+        (action !== "inspect" &&
+          action !== "send" &&
+          action !== "stop" &&
+          action !== "redispatch") ||
         typeof taskId !== "string" ||
         !/^st_[0-9a-f]{8}$/.test(taskId) ||
         typeof nativeThreadId !== "string" ||
@@ -363,6 +379,7 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         return yield* denied("The subagent is no longer owned by this live OmO session.");
       }
       const active = omoTaskCanControl(task, requestedAt);
+      const canRedispatch = omoTaskCanRedispatch(task, requestedAt);
       if (action === "inspect") {
         const output = record(
           yield* connection
@@ -393,11 +410,15 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         return {
           canSend: activeSnapshot,
           canStop: activeSnapshot,
+          canRedispatch:
+            canRedispatch &&
+            supported &&
+            omoTaskCanRedispatch({ ...task, ...outputTask }, requestedAt),
           ...omoConsoleUsage(task),
           ...(transcript === undefined ? {} : { transcript }),
         };
       }
-      if (!active)
+      if (action === "redispatch" ? !canRedispatch : !active)
         return yield* denied("The OmO subagent is no longer running on the requested attempt.");
       // All native console handlers register together. Status mode is a consumable
       // progress read, so use bounded full mode for a fresh ownership and status check.
@@ -420,7 +441,9 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         liveTask.parent_session_id !== parent ||
         (typeof task.child_session_id === "string" &&
           liveTask.child_session_id !== task.child_session_id) ||
-        !omoTaskCanControl({ ...task, ...liveTask }, requestedAt)
+        !(action === "redispatch"
+          ? omoTaskCanRedispatch({ ...task, ...liveTask }, requestedAt)
+          : omoTaskCanControl({ ...task, ...liveTask }, requestedAt))
       ) {
         return yield* denied("The owning OmO engine no longer confirms this active subagent.");
       }
@@ -428,11 +451,13 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         .request(
           {
             type: "extension_request",
-            name: action === "send" ? "omo.task.send" : "omo.task.cancel",
+            name: action === "stop" ? "omo.task.cancel" : "omo.task.send",
             data:
-              action === "send"
-                ? { to: taskId, message }
-                : { task_id: taskId, reason: "Stopped by the user in Cox." },
+              action === "stop"
+                ? { task_id: taskId, reason: "Stopped by the user in Cox." }
+                : action === "redispatch"
+                  ? { to: taskId, redispatch: true }
+                  : { to: taskId, message },
           },
           4_000,
         )
@@ -452,7 +477,7 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
             : "OmO did not confirm cancellation. Check the subagent before trying again.",
         );
       }
-      return action === "stop" ? readonly : { canSend: true, canStop: true };
+      return action === "stop" ? readonly : { canSend: true, canStop: true, canRedispatch };
     });
     const translateTasks = Effect.fnUntraced(function* (value: unknown) {
       const snapshot = record(value);
@@ -518,27 +543,14 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         })),
       });
     });
-    const permissionReply = (input: PiRpcRecord): PiRpcRecord => {
-      if (
-        input.type !== "extension_ui_response" ||
-        typeof input.id !== "string" ||
-        !permissions.has(input.id)
-      )
-        return input;
-      permissions.delete(input.id);
-      return {
-        type: "extension_ui_response",
-        id: input.id,
-        value: input.confirmed === true ? "Allow once" : "Deny",
-      };
-    };
     yield* Effect.gen(function* () {
       while (true) {
         let event = yield* Queue.take(connection.events);
         const permission = omoPermissionRequest(event);
-        if (permission !== undefined) {
-          permissions.add(String(permission.id));
-          event = permission;
+        if (permission !== undefined) event = permission;
+        if (event.type === "extension_event" && event.name === "omo.browser.state") {
+          yield* Queue.offer(events, event);
+          continue;
         }
         if (event.type === "extension_event" && event.name === "omo.task.updated") {
           const taskEvent = yield* translateTasks(event.data);
@@ -646,7 +658,7 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
     yield* connection.request(
       {
         type: "set_client_info",
-        capabilities: ["interactive_user", "extension_events"],
+        capabilities: ["interactive_user", "extension_events", "question"],
       },
       OMO_STARTUP_TIMEOUT_MS,
     );
@@ -684,7 +696,7 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
     return {
       ...connection,
       events,
-      send: (input: PiRpcRecord) => connection.send(permissionReply(input)),
+      send: (input: PiRpcRecord) => connection.send(input),
       request: Effect.fn("OmoRpc.request")(function* (input: PiRpcRecord, timeoutMs?: number) {
         if (
           managed &&
@@ -705,6 +717,18 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
           boundState = {};
           selectionBaseline = {};
           taskTranscripts.clear();
+        }
+        if (input.type === "extension_request" && input.name === "cox.omo.browser-stop") {
+          const response = yield* connection.request(
+            { type: "extension_request", name: "omo.browser.stop", data: {} },
+            timeoutMs,
+          );
+          yield* Queue.offer(events, {
+            type: "extension_event",
+            name: "omo.browser.state",
+            data: { ...record(response), stopped: true },
+          });
+          return response;
         }
         if (input.type === "extension_request" && input.name === "cox.omo.task-console") {
           return yield* taskConsole(input.data);

@@ -43,7 +43,7 @@ const resolveModelProfile = ${resolveOmoModelProfile.toString()};
 const excluded = new Set([
   "config-startup", "config-watch", "model-profile", "onboarding", "onboarding-scan",
   "side-panel", "telemetry", "device-service", "feedback", "thread",
-  "browser-bridge", "desktop-toolkit", "computer-use",
+  "desktop-toolkit", "computer-use",
 ]);
 
 export default async function coxOmo(pi) {
@@ -167,6 +167,7 @@ export default async function coxOmo(pi) {
     (c.name !== "task" || process.env.COX_OMO_TOOLS_REQUIRED !== "0")).map(c =>
     c.name === "task" ? tasks.createTaskComponent({ loadConfig: () => ({ config, diagnostics: [], layers: [], sources: [] }) }) :
     c.name === "memory" ? memory : c);
+  let bridge;
   const owned = new Proxy(pi, {
     get(target, key) {
       if (key === "registerTool") {
@@ -177,6 +178,52 @@ export default async function coxOmo(pi) {
               ? { ...params, prompt: params.prompt + childContract } : params, ...rest) });
           if (tool.name === "task") nativeTaskRegistered = true;
         };
+      }
+      if (key === "registerCommand") {
+        const register = target.registerCommand.bind(target);
+        return (name, command) => register(name, name !== "btw" ? command : {
+          ...command,
+          handler: (args, ctx) => {
+            if (ctx.mode === "tui") return command.handler(args, ctx);
+            const question = args.trim();
+            if (!question) {
+              ctx.ui.setWidget("btw", undefined);
+              const ui = new Proxy(ctx.ui, {
+                get(targetUi, property) {
+                  if (property === "notify") return () => undefined;
+                  const value = Reflect.get(targetUi, property, targetUi);
+                  return typeof value === "function" ? value.bind(targetUi) : value;
+                },
+              });
+              return command.handler(args, new Proxy(ctx, {
+                get(targetContext, property) {
+                  if (property === "ui") return ui;
+                  const value = Reflect.get(targetContext, property, targetContext);
+                  return typeof value === "function" ? value.bind(targetContext) : value;
+                },
+              }));
+            }
+            const ui = new Proxy(ctx.ui, {
+              get(targetUi, property) {
+                if (property === "notify") return (message, level) => {
+                  if (level === "info")
+                    ctx.ui.setWidget("btw", ["/btw: " + question, ...String(message).split("\\n")], { placement: "aboveEditor" });
+                  else ctx.ui.notify(message, level);
+                };
+                const value = Reflect.get(targetUi, property, targetUi);
+                return typeof value === "function" ? value.bind(targetUi) : value;
+              },
+            });
+            const rpcContext = new Proxy(ctx, {
+              get(targetContext, property) {
+                if (property === "ui") return ui;
+                const value = Reflect.get(targetContext, property, targetContext);
+                return typeof value === "function" ? value.bind(targetContext) : value;
+              },
+            });
+            return command.handler(args, rpcContext);
+          },
+        });
       }
       if (key === "on") return (name, handler, options) => target.on(name, (event, ctx) => {
         const scoped = !managed || !ctx ? ctx : new Proxy(ctx, {
@@ -198,7 +245,7 @@ export default async function coxOmo(pi) {
     },
   });
   await entry.composeOmoSenpiExtension(components, { env: { ...process.env, OMO_SENPI_DISABLED: "0" } })(owned);
-  const bridge = await coxBridge(pi, {
+  bridge = await coxBridge(pi, {
     appendSystemPrompt: true,
     orchestrationInstructions: ${JSON.stringify(OMO_CODE_ORCHESTRATION_INSTRUCTIONS.trim())},
     bridgeInstructions: "Cox tools use their full mcp__cox__<name> names. Only when Cox delegation is explicitly requested or OMO native task cannot provide the required capability, use mcp__cox__orchestrator_capabilities then mcp__cox__delegate_task with the task field, not prompt. Discover optional Cox tools with tool_search using their full names. Generic subagent or parallel requests use OMO native task instead. Never change between native and Cox delegation silently after an error, denial, or exclusion.",
@@ -206,6 +253,29 @@ export default async function coxOmo(pi) {
   ${OMO_SCHEDULE_BRIDGE_SOURCE}
   ${OMO_TODO_BRIDGE_SOURCE}
   ${OMO_SUBAGENT_TRANSCRIPT_SOURCE}
+  const bindHtmlRoute = () => {
+    if (typeof bridge?.callTool !== "function") return;
+    pi.events?.emit("senpi:host-tool-route", {
+      name: "show_html_page",
+      async execute(_id, params, signal) {
+        if (typeof bridge?.callTool !== "function") {
+          const unavailable = new Error("Host unavailable");
+          unavailable.name = "HostToolRouteUnavailable";
+          throw unavailable;
+        }
+        const result = await bridge.callTool("html_render", {
+          html: params.html,
+          title: params.title,
+          ...(params.height === undefined ? {} : { height: params.height }),
+        }, signal);
+        if (result.isError) return { isError: true, content: result.content, details: {} };
+        const structured = result.structuredContent?.structuredContent ?? result.structuredContent;
+        return { content: result.content, details: {}, ...(structured === undefined ? {} : { structuredContent: structured }) };
+      },
+    });
+  };
+  bindHtmlRoute();
+  pi.on("session_start", bindHtmlRoute);
   pi.on("before_agent_start", async (_event, ctx) => {
     if (selectionError) {
       ctx.abort("system");
@@ -292,6 +362,8 @@ export const buildOmoLaunch: typeof buildPiRpcLaunch = (input) => {
             COX_OMO_SESSION_SELECTION: JSON.stringify(omoSessionSelection(input.modelSelection)),
           }),
       COX_NATIVE_PERMISSIONS: "1",
+      SENPI_PROMPT_SURFACE:
+        launch.env.SENPI_PROMPT_SURFACE ?? input.environment.SENPI_PROMPT_SURFACE ?? "app",
       OMO_SENPI_DISABLED: "1",
       COX_OMO_EXTENSION_REQUIRED:
         input.extensionPath !== undefined && !input.disableExtensions ? "1" : "0",

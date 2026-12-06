@@ -95,6 +95,7 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
       "Must not be a small model; use a strong reasoning model that can spot gaps and unverifiable steps.",
     usage: "occasional",
     officialChain: [
+      { model: "gpt-6.2-astra", reasoning: "xhigh" },
       { model: "gpt-6-astra", reasoning: "xhigh" },
       { model: "claude-opus-5-5", reasoning: "max" },
       { model: "gemini-4-argon", reasoning: "high" },
@@ -145,6 +146,7 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
       "Use the strongest reasoning model; this lane is built for GPT-style autonomous work.",
     usage: "rare",
     officialChain: [
+      { model: "gpt-6.2-astra", reasoning: "max" },
       { model: "gpt-6-astra", reasoning: "max" },
       { model: "gpt-5.6-sol", reasoning: "max" },
     ],
@@ -159,6 +161,8 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
       "Built for GPT-style autonomous work; use a capable coding model with sustained reasoning.",
     usage: "frequent",
     officialChain: [
+      { model: "gpt-6.2-sol", reasoning: "medium" },
+      { model: "gpt-6.2-sol-fast", reasoning: "medium" },
       { model: "gpt-6.1-sol", reasoning: "medium" },
       { model: "gpt-6.1-sol-fast", reasoning: "medium" },
       { model: "gpt-5.6-sol", reasoning: "medium" },
@@ -172,7 +176,10 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     summary: "The escalation deep lane for a central decision that evidence alone cannot settle.",
     modelGuidance: "Use the strongest GPT-style autonomous model for a difficult central decision.",
     usage: "rare",
-    officialChain: [{ model: "gpt-6-astra", reasoning: "high" }],
+    officialChain: [
+      { model: "gpt-6.2-astra", reasoning: "high" },
+      { model: "gpt-6-astra", reasoning: "high" },
+    ],
   },
   {
     name: "artistry",
@@ -221,6 +228,7 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
       { model: "mimo-v2.6-pro", reasoning: "high" },
       { model: "grok-4.7", reasoning: "xhigh" },
       { model: "glm-5.3", reasoning: "high" },
+      { model: "gpt-6.2-sol", reasoning: "medium" },
       { model: "gpt-6.1-sol", reasoning: "medium" },
       { model: "gpt-5.6-sol", reasoning: "medium" },
       { model: "claude-sonnet-5", reasoning: "low" },
@@ -261,6 +269,7 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
 
 export const OMO_MAIN_AGENT_CHAIN: ReadonlyArray<OmoRoleRung> = [
   { model: "claude-opus-5-5", reasoning: "medium" },
+  { model: "claude-fable-5-2", reasoning: "max" },
   { model: "kimi-k3.1-pro", reasoning: "max" },
   { model: "glm-5.3", reasoning: "max" },
 ];
@@ -361,4 +370,21 @@ export function officialOmoAssignment(
     if (model) return { model: model.slug, reasoning: assignedReasoning(rung, model) };
   }
   return undefined;
+}
+
+export function officialOmoFallbackChain(
+  role: OmoRoleInfo | ReadonlyArray<OmoRoleRung>,
+  models: ReadonlyArray<OmoCatalogModel>,
+  primarySlug: string,
+): ReadonlyArray<string> {
+  const chain = "officialChain" in role ? role.officialChain : role;
+  const byId = indexCatalog(models);
+  const fallbacks: string[] = [];
+  for (const rung of chain) {
+    const model = findRungModel(rung.model, byId);
+    if (model && model.slug !== primarySlug && !fallbacks.includes(model.slug))
+      fallbacks.push(model.slug);
+    if (fallbacks.length === 3) break;
+  }
+  return fallbacks;
 }
