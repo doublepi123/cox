@@ -267,8 +267,15 @@ function RetentionControl({
       )}
       <Switch
         aria-label={label}
-        checked={value !== null}
-        onCheckedChange={(enabled) => onChange(enabled ? 8 : null)}
+        checked={on}
+        style={{ display: "inline-flex", position: "relative", zIndex: 51, width: 38, height: 22 }}
+        onMouseDown={(event) => event.preventDefault()}
+        onCheckedChange={(enabled) => {
+          if (enabled) {
+            setDraft(8);
+            setEnabling("draft");
+          } else switchOff();
+        }}
       />
     </div>
   );
@@ -923,10 +930,7 @@ export function StorageCleanupSections() {
                 label={t("Delete old browser artifacts")}
                 value={settings.browserArtifactsAfterDays}
                 onChange={(browserArtifactsAfterDays, onFailed) =>
-                  update(
-                    { browserArtifactsAfterDays },
-                    onFailed === undefined ? {} : { onFailed },
-                  )
+                  update({ browserArtifactsAfterDays }, onFailed === undefined ? {} : { onFailed })
                 }
               />
             }

@@ -70,9 +70,26 @@ vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const noConfig = Atom.make(null);
+  const modelsConfig = Atom.make({
+    environment: { platform: { os: "darwin" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [{ slug: "gpt-6.1", name: "GPT-6.1", isCustom: false, capabilities: {} }],
+      },
+    ],
+  });
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((environmentId: string) =>
+        environmentId === "models" ? modelsConfig : noConfig) as never,
+    },
   };
 });
 vi.mock(import("../state/session"), async (original) => {
@@ -838,6 +855,22 @@ describe("ChatMarkdown headings", () => {
       "user-content-install",
       "user-content-install-2",
     ]);
+  });
+});
+
+describe("ChatMarkdown model mentions", () => {
+  it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
+    setup();
+    await using screen = await renderText(
+      "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
+      { environmentId: EnvironmentId.make("models") },
+    );
+
+    const paragraph = screen.container.querySelector("p")!;
+    const cell = screen.container.querySelector("td")!;
+    expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
   });
 });
 

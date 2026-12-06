@@ -17,6 +17,8 @@ const COLLISION_PADDING = 5;
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
+export type TooltipVariant = "default" | "glass" | "code" | "path";
+
 type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
 
 // The compiler freezes context values; update hovered tooltips through calls instead of shared ref writes.
@@ -136,6 +138,18 @@ function TooltipPositioner({
   );
 }
 
+function TooltipPath({ children }: { children: string }) {
+  return (
+    <span dir="ltr" className="whitespace-pre-wrap">
+      {Array.from(children.matchAll(/[^\\/]*[\\/]+|[^\\/]+/gu), (segment) => (
+        <span key={segment.index} className="inline-block max-w-full align-top">
+          {segment[0]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function TooltipPopup({
   className,
   align = "center",
@@ -153,7 +167,7 @@ function TooltipPopup({
   align?: TooltipPrimitive.Positioner.Props["align"];
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
-  variant?: "default" | "glass" | "code";
+  variant?: TooltipVariant;
   width?: "default" | "compact" | "card" | "wide";
   textFormat?: "default" | "pre" | "left";
   interactive?: boolean;
@@ -175,9 +189,15 @@ function TooltipPopup({
             variant === "glass"
               ? "dropdown-glass shadow-xl shadow-black/25 before:hidden"
               : "border bg-popover not-dark:bg-clip-padding shadow-md/5",
-            variant === "code"
-              ? "max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
+            variant === "code" || variant === "path"
+              ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
               : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
+            variant === "code" || variant === "path"
+              ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
+              : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
+            variant === "code" && "max-w-120",
+            variant === "path" &&
+              "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
             width === "compact" && "max-w-72",
             width === "card" && "w-80 max-w-[calc(100vw-2rem)]",
             width === "wide" && "max-w-96 break-words",
@@ -190,7 +210,11 @@ function TooltipPopup({
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {children}
+            {variant === "path" && typeof children === "string" ? (
+              <TooltipPath>{children}</TooltipPath>
+            ) : (
+              children
+            )}
           </div>
         </TooltipPrimitive.Popup>
       </TooltipPositioner>
@@ -207,6 +231,7 @@ export {
   Tooltip,
   TooltipTrigger,
   TooltipPopup,
+  TooltipPath,
   TooltipScrollDismissArea,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,

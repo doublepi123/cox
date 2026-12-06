@@ -1,4 +1,3 @@
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -30,6 +29,8 @@ import {
   isListableHostFolder,
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { TooltipPath } from "~/components/ui/tooltip";
 
 interface FileBreadcrumbsProps {
   readonly cwd: string;
@@ -64,8 +65,7 @@ function BreadcrumbLabel(props: {
           )}
         />
       }
-      side="top"
-      label={props.pathLabel}
+      label={<TooltipPath>{props.pathLabel}</TooltipPath>}
     >
       {props.label}
     </SharedTooltipTrigger>
@@ -164,8 +164,8 @@ function BreadcrumbMenuContent(props: {
                         )}
                       />
                     }
+                    label={<TooltipPath>{entry.path}</TooltipPath>}
                     side="right"
-                    label={entry.path}
                   >
                     {entry.label}
                   </SharedTooltipTrigger>
@@ -281,8 +281,7 @@ function FolderBreadcrumb(props: {
           )}
         />
       }
-      side="top"
-      label={props.crumb.path || props.projectName}
+      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
     >
       <span className="block truncate">{props.crumb.label}</span>
     </SharedTooltipTrigger>

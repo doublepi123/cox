@@ -986,7 +986,11 @@ export function resolveAdjacentThreadId<T>(input: {
 
 type MessageResolver = (text: string) => string;
 const m: MessageResolver = (text) => text;
-const WINDOW_THREAD_STATUS_TEXT = { approval: "Needs approval", input: "Needs your input", working: "Working" };
+const WINDOW_THREAD_STATUS_TEXT = {
+  approval: "Needs approval",
+  input: "Needs your input",
+  working: "Working",
+};
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
@@ -1004,7 +1008,9 @@ export function resolveWindowTitleThreadStatus(
       return resolve(WINDOW_THREAD_STATUS_TEXT.working);
     case "waiting":
       // Waiting on a child thread is still this turn, so it must not read as finished.
-      return thread.runtime?.status === "running" ? resolve(WINDOW_THREAD_STATUS_TEXT.working) : null;
+      return thread.runtime?.status === "running"
+        ? resolve(WINDOW_THREAD_STATUS_TEXT.working)
+        : null;
     default:
       return null;
   }
@@ -1265,7 +1271,10 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (hasUnseenCompletion(thread)) {
+  if (
+    hasUnseenCompletion(thread) ||
+    (!thread.lastVisitedAt && thread.latestRun?.status === "completed")
+  ) {
     return {
       label: "Completed",
       colorClass: "text-emerald-600 dark:text-emerald-300/90",

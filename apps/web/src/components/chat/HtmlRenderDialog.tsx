@@ -15,7 +15,7 @@ export function HtmlRenderDialog(props: {
 }) {
   const { t } = useTranslation();
   const [zoom, setZoom] = useState(1);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<HTMLIFrameElement>(null);
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogPopup
@@ -23,7 +23,7 @@ export function HtmlRenderDialog(props: {
         showCloseButton={false}
         bottomStickOnMobile={false}
         surface="preview"
-        initialFocus={closeButtonRef}
+        initialFocus={previewRef}
       >
         <DialogTitle visuallyHidden>
           {t("Expanded")}
@@ -32,7 +32,6 @@ export function HtmlRenderDialog(props: {
         <div className="relative w-[92vw]">
           <span className="inline-flex min-w-0 absolute right-0 -top-10 z-20">
             <Button
-              ref={closeButtonRef}
               aria-label={t("Close")}
               size="icon-xs"
               variant="media-close"
@@ -44,10 +43,12 @@ export function HtmlRenderDialog(props: {
           <div className="h-[min(86vh,calc(100vh-160px))] overflow-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70 [container-type:size]">
             <div className="h-[100cqh] w-[100cqw]" style={{ zoom }}>
               <HtmlRenderDocument
+                frameRef={previewRef}
                 src={props.src}
                 title={props.title}
                 threadRef={props.threadRef}
-                className="block size-full"
+                className="block size-full outline-none"
+                onUnhandledEscape={props.onClose}
               />
             </div>
           </div>

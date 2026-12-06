@@ -38,7 +38,6 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
 ]);
-const PANEL_SHORTCUT_BLOCKING_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-workspace-right-panel])`;
 const PORTALLED_POPUP = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"]):not([data-slot="sidebar"])`;
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
@@ -155,7 +154,24 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
       command === "terminal.toggle";
-    if (isBlockedByOpenLayer && document.querySelector(PANEL_SHORTCUT_BLOCKING_LAYER) !== null) return;
+    const hasBlockingLayer =
+      [...document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(
+        (layer) =>
+          layer.closest('[data-slot="sheet-popup"]') === null &&
+          layer.closest("[data-workspace-right-panel]") === null,
+      ) ||
+      [...document.querySelectorAll('[role="dialog"]')].some(
+        (layer) =>
+          layer.closest('[data-slot="sheet-popup"]') === null &&
+          layer.closest("[data-workspace-right-panel]") === null,
+      );
+    if (
+      command === "rightPanel.toggleMaximized" &&
+      document.querySelector("[data-workspace-right-panel]") !== null
+    ) {
+      return;
+    }
+    if (isBlockedByOpenLayer && hasBlockingLayer) return;
     // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
     if (
       command === "thread.stop" &&

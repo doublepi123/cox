@@ -2,6 +2,18 @@ import type { PreviewPassword, PreviewUnlock } from "./previewUnlock";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 
 export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+
+export function officePreviewDownloadLimit(kind: OfficePreviewKind): number {
+  return kind === "ipynb" || kind === "rtf" ? 8 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES;
+}
+
+export interface OfficeFileSource {
+  readonly src: string;
+  readonly name: string;
+  readonly sizeBytes?: number;
+  readonly allowLargeFile?: boolean;
+  readonly onLoadAnyway?: () => void;
+}
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
 
@@ -53,7 +65,7 @@ export type OfficeWorkerResult =
   | {
       readonly type: "document";
       readonly navigation: "page" | "slide";
-      readonly pages: { title: string; html: string }[];
+      readonly pages: { title: string | undefined; html: string }[];
     }
   | { readonly type: "notebook"; readonly language: string; readonly cells: NotebookCell[] }
   | { readonly type: "error"; readonly message: string }
@@ -65,7 +77,7 @@ export type OfficeWorkerResult =
   | {
       readonly type: "ods";
       readonly sheets: {
-        name: string;
+        name: string | undefined;
         rows: string[][];
         truncated: boolean;
         rowCount: number;

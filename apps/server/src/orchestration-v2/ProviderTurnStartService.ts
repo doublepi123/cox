@@ -82,7 +82,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
-  cohortWasStopped,
+  stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
@@ -1183,11 +1183,7 @@ export const layer: Layer.Layer<
       });
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
-      const stoppedRunIds = projection.runs
-        .filter(
-          (source) => source.providerThreadId === run.providerThreadId && cohortWasStopped(source),
-        )
-        .map((source) => source.id);
+      const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
       const stoppedTasks =
         stoppedRunIds.length === 0 || compactionMessageIds.has(run.userMessageId)
           ? []

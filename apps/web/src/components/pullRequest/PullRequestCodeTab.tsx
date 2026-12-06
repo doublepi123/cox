@@ -4,7 +4,6 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
 import {
@@ -151,6 +150,9 @@ import {
   usePullRequestReviewStore,
   type PendingReviewComment,
 } from "./pullRequestReviewStore";
+
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TooltipPath } from "../ui/tooltip";
 
 interface ReviewAnnotationGroup {
   readonly threads: ReadonlyArray<PullRequestReviewThread>;
@@ -1796,8 +1798,7 @@ function PullRequestCodeTab({
                   <div key={path}>
                     <SharedTooltipTrigger
                       render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
-                      side="top"
-                      label={path}
+                      label={<TooltipPath>{path}</TooltipPath>}
                     />
                     <div className="mt-1 space-y-2">
                       {threads.map((thread) => (

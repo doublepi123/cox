@@ -1,3 +1,5 @@
+import type { PreviewFailure } from "./previewFailure";
+
 export const LARGE_TEXT_MAX_BYTES = 256 * 1024 * 1024;
 export const LARGE_TEXT_MAX_ROWS = 5_000_000;
 export const LARGE_TEXT_MAX_COLUMNS = 1024;
@@ -15,6 +17,7 @@ export type TextPreviewRequest =
       text?: string;
       truncated?: boolean;
       sizeBytes?: number;
+      allowLargeFile?: boolean;
       delimiter: "," | "\t" | null;
     }
   | { type: "page"; index: number }
@@ -30,4 +33,4 @@ export type TextPreviewResult =
     }
   | { type: "page"; index: number; rows: string[][] }
   | { type: "copy"; text: string }
-  | { type: "error"; operation: TextPreviewRequest["type"]; message: string };
+  | ({ type: "error"; operation: TextPreviewRequest["type"] } & PreviewFailure);

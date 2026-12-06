@@ -1810,9 +1810,18 @@ describe("cached pull request detail", () => {
       provider: SourceControlProviderKind.make("github"),
     } as const;
     const pr = { projectId: reference.projectId, repository: "pingdotgg/t3code", number: 49038 };
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "source.tanstack.com" }, github)).toEqual({
-      provider: "tanstack-source",
-      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+    const gitlab = {
+      canonicalKey: "gitlab.com/pingdotgg/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/pingdotgg/t3code.git",
+      },
+      provider: SourceControlProviderKind.make("gitlab"),
+    } as const;
+    expect(pullRequestReferenceHostTarget({ ...pr, host: "gitlab.com" }, github)).toEqual({
+      provider: "gitlab",
+      url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/49038",
     });
     expect(pullRequestReferenceHostTarget(pr, github)).toEqual({
       provider: "github",
@@ -1822,15 +1831,10 @@ describe("cached pull request detail", () => {
       "github",
     );
     // A self-hosted host has no public definition and stays the project's.
-    const gitlab = {
-      canonicalKey: "gitlab.acme.dev/team/web",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://gitlab.acme.dev/team/web.git",
-      },
-      provider: SourceControlProviderKind.make("gitlab"),
-    } as const;
+    expect(pullRequestReferenceHostTarget({ ...pr, host: "gitlab.com" }, gitlab)).toEqual({
+      provider: "gitlab",
+      url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/49038",
+    });
     expect(
       pullRequestReferenceHostTarget(
         { ...pr, repository: "team/web", host: "gitlab.acme.dev" },
@@ -1998,7 +2002,8 @@ describe("readableFailure", () => {
   });
 
   it("strips a pull request operation's prefix", () => {
-    const failure = (detail: string) => new PullRequestOperationError({ operation: "comment", detail });
+    const failure = (detail: string) =>
+      new PullRequestOperationError({ operation: "comment", detail });
     expect(readableFailure(failure("Comments are locked."), "Try again.")).toBe(
       "Comments are locked.",
     );

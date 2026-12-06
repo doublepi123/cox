@@ -766,7 +766,9 @@ it.effect("user-only record ordering uses the partial user-message index", () =>
     )).map((row) => row.detail);
     // User-only reads must stay on a type-bounded index instead of scanning every turn item.
     assert.isTrue(
-      plan.some((detail) => /turn_items_(user_message|thread_type)_idx/.test(detail)),
+      plan.some((detail) =>
+        /turn_items_(user_message|thread_type|message_ordinal)_idx/.test(detail),
+      ),
       plan.join("\n"),
     );
   }).pipe(Effect.provide(layerTest)),
@@ -1692,29 +1694,38 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
   yield* store
     .getThreadRecords(threadId, ["nodes", "subagents", "providerThreads"], {
       omitSettledSubagents: true,
+      omitSettledSubagentRecords: true,
       omitSettledLeafNodes: true,
     })
     .pipe(Effect.withTracer(tracer));
-  for (const [table, lookup] of [
+  for (const [table, seeks] of [
     [
       "nodes AS node",
-      "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+      [
+        "SEARCH node USING INTEGER PRIMARY KEY",
+        "SEARCH settled USING COVERING INDEX",
+        "SEARCH settled_node USING COVERING INDEX",
+        "subagents_settled_idx (thread_id=?)",
+        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+      ],
     ],
     [
       "subagents AS subagent",
-      "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+      ["SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx"],
     ],
     [
       "provider_threads",
-      "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
+      ["SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY"],
     ],
   ] as const) {
     const statement = statements.find((query) =>
       query.includes(`FROM orchestration_v2_projection_${table}`),
     );
     assert.isDefined(statement);
-    const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`);
-    assert.include(plan.map((row) => row.detail).join("\n"), lookup);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`))
+      .map((row) => row.detail)
+      .join("\n");
+    for (const seek of seeks) assert.include(plan, seek);
   }
 });
 

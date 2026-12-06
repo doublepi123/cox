@@ -2,6 +2,7 @@ import {
   defaultInstanceIdForDriver,
   providerInstanceConfigEnabledFlag,
   type ProviderInstanceConfig,
+  ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -165,7 +166,13 @@ const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String
 function grokInstanceEnabled(
   instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
 ): boolean {
-  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+  const config = instance.config;
+  const customModels =
+    typeof config === "object" && config !== null && !Array.isArray(config)
+      ? (config as { readonly customModels?: unknown }).customModels
+      : undefined;
+  if (customModels !== undefined && !Array.isArray(customModels)) return false;
+  const configEnabled = providerInstanceConfigEnabledFlag(config);
   return (
     instance.enabled !== false &&
     configEnabled !== false &&
@@ -693,6 +700,18 @@ export const make = Effect.gen(function* () {
             hostEnvironment,
           ),
           configured: Object.hasOwn(settings.providerInstances, id),
+          baseDir: config.baseDir,
+          ...(instance.modelService === undefined
+            ? {}
+            : {
+                modelServiceAgentDir: path.join(
+                  config.baseDir,
+                  "model-services",
+                  "runtime",
+                  ProviderInstanceId.make(id),
+                  driver.driverKind,
+                ),
+              }),
         };
         return instanceConfig;
       }),
@@ -733,28 +752,31 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
-    const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
-      Effect.gen(function* () {
-        const directories = yield* Effect.forEach(
-          yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh }),
-        );
-        return {
-          provider: reader.provider,
-          format: reader.format,
-          directories: directories.flat(),
-        };
-      }),
+    const sources = yield* Effect.forEach(
+      transcriptReaders.filter(({ driver }) => driver.driverKind !== "grok"),
+      ({ driver, reader }) =>
+        Effect.gen(function* () {
+          const directories = yield* Effect.forEach(
+            yield* usageInstances(driver, settings),
+            (instance) => reader.directories(instance, { awaitRefresh }),
+          );
+          return {
+            provider: reader.provider,
+            format: reader.format,
+            directories: directories.flat(),
+          };
+        }),
     );
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
-      Object.values(settings.providerInstances).filter(
-        (instance) =>
+      Object.entries(settings.providerInstances).filter(
+        ([instanceId, instance]) =>
+          instanceId !== defaultInstanceIdForDriver(ProviderDriverKind.make("grok")) &&
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
           grokInstanceEnabled(instance),
       ),
-      (instance) =>
+      ([, instance]) =>
         Effect.gen(function* () {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
@@ -814,7 +836,13 @@ export const make = Effect.gen(function* () {
         const key = `${provider}\0${dir}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        dirs.push({ provider, format, dir, volumeId, ...(fileName === undefined ? {} : { fileName }) });
+        dirs.push({
+          provider,
+          format,
+          dir,
+          volumeId,
+          ...(fileName === undefined ? {} : { fileName }),
+        });
       }
     }
     return { dirs, pending };
@@ -831,9 +859,11 @@ export const make = Effect.gen(function* () {
         );
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
+      let loadedCurrent = current;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
         document = yield* readDocument(path.join(config.stateDir, fileName));
+        loadedCurrent = false;
         cacheDirty = document !== null;
       }
       if (document === null) {
@@ -841,8 +871,27 @@ export const make = Effect.gen(function* () {
         return;
       }
       const decoded = decodeScanCache(document, transcriptFormats);
-      for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+      for (const [filePath, cached] of decoded) {
+        const migrateDedupeKey = transcriptFormats.get(cached.provider)?.migrateDedupeKey;
+        const entry =
+          migrateDedupeKey === undefined
+            ? cached
+            : {
+                ...cached,
+                records: cached.records.map((record) =>
+                  record.dedupeKey === null
+                    ? record
+                    : { ...record, dedupeKey: migrateDedupeKey(record.dedupeKey) },
+                ),
+                tailRecords: cached.tailRecords.map((record) =>
+                  record.dedupeKey === null
+                    ? record
+                    : { ...record, dedupeKey: migrateDedupeKey(record.dedupeKey) },
+                ),
+              };
+        setFileCache(filePath, entry);
+      }
+      if (loadedCurrent && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
       const saved = (document as { readonly files?: unknown }).files;
       const complete =
@@ -1029,9 +1078,6 @@ export const make = Effect.gen(function* () {
   // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
-    for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-      yield* fileSystem.remove(path.join(config.stateDir, fileName)).pipe(Effect.ignore);
-    }
     const tempPrefixes = [SCAN_CACHE_FILE_NAME, ...LEGACY_SCAN_CACHE_FILE_NAMES].map(
       (fileName) => `${fileName}.`,
     );
@@ -2042,16 +2088,7 @@ export const make = Effect.gen(function* () {
 
     for (const [
       index,
-      {
-        provider,
-        dir,
-        volumeId,
-        files,
-        status,
-        message,
-        refreshing,
-        hostId: sourceHostId,
-      },
+      { provider, dir, volumeId, files, status, message, refreshing, hostId: sourceHostId },
     ] of scannedDirs.entries()) {
       let scannedFiles = 0;
       let skippedFiles = 0;

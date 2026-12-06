@@ -121,7 +121,8 @@ import {
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
-import { isThreadNavigationShortcut } from "~/keybindings";
+import { isRichTextFormattingShortcut, isThreadNavigationShortcut } from "~/keybindings";
+import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
@@ -1017,6 +1018,7 @@ function ComposerPromptEditorTiptapInner(
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
+  const lastKeydownCodeRef = useRef("");
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
@@ -1314,8 +1316,16 @@ function ComposerPromptEditorTiptapInner(
               !view.composing &&
               !event.isComposing &&
               event.keyCode !== 229
-            )
-              return false;
+            ) {
+              lastKeydownCodeRef.current = event.code;
+              if (!isRichTextFormattingShortcut(event)) return false;
+              if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
+                event.preventDefault();
+                event.stopPropagation();
+                return true;
+              }
+              return hasCommandForKeyDown(event);
+            }
             event.stopPropagation();
             return true;
           },
@@ -1499,6 +1509,11 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
+            // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
+            // always "Enter". Restore the real keydown's code: empty for a software keyboard.
+            if (!(event instanceof KeyboardEvent)) {
+              Object.assign(event, { code: lastKeydownCodeRef.current });
+            }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
             const isListItem = richText && (instance?.isActive("listItem") ?? false);

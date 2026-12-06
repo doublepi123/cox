@@ -40,6 +40,7 @@ import {
   type PullRequestDetail,
   type PullRequestRef,
   SourceControlProviderError,
+  SourceControlProviderKind,
   type SourceControlWritingStyleSettings,
   type ThreadId,
   type ThreadPullRequestKey,
@@ -810,10 +811,17 @@ export const make = Effect.gen(function* () {
   ) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(reference);
     const provider = yield* sourceControlProvider(cwd);
-    return parsed !== null &&
-      parsed.definition.kind !== provider.kind &&
-      parsed.definition.publicHost === parsed.link.host
-      ? yield* sourceControlProviders.get(parsed.definition.kind)
+    const isTanStackSource = /^https:\/\/source\.tanstack\.com(?:\/|$)/i.test(reference);
+    const targetKind = isTanStackSource
+      ? SourceControlProviderKind.make("tanstack-source")
+      : (parsed?.definition.kind ?? null);
+    return targetKind !== null &&
+      targetKind !== provider.kind &&
+      (isTanStackSource ||
+        parsed === null ||
+        parsed.link.host === parsed.definition.publicHost ||
+        parsed.link.host.endsWith(`.${parsed.definition.publicHost}`))
+      ? yield* sourceControlProviders.get(targetKind)
       : provider;
   });
   // Git fetches from a remote's first URL; `config --get` returns the last of several.
@@ -1223,9 +1231,17 @@ export const make = Effect.gen(function* () {
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const owner = yield* changeRequestProvider(cwd, pullRequest.url);
-    const ref = sourceControlDefinitions.get(owner.kind).changeRequestHeadRef?.(pullRequest.number);
-    const repository = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link
-      .repository;
+    const sourceMatch =
+      /^https:\/\/source\.tanstack\.com\/@([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(
+        pullRequest.url,
+      );
+    const ref = sourceMatch
+      ? `refs/pull/${pullRequest.number}/head`
+      : sourceControlDefinitions.get(owner.kind).changeRequestHeadRef?.(pullRequest.number);
+    const repository =
+      sourceMatch === null
+        ? sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link.repository
+        : `${sourceMatch[1]}/${sourceMatch[2]}`;
     if (ref !== undefined && owner.kind !== provider.kind && repository !== undefined) {
       const cloneUrls = yield* owner.getRepositoryCloneUrls({
         cwd,
@@ -1379,7 +1395,10 @@ export const make = Effect.gen(function* () {
     const fetchFailures: Array<unknown> = [];
     const noteFailure = (cause: unknown) => Effect.sync(() => void fetchFailures.push(cause));
     let head = yield* recordedHead;
-    for (const fetch of [fetchHeadRef.pipe(Effect.catch(noteFailure)), fetchSourceBranch.pipe(Effect.catch(noteFailure))]) {
+    for (const fetch of [
+      fetchHeadRef.pipe(Effect.catch(noteFailure)),
+      fetchSourceBranch.pipe(Effect.catch(noteFailure)),
+    ]) {
       if (Option.isSome(head)) break;
       yield* fetch;
       head = yield* recordedHead;
@@ -1923,7 +1942,11 @@ export const make = Effect.gen(function* () {
     const remoteUrl = yield* readConfigValueNullable(cwd, `remote.${remoteName}.url`);
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
     const knownKind =
-      remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
+      remoteUrl === null
+        ? undefined
+        : /^https?:\/\/source\.tanstack\.com(?:\/|$)/i.test(remoteUrl)
+          ? SourceControlProviderKind.make("tanstack-source")
+          : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
     // A URL path the generic parser can't settle (a mount, percent escapes, or a known host's own
     // spelling such as TanStack Source's `@owner`) is the host's to read.
     if (
@@ -2264,8 +2287,15 @@ export const make = Effect.gen(function* () {
       const provider = yield* sourceControlProvider(cwd);
       if (remoteName === null) return provider;
       const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+      const sourceUrl =
+        remoteUrl !== null && /^https?:\/\/source\.tanstack\.com(?:\/|$)/i.test(remoteUrl);
       const remoteProvider =
-        remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remoteUrl);
+        remoteUrl === null || sourceUrl
+          ? null
+          : sourceControlDefinitions.recognizeRemote(remoteUrl);
+      if (sourceUrl) {
+        return yield* sourceControlProviders.get(SourceControlProviderKind.make("tanstack-source"));
+      }
       if (
         remoteUrl === null ||
         remoteProvider === null ||

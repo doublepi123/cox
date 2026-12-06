@@ -3268,7 +3268,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
-  ) : Effect.fn.Return<GitVcsDriver.GitStatusDetails, GitCommandError> {
+  ): Effect.fn.Return<GitVcsDriver.GitStatusDetails, GitCommandError> {
     const includeDivergence = options?.includeDivergence !== false;
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
@@ -4950,8 +4950,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Avoid redundant tracked-entry pathspec matching in this disposable index.
         "-c",
         "core.preloadIndex=false",
-        "-c",
-        "core.sparseCheckout=false",
+        ...(addSparse ? [] : ["-c", "core.sparseCheckout=false"]),
         "--literal-pathspecs",
         "add",
         ...(addSparse ? ["--sparse"] : []),
@@ -4979,7 +4978,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pathArgs: ReadonlyArray<string>,
     onlyPath?: string,
     allowPartial = true,
-    gitConfigArgs: ReadonlyArray<string> = WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+    gitConfigArgs: ReadonlyArray<string> = [],
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -5020,7 +5019,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (paths.length === 0) return { env: undefined, omitted: false };
     if (paths.length > REVIEW_UNTRACKED_MAX_FILES) return null;
-    return yield* prepareReviewIndex(cwd, paths, allowPartial, isolated, gitConfigArgs).pipe(
+    return yield* prepareReviewIndex(
+      cwd,
+      paths,
+      allowPartial,
+      isolated,
+      gitConfigArgs.length === 0 ? WORKSPACE_GIT_HARDENED_CONFIG_ARGS : gitConfigArgs,
+    ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
           Effect.fail(
@@ -5596,7 +5601,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(dirtyFiles === undefined ? {} : { files: dirtyFiles }),
         diffHash: dirtyDiffHash,
         truncated: dirtyTrackedResult.stdoutTruncated,
-        ...(input.metadataOnly && !input.file && dirtyFiles !== undefined
+        ...(input.metadataOnly &&
+        !input.file &&
+        dirtyFiles !== undefined &&
+        !dirtyTrackedResult.stdoutTruncated
           ? { patchesDeferred: true }
           : {}),
       },
@@ -5611,7 +5619,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(baseFiles === undefined ? {} : { files: baseFiles }),
         diffHash: baseDiffHash,
         truncated: baseResult.stdoutTruncated,
-        ...(input.metadataOnly && !input.file && baseFiles !== undefined
+        ...(input.metadataOnly &&
+        !input.file &&
+        baseFiles !== undefined &&
+        !baseResult.stdoutTruncated
           ? { patchesDeferred: true }
           : {}),
       },

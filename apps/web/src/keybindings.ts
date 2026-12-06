@@ -199,10 +199,24 @@ function matchShortcutCommand(
     const binding = keybindings[index];
     if (!binding) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
+    const shortcut = shortcutForContext(binding, context);
+    const symbolLetterKey = duplicateSymbolLetterKey(
+      event,
+      options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
+    );
+    if (symbolLetterKey !== undefined) {
+      if (
+        shortcut.key !== symbolLetterKey ||
+        !matchesKeybindingShortcutModifiers(event, shortcut, platform)
+      ) {
+        continue;
+      }
+      return binding.command;
+    }
     if (
       !matchesKeybindingShortcut(
         event,
-        shortcutForContext(binding, context),
+        shortcut,
         platform,
         options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
         allowDottedIFallback,
@@ -419,6 +433,12 @@ export function isRichTextBoldShortcut(
     !event.shiftKey
   );
 }
+export function isRichTextFormattingShortcut(event: ShortcutEventLike): boolean {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+  const keys = resolveEventKeys(event);
+  return keys.has("b") || keys.has("i") || keys.has("e");
+}
+
 export function isTerminalClearShortcut(
   event: ShortcutEventLike,
   platform = navigator.platform,

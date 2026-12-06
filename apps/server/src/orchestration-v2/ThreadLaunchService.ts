@@ -9,6 +9,7 @@ import {
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
@@ -115,11 +116,12 @@ export interface ThreadLaunchInput {
   };
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
 }
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage"
+  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
 > & {
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
   readonly reusedWorktree?: { readonly baseRef: string };
@@ -479,13 +481,14 @@ const make = Effect.gen(function* () {
     input: PreparationInput,
     threadId: ThreadId,
   ): Effect.fn.Return<TaskFolders.ProjectCommands> {
-    if (input.askedByAgent === undefined) return "permitted";
+    if (input.askedByAgent === undefined)
+      return TaskFolders.projectCommandsForLink(input.linkOrigin);
     const asker = yield* threads
       .getThreadShell(input.askedByAgent.threadId ?? threadId)
       .pipe(Effect.orElseSucceed(() => null));
     return asker === null || asker.deletedAt !== null
       ? "agent-below-full-access"
-      : TaskFolders.projectCommandsForAgent(asker);
+      : TaskFolders.projectCommandsForAgent(asker, input.linkOrigin);
   });
 
   const askedByAgent = (

@@ -116,14 +116,17 @@ export function deriveLatestContextWindowSnapshot(
       entry.item.status === "completed" &&
       !isRetiredProviderThreadItem(entry.item, providerThread),
   )?.item;
-  const usageUpdatedAt =
-    liveUsage?.updatedAt ??
-    (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
+  const usageUpdatedAt = liveUsage
+    ? Date.parse(liveUsage.updatedAt)
+    : providerThread?.contextUsage != null
+      ? DateTime.toEpochMillis(providerThread.updatedAt)
+      : null;
   if (latestCompletedCompaction !== undefined) {
-    const compactedAt = DateTime.formatIso(
-      latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt,
-    );
-    if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
+    const compactedAtDateTime =
+      latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt;
+    const compactedAt = new Date(DateTime.toEpochMillis(compactedAtDateTime)).toISOString();
+    const compactedAtMs = Date.parse(compactedAt);
+    if (usageUpdatedAt === null || compactedAtMs > usageUpdatedAt) {
       return compactionSnapshot(
         latestCompletedCompaction,
         liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
@@ -196,7 +199,7 @@ export function deriveLatestContextWindowSnapshot(
       compactsAutomatically: providerUsage.compactsAutomatically ?? null,
       cost: providerUsage.cost ?? null,
       autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
-      updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
+      updatedAt: new Date(DateTime.toEpochMillis(providerUsageUpdatedAt)).toISOString(),
     };
   }
   for (let index = entries.length - 1; index >= 0; index -= 1) {

@@ -497,11 +497,11 @@ describe("rightPanelStore", () => {
     });
     expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
       isOpen: true,
-      activeSurfaceId: "thread:side",
+      activeSurfaceId: "side-chat:side",
       surfaces: [
         { id: "diff", kind: "diff" },
-        { id: "thread:side", kind: "thread", threadId: "side" },
-        { id: "thread:sub", kind: "thread", threadId: "sub" },
+        { id: "side-chat:side", kind: "side-chat", threadId: "side" },
+        { id: "side-chat:sub", kind: "side-chat", threadId: "sub" },
       ],
     });
   });

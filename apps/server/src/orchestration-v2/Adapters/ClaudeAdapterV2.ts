@@ -1329,6 +1329,7 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
   | SecureRandom.SecureRandom
   | Path.Path
   | PortScanner.PortDiscovery
@@ -2040,6 +2041,8 @@ export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog | undefined;
   readonly nativeThreadId: string;
+  readonly threadId?: ThreadId;
+  readonly taskListId?: string;
   readonly title?: string;
   readonly resume: boolean;
   readonly resumeSessionAt?: string;
@@ -2221,9 +2224,18 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined && selectionEnvironment === undefined
-      ? {}
-      : { env: { ...(input.environment ?? process.env), ...selectionEnvironment } }),
+    env: {
+      ...(input.environment ?? process.env),
+      ...(selectionEnvironment ?? {}),
+      ...(input.taskListId === undefined
+        ? {}
+        : {
+            CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+              input.environment ?? process.env,
+              input.taskListId,
+            ),
+          }),
+    },
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     systemPrompt: {
       type: "preset" as const,
@@ -5389,14 +5401,15 @@ function applyClaudeTaskTool(
     return undefined;
   }
   const id = claudeTaskString(input, "taskId") ?? claudeTaskString(result, "taskId");
-  const task = id === undefined ? undefined : tasks.get(id);
-  if (id === undefined || task === undefined) return undefined;
+  if (id === undefined) return undefined;
+  const task = tasks.get(id);
   const nativeStatus = claudeTaskField(input, "status");
   if (nativeStatus === "deleted") {
     const next = new Map(tasks);
     next.delete(id);
     return next;
   }
+  if (task === undefined) return undefined;
   const text = claudeTaskString(input, "subject") ?? task.text;
   const status = claudeTaskStatus(nativeStatus) ?? task.status;
   if (text === task.text && status === task.status) return undefined;
@@ -5425,20 +5438,65 @@ const decodeClaudeTaskFile = Schema.decodeUnknownOption(
   ),
 );
 
+function claudeTaskListId(environment: NodeJS.ProcessEnv, threadId: string): string {
+  return environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || threadId;
+}
+
+const claudeTaskListDirectory = Effect.fnUntraced(function* (
+  environment: NodeJS.ProcessEnv,
+  cwd: string | null | undefined,
+  listId: string,
+) {
+  const path = yield* Path.Path;
+  const configDirOverride = environment.CLAUDE_CONFIG_DIR?.trim();
+  const configDir = configDirOverride
+    ? path.resolve(cwd ?? ".", configDirOverride)
+    : yield* resolveClaudeHomePath({ homePath: "" });
+  return path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
+});
+
+// Sessions started before T3 set CLAUDE_CODE_TASK_LIST_ID keep their tasks under the session id.
+const adoptClaudeSessionTaskList = Effect.fnUntraced(
+  function* (input: {
+    readonly environment: NodeJS.ProcessEnv;
+    readonly cwd: string | null | undefined;
+    readonly threadId: ThreadId;
+    readonly resumedSessionId: string;
+  }) {
+    if (input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()) return;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const target = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
+    if (yield* fileSystem.exists(target)) return;
+    const source = yield* claudeTaskListDirectory(
+      input.environment,
+      input.cwd,
+      input.resumedSessionId,
+    );
+    if (!(yield* fileSystem.exists(source))) return;
+    yield* fileSystem.copy(source, target);
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 const readClaudeTaskList = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
     readonly cwd: string | null | undefined;
-    readonly nativeThreadId: string;
+    readonly threadId: ThreadId;
+    readonly fallbackThreadId: string;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const configDirOverride = input.environment.CLAUDE_CONFIG_DIR?.trim();
-    const configDir = configDirOverride
-      ? path.resolve(input.cwd ?? ".", configDirOverride)
-      : yield* resolveClaudeHomePath({ homePath: "" });
-    const listId = input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || input.nativeThreadId;
-    const directory = path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
+    const listId = claudeTaskListId(input.environment, input.threadId);
+    let directory: string | undefined;
+    for (const listIdToTry of new Set([listId, input.fallbackThreadId])) {
+      const candidate = yield* claudeTaskListDirectory(input.environment, input.cwd, listIdToTry);
+      if (yield* fileSystem.exists(candidate)) {
+        directory = candidate;
+        break;
+      }
+    }
+    if (directory === undefined) return undefined;
     const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
     const names = (yield* fileSystem.readDirectory(directory))
       .filter((name) => /^\d+\.json$/.test(name))
@@ -11281,24 +11339,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 !taskLists.has(liveQuery.nativeThreadId) &&
                 !(
                   toolCall.toolName === "TaskList" &&
+                  messageParentToolUseId === null &&
                   Array.isArray(claudeTaskField(outputValue, "tasks"))
                 )
                   ? yield* readClaudeTaskList({
                       environment: adapterOptions.environment,
                       cwd: context.input.runtimePolicy.cwd,
-                      nativeThreadId: liveQuery.nativeThreadId,
+                      threadId: context.input.threadId,
+                      fallbackThreadId: liveQuery.nativeThreadId,
                     }).pipe(
                       Effect.provideService(FileSystem.FileSystem, fileSystem),
                       Effect.provideService(Path.Path, path),
                     )
                   : undefined;
               const taskList =
-                applyClaudeTaskTool(
-                  knownTaskList ?? storedTaskList ?? new Map(),
-                  toolCall.toolName,
-                  claudeNativeToolInputValue(toolCall.input),
-                  outputValue,
-                ) ?? storedTaskList;
+                toolCall.toolName === "TaskList" && messageParentToolUseId !== null
+                  ? (knownTaskList ?? storedTaskList)
+                  : (applyClaudeTaskTool(
+                      knownTaskList ?? storedTaskList ?? new Map(),
+                      toolCall.toolName,
+                      claudeNativeToolInputValue(toolCall.input),
+                      outputValue,
+                    ) ?? storedTaskList);
               yield* Ref.set(
                 taskListsByNativeThread,
                 new Map(taskLists).set(liveQuery.nativeThreadId, taskList ?? knownTaskList),
@@ -12616,6 +12678,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelSelection: turnInput.modelSelection,
             modelCatalog: subagentModelCatalog,
             nativeThreadId,
+            threadId: turnInput.threadId,
+            taskListId: turnInput.threadId,
             title: turnInput.appThread.title,
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
@@ -12654,6 +12718,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
+          if (shouldResume) {
+            yield* adoptClaudeSessionTaskList({
+              environment: adapterOptions.environment,
+              cwd: turnInput.runtimePolicy.cwd,
+              threadId: turnInput.threadId,
+              resumedSessionId: nativeThreadId,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          }
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));

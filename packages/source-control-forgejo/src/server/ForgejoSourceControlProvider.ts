@@ -464,16 +464,19 @@ export const make = Effect.gen(function* () {
         const limit = input.limit ?? 20;
         if (limit <= 0) return [];
         const path = `${repositoryPath(repo.repository)}/pulls`;
+        const expectedRepository = source?.repository?.toLowerCase();
+        const expectedOwner = source?.owner?.toLowerCase();
         const matching = (items: Iterable<ForgejoPull>) => {
           const matches: ReturnType<typeof toForgejoChangeRequest>[] = [];
           for (const item of items) {
+            const normalized = toForgejoChangeRequest(item);
             if (
-              item.head.ref !== branch ||
-              (source?.repository && item.head.repo?.full_name !== source.repository) ||
-              (source?.owner && item.head.repo?.owner.login !== source.owner)
+              normalized.headRefName !== branch ||
+              (expectedRepository &&
+                item.head.repo?.full_name.toLowerCase() !== expectedRepository) ||
+              (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
-            const normalized = toForgejoChangeRequest(item);
             if (input.state === "all" || normalized.state === input.state) matches.push(normalized);
           }
           return matches;
@@ -491,7 +494,7 @@ export const make = Effect.gen(function* () {
               },
               Schema.Array(ForgejoPullRequestSchema),
             );
-            if (items.some((item) => item.head.ref !== branch)) {
+            if (items.some((item) => item.head.ref !== branch && item.head.label !== branch)) {
               cache = unfilteredPulls.get(key) ?? {
                 lock: Semaphore.makeUnsafe(1),
                 pulls: new Map(),

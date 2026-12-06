@@ -58,19 +58,18 @@ export function BackgroundWorkDetails(props: {
     const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
     const description = task.description?.trim();
     const describedApart = !!description && description !== command?.trim();
-    const title = describedApart
-      ? description
-      : command
-        ? t("Command")
-        : kindLabel(task.kind);
+    const title = describedApart ? description : command ? t("Command") : kindLabel(task.kind);
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
     const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
+    const remoteChild =
+      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
-      !!childThreadId;
-    return { task, item, command, title, outputItemId, childThreadId, addsToLine };
+      !!childThreadId ||
+      !!remoteChild;
+    return { task, item, command, title, outputItemId, childThreadId, remoteChild, addsToLine };
   });
   const [only] = sections.length === 1 ? sections : [];
   const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
@@ -95,9 +94,7 @@ export function BackgroundWorkDetails(props: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <span className={repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}>
-        <DialogTrigger render={<InlineButton />}>
-          {t("Details")}
-        </DialogTrigger>
+        <DialogTrigger render={<InlineButton />}>{t("Details")}</DialogTrigger>
       </span>
       <DialogPopup>
         <DialogHeader>
@@ -105,7 +102,8 @@ export function BackgroundWorkDetails(props: {
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-5">
-            {sections.map(({ task, item, command, title, outputItemId, childThreadId }) => (
+            {sections.map(
+              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-medium">{title}</h3>
@@ -138,9 +136,21 @@ export function BackgroundWorkDetails(props: {
                     >
                       {t("Open subagent")}
                     </Button>
+                  ) : remoteChild ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setOpen(false);
+                        props.onOpenThread(remoteChild.threadId);
+                      }}
+                    >
+                      {t("Open subagent")}
+                    </Button>
                   ) : null}
                 </section>
-            ))}
+              ),
+            )}
           </div>
         </DialogPanel>
       </DialogPopup>

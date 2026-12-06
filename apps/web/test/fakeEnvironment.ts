@@ -90,6 +90,7 @@ const buildServerConfig = (settings: Record<string, unknown> = {}): ServerConfig
     ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
     keybindingsConfigPath: "/workspace/.cox/keybindings.json",
     keybindings: [],
+    issues: [],
     providers: [
       {
         instanceId: CODEX,
@@ -763,6 +764,9 @@ export function installFakeEnvironment(
   settingsOverride = options?.settings ?? {};
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
+  if (configSubscriber !== null && configGate === null) {
+    Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));
+  }
   threads = fixtures;
   additionalProjects = projects;
   if (shellSubscriber) {

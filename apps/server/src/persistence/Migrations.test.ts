@@ -144,6 +144,9 @@ describe("runMigrations", () => {
         [108, "ScheduledRunPromptIndex"],
         [109, "RunRestartContinuationIndex"],
         [110, "PendingSettleScripts"],
+        [111, "CleanMessageSearchIndex"],
+        [112, "ProviderTurnAttemptIndex"],
+        [113, "CommandReadIndexes"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

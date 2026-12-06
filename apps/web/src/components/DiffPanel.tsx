@@ -513,6 +513,9 @@ export default function DiffPanel({
   const statusRevision = previewStatus
     ? JSON.stringify([
         previewStatus.refName,
+        previewStatus.hasWorkingTreeChanges,
+        previewStatus.workingTree.insertions,
+        previewStatus.workingTree.deletions,
         previewStatus.workingTree.files.map(({ path, insertions, deletions }) => [
           path,
           insertions,

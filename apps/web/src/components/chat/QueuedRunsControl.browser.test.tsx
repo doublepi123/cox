@@ -346,6 +346,7 @@ it("shows file names in queued message previews", async () => {
 
 it("keeps the send shortcut without sending while editing the first queued message", async () => {
   setup();
+  state.projection = { projection: { messages: [] } };
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
   state.workflow = {

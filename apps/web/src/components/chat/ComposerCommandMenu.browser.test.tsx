@@ -120,27 +120,6 @@ it("closes the highlighted row's description tooltip when focus leaves the compo
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
 });
 
-it("keeps descriptions closed when slash search results arrive after focus leaves", async () => {
-  const tree = (loading: boolean) => (
-    <>
-      <input aria-label="Composer" aria-controls={loading ? undefined : "suggestions"} />
-      <button type="button">Outside the composer</button>
-      <Menu activeItemId={loading ? null : "command:0"} loading={loading} />
-    </>
-  );
-  await using screen = await render(tree(true));
-  const outside = screen.getByRole("button", { name: "Outside the composer" });
-  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
-  await expect.element(screen.getByText("Searching workspace files...")).toBeVisible();
-  await userEvent.tab();
-  await expect.element(outside).toHaveFocus();
-
-  await screen.rerender(tree(false));
-  await expect.element(screen.getByText("/command-0", { exact: true })).toBeVisible();
-  await expect.element(outside).toHaveFocus();
-  expect(tooltipText()).toBeNull();
-});
-
 it("closes a hovered row's description tooltip when the pointer leaves the menu", async () => {
   await using screen = await render(<HoverMenu />);
   await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));

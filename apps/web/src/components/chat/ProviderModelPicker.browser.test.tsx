@@ -379,17 +379,23 @@ it.each([320, 1024])(
     }
     await using screen = await render(<Picker />);
     await screen.getByRole("button", { name: "Choose model" }).click();
-    const build = (selected: boolean) =>
-      page.getByRole("radio", { name: selected ? "Build" : "Build Default", exact: true });
-    await expect.element(build(true)).toHaveAttribute("aria-checked", "true");
-    await page.getByRole("radio", { name: "Plan", exact: true }).click();
+    const agentTrigger = (current: string) =>
+      page.getByRole("button", { name: `Agent: ${current}`, exact: true });
+    await expect.element(agentTrigger("Build")).toBeVisible();
+    await agentTrigger("Build").click();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Build Default", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    await page.getByRole("menuitemradio", { name: "Plan", exact: true }).click();
     await expect
       .element(screen.getByRole("status", { name: "Selected OpenCode agent" }))
       .toHaveTextContent("plan");
+    await expect.element(agentTrigger("Plan")).toBeVisible();
+    await agentTrigger("Plan").click();
     await expect
-      .element(page.getByRole("radio", { name: "Plan", exact: true }))
+      .element(page.getByRole("menuitemradio", { name: "Plan", exact: true }))
       .toHaveAttribute("aria-checked", "true");
-    await build(false).click();
+    await page.getByRole("menuitemradio", { name: "Build Default", exact: true }).click();
     await expect
       .element(screen.getByRole("status", { name: "Selected OpenCode agent" }))
       .toHaveTextContent("build");

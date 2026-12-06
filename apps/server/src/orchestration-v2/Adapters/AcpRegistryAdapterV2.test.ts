@@ -239,6 +239,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   let onTermination: NonNullable<
     AcpSessionRuntime.AcpSessionRuntimeOptions["onTermination"]
   > = () => Effect.die("Runtime has not started");
+  let retiredRuntimes = 0;
   const replayRuntime = makeAcpReplayRuntime({
     transcript,
     statusPath: path.join(replayDir, "status.json"),
@@ -269,7 +270,15 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
-      });
+      }).pipe(
+        Effect.tap(() =>
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              retiredRuntimes += 1;
+            }),
+          ),
+        ),
+      );
     },
   };
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
@@ -379,6 +388,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     offers,
     offered,
     outgoing,
+    retiredRuntimes: () => retiredRuntimes,
     terminate: () =>
       onTermination(
         new EffectAcpErrors.AcpTransportError({

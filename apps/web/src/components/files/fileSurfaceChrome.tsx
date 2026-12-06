@@ -1,9 +1,16 @@
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
+import { useTranslation } from "~/i18n";
 import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle } from "~/components/ui/toggle";
 
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
@@ -131,25 +138,57 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
   );
 }
 
+interface FileDownloadSize {
+  readonly src?: string | undefined;
+  readonly sizeBytes?: number | undefined;
+}
+
+function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
+  const [headerSize, setHeaderSize] = useState<number>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
+  useEffect(() => {
+    if ((sizeBytes ?? 0) > 0 || !src) return;
+    const controller = new AbortController();
+    void readFilePreviewSize(src, controller.signal).then((size) => {
+      if (!controller.signal.aborted) setHeaderSize(size);
+    });
+    return () => controller.abort();
+  }, [src, sizeBytes]);
+  const size = (sizeBytes || headerSize) ?? 0;
+  return size > 0 ? (
+    <p className="text-muted-foreground tabular-nums">{formatAttachmentSize(size)}</p>
+  ) : null;
+}
+
 export function FileSurfaceFailure(props: {
   readonly message: string;
-  readonly onRetry?: () => void;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onLoadAnyway?: (() => void) | undefined;
+  readonly downloadSize?: FileDownloadSize | undefined;
+  readonly actions?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const action = props.onLoadAnyway ?? props.onRetry;
   return (
     <div
       role="alert"
       className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs leading-relaxed"
     >
-      <p className="text-destructive">{props.message}</p>
-      {props.onRetry ? (
-        <button
-          type="button"
-          onClick={props.onRetry}
-          className="rounded-md border border-input px-2.5 py-1 text-xs text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {t("Try again")}
-        </button>
+      <div className="space-y-1">
+        <p className="text-destructive">{props.message}</p>
+        {props.onLoadAnyway && props.downloadSize ? (
+          <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
+        ) : null}
+      </div>
+      {action || props.actions ? (
+        <div className="flex items-center gap-1">
+          {action ? (
+            <Button type="button" size="xs" variant="outline" onClick={action}>
+              {props.onLoadAnyway ? t("Load anyway") : t("Try again")}
+            </Button>
+          ) : null}
+          {props.actions}
+        </div>
       ) : null}
     </div>
   );

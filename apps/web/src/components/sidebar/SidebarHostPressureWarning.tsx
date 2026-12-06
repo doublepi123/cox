@@ -68,8 +68,17 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
+  const disconnected = [...presentations.values()].some(
+    (presentation) => presentation.connection.phase !== "connected",
+  );
   const pillTitle =
-    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
+    only === null
+      ? strained.every((entry) => entry.kinds[0] === "memory")
+        ? gt("Memory is slowing agents on {count} machines", { count: strained.length })
+        : machinesTitle(gt, strained)
+      : only.kinds[0] === "memory" && disconnected
+        ? gt("Memory is slowing agents on {name}", { name: only.label })
+        : kindTitle(gt, only.kinds[0]!, only.label);
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
@@ -142,7 +151,7 @@ function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   if (groups.size > 1) return gt("{count} machines need attention", { count });
   switch ([...groups][0]!) {
     case "memory":
-      return gt("Memory is slowing agents on {count} machines", { count });
+      return gt("{count} machines are low on memory", { count });
     case "disk":
       return gt("{count} machines are almost out of disk space", { count });
     default:
@@ -153,9 +162,7 @@ function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt("Memory is slowing agents down")
-        : gt("Memory is slowing agents on {name}", { name });
+      return name === null ? gt("Low on memory") : gt("{name} is low on memory", { name });
     case "disk":
       return name === null
         ? gt("Almost out of disk space")

@@ -43,6 +43,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./composer-model-mentions": {
+      "types": "./src/composerModelMentions.ts",
+      "default": "./src/composerModelMentions.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"
@@ -527,10 +531,6 @@
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
     },
-    "./composer-model-mentions": {
-      "types": "./src/composerModelMentions.ts",
-      "default": "./src/composerModelMentions.ts"
-    },
     "./contract-labels": {
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
@@ -706,18 +706,18 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
-    "jszip": "3.10.1",
     "gt-i18n": "2.0.0-samsara.15",
+    "jszip": "3.10.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "vite-plus": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
-    "unified": "catalog:"
+    "unified": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

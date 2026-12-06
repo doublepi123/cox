@@ -13,10 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import { formatContextWindowTokens } from "./contextWindow";
-import {
-  deriveLatestContextWindowSnapshot,
-  latestProviderTurnTokenUsage,
-} from "../components/chat/contextWindowState";
+import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "./contextWindow";
 import { shouldOfferResumeCompaction } from "../components/chat/ContextWindowMeter.logic";
 
 const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage);

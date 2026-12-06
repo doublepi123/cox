@@ -16,6 +16,7 @@ const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
  */
 export default function LargeFilePreview(props: {
   readonly src: string;
+  readonly isLocalFile?: boolean;
   readonly name: string;
   /** The first megabyte already read. */
   readonly preview: string;
@@ -108,6 +109,8 @@ function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
       <LargeTextViewer
         name={props.name}
         src={props.src}
+        {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
+        isLocalFile={props.isLocalFile === true}
         copyContents={props.copyContents}
         onRetry={props.onRetry}
         delimiter={props.delimiter}

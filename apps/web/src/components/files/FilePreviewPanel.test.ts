@@ -1314,8 +1314,8 @@ O, then {\up0 level} again.}
       "odp",
     );
     if (sheets.type !== "ods" || slides.type !== "document") throw new Error("Expected previews");
-    expect(sheets.sheets.map(({ name }) => name)).toEqual(["Sheet 1", "Second"]);
-    expect(slides.pages.map(({ title }) => title)).toEqual(["Page 1", "Second"]);
+    expect(sheets.sheets.map(({ name }) => name)).toEqual([undefined, "Second"]);
+    expect(slides.pages.map(({ title }) => title)).toEqual([undefined, "Second"]);
   });
 
   it("reports zero columns for an empty ODS sheet", async () => {

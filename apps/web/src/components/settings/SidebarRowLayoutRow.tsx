@@ -136,13 +136,26 @@ export function SidebarRowLayoutRow() {
                       .map((token, index) => (
                         <div
                           key={token.key}
+                          data-layout-key={token.key}
+                          data-layout-item-line={line}
                           draggable
                           className="flex items-center gap-1 rounded px-1 py-0.5 text-xs"
+                          onPointerDown={() => setDragged(token.key)}
+                          onPointerUp={() => {
+                            if (dragged !== null && dragged !== token.key)
+                              void save(moveSidebarRowToken(layout, dragged, line, index));
+                            setDragged(null);
+                          }}
                           onDragStart={(event) => {
                             event.dataTransfer.setData("text/plain", token.key);
                             setDragged(token.key);
                           }}
-                          onDragEnd={() => setDragged(null)}
+                          onDragEnd={(event) => {
+                            event.currentTarget.dispatchEvent(
+                              new MouseEvent("mouseup", { bubbles: true }),
+                            );
+                            setDragged(null);
+                          }}
                           onDragOver={(event) => event.preventDefault()}
                           onDrop={(event) => {
                             event.preventDefault();
@@ -152,7 +165,14 @@ export function SidebarRowLayoutRow() {
                             setDragged(null);
                           }}
                         >
-                          <span className="min-w-0 flex-1 truncate">{label(token.id)}</span>
+                          <button
+                            type="button"
+                            aria-label={t("Move {item}", { item: label(token.id) })}
+                            aria-pressed={dragged === token.key}
+                            className="min-w-0 flex-1 truncate text-left"
+                          >
+                            {label(token.id)}
+                          </button>
                           {token.form !== null ? (
                             <select
                               aria-label={t("Display form")}

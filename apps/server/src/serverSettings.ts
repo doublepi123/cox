@@ -506,6 +506,7 @@ export class ServerSettingsService extends Context.Service<
 
 const TEST_SERVER_SETTINGS: ServerSettings = {
   ...DEFAULT_SERVER_SETTINGS,
+  promptSuggestionsEnabled: true,
   providerInstances: {
     [ProviderInstanceId.make("codex")]: { driver: ProviderDriverKind.make("codex") },
     [ProviderInstanceId.make("claudeAgent")]: { driver: ProviderDriverKind.make("claudeAgent") },
@@ -1052,7 +1053,10 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        stripDefaultServerSettings(settings, DEFAULT_SERVER_SETTINGS) ?? {},
+        stripDefaultServerSettings(settings, {
+          ...DEFAULT_SERVER_SETTINGS,
+          promptSuggestionsEnabled: true,
+        }) ?? {},
       );
 
       return yield* writeFileStringAtomically({
@@ -1121,7 +1125,7 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
-    let settings = DEFAULT_SERVER_SETTINGS;
+    let settings = { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: true };
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacyModelServices: typeof LegacySettingsJson.Type.modelServices;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -1144,6 +1148,7 @@ const make = Effect.gen(function* () {
         // The file may hold an opt-out we can no longer read; never resume threads on a guess.
         settings = {
           ...DEFAULT_SERVER_SETTINGS,
+          promptSuggestionsEnabled: true,
           continueThreadsAfterServerUpdate: false,
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,

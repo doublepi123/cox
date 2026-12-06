@@ -1,5 +1,6 @@
 import {
   GitCommandError,
+  type OrchestrationV2LinkOrigin,
   type ProjectId,
   type ProjectTrackedFolder,
   type ProviderInteractionMode,
@@ -249,13 +250,26 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
 export type ProjectCommands = "permitted" | "request-not-permitted" | "agent-below-full-access";
 export type ProjectCommandsNow = ProjectCommands | Effect.Effect<ProjectCommands>;
 
-export const projectCommandsForAgent = (modes: {
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-}): ProjectCommands =>
-  modes.runtimeMode === "full-access" && modes.interactionMode === "default"
+export const projectCommandsForLink = (
+  origin: OrchestrationV2LinkOrigin | undefined,
+): ProjectCommands =>
+  origin === undefined || origin.access === undefined || origin.access === "full-access"
+    ? "permitted"
+    : "request-not-permitted";
+
+export const projectCommandsForAgent = (
+  modes: {
+    readonly runtimeMode: RuntimeMode;
+    readonly interactionMode: ProviderInteractionMode;
+  },
+  origin?: OrchestrationV2LinkOrigin | undefined,
+): ProjectCommands => {
+  const link = projectCommandsForLink(origin);
+  if (link !== "permitted") return link;
+  return modes.runtimeMode === "full-access" && modes.interactionMode === "default"
     ? "permitted"
     : "agent-below-full-access";
+};
 
 /** Only `layoutCommand` makes one, so nothing runs that was not checked there. */
 const cleared: unique symbol = Symbol("cox/workspace/TaskFolders/cleared");

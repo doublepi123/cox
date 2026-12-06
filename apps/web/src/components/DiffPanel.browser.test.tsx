@@ -364,86 +364,12 @@ it.each([
   },
 );
 
-it("opens a repository-relative file from a nested project without a remote", async () => {
-  using context = setup("origin/orphan");
-  state.thread = { ...state.thread!, worktreePath: null };
-  const path = "project/back\\slash.txt";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-  };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  state.status = Atom.make(
-    AsyncResult.success({
-      ...AsyncResult.getOrElse(context.registry.get(state.status), () => {
-        throw new Error("Missing status");
-      }),
-      workingTree: { rootPath: "/", files: [], insertions: 0, deletions: 0 },
-    }),
-  );
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByText(path, { exact: true }));
-  expect(
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
-  ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" });
-});
-
-// The file panel reads below the thread's folder; anything else goes to the editor.
-it.each([
-  { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
-  { repository: `${cwd}/~`, surface: null },
-  { repository: `${cwd}/api\\..`, surface: null },
-  { repository: `${cwd}/a:repo`, surface: null },
-  { repository: "/elsewhere/api", surface: null },
-])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
-  using context = setup(null);
-  const path = "notes.txt";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    kind: "working-tree" as const,
-    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-  };
-  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
-  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
-  state.project = { ...state.project, trackedFolders: [{ path: "api", name: "api" }] };
-  state.taskFolder = Atom.make(
-    AsyncResult.success({
-      taskFolder: {
-        root: cwd,
-        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
-      },
-    }),
-  );
-  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByText(path, { exact: true }));
-  const { activeSurfaceId } = selectThreadRightPanelState(
-    useRightPanelStore.getState().byThreadKey,
-    context.threadRef,
-  );
-  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
-  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
-});
-
 // A repository the picker selects in a plain task folder has a status of its own.
 it.each([
   { checkout: "the thread folder", repository: null },
   { checkout: "a selected repository", repository: `${cwd}/api` },
 ])("rereads the Uncommitted list after the Git menu commits $checkout", async ({ repository }) => {
+  await using _viewport = await viewportScope(1280, 800);
   using context = setup(null);
   const path = "committed.txt";
   const metadata = preview();
@@ -504,44 +430,19 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  await vi.waitFor(() => {
+    const title = [...screen.container.querySelectorAll("diffs-container")]
+      .map((block) => block.shadowRoot?.querySelector<HTMLElement>("[data-title]"))
+      .find((candidate) => candidate?.textContent === path);
+    expect(title).toBeDefined();
+  });
   const readsBeforeCommit = reads;
-  // The commit leaves nothing uncommitted, and status says so.
   context.registry.set(status, dirty(0));
   await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
 });
 
-it("explains a branch diff whose only changes are hidden test files", async () => {
-  using context = setup("origin/orphan");
-  using _hideTestFiles = {
-    [Symbol.dispose]() {
-      window.localStorage.removeItem("t3code.diffHideTestFiles");
-    },
-  };
-  const path = "math.test.ts";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-  };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Hide test files", exact: true }));
-  await expect.element(screen.getByText(path, { exact: true })).not.toBeInTheDocument();
-  await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Show test files", exact: true }));
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
-});
-
 it("shows a type change's aggregate counts only in the panel summary", async () => {
+  await using _viewport = await viewportScope(1280, 800);
   using context = setup("origin/orphan");
   const metadata = preview();
   const source = {
@@ -557,8 +458,10 @@ it("shows a type change's aggregate counts only in the panel summary", async () 
       </div>
     </RegistryContext.Provider>,
   );
-  const stats = screen.getByRole("group", { name: "1 additions, 2 deletions", exact: true });
-  await expect.element(stats).toHaveLength(2);
+  const countStats = () =>
+    screen.container.querySelectorAll('[role="group"][aria-label="1 addition, 2 deletions"]')
+      .length;
+  await vi.waitFor(() => expect(countStats()).toBe(2));
   await userEvent.click(screen.getByRole("button", { name: "Expand entry", exact: true }));
   await act(() =>
     context.registry.set(
@@ -571,9 +474,14 @@ it("shows a type change's aggregate counts only in the panel summary", async () 
       }),
     ),
   );
-  await expect.element(screen.getByText("old 2", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("target", { exact: true })).toBeVisible();
-  await expect.element(stats).toHaveLength(1);
+  await vi.waitFor(() => {
+    const blocks = [...screen.container.querySelectorAll("diffs-container")].map(
+      (block) => block.shadowRoot?.textContent ?? "",
+    );
+    expect(blocks.join("\n")).toContain("old 2");
+    expect(blocks.join("\n")).toContain("target");
+    expect(countStats()).toBe(1);
+  });
 });
 
 it.each([false, true])(

@@ -216,7 +216,12 @@ function boundedWorksheet(
   const rowTags = new Map<number, string>();
   const metadataAttributes = new Map<
     string,
-    { ref: string | undefined; min: string | undefined; max: string | undefined }
+    {
+      ref: string | undefined;
+      min: string | undefined;
+      max: string | undefined;
+      hidden: string | undefined;
+    }
   >();
   let dataStart = 0;
   let dataEnd = 0;
@@ -268,6 +273,7 @@ function boundedWorksheet(
           ref: attribute("ref"),
           min: attribute("min"),
           max: attribute("max"),
+          hidden: attribute("hidden"),
         },
       );
     if (depth === 2 && tag.local === "sheetData") {
@@ -407,6 +413,7 @@ function boundedWorksheet(
           replace("ref", bounded);
         }
         if (/<(?:\w+:)?col\b/.test(opening)) {
+          if (attributes.hidden === "1") return tag;
           const min = Math.max(1, Number(attributes.min ?? 1));
           const max = Math.min(OFFICE_PREVIEW_MAX_COLUMNS, Number(attributes.max ?? 16384));
           if (!Number.isInteger(min) || !Number.isInteger(max) || min > max) return "";
@@ -435,6 +442,7 @@ function boundedWorksheet(
 
 async function boundWorkbook(archive: JSZip) {
   const paths = new Map<string, string>();
+  const sheetRelationships = new Set<string>();
   let sharedPath = "xl/sharedStrings.xml";
   const relationships = xmlParser();
   relationships.on("opentag", (tag) => {
@@ -450,7 +458,12 @@ async function boundWorkbook(archive: JSZip) {
     const external = tag.attributes.TargetMode?.value.toLowerCase() === "external";
     // The engine reads an external worksheet from its default part, so leave it unresolved to refuse it.
     const path = external && type?.endsWith("/worksheet") ? "" : segments.join("/");
-    if (type?.endsWith("/worksheet")) paths.set(tag.attributes.Id?.value ?? "", path);
+    if (type?.endsWith("/worksheet")) {
+      const id = tag.attributes.Id?.value ?? "";
+      paths.set(id, path);
+      sheetRelationships.add(id);
+    }
+    if (type?.endsWith("/chartsheet")) sheetRelationships.add(tag.attributes.Id?.value ?? "");
     if (type?.endsWith("/sharedStrings")) sharedPath = path;
   });
   relationships
@@ -461,6 +474,7 @@ async function boundWorkbook(archive: JSZip) {
   workbook.on("opentag", (tag) => {
     if (tag.local !== "sheet") return;
     const id = Object.values(tag.attributes).find((attribute) => attribute.local === "id")?.value;
+    if (sheetRelationships.has(id ?? "") && !paths.has(id ?? "")) return;
     const path = paths.get(id ?? "");
     if (!path || sheetPaths.length === 100)
       throw new Error("This workbook has invalid or too many sheets.");
@@ -967,8 +981,6 @@ export async function boundedArchive(
   const { bytes } = input;
   const spreadsheet = input.kind === "xlsx";
   const openDocument = input.kind === "odt" || input.kind === "ods" || input.kind === "odp";
-  if (bytes.byteLength > OFFICE_PREVIEW_MAX_BYTES)
-    throw new Error("Preview limited to files under 50 MB.");
   const entryLimit = input.kind === "epub" ? 8192 : 2048;
   const { encrypted } = checkZipDirectory(bytes, entryLimit);
   const source = encrypted
@@ -1162,7 +1174,11 @@ async function readEncryptedOfficeArchive(
   password?: string,
 ) {
   const archive = new JSZip();
-  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, { password, maxEntries });
+  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, {
+    password,
+    maxEntries,
+    maxFileBytes: Infinity,
+  });
   for (const [path, file] of files) {
     if (!file.directory) archive.file(path, file.bytes, { createFolders: false });
   }

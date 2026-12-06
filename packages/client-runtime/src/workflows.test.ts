@@ -31,6 +31,7 @@ import {
   workflowReferenceLabel,
   workflowReferencePullRequest,
   workflowReferenceThreadId,
+  workflowRunChildren,
   workflowRunState,
   workflowSaidStart,
   workflowStepReferences,
@@ -552,6 +553,21 @@ describe("workflowResultLines", () => {
       { label: "to", value: "everyone" },
     ]);
     expect(workflowResultLines(null)).toEqual([]);
+  });
+});
+
+describe("workflowRunChildren", () => {
+  it("keeps invoked runs the list has dropped, and prefers the list's live copy", () => {
+    const parent = run("r", { status: "completed", endedAt: at(5) });
+    const old = run("old", { parentRunId: "r", parentStep: "a", status: "completed" });
+    const stale = run("now", { parentRunId: "r", parentStep: "b", status: "running" });
+    const live = { ...stale, status: "completed" as const };
+    const [node] = allWorkflowRunNodes(groupWorkflowRuns([], [parent, live], []));
+    expect(
+      workflowRunChildren(node!, { children: [old, stale] }).map(
+        (child) => `${child.runId}:${child.status}`,
+      ),
+    ).toEqual(["old:completed", "now:completed"]);
   });
 });
 

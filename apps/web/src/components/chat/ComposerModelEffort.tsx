@@ -8,11 +8,18 @@ import {
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
-import { CheckIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuTrigger,
+} from "../ui/menu";
 
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -348,8 +355,18 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
       </>
     );
   }
-  const renderControl = (control: ColumnControl) => {
+  const renderControl = (control: ColumnControl, tabStop = false) => {
     const isEffort = control === effort;
+    if (control.kind === "select" && !isEffort) {
+      return (
+        <OptionMenuRow
+          key={control.descriptor.id}
+          descriptor={control.descriptor}
+          traits={traits}
+          tabStop={tabStop}
+        />
+      );
+    }
     const { descriptor } = control;
     if (control.kind === "boolean") {
       return (
@@ -372,23 +389,24 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
         </div>
       );
     }
+    const selectDescriptor = control.descriptor;
     const locked =
-      descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
-    const value = traits.selectValue(control.descriptor);
+      selectDescriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+    const value = traits.selectValue(selectDescriptor);
     return (
       <div
         key={descriptor.id}
         role="radiogroup"
-        aria-label={descriptor.label}
+        aria-label={selectDescriptor.label}
         className="flex flex-col gap-0.5 max-sm:gap-0"
       >
-        {isEffort ? null : <div className={COLUMN_LABEL}>{descriptor.label}</div>}
+        {isEffort ? null : <div className={COLUMN_LABEL}>{selectDescriptor.label}</div>}
         {locked ? (
           <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
             {ULTRATHINK_IN_BODY_NOTE}
           </div>
         ) : null}
-        {selectableProviderOptionChoices(control.descriptor).map((option) => (
+        {selectableProviderOptionChoices(selectDescriptor).map((option) => (
           <ColumnRow
             key={option.id}
             label={option.label}
@@ -406,8 +424,119 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
   return (
     <>
       {effort ? renderControl(effort) : null}
-      {others.map(renderControl)}
+      {others.map((control, index) => renderControl(control, !effort && index === 0))}
     </>
+  );
+}
+
+type TraitsSelection = ReturnType<typeof useTraitsSelection>;
+
+function OptionMenuRow({
+  descriptor,
+  traits,
+  tabStop,
+}: {
+  readonly descriptor: SelectDescriptor;
+  readonly traits: TraitsSelection;
+  readonly tabStop: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const choices = selectableProviderOptionChoices(descriptor);
+  const value = traits.selectValue(descriptor);
+  const current = choices.find((choice) => choice.id === value)?.label ?? "";
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  return (
+    <Menu
+      open={open}
+      modal={false}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) return;
+        const checked = popupRef.current?.querySelector<HTMLElement>(
+          '[role="menuitemradio"][aria-checked="true"]',
+        );
+        checked?.focus({ preventScroll: true });
+        checked?.scrollIntoView({ block: "nearest" });
+      }}
+    >
+      <MenuTrigger
+        render={
+          <button
+            ref={triggerRef}
+            type="button"
+            data-effort-row
+            tabIndex={tabStop ? 0 : -1}
+            aria-label={`${descriptor.label}: ${current}`}
+            className={cn(COLUMN_ROW, "h-auto py-1 data-popup-open:bg-foreground/[0.09]")}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(true);
+            }}
+          />
+        }
+      >
+        <span className="flex min-w-0 flex-1 flex-col text-left">
+          <span className="truncate text-muted-foreground text-xs">{descriptor.label}</span>
+          <span className="truncate">{current}</span>
+        </span>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="-me-1 size-3.5 shrink-0 text-muted-foreground"
+        />
+      </MenuTrigger>
+      <MenuPopup
+        ref={popupRef}
+        side="right"
+        align="start"
+        sideOffset={6}
+        collisionAvoidance={{ fallbackAxisSide: "end" }}
+        data-model-picker-option-menu
+        {...composerFloatingLayerProps}
+        onBlur={(event) => {
+          const container = event.currentTarget.parentElement ?? event.currentTarget;
+          if (
+            event.relatedTarget instanceof Node &&
+            !container.contains(event.relatedTarget) &&
+            !triggerRef.current?.contains(event.relatedTarget)
+          ) {
+            setOpen(false);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft") return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
+      >
+        <MenuRadioGroup
+          aria-label={descriptor.label}
+          value={value}
+          onValueChange={(next: string) => {
+            if (next !== value) traits.changeSelect(descriptor, next);
+          }}
+        >
+          {choices.map((choice) => (
+            <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
+              <span className="flex items-center gap-3">
+                <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+                {choice.isDefault ? (
+                  <span className="text-muted-foreground text-xs">Default</span>
+                ) : null}
+                <MenuRadioItemIndicator />
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
   );
 }
 

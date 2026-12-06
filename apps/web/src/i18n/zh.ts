@@ -1,6 +1,12 @@
 export const zh = {
   "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
     "Grok Build 2.x 可执行文件的路径。留空可由 Cox 管理运行时。",
+  "Navigation entries": "导航条目",
+  "MCP gateway": "MCP 网关",
+  "Simlock device hosts (alpha)": "Simlock 设备主机（Alpha）",
+  "MCP servers": "MCP 服务器",
+  Tools: "工具",
+  "Open subagents and side chats": "子代理和侧边聊天的打开位置",
   "Legacy Cursor endpoint retained for migration.": "保留旧版 Cursor 端点供迁移参考。",
   "xAI API key": "xAI API 密钥",
   "Optional. Overrides the Grok Build login for this provider.":

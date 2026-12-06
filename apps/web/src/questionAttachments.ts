@@ -5,9 +5,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
-import { DraftId, useComposerDraftStore } from "./composerDraftStore";
+import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
 import {
   cancelPreparingComposerImages,
+  countPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
@@ -100,6 +101,65 @@ export function clearQuestionAttachmentDraft(key: DraftId): void {
     delete next[key];
     return { counts: next };
   });
+}
+
+/**
+ * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
+ * ids that arrived. One the destination has no room for, or already holds a copy of, is
+ * released. Thread chips stay behind: an answer restored with undo still references them.
+ */
+export function moveDraftAttachments(
+  from: ComposerThreadTarget,
+  to: ComposerThreadTarget,
+  ids?: ReadonlySet<string>,
+): string[] {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(from);
+  const wanted = ({ id }: { readonly id: string }) => ids === undefined || ids.has(id);
+  const images = draft?.images.filter(wanted) ?? [];
+  const files = draft?.files.filter(wanted) ?? [];
+  const attachments = [...images, ...files];
+  if (!draft || attachments.length === 0) return [];
+  store.addImages(to, images);
+  store.addFiles(to, files);
+  const destination = useComposerDraftStore.getState().getComposerDraft(to);
+  const arrived = new Set(
+    [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
+  );
+  // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
+  void store.appendPersistedAttachments(to, images, draft.persistedAttachments);
+  releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
+  store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
+  return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
+}
+
+/**
+ * An option replaced the question's custom answer, so what was attached to that answer leaves
+ * the question for `target` with its text; left behind, it would be sent with the option.
+ * Images still compressing land in the thread's own draft.
+ */
+export function setQuestionAttachmentsAside(key: DraftId, thread: ScopedThreadRef): string[] {
+  const store = useComposerDraftStore.getState();
+  const attachments = store.getComposerDraft(key);
+  if (countPreparingComposerImages(key) > 0) {
+    movePreparingComposerImagesToThread(key, thread);
+    useQuestionAttachmentPreparation.setState(({ counts }) => {
+      const next = { ...counts };
+      delete next[key];
+      return { counts: next };
+    });
+  }
+  if (!attachments) return [];
+  store.recoverQuestionAttachments(key, thread);
+  const moved = new Set(
+    [
+      ...(store.getComposerDraft(thread)?.images ?? []),
+      ...(store.getComposerDraft(thread)?.files ?? []),
+    ].map(({ id }) => id),
+  );
+  return [...attachments.images, ...attachments.files]
+    .filter(({ id }) => moved.has(id))
+    .map(({ id }) => id);
 }
 
 /** Clears the thread's question attachment drafts for every request outside `pendingRequestIds`. */

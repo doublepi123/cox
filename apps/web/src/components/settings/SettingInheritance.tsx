@@ -84,7 +84,14 @@ function formatValue(key: keyof ServerSettings, value: unknown): string {
     }
     if (key === "idleCompaction" || key === "compactIdleThreads") {
       const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
-      if (mode) return translateCurrent(mode === "off" ? "Off" : mode === "onReturn" ? "On return" : "Before cache expires");
+      if (mode)
+        return translateCurrent(
+          mode === "off"
+            ? "Never"
+            : mode === "onReturn"
+              ? "When you return"
+              : "Before the cache expires (beta)",
+        );
     }
     return value === "" ? translateCurrent("Empty") : value;
   }

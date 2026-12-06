@@ -1214,6 +1214,162 @@ it.effect("loads Forgejo pull request references from files and commits views", 
   ),
 );
 
+it.effect("reads only the changed front of a Gitea pull request list it has read before", () => {
+  const repo = { full_name: "maria/project", owner: { login: "maria" } };
+  const fork = { full_name: "Alice/renamed", owner: { login: "Alice" } };
+  const pull = (number: number, updatedSecond: number, head: string, state = "open") => ({
+    number,
+    title: `PR ${number}`,
+    html_url: `https://forgejo.test/maria/project/pulls/${number}`,
+    state,
+    merged: false,
+    updated_at: `2026-10-12T00:0${Math.floor(updatedSecond / 60)}:${String(updatedSecond % 60).padStart(2, "0")}Z`,
+    base: { ref: number === 5 ? "release" : "main", label: "main", sha: "base", repo },
+    head: { ref: head, label: head, sha: "h", repo: number === 5 ? fork : repo },
+  });
+  // Newest update first, as `sort=recentupdate` returns them. PR 5 sits on the last page.
+  let pulls = Array.from({ length: 120 }, (_, index) =>
+    pull(120 - index, 120 - index, 120 - index === 5 ? "feature" : `other-${120 - index}`),
+  );
+  // List pages read; a match is also read once by number before it is returned.
+  let requests = 0;
+  return Effect.gen(function* () {
+    const provider = yield* ForgejoSourceControlProvider.make;
+    const find = (headSelector: string) =>
+      provider
+        .listChangeRequests({ cwd: "/repo", headSelector, state: "all" })
+        .pipe(Effect.map((found) => found.map((pr) => [pr.number, pr.state])));
+
+    assert.deepStrictEqual(yield* find("alice:feature"), [[5, "open"]]);
+    assert.strictEqual(requests, 4);
+
+    pulls = [pull(121, 202, "later"), pull(5, 201, "feature", "closed"), ...pulls].filter(
+      (entry, index, all) => all.findIndex((other) => other.number === entry.number) === index,
+    );
+    assert.deepStrictEqual(yield* find("later"), [[121, "open"]]);
+    assert.deepStrictEqual(yield* find("alice:feature"), [[5, "closed"]]);
+    assert.strictEqual(requests, 6);
+
+    // Deleting a pull request moves nothing in the list.
+    pulls = pulls.filter((entry) => entry.number !== 121);
+    assert.deepStrictEqual(yield* find("later"), []);
+    assert.strictEqual(requests, 7);
+
+    pulls = pulls.filter((entry) => entry.number !== 120);
+    yield* TestClock.adjust("1 hour");
+    assert.deepStrictEqual(yield* find("other-120"), []);
+    assert.strictEqual(requests, 11);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({})),
+        TestSourceControlHost.layer({ process: {} }),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          resolveRepository: () =>
+            Effect.succeed({
+              login: "work",
+              repository: "maria/project",
+              baseUrl: "https://forgejo.test",
+            }),
+          api: (input) => {
+            const single = /\/pulls\/(\d+)$/.exec(input.path)?.[1];
+            if (single !== undefined) {
+              const found = pulls.find((entry) => entry.number === Number(single));
+              return found
+                ? encodeJsonEffect(found).pipe(Effect.orDie, Effect.map(processOutput))
+                : Effect.fail(
+                    new ForgejoCli.ForgejoCliError({
+                      command: "gt",
+                      cwd: input.cwd,
+                      httpStatus: 404,
+                      detail: "Forgejo API request failed (HTTP 404): Not Found",
+                    }),
+                  );
+            }
+            requests++;
+            const page = Number(new URLSearchParams(input.path.split("?")[1]).get("page"));
+            return encodeJsonEffect(pulls.slice((page - 1) * 50, page * 50)).pipe(
+              Effect.orDie,
+              Effect.map(processOutput),
+            );
+          },
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect("finds a merged Forgejo pull request whose head branch was deleted", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoSourceControlProvider.make;
+    const found = yield* provider.listChangeRequests({
+      cwd: "/repo",
+      headSelector: "feature",
+      state: "merged",
+    });
+    assert.deepStrictEqual(
+      found.map((pr) => [pr.number, pr.headRefName]),
+      [[7, "feature"]],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({})),
+        TestSourceControlHost.layer({ process: {} }),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          resolveRepository: () =>
+            Effect.succeed({
+              login: "work",
+              repository: "maria/project",
+              baseUrl: "https://forgejo.test",
+            }),
+          api: (input) => {
+            const repo = { full_name: "maria/project", owner: { login: "maria" } };
+            const page = new URLSearchParams(input.path.split("?")[1]).get("page");
+            return encodeJsonEffect(
+              page === "1"
+                ? [
+                    {
+                      number: 7,
+                      title: "Merged feature",
+                      html_url: "https://forgejo.test/maria/project/pulls/7",
+                      state: "closed",
+                      merged: true,
+                      merged_at: "2026-10-12T00:00:00Z",
+                      base: { ref: "main", label: "main", sha: "base", repo },
+                      head: { ref: "refs/pull/7/head", label: "feature", sha: "head", repo },
+                    },
+                    {
+                      number: 8,
+                      title: "Merged from a deleted fork",
+                      html_url: "https://forgejo.test/maria/project/pulls/8",
+                      state: "closed",
+                      merged: true,
+                      merged_at: "2026-10-11T00:00:00Z",
+                      base: { ref: "main", label: "main", sha: "base", repo },
+                      head: { ref: "refs/pull/8/head", label: "feature", sha: "fork", repo: null },
+                    },
+                    {
+                      number: 9,
+                      title: "AGit topic",
+                      html_url: "https://forgejo.test/maria/project/pulls/9",
+                      state: "closed",
+                      merged: true,
+                      merged_at: "2026-10-10T00:00:00Z",
+                      flow: 1,
+                      base: { ref: "main", label: "main", sha: "base", repo },
+                      head: { ref: "refs/pull/9/head", label: "feature", sha: "topic", repo },
+                    },
+                  ]
+                : [],
+            ).pipe(Effect.orDie, Effect.map(processOutput));
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "loads Forgejo reactions on comments, reviews and inline threads and resolves review mutations",
   () => {

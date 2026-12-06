@@ -1,10 +1,10 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import { useTranslation } from "../../i18n";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
-import { NoticeText } from "./ComposerBannerStack";
 
 /** A line of thread state for the end of the timeline. */
 export interface ThreadNowItem {
@@ -34,6 +34,16 @@ function ThreadNowLine({
   /** Announces the line when it appears; only for something that needs the user. */
   readonly announce?: boolean;
 }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout measurement controls the Details disclosure
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    if (!text) return;
+    const measure = () =>
+      text.parentElement?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
+    measure();
+    return observeResize(text, measure);
+  });
   return (
     <div
       role={announce ? "alert" : undefined}
@@ -45,12 +55,7 @@ function ThreadNowLine({
       </span>
       {/* Title and detail read as one line that gives way before the actions, so Stop stays
           reachable; when it is cut, its details button shows all of it. */}
-      <NoticeText
-        detailsLabel={
-          typeof item.title === "string" ? `Show details: ${item.title}` : "Show details"
-        }
-        className="min-w-0 truncate"
-      >
+      <span ref={textRef} className="min-w-0 truncate">
         {item.title}
         {item.description ? (
           <>
@@ -60,7 +65,7 @@ function ThreadNowLine({
             </span>
           </>
         ) : null}
-      </NoticeText>
+      </span>
       {item.actions ? (
         <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
       ) : null}
@@ -70,6 +75,7 @@ function ThreadNowLine({
 
 export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
   const { t } = useTranslation();
+  const label = threadSyncLabel(phase);
   return (
     <div className="relative h-0">
       <div
@@ -78,7 +84,7 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
         data-composer-sync-status={phase}
       >
         {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-        <span className="truncate">{t(threadSyncLabel(phase))}</span>
+        <span className="truncate">{t(label)}</span>
       </div>
     </div>
   );

@@ -101,6 +101,10 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
           : audioAsset.url
             ? { _tag: "Success", url: audioAsset.url }
             : actual.useAssetUrlState(...args)) as typeof actual.useAssetUrlState,
+    useAssetUrls: ((...args: Parameters<typeof actual.useAssetUrls>) =>
+      audioAsset.url
+        ? args[1].map(() => audioAsset.url)
+        : actual.useAssetUrls(...args)) as typeof actual.useAssetUrls,
   };
 });
 
@@ -741,6 +745,186 @@ describe("MessagesTimeline work rows", () => {
     await click(screen.button(/Searched needle/));
     await vi.waitFor(() => expect(screen.text()).toContain("const needle = 1;"));
   });
+
+  it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {
+    setup();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+    const path = "/repo/src/a/long/path/to/worker.ts";
+    const firstLine = `    const workerName = "${"background worker ".repeat(6)}";`;
+    const lines = [
+      firstLine,
+      "/* A multiline comment",
+      ...Array.from({ length: 36 }, () => "    continue;"),
+      "*/",
+      "    continue;",
+    ];
+    const fields = {
+      id: "read-source",
+      runId: null,
+      toolName: "read",
+      input: { path },
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    };
+    const fetched = v2Item("dynamic_tool", {
+      ...fields,
+      output: [
+        {
+          type: "text",
+          text: [
+            `Read file ${path}, lines 2115-2154`,
+            ...lines.map((text, index) => `${2115 + index}: ${text}`),
+          ].join("\n"),
+        },
+      ],
+    }) as { item: unknown };
+    environmentQuery.error = "";
+    environmentQuery.data = { item: fetched.item };
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo" },
+    );
+    screen.container.style.width = "390px";
+    const toggle = screen.button(/^Read .*worker\.ts/);
+    await click(toggle);
+    const output = await vi.waitFor(() => {
+      const region = screen.container.querySelector<HTMLElement>('[aria-label="File contents"]');
+      expect(region).not.toBeNull();
+      return region!;
+    });
+    const codeLines = Array.from(output.querySelectorAll("code"));
+    const [first, second] = codeLines;
+    const last = codeLines.at(-1)!;
+    expect(first?.textContent).toBe(firstLine);
+    expect(first!.getBoundingClientRect().height).toBeGreaterThan(
+      second!.getBoundingClientRect().height,
+    );
+    expect(output.scrollWidth).toBe(output.clientWidth);
+    expect(output.scrollHeight).toBeGreaterThan(output.clientHeight);
+    expect(screen.text()).toContain("L2115-2154");
+    expect(screen.text()).not.toContain("Read file ");
+
+    await userEvent.hover(page.getByText("worker.ts", { exact: true }));
+    await vi.waitFor(() => {
+      const viewport = document.querySelector('[data-slot="tooltip-viewport"]');
+      expect(viewport?.textContent).toBe(path);
+      expect(viewport?.querySelectorAll(":scope > span > span")).toHaveLength(
+        path.split("/").length,
+      );
+    });
+
+    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy());
+    expect(last.querySelector("span")).toBeNull();
+    await act(async () => {
+      output.scrollTop = output.scrollHeight;
+    });
+    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy());
+    expect(codeLines[37]?.querySelector("span")?.style.color).toBe(
+      second?.querySelector("span")?.style.color,
+    );
+    expect(last.textContent).toBe(lines.at(-1));
+
+    await click(output);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await click(toggle);
+    expect(screen.container.contains(output)).toBe(false);
+  });
+
+  it("shows the absolute path once in an expanded missing-file error", async () => {
+    setup();
+    const relativePath = "opencode/missing.txt";
+    const path = `/worktrees/feature/${relativePath}`;
+    const fields = {
+      id: "read-missing",
+      runId: null,
+      status: "failed",
+      toolName: "read",
+      input: { path: relativePath },
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    };
+    const fetched = v2Item("dynamic_tool", {
+      ...fields,
+      output: [{ type: "text", text: `File not found: ${relativePath}` }],
+    }) as { item: unknown };
+    environmentQuery.error = "";
+    environmentQuery.data = { item: fetched.item };
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo", markdownCwd: "/worktrees/feature" },
+    );
+    const toggle = screen.button(/^Read .*missing\.txt/);
+    await click(toggle);
+    const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    await vi.waitFor(() => {
+      expect(details?.textContent).toBe(`File not found: ${path}`);
+    });
+  });
+
+  it.each([
+    {
+      provider: "Cursor SDK",
+      path: "/repo/config.json",
+      content: '{\n\n  "enabled": true\n}',
+      output: { content: '{\n\n  "enabled": true\n}', totalLines: 4, fileSize: 22 },
+    },
+    {
+      provider: "Grok ACP",
+      path: "/repo/README.md",
+      content: "# todo_list",
+      // From the archived Grok 1.0.41 todo_list recording, with the workspace path resolved.
+      output: {
+        type: "ReadFile",
+        FileContent: {
+          content: "1→# todo_list\n",
+          content_concise: "1→# todo_list\n",
+          absolute_path: "/repo/README.md",
+          offset: null,
+          raw_output: "# todo_list\n",
+          total_lines: 2,
+        },
+      },
+    },
+  ])(
+    "opens a whole-file $provider read without a gutter or range",
+    async ({ path, content, output }) => {
+      setup();
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+      onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+      await using screen = await renderTimeline(
+        deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [
+            v2Item("dynamic_tool", {
+              id: "read-config",
+              runId: null,
+              toolName: "Read",
+              input: { path },
+              output,
+              updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            }),
+          ],
+          optimisticMessages: [],
+        }),
+        { workspaceRoot: "/repo" },
+      );
+      const toggle = screen.button(/^Read /);
+      await click(toggle);
+      const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+      const region = details?.querySelector('[aria-label="File contents"]');
+      const lines = Array.from(region?.querySelectorAll("code") ?? []);
+      expect(lines.map((line) => line.textContent)).toEqual(content.split("\n"));
+      for (const line of lines) {
+        expect(line.getBoundingClientRect().height).toBeGreaterThan(0);
+      }
+      expect(region?.querySelector('[aria-hidden="true"]')).toBeNull();
+      expect(details?.textContent).not.toMatch(/L\d+-\d+/);
+    },
+  );
 });
 
 describe("MessagesTimeline messages", () => {
@@ -2300,6 +2484,8 @@ describe("MessagesTimeline attachments", () => {
 
   it("shows a viewed image once when its Read output holds the same image", async () => {
     setup();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     environmentQuery.error = "";
@@ -2343,6 +2529,8 @@ describe("MessagesTimeline attachments", () => {
   });
 
   it("opens an image from an expanded tool row as a gallery of the turn's viewed images", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     onTestFinished(() => {

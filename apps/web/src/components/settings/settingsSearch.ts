@@ -18,7 +18,8 @@ function msg(value: string): string {
   return value;
 }
 
-export type SettingsPath =  | "/settings/browser"
+export type SettingsPath =
+  | "/settings/browser"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -145,7 +146,8 @@ export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment = false,
 ) {
-  const key = String(Number(hasSecretProvidersEnvironment)) + String(Number(hasMcpGatewayEnvironment));
+  const key =
+    String(Number(hasSecretProvidersEnvironment)) + String(Number(hasMcpGatewayEnvironment));
   return NAV_GROUPS_BY_AVAILABILITY[key]!;
 }
 
@@ -1088,6 +1090,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "secret-providers",
     searchTerms: ["new 1password vault op cli account"],
     secretProvidersOnly: true,
+  },
+  {
+    id: "side-thread-open-target",
+    title: "Open subagents and side chats",
+    to: "/settings/threads",
+    searchTerms: ["side panel subagent side chat linked thread middle click"],
+  },
+  {
+    id: "scheduled-tasks",
+    title: "Scheduled tasks",
+    to: "/settings/scheduled-tasks",
+    searchTerms: ["automation cron recurring schedule agent task"],
   },
   {
     id: "archive",

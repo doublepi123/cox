@@ -571,8 +571,31 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
               const renamedSurfaceIds = new Map<unknown, string>();
               const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
+                    if (!surface || typeof surface !== "object") return [];
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "plan" || kind === "agents") return [];
+                    if (kind === "thread") {
+                      const threadSurface = surface as { threadId?: unknown };
+                      if (typeof threadSurface.threadId !== "string") return [];
+                      return [
+                        {
+                          id: `side-chat:${threadSurface.threadId}`,
+                          kind: "side-chat",
+                          threadId: ThreadId.make(threadSurface.threadId),
+                        },
+                      ];
+                    }
+                    if (kind === "side-chat") {
+                      const sideChat = surface as { threadId?: unknown };
+                      if (typeof sideChat.threadId !== "string") return [];
+                    }
+                    if (
+                      !RIGHT_PANEL_KINDS.includes(kind as RightPanelKind) ||
+                      (kind === "side-chat" &&
+                        surface.id !== `side-chat:${(surface as { threadId: string }).threadId}`)
+                    ) {
+                      return [];
+                    }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&
                       "folderTrail" in surface &&
@@ -650,7 +673,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
-              const surfaces = migratedSurfaces;
+              const surfaces = migratedSurfaces.reduce<RightPanelSurface[]>((unique, surface) => {
+                const index = unique.findIndex((entry) => entry.id === surface.id);
+                if (index === -1) unique.push(surface);
+                else unique[index] = surface;
+                return unique;
+              }, []);
               const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
               const renamedActiveSurfaceId = renamedSurfaceIds.get(rawActiveSurfaceId);
               const persistedActiveSurfaceId = surfaces.some(
@@ -660,8 +688,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 : typeof renamedActiveSurfaceId === "string"
                   ? renamedActiveSurfaceId
                   : rawActiveSurfaceId === "pull-request"
-                  ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
-                  : null;
+                    ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
+                    : null;
               const isOpen =
                 surfaces.length > 0 &&
                 (typeof validThreadState?.isOpen === "boolean"
@@ -786,7 +814,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openSideChat: (ref, threadId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, { id: `side-chat:${threadId}`, kind: "side-chat", threadId }),
+            threadId === ref.threadId
+              ? current
+              : upsertSurface(current, {
+                  id: `side-chat:${threadId}`,
+                  kind: "side-chat",
+                  threadId,
+                }),
           ),
         ),
       openBrowser: (ref, tabId) =>

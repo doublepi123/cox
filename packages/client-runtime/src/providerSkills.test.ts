@@ -13,6 +13,7 @@ import {
   getProviderSkillsForSlashMenu,
   hasCompleteProviderWorkspaceSnapshot,
   isSkillReloadCommand,
+  getProviderSlashCommandsForSlashMenu,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProviderModelsForCwd,
@@ -102,6 +103,20 @@ describe("isSkillReloadCommand", () => {
     expect(isSkillReloadCommand("/Reload-Plugins")).toBe(true);
     expect(isSkillReloadCommand("/reload-skills then use it")).toBe(false);
     expect(isSkillReloadCommand("reload-skills")).toBe(false);
+  });
+});
+
+describe("getProviderSlashCommandsForSlashMenu", () => {
+  const skills = [
+    { name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true },
+  ];
+  const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
+
+  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
+    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
+    expect(
+      getProviderSlashCommandsForSlashMenu(slashCommands, skills).map((command) => command.name),
+    ).toEqual(["compact"]);
   });
 });
 

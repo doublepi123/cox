@@ -47,7 +47,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
-
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
@@ -79,7 +79,6 @@ import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
@@ -1730,7 +1729,9 @@ function createTerminalSpawnEnv(
           ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === key.toLowerCase())
           : undefined;
       spawnEnv[existingKey ?? key] =
-        key === "CODEX_HOME" || key === "CLAUDE_CONFIG_DIR" ? expandHomePath(value, home) : value;
+        key.toUpperCase().endsWith("_HOME") || key === "CLAUDE_CONFIG_DIR"
+          ? expandHomePath(value, home)
+          : value;
     }
   }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
@@ -2355,9 +2356,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     onExit?: () => void,
   ) {
     const exited = Deferred.makeUnsafe<void>();
-    let exitObserved = false;
     const unsubscribeExit = process.onExit(() => {
-      exitObserved = true;
       onExit?.();
       Deferred.doneUnsafe(exited, Effect.void);
     });
@@ -2428,7 +2427,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (exitObserved) unsubscribeExit();
+          unsubscribeExit();
         }),
       ),
     );
@@ -3062,7 +3061,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Effect.andThen(
           Effect.gen(function* () {
             const configuredShell =
-              session.runtimeEnv?.COX_TERMINAL_SHELL ?? baseEnv.COX_TERMINAL_SHELL;
+              session.runtimeEnv?.COX_TERMINAL_SHELL ??
+              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ??
+              baseEnv.COX_TERMINAL_SHELL ??
+              baseEnv.T3CODE_TERMINAL_SHELL;
             const shellCandidates = uniqueShellCandidates([
               shellCandidateFromCommand(normalizeShellCommand(configuredShell, platform), platform),
               ...resolveShellCandidates(shellResolver, platform, baseEnv),
@@ -3481,10 +3483,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.releaseAndroidWake = null;
       });
 
-      yield* Effect.forEach(sessions, cleanupSession, {
-        concurrency: "unbounded",
-        discard: true,
-      });
+      const killFibers = yield* modifyManagerState(
+        (state) => [[...state.killFibers.values()], state] as const,
+      );
+      yield* Fiber.awaitAll(killFibers);
     }).pipe(Effect.ignoreCause({ log: true })),
   );
 

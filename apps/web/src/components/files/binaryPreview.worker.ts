@@ -12,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { PreviewError } from "./previewFailure";
+import { isPreviewError, PreviewError } from "./previewFailure";
 import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
@@ -24,11 +24,8 @@ let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-const GZIP_MAX_FALSE_CUTS = 16;
-
-class GzipExpansionLimitError extends Error {}
-
 async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
+  // A stream over the view, not a Blob, so each attempt does not copy the rest of the file.
   const reader = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       controller.enqueue(bytes);
@@ -44,52 +41,55 @@ async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > limit)
-        throw new GzipExpansionLimitError(
-          "The expanded archive exceeds the preview size or compression ratio limit.",
-        );
+      if (length > limit) throw new PreviewError({ code: "archive-expanded-too-large" });
       chunks.push(value);
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
+    await reader.cancel();
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
+// DecompressionStream rejects a second member (`cat a.gz b.gz`) as junk, so a rest that does not
+// decode whole is cut at each gzip header. A header-like run in the data fails as truncated and
+// costs a re-decode; a single member (a .tar.gz of .gz files stores many) is tried whole first,
+// and a crafted file gets a few false cuts before it fails.
+const GZIP_MAX_FALSE_CUTS = 16;
+
 async function gunzip(bytes: ArrayBuffer) {
   const data = new Uint8Array(bytes);
-  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const limit = Math.min(
+    Math.max(BINARY_PREVIEW_MAX_BYTES, data.length),
+    data.length * ARCHIVE_MAX_RATIO,
+  );
   const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
   const members: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
   let falseCuts = 0;
   let start = 0;
   do {
-    const decode = (end: number) => gunzipMember(data.subarray(start, end), limit - length);
+    const decode = (end: number) =>
+      gunzipMember(data.subarray(start, end), limit - length).then(
+        (bytes) => ({ bytes, cause: null }),
+        (cause: unknown) => ({ bytes: null, cause }),
+      );
+    const whole = await decode(data.length);
+    let member = whole;
     let end = data.length;
-    let member: Uint8Array<ArrayBuffer> | undefined;
-    try {
+    for (let cut = start; member.bytes === null;) {
+      if (isPreviewError(member.cause)) throw member.cause;
+      if (cut > start && ++falseCuts > GZIP_MAX_FALSE_CUTS) throw whole.cause;
+      do cut++;
+      while (cut < data.length && !isHeader(cut));
+      if (cut >= data.length) throw whole.cause;
+      end = cut;
       member = await decode(end);
-    } catch (wholeError) {
-      if (wholeError instanceof GzipExpansionLimitError) throw wholeError;
-      for (let cut = start + 1; cut < data.length; cut++) {
-        if (!isHeader(cut)) continue;
-        try {
-          member = await decode(cut);
-          end = cut;
-          break;
-        } catch (error) {
-          if (error instanceof GzipExpansionLimitError) throw error;
-          if (++falseCuts > GZIP_MAX_FALSE_CUTS) throw wholeError;
-        }
-      }
-      if (member === undefined) throw wholeError;
     }
-    members.push(member);
-    length += member.length;
+    members.push(member.bytes);
+    length += member.bytes.length;
     start = end;
   } while (start < data.length);
-  return members.length === 1 ? members[0]! : new Uint8Array(await new Blob(members).arrayBuffer());
+  return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
 // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
@@ -120,7 +120,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
-    if (!/^[0-7]*$/.test(value)) throw new Error("This TAR uses an unsupported numeric format.");
+    if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
     return Number.parseInt(value || "0", 8);
   };
   const gnuNumber = (offset: number, length: number) => {
@@ -147,7 +147,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     const attributes: Record<string, string> = metadata ? {} : { ...globalPax, ...localPax };
     const size = attributes.size ? Number(attributes.size) : gnuNumber(offset + 124, 12);
     if (attributes.size && !/^\d+$/.test(attributes.size))
-      throw new Error("An archive entry is too large or damaged.");
+      throw new PreviewError({ code: "archive-entry-damaged" });
     const prefix =
       text(offset + 257, 6) === "ustar" && text(offset + 263, 2) === "00"
         ? text(offset + 345, 155)
@@ -164,19 +164,18 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       path.length > 1024 ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
-      size > BINARY_PREVIEW_MAX_BYTES ||
       offset + 512 + size > bytes.length
     )
-      throw new Error("An archive entry is too large or damaged.");
+      throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
     if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "x" || type === "g") {
-      if (size > 65536) throw new Error("Archive metadata is too large.");
+      if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
         const separator = content.indexOf(32, cursor);
         if (separator < cursor || separator - cursor > 10)
-          throw new Error("The TAR metadata is damaged.");
+          throw new PreviewError({ code: "tar-metadata-damaged" });
         const lengthText = new TextDecoder().decode(content.subarray(cursor, separator));
         const length = Number(lengthText);
         const end = cursor + length;
@@ -187,10 +186,10 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
           end <= separator + 1 ||
           content[end - 1] !== 10
         )
-          throw new Error("The TAR metadata is damaged.");
+          throw new PreviewError({ code: "tar-metadata-damaged" });
         const record = new TextDecoder().decode(content.subarray(separator + 1, end - 1));
         const equals = record.indexOf("=");
-        if (equals < 1) throw new Error("The TAR metadata is damaged.");
+        if (equals < 1) throw new PreviewError({ code: "tar-metadata-damaged" });
         const key = record.slice(0, equals);
         const value = record.slice(equals + 1);
         if (["path", "linkpath", "size", "mtime"].includes(key)) {
@@ -203,13 +202,14 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     } else if (
       type === "" ||
       type === "0" ||
+      // Contiguous files are regular files to every extractor.
       type === "7" ||
       type === "5" ||
       // A hard link shares an earlier member's bytes; one without that member is skipped.
       (type === "1" && linkpath && files.has(linkpath))
     ) {
       if (attributes.mtime && !/^[+-]?\d+(?:\.\d+)?$/.test(attributes.mtime))
-        throw new Error("The TAR metadata is damaged.");
+        throw new PreviewError({ code: "tar-metadata-damaged" });
       const modified =
         (attributes.mtime ? Number(attributes.mtime) : gnuNumber(offset + 136, 12)) * 1000;
       const date = new Date(modified);
@@ -231,12 +231,12 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  const lastEntryIndex = new Map(entries.map((entry, index) => [entry.path, index]));
+  // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
+  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
   const listed = entries.filter(
-    (entry, index) =>
-      lastEntryIndex.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+    (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
   );
-  if (listed.length === 0) throw new Error("This archive has no readable entries.");
+  if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
 }
 
@@ -252,9 +252,9 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
   }
   if (input.type === "entry") {
     const bytes = files.get(input.path);
-    if (bytes === undefined) throw new Error("This archive entry is unavailable.");
+    if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
     if (typeof bytes === "number" || bytes.length > ARCHIVE_ENTRY_MAX_BYTES)
-      throw new Error("Entry previews are limited to 10 MB.");
+      throw new PreviewError({ code: "archive-entry-too-large" });
     reply({ type: "entry", path: input.path, bytes });
     return;
   }
@@ -265,7 +265,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       !Number.isSafeInteger(input.page) ||
       input.page < 0
     )
-      throw new Error("This table is unavailable.");
+      throw new PreviewError({ code: "table-unavailable" });
     const columns =
       database
         .exec(`PRAGMA table_xinfo(${quote(input.table)})`)[0]
@@ -291,7 +291,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     return;
   }
   if ("src" in input) {
-    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES);
+    const source = await httpByteSource(
+      input.src,
+      input.fullDownloadLimit ?? BINARY_PREVIEW_MAX_BYTES,
+    );
     diskImage = await listDiskImage(source);
     reply({
       type: "archive",
@@ -301,8 +304,6 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
-  if (input.bytes.byteLength > BINARY_PREVIEW_MAX_BYTES)
-    throw new Error("Preview limited to files under 50 MB.");
   if (input.kind === "sqlite") {
     const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
       import("sql.js"),
@@ -317,7 +318,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           "SELECT name FROM sqlite_schema WHERE type='table' AND substr(name, 1, 7) != 'sqlite_' AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name LIMIT 101",
         )[0]
         ?.values.map((row) => String(row[0])) ?? [];
-    if (tables.length > 100) throw new Error("Database previews are limited to 100 tables.");
+    if (tables.length > 100) throw new PreviewError({ code: "database-too-many-tables" });
     reply({
       type: "sqlite",
       tables: tables.map((name) => ({
@@ -335,7 +336,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       (input.bytes.byteLength >= 4 &&
         [0x04034b50, 0x06054b50].includes(new DataView(input.bytes).getUint32(0, true)))
     ) {
-      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, { password });
+      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, {
+        password,
+        maxFileBytes: Infinity,
+        totalLimit: Math.max(BINARY_PREVIEW_MAX_BYTES, input.bytes.byteLength),
+      });
       entries = [...archive].map(([path, file]) => {
         files.set(path, file.bytes);
         return {
@@ -378,7 +383,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
   }
 }
 
-const receive = previewUnlock(handle, reply, "Could not preview this file.");
+const receive = previewUnlock(handle, reply, "preview-failed");
 self.addEventListener("message", (event: MessageEvent<BinaryWorkerRequest>) => {
   void receive(event.data);
 });

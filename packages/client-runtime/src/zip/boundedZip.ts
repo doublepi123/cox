@@ -39,6 +39,7 @@ export async function boundedZip(
   bytes: ArrayBuffer,
   entryLimit = ARCHIVE_MAX_BYTES,
   limits: {
+    maxFileBytes?: number;
     totalLimit?: number;
     xmlLimit?: number;
     ratioFloor?: number;
@@ -52,6 +53,8 @@ export async function boundedZip(
   signal?.throwIfAborted();
   if (bytes.byteLength > ARCHIVE_MAX_BYTES)
     throw new Error("Preview limited to files under 50 MB.");
+  if (bytes.byteLength > (limits.maxFileBytes ?? ARCHIVE_MAX_BYTES))
+    throw new ZipError({ code: "file-too-large" });
   const maxEntries = limits.maxEntries ?? ARCHIVE_MAX_ENTRIES;
   const { encrypted } = checkZipDirectory(bytes, maxEntries);
   if (encrypted) {

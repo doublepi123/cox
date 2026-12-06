@@ -1,6 +1,12 @@
 export const en = {
   "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.":
     "Path to a Grok Build 2.x binary. Leave empty to let Cox manage the runtime.",
+  "Navigation entries": "Navigation entries",
+  "MCP gateway": "MCP gateway",
+  "Simlock device hosts (alpha)": "Simlock device hosts (alpha)",
+  "MCP servers": "MCP servers",
+  Tools: "Tools",
+  "Open subagents and side chats": "Open subagents and side chats",
   "Legacy Cursor endpoint retained for migration.":
     "Legacy Cursor endpoint retained for migration.",
   "xAI API key": "xAI API key",

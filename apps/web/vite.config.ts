@@ -134,7 +134,6 @@ const browserTestProject = {
       "@noble/hashes/utils.js",
       "entities",
       "dompurify",
-      "heic-to/next",
       "jszip",
       "pdfjs-dist",
       "sql.js",

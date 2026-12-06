@@ -1,3 +1,4 @@
+import { startPaletteThreadDrag } from "./CommandPalette.drag";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -267,6 +268,16 @@ function CommandPaletteResultRow(props: {
       value={props.item.value}
       aria-checked={props.item.kind === "action" ? props.item.checked : undefined}
       active={props.isActive}
+      onPointerDown={(event) => {
+        if (props.item.threadRef) {
+          startPaletteThreadDrag(
+            event.nativeEvent,
+            props.item.threadRef,
+            props.item.searchTitle ??
+              (typeof props.item.title === "string" ? props.item.title : "Thread"),
+          );
+        }
+      }}
       onMouseDown={(event) => {
         event.preventDefault();
       }}

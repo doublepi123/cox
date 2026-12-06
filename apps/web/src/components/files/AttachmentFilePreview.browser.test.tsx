@@ -1759,9 +1759,12 @@ it.each([
     expect(sheet.getElementsByTagNameNS(ns, "dimension")).toHaveLength(0);
     expect(sheet.getElementsByTagNameNS(ns, "mergeCell")).toHaveLength(0);
     const columns = sheet.getElementsByTagNameNS(ns, "col");
-    expect(columns).toHaveLength(1);
+    expect(columns).toHaveLength(2);
     expect(columns[0]!.getAttribute("min")).toBe(String(OFFICE_PREVIEW_MAX_COLUMNS - 1));
     expect(columns[0]!.getAttribute("max")).toBe(String(OFFICE_PREVIEW_MAX_COLUMNS));
+    expect(columns[1]!.getAttribute("min")).toBe(String(OFFICE_PREVIEW_MAX_COLUMNS + 1));
+    expect(columns[1]!.getAttribute("max")).toBe(String(OFFICE_PREVIEW_MAX_COLUMNS + 30));
+    expect(columns[1]!.getAttribute("hidden")).toBe("1");
   } finally {
     worker.terminate();
   }
@@ -2700,14 +2703,14 @@ it("clears an Office metadata error when the same URL becomes previewable", asyn
   await using screen = await render(
     <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={51 * 1024 * 1024} />,
   );
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("under 50 MB"));
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("too large to preview"));
   await screen.rerender(
     <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={100} />,
   );
   await vi.waitFor(() =>
     expect(screen.container.querySelector('[aria-label="Loading file"]')).not.toBeNull(),
   );
-  expect(screen.container.textContent).not.toContain("under 50 MB");
+  expect(screen.container.textContent).not.toContain("too large to preview");
   resolveBody("invalid-office-file");
   await vi.waitFor(() => expect(screen.container.textContent).toContain("not a readable ZIP"), {
     timeout: 10_000,
