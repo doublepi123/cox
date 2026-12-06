@@ -57,6 +57,7 @@ interface ScannerTestInput {
   readonly claudeHomePath: string;
   readonly codexHomePath: string;
   readonly piAgentDir?: string;
+  readonly omoAgentDir?: string;
   readonly importedWorkspaceRoots?: ReadonlyArray<string>;
   readonly configBaseDir?: string;
   readonly providerInstances?: ContractServerSettings["providerInstances"];
@@ -95,6 +96,11 @@ const layerScannerTest = (input: ScannerTestInput) =>
                 { name: "PI_CODING_AGENT_SESSION_DIR", value: "", sensitive: false },
               ],
               config: {},
+            },
+            [ProviderInstanceId.make("omo")]: {
+              driver: ProviderDriverKind.make("omo"),
+              enabled: true,
+              config: { agentDir: input.omoAgentDir ?? `${input.claudeHomePath}/omo-agent` },
             },
             ...input.providerInstances,
           },
@@ -1542,168 +1548,201 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
-        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
-        const piAgentDir = yield* makeTempDir("t3code-pi-agent-");
-        const workspace = yield* makeTempDir("t3code-workspace-");
-        const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
+    it.effect(
+      "imports recent Claude, Codex, Pi, and OMO sessions for the selected project only",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const piAgentDir = yield* makeTempDir("t3code-pi-agent-");
+          const omoAgentDir = yield* makeTempDir("t3code-omo-agent-");
+          const workspace = yield* makeTempDir("t3code-workspace-");
+          const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
 
-        const claudeTranscript = (cwd: string, sessionId: string) =>
-          `${JSON.stringify({
-            type: "user",
-            cwd,
-            sessionId,
-            timestamp: "2026-08-23T12:00:00.000Z",
-            message: { role: "user", content: "Fix the project" },
-          })}\n${JSON.stringify({
-            type: "assistant",
-            sessionId,
-            timestamp: "2026-08-23T12:01:00.000Z",
-            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
-          })}\n`;
+          const claudeTranscript = (cwd: string, sessionId: string) =>
+            `${JSON.stringify({
+              type: "user",
+              cwd,
+              sessionId,
+              timestamp: "2026-08-23T12:00:00.000Z",
+              message: { role: "user", content: "Fix the project" },
+            })}\n${JSON.stringify({
+              type: "assistant",
+              sessionId,
+              timestamp: "2026-08-23T12:01:00.000Z",
+              message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+            })}\n`;
 
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
-          contents: claudeTranscript(workspace, "claude-recent"),
-          mtimeMs: nowMs - 24 * 60 * 60 * 1000,
-        });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-selected", "claude-old.jsonl"),
-          contents: claudeTranscript(workspace, "claude-old"),
-          mtimeMs: nowMs - 31 * 24 * 60 * 60 * 1000,
-        });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-other", "claude-other.jsonl"),
-          contents: claudeTranscript(otherWorkspace, "claude-other"),
-          mtimeMs: nowMs - 24 * 60 * 60 * 1000,
-        });
-        yield* writeTranscript({
-          filePath: path.join(
-            codexHomePath,
-            "sessions",
-            "2026",
-            "08",
-            "24",
-            "rollout-codex-recent.jsonl",
-          ),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: { id: "codex-recent", cwd: workspace },
-            }),
-            encodeTranscriptRecord({
-              type: "event_msg",
-              timestamp: "2026-08-24T10:00:00.000Z",
-              payload: { type: "user_message", message: "Review this code" },
-            }),
-            encodeTranscriptRecord({
-              type: "response_item",
-              timestamp: "2026-08-24T10:01:00.000Z",
-              payload: {
-                type: "message",
-                role: "assistant",
-                content: [{ type: "output_text", text: "Looks good" }],
-              },
-            }),
-          ].join("\n"),
-          mtimeMs: nowMs - 60 * 60 * 1000,
-        });
-        const piMessage = (
-          id: string,
-          parentId: string | null,
-          message: { readonly role: string; readonly content: unknown },
-        ) =>
-          encodeTranscriptRecord({
-            type: "message",
-            id,
-            parentId,
-            timestamp: "2026-08-24T11:00:00.000Z",
-            message,
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
+            contents: claudeTranscript(workspace, "claude-recent"),
+            mtimeMs: nowMs - 24 * 60 * 60 * 1000,
           });
-        // The user rewound to the first prompt; the abandoned branch stays in the file.
-        yield* writeTranscript({
-          filePath: path.join(piAgentDir, "sessions", "--selected--", "2026-08-24_pi.jsonl"),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session",
-              version: 3,
-              id: "pi-recent",
-              cwd: workspace,
-            }),
-            piMessage("a1", null, { role: "user", content: "Plan the change" }),
-            piMessage("a2", "a1", {
-              role: "assistant",
-              content: [{ type: "text", text: "Abandoned answer" }],
-            }),
-            piMessage("a3", "a2", { role: "user", content: "Abandoned follow-up" }),
-            piMessage("b1", "a1", {
-              role: "assistant",
-              content: [
-                { type: "thinking", thinking: "Hidden reasoning" },
-                { type: "toolCall", id: "call-1", name: "bash", arguments: {} },
-              ],
-            }),
-            piMessage("bn", "b1", { role: "toolResult", content: null }),
-            piMessage("b2", "bn", {
-              role: "toolResult",
-              content: [{ type: "text", text: "Tool output" }],
-            }),
-            piMessage("b3", "b2", {
-              role: "assistant",
-              content: [{ type: "text", text: "Active answer" }],
-            }),
-            encodeTranscriptRecord({
-              type: "session_info",
-              id: "b4",
-              parentId: "b3",
-              name: "Pi refactor",
-            }),
-          ].join("\n"),
-          mtimeMs: nowMs - 30 * 60 * 1000,
-        });
-        // Version 1 sessions predate the entry tree.
-        yield* writeTranscript({
-          filePath: path.join(piAgentDir, "sessions", "--selected--", "2025-01-01_pi-v1.jsonl"),
-          contents: [
-            encodeTranscriptRecord({ type: "session", id: "pi-v1", cwd: workspace }),
-            encodeTranscriptRecord({
-              type: "message",
-              message: { role: "user", content: "Legacy prompt" },
-            }),
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-selected", "claude-old.jsonl"),
+            contents: claudeTranscript(workspace, "claude-old"),
+            mtimeMs: nowMs - 31 * 24 * 60 * 60 * 1000,
+          });
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-other", "claude-other.jsonl"),
+            contents: claudeTranscript(otherWorkspace, "claude-other"),
+            mtimeMs: nowMs - 24 * 60 * 60 * 1000,
+          });
+          yield* writeTranscript({
+            filePath: path.join(
+              codexHomePath,
+              "sessions",
+              "2026",
+              "08",
+              "24",
+              "rollout-codex-recent.jsonl",
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: { id: "codex-recent", cwd: workspace },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-08-24T10:00:00.000Z",
+                payload: { type: "user_message", message: "Review this code" },
+              }),
+              encodeTranscriptRecord({
+                type: "response_item",
+                timestamp: "2026-08-24T10:01:00.000Z",
+                payload: {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "Looks good" }],
+                },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 60 * 60 * 1000,
+          });
+          const piMessage = (
+            id: string,
+            parentId: string | null,
+            message: { readonly role: string; readonly content: unknown },
+          ) =>
             encodeTranscriptRecord({
               type: "message",
-              message: { role: "assistant", content: [{ type: "text", text: "Legacy answer" }] },
-            }),
-          ].join("\n"),
-          mtimeMs: nowMs - 2 * 24 * 60 * 60 * 1000,
-        });
+              id,
+              parentId,
+              timestamp: "2026-08-24T11:00:00.000Z",
+              message,
+            });
+          // The user rewound to the first prompt; the abandoned branch stays in the file.
+          yield* writeTranscript({
+            filePath: path.join(piAgentDir, "sessions", "--selected--", "2026-08-24_pi.jsonl"),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session",
+                version: 3,
+                id: "pi-recent",
+                cwd: workspace,
+              }),
+              piMessage("a1", null, { role: "user", content: "Plan the change" }),
+              piMessage("a2", "a1", {
+                role: "assistant",
+                content: [{ type: "text", text: "Abandoned answer" }],
+              }),
+              piMessage("a3", "a2", { role: "user", content: "Abandoned follow-up" }),
+              piMessage("b1", "a1", {
+                role: "assistant",
+                content: [
+                  { type: "thinking", thinking: "Hidden reasoning" },
+                  { type: "toolCall", id: "call-1", name: "bash", arguments: {} },
+                ],
+              }),
+              piMessage("bn", "b1", { role: "toolResult", content: null }),
+              piMessage("b2", "bn", {
+                role: "toolResult",
+                content: [{ type: "text", text: "Tool output" }],
+              }),
+              piMessage("b3", "b2", {
+                role: "assistant",
+                content: [{ type: "text", text: "Active answer" }],
+              }),
+              encodeTranscriptRecord({
+                type: "session_info",
+                id: "b4",
+                parentId: "b3",
+                name: "Pi refactor",
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 30 * 60 * 1000,
+          });
+          // Version 1 sessions predate the entry tree.
+          yield* writeTranscript({
+            filePath: path.join(piAgentDir, "sessions", "--selected--", "2025-01-01_pi-v1.jsonl"),
+            contents: [
+              encodeTranscriptRecord({ type: "session", id: "pi-v1", cwd: workspace }),
+              encodeTranscriptRecord({
+                type: "message",
+                message: { role: "user", content: "Legacy prompt" },
+              }),
+              encodeTranscriptRecord({
+                type: "message",
+                message: { role: "assistant", content: [{ type: "text", text: "Legacy answer" }] },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 2 * 24 * 60 * 60 * 1000,
+          });
 
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          piAgentDir,
-          workspaceRoot: workspace,
-        });
+          yield* writeTranscript({
+            filePath: path.join(omoAgentDir, "sessions", "--selected--", "omo-recent.jsonl"),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session",
+                version: 3,
+                id: "omo-recent",
+                cwd: workspace,
+              }),
+              encodeTranscriptRecord({
+                type: "message",
+                id: "o1",
+                parentId: null,
+                timestamp: "2026-08-24T09:00:00.000Z",
+                message: { role: "user", content: "Update OMO import" },
+              }),
+              encodeTranscriptRecord({
+                type: "message",
+                id: "o2",
+                parentId: "o1",
+                timestamp: "2026-08-24T09:01:00.000Z",
+                message: { role: "assistant", content: [{ type: "text", text: "OMO imported" }] },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 2 * 60 * 60 * 1000,
+          });
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            piAgentDir,
+            omoAgentDir,
+            workspaceRoot: workspace,
+          });
 
-        expect(threads.map((thread) => thread.providerSessionId)).toEqual([
-          "pi-recent",
-          "codex-recent",
-          "claude-recent",
-          "pi-v1",
-        ]);
-        expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
-          ["Plan the change", "Active answer"],
-          ["Review this code", "Looks good"],
-          ["Fix the project", "Done"],
-          ["Legacy prompt", "Legacy answer"],
-        ]);
-        expect(threads[0]).toMatchObject({ source: "pi", title: "Pi refactor" });
-      }),
+          expect(threads.map((thread) => thread.providerSessionId)).toEqual([
+            "pi-recent",
+            "codex-recent",
+            "omo-recent",
+            "claude-recent",
+            "pi-v1",
+          ]);
+          expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
+            ["Plan the change", "Active answer"],
+            ["Review this code", "Looks good"],
+            ["Update OMO import", "OMO imported"],
+            ["Fix the project", "Done"],
+            ["Legacy prompt", "Legacy answer"],
+          ]);
+          expect(threads[0]).toMatchObject({ source: "pi", title: "Pi refactor" });
+          expect(threads[2]).toMatchObject({ source: "omo", providerSessionId: "omo-recent" });
+        }),
     );
 
     it.effect("imports older history behind 100 unreadable sessions", () =>

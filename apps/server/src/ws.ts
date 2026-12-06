@@ -120,6 +120,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import * as OmoMemoryInspectorService from "./omoMemory/OmoMemoryInspectorService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -1403,6 +1404,7 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const omoMemoryInspector = yield* OmoMemoryInspectorService.OmoMemoryInspectorService;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -2053,6 +2055,8 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: (input) =>
           threadManagement.omoSubagentConsole(input),
+        [ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]: (input) =>
+          threadManagement.stopOmoBrowser(input),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
@@ -2812,6 +2816,9 @@ export const layerWsRpc = (
             cwd,
           });
         }),
+        [WS_METHODS.omoMemoryList]: (input) => omoMemoryInspector.list(input),
+        [WS_METHODS.omoMemoryRead]: (input) => omoMemoryInspector.read(input),
+        [WS_METHODS.omoMemoryWrite]: (input) => omoMemoryInspector.write(input),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {
@@ -3666,7 +3673,7 @@ export const layerWsRpc = (
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
-  );
+  ).pipe(Layer.provide(OmoMemoryInspectorService.layer));
 
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {

@@ -6294,6 +6294,7 @@ it.layer(layer)("model service gateway", (it) => {
             ...record(original.config),
             agentModels,
             categoryModels,
+            agentFallbacks: { oracle: ["cox/Vendor/Exact"] },
             agentDir: "/independent/omo",
             sessionDir: "/independent/sessions",
             apiKey: "independent-secret",
@@ -6321,6 +6322,10 @@ it.layer(layer)("model service gateway", (it) => {
         compat: { supportsStrictMode: true },
         models: [{ id: "Vendor/Exact", contextWindow: 64000, maxTokens: 4000 }],
       });
+      const runtimeSettings = JSON.parse(
+        yield* fs.readFileString(String(config.agentDir) + "/settings.json"),
+      );
+      expect(runtimeSettings.retry.modelFallback).toBe(true);
       expect(JSON.stringify(models)).not.toContain("private-upstream-key");
       expect(instances).toEqual(before);
       const { modelService: _binding, ...independent } = instances[instanceId]!;
@@ -6351,6 +6356,23 @@ it.layer(layer)("model service gateway", (it) => {
         }
         expect(h.calls).toEqual([]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["agentFallbacks", "agent"],
+    ["categoryFallbacks", "category"],
+  ] as const)("preserves and warns about unavailable OMO %s models", ([field, roleType]) =>
+    Effect.gen(function* () {
+      const h = yield* harness({ driver: "omo" });
+      const selection = { oracle: ["cox/Vendor/Exact", "cox/missing"] };
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+        [instanceId]: { ...h.instances[instanceId]!, config: { [field]: selection } },
+      });
+      expect(record(result[instanceId]?.config)[field]).toEqual(selection);
+      expect(record(result[instanceId]?.config).modelServiceWarning).toContain(
+        `${roleType} oracle (cox/missing)`,
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("warns on stale OMO roles and inherits an available main default", () =>

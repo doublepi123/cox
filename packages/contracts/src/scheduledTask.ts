@@ -208,6 +208,11 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     ).annotate({
       description: "Min 60000.",
     }),
+    firstRunAt: Schema.optional(
+      IsoDateTime.annotate({
+        description: "ISO date-time with offset for the first run before repeating everyMs.",
+      }),
+    ),
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskUpsertWebhookSchedule,
