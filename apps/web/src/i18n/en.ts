@@ -477,7 +477,18 @@ export const en = {
   Role: "Role",
   "Thinking strength": "Thinking strength",
   "{role} thinking strength": "{role} thinking strength",
+  "{role} fallback {model} thinking strength": "{role} fallback {model} thinking strength",
   "Default thinking strength": "Default thinking strength",
+  "Default thinking strength for the default model and roles that inherit it.":
+    "Default thinking strength for the default model and roles that inherit it.",
+  "Model default": "Model default",
+  "Inherit default ({level})": "Inherit default ({level})",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
   "Unavailable thinking strength: {level}": "Unavailable thinking strength: {level}",
   "This thinking strength is not supported by the selected model.":
     "This thinking strength is not supported by the selected model.",

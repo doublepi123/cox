@@ -11,7 +11,10 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "@t3tools/shared/model";
-import { modelServiceQualifiedId } from "@t3tools/shared/modelServices";
+import {
+  modelServiceAgentCapabilities,
+  modelServiceQualifiedId,
+} from "@t3tools/shared/modelServices";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Schema from "effect/Schema";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
@@ -1348,5 +1351,76 @@ describe("composer fallback to another instance of the same driver", () => {
 
     expect(selectedInstanceId).toBe(ProviderInstanceId.make("codex"));
     expect(state.modelOptions?.[selectedInstanceId]).toBeUndefined();
+  });
+
+  it("initializes new-chat composer selection with the binding's defaultReasoning option", () => {
+    const omoDriver = ProviderDriverKind.make("omo");
+    const omoInstance = ProviderInstanceId.make("omo");
+    const serviceId = ModelServiceId.make("flagship");
+    const service = decodeModelService({
+      name: "Flagship",
+      baseUrl: "https://models.test/v1",
+      protocol: "openai-responses",
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                  { id: "xhigh", label: "Extra High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const resolved = resolveAppModelSelectionState(
+      {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        modelServices: { [serviceId]: service },
+        providerInstances: {
+          [omoInstance]: {
+            driver: omoDriver,
+            enabled: true,
+            config: { enabled: true },
+            modelService: {
+              serviceId,
+              modelIds: [],
+              defaultModel: "gpt-6.2-sol",
+              defaultReasoning: "xhigh",
+            },
+          },
+        },
+        textGenerationModelSelection: createModelSelection(omoInstance, "cox/gpt-6.2-sol"),
+      },
+      [
+        {
+          ...provider({ provider: omoDriver, instanceId: "omo" }),
+          models: [
+            {
+              slug: "cox/gpt-6.2-sol",
+              name: "GPT-6.2 Sol",
+              isCustom: false,
+              isDefault: true,
+              capabilities:
+                modelServiceAgentCapabilities("omo", service.models[0]!.capabilities, "xhigh") ??
+                {},
+            },
+          ],
+        },
+      ],
+    );
+
+    expect(resolved).toEqual(
+      createModelSelection(omoInstance, "cox/gpt-6.2-sol", [{ id: "thinking", value: "xhigh" }]),
+    );
   });
 });

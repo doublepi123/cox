@@ -10,6 +10,8 @@ import {
   isModelServiceTargetAvailable,
   MODEL_SERVICE_AGENT_DRIVERS,
   modelServiceDefaultRuntimeId,
+  modelServiceEffectiveDefaultTarget,
+  modelServiceReasoningDescriptor,
   modelServiceTargets,
 } from "@t3tools/shared/modelServices";
 import { useTranslation } from "../../i18n";
@@ -49,8 +51,22 @@ export function ModelServiceBindingSection({
   const targets = binding ? modelServiceTargets(services, binding) : [];
   const hasModels = targets.some(isModelServiceTargetAvailable);
   const defaultId = binding ? modelServiceDefaultRuntimeId(binding) : undefined;
+  const effectiveDefaultTarget = binding
+    ? modelServiceEffectiveDefaultTarget(services, binding)
+    : undefined;
+  const unsupportedDefaultReasoning =
+    Boolean(binding?.defaultReasoning) &&
+    effectiveDefaultTarget !== undefined &&
+    effectiveDefaultTarget.model.capabilities !== null &&
+    !(
+      modelServiceReasoningDescriptor(instance.driver, effectiveDefaultTarget.model.capabilities)
+        ?.options ?? []
+    ).some((option) => option.id === binding?.defaultReasoning);
   const canSave =
-    !binding || (hasModels && (!defaultId || targets.some((model) => model.id === defaultId)));
+    !binding ||
+    (hasModels &&
+      !unsupportedDefaultReasoning &&
+      (!defaultId || targets.some((model) => model.id === defaultId)));
   const { modelService: _previous, ...independent } = instance;
   const candidate = binding ? { ...independent, modelService: binding } : independent;
   return (

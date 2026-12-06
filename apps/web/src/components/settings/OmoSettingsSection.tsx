@@ -1,7 +1,7 @@
 import {
   OMO_REASONING_LEVELS,
+  OmoReasoningLevel,
   type EnvironmentId,
-  type OmoReasoningLevel,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -13,7 +13,13 @@ import {
   modelServiceTargetName,
   type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
-import { OmoRoleName } from "@t3tools/provider-omo/settings";
+import {
+  normalizeOmoFallbackEntry,
+  omoFallbackModelSlug,
+  omoFallbackReasoning,
+  OmoRoleName,
+  type OmoRoleFallbackEntry,
+} from "@t3tools/provider-omo/settings";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
 import {
   OMO_LEGACY_AGENT_NAMES,
@@ -40,6 +46,7 @@ import { OmoMemoryInspectorDialog } from "./OmoMemoryInspectorDialog";
 const AGENT_ROLES = OMO_NATIVE_AGENT_ROLES.map((role) => role.name);
 const CATEGORY_ROLES = OMO_NATIVE_CATEGORY_ROLES.map((role) => role.name);
 const isOmoRoleName = Schema.is(OmoRoleName);
+const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
 type RoleModel = OmoRoleModel;
 
 function categoryAssignments(value: Record<string, string>): Record<string, string> {
@@ -50,7 +57,9 @@ function categoryAssignments(value: Record<string, string>): Record<string, stri
       : value;
 }
 
-function categoryFallbackAssignments(value: Record<string, string[]>): Record<string, string[]> {
+function categoryFallbackAssignments(
+  value: Record<string, OmoRoleFallbackEntry[]>,
+): Record<string, OmoRoleFallbackEntry[]> {
   return Object.hasOwn(value, "deep-low")
     ? { ...value, deep: value["deep-low"] ?? [] }
     : Object.hasOwn(value, "deep")
@@ -58,17 +67,31 @@ function categoryFallbackAssignments(value: Record<string, string[]>): Record<st
       : value;
 }
 
-function roleFallbacks(config: unknown, key: string): Record<string, string[]> {
+function parseFallbackEntry(item: unknown): OmoRoleFallbackEntry | undefined {
+  if (typeof item === "string") return item;
+  if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+  const model: unknown = Reflect.get(item, "model");
+  if (typeof model !== "string") return undefined;
+  const reasoning: unknown = Reflect.get(item, "reasoning");
+  if (reasoning === undefined || reasoning === "") return model;
+  return typeof reasoning === "string" && isOmoReasoningLevel(reasoning)
+    ? normalizeOmoFallbackEntry(model, reasoning)
+    : undefined;
+}
+
+function roleFallbacks(config: unknown, key: string): Record<string, OmoRoleFallbackEntry[]> {
   if (!config || typeof config !== "object") return {};
   const value: unknown = Reflect.get(config, key);
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? Object.fromEntries(
-        Object.entries(value).filter(
-          (entry): entry is [string, string[]] =>
-            Array.isArray(entry[1]) && entry[1].every((item) => typeof item === "string"),
-        ),
-      )
-    : {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, OmoRoleFallbackEntry[]> = {};
+  for (const [role, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) continue;
+    const parsed = list.map(parseFallbackEntry);
+    if (parsed.every((entry): entry is OmoRoleFallbackEntry => entry !== undefined)) {
+      out[role] = parsed;
+    }
+  }
+  return out;
 }
 
 function reasoningLevelsForRole(
@@ -100,8 +123,8 @@ function configurationKey(
     readonly categories: Record<string, string>;
     readonly agentReasoning: Record<string, string>;
     readonly categoryReasoning: Record<string, string>;
-    readonly agentFallbacks: Record<string, string[]>;
-    readonly categoryFallbacks: Record<string, string[]>;
+    readonly agentFallbacks: Record<string, OmoRoleFallbackEntry[]>;
+    readonly categoryFallbacks: Record<string, OmoRoleFallbackEntry[]>;
     readonly taskMaxDepth: number;
     readonly taskWorktreeIsolation: boolean;
   },
@@ -127,7 +150,7 @@ function visibleRoles(
   kind: OmoRoleKind,
   value: Record<string, string>,
   reasoning: Record<string, string>,
-  fallbacks: Record<string, string[]>,
+  fallbacks: Record<string, OmoRoleFallbackEntry[]>,
 ): string[] {
   const hidden = hiddenRoleNames(kind);
   return [
@@ -156,10 +179,10 @@ function updateAssignment(
 
 function updateFallbackAssignment(
   kind: OmoRoleKind,
-  fallbacks: Record<string, string[]>,
+  fallbacks: Record<string, OmoRoleFallbackEntry[]>,
   role: string,
-  selected: readonly string[],
-): Record<string, string[]> {
+  selected: ReadonlyArray<OmoRoleFallbackEntry>,
+): Record<string, OmoRoleFallbackEntry[]> {
   const next = { ...fallbacks, [role]: [...selected] };
   if (kind === "category" && ["deep", "deep-low"].includes(role)) {
     const alias = role === "deep" ? "deep-low" : "deep";
@@ -195,21 +218,23 @@ function RoleModelFields({
   onFallbackChange,
   inheritedModel,
   inheritedSlug,
+  inheritedReasoning,
   expandVersion,
 }: {
   readonly title: string;
   readonly kind: OmoRoleKind;
   readonly value: Record<string, string>;
   readonly reasoning: Record<string, string>;
-  readonly fallbacks: Record<string, string[]>;
+  readonly fallbacks: Record<string, OmoRoleFallbackEntry[]>;
   readonly models: readonly RoleModel[];
   readonly managed: boolean;
   readonly readOnly: boolean;
   readonly onChange: (next: Record<string, string>) => void;
   readonly onReasoningChange: (next: Record<string, string>) => void;
-  readonly onFallbackChange: (next: Record<string, string[]>) => void;
+  readonly onFallbackChange: (next: Record<string, OmoRoleFallbackEntry[]>) => void;
   readonly inheritedModel: string | undefined;
   readonly inheritedSlug: string | undefined;
+  readonly inheritedReasoning: string | undefined;
   readonly expandVersion: number;
 }) {
   const { t } = useTranslation();
@@ -230,10 +255,17 @@ function RoleModelFields({
         !reasoningLevelsForRole(models, managed, effectiveValue[role] || inheritedSlug).some(
           (level) => level === effectiveReasoning[role],
         )) ||
-      (managed &&
-        (effectiveFallbacks[role] ?? []).some(
-          (slug) => !models.some((model) => model.slug === slug),
-        )),
+      (effectiveFallbacks[role] ?? []).some((entry) => {
+        const slug = omoFallbackModelSlug(entry);
+        const level = omoFallbackReasoning(entry);
+        return (
+          (managed && !models.some((model) => model.slug === slug)) ||
+          Boolean(
+            level &&
+            !reasoningLevelsForRole(models, managed, slug).some((candidate) => candidate === level),
+          )
+        );
+      }),
   ).length;
   const [disclosure, setDisclosure] = useState({
     open: kind === "agent" || Object.keys(value).length > 0 || invalidCount > 0,
@@ -315,6 +347,7 @@ function RoleModelFields({
                     managed={managed}
                     readOnly={readOnly}
                     inheritedModel={inheritedModel}
+                    inheritedReasoning={inheritedReasoning}
                     official={official}
                     onModelChange={(selected) =>
                       onChange(updateAssignment(kind, value, role, selected))
@@ -497,6 +530,10 @@ export function OmoSettingsSection({
     instance.config && typeof instance.config === "object"
       ? Reflect.get(instance.config, "model")
       : undefined;
+  const independentDefaultReasoning: unknown =
+    instance.config && typeof instance.config === "object"
+      ? Reflect.get(instance.config, "defaultReasoning")
+      : undefined;
   const defaultId = instance.modelService
     ? modelServiceDefaultRuntimeId(instance.modelService)
     : undefined;
@@ -509,28 +546,53 @@ export function OmoSettingsSection({
       ? independentModel
       : undefined;
   const inheritedSlug = managed ? defaultModel?.slug : undefined;
+  const inheritedReasoning = managed
+    ? instance.modelService?.defaultReasoning &&
+      (defaultModel?.reasoningLevels ?? []).some(
+        (candidate) => candidate === instance.modelService?.defaultReasoning,
+      )
+      ? instance.modelService.defaultReasoning
+      : undefined
+    : typeof independentDefaultReasoning === "string" && independentDefaultReasoning.trim()
+      ? independentDefaultReasoning.trim()
+      : undefined;
   const invalid =
-    (managed &&
-      [...Object.values(agentModels), ...Object.values(categoryModels)].some(
-        (slug) => slug !== "" && !models.some((model) => model.slug === slug),
-      )) ||
-    [...Object.values(agentFallbacks), ...Object.values(categoryFallbacks)]
-      .flat()
-      .some((slug) => !models.some((model) => model.slug === slug));
-  const invalidReasoning = (
+    managed &&
+    ([...Object.values(agentModels), ...Object.values(categoryModels)].some(
+      (slug) => slug !== "" && !models.some((model) => model.slug === slug),
+    ) ||
+      [...Object.values(agentFallbacks), ...Object.values(categoryFallbacks)]
+        .flat()
+        .some((entry) => !models.some((model) => model.slug === omoFallbackModelSlug(entry))));
+  const invalidReasoning =
+    (
+      [
+        [agentModels, agentReasoning],
+        [categoryAssignments(categoryModels), categoryAssignments(categoryReasoning)],
+      ] as const
+    ).some(([assignments, reasoning]) =>
+      Object.entries(reasoning).some(
+        ([role, level]) =>
+          level &&
+          !reasoningLevelsForRole(models, managed, assignments[role] || inheritedSlug).some(
+            (candidate) => candidate === level,
+          ),
+      ),
+    ) ||
     [
-      [agentModels, agentReasoning],
-      [categoryAssignments(categoryModels), categoryAssignments(categoryReasoning)],
-    ] as const
-  ).some(([assignments, reasoning]) =>
-    Object.entries(reasoning).some(
-      ([role, level]) =>
-        level &&
-        !reasoningLevelsForRole(models, managed, assignments[role] || inheritedSlug).some(
-          (candidate) => candidate === level,
-        ),
-    ),
-  );
+      ...Object.values(agentFallbacks),
+      ...Object.values(categoryFallbackAssignments(categoryFallbacks)),
+    ]
+      .flat()
+      .some((entry) => {
+        const level = omoFallbackReasoning(entry);
+        return Boolean(
+          level &&
+          !reasoningLevelsForRole(models, managed, omoFallbackModelSlug(entry)).some(
+            (candidate) => candidate === level,
+          ),
+        );
+      });
   return (
     <SettingsRow
       title={t("OMO native roles")}
@@ -660,6 +722,7 @@ export function OmoSettingsSection({
           }}
           inheritedModel={inheritedModel}
           inheritedSlug={inheritedSlug}
+          inheritedReasoning={inheritedReasoning}
           onReasoningChange={(next) => {
             setAgentReasoning(next);
             setSaveStatus("idle");
@@ -685,6 +748,7 @@ export function OmoSettingsSection({
           }}
           inheritedModel={inheritedModel}
           inheritedSlug={inheritedSlug}
+          inheritedReasoning={inheritedReasoning}
           onReasoningChange={(next) => {
             setCategoryReasoning(next);
             setSaveStatus("idle");

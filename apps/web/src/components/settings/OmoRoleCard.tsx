@@ -1,4 +1,10 @@
-import type { OmoReasoningLevel } from "@t3tools/contracts";
+import { OMO_REASONING_LEVELS, type OmoReasoningLevel } from "@t3tools/contracts";
+import {
+  omoFallbackModelSlug,
+  omoFallbackReasoning,
+  normalizeOmoFallbackEntry,
+  type OmoRoleFallbackEntry,
+} from "@t3tools/provider-omo/settings";
 import type { OmoOfficialAssignment, OmoRoleInfo } from "@t3tools/shared/omoRoles";
 import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -37,6 +43,7 @@ export function OmoRoleCard({
   managed,
   readOnly,
   inheritedModel,
+  inheritedReasoning,
   official,
   onModelChange,
   onReasoningChange,
@@ -46,14 +53,15 @@ export function OmoRoleCard({
   readonly role: string;
   readonly info: OmoRoleInfo | undefined;
   readonly slug: string;
-  readonly fallbacks: readonly string[];
-  readonly onFallbackChange: (selected: readonly string[]) => void;
+  readonly fallbacks: ReadonlyArray<OmoRoleFallbackEntry>;
+  readonly onFallbackChange: (selected: ReadonlyArray<OmoRoleFallbackEntry>) => void;
   readonly level: string;
   readonly levels: ReadonlyArray<OmoReasoningLevel>;
   readonly models: readonly OmoRoleModel[];
   readonly managed: boolean;
   readonly readOnly: boolean;
   readonly inheritedModel: string | undefined;
+  readonly inheritedReasoning?: string | undefined;
   readonly official: OmoOfficialAssignment | undefined;
   readonly onModelChange: (selected: string) => void;
   readonly onReasoningChange: (selected: string) => void;
@@ -61,8 +69,14 @@ export function OmoRoleCard({
 }) {
   const { t } = useTranslation();
   const [adviceOpen, setAdviceOpen] = useState(false);
+  const [customFallback, setCustomFallback] = useState("");
   const unavailable = managed && Boolean(slug) && !models.some((model) => model.slug === slug);
   const unsupported = Boolean(level) && !levels.some((candidate) => candidate === level);
+  const fallbackSlugs = fallbacks.map(omoFallbackModelSlug);
+  const fallbackReasoningLevels = (fallbackSlug: string): ReadonlyArray<OmoReasoningLevel> =>
+    managed
+      ? (models.find((model) => model.slug === fallbackSlug)?.reasoningLevels ?? [])
+      : OMO_REASONING_LEVELS;
   const officialName = official
     ? (models.find((model) => model.slug === official.model)?.name ?? official.model)
     : "";
@@ -177,7 +191,11 @@ export function OmoRoleCard({
             disabled={levels.length === 0 && !level}
             onChange={(event) => onReasoningChange(event.target.value)}
           >
-            <option value="">{t("Default thinking strength")}</option>
+            <option value="">
+              {!slug && inheritedReasoning
+                ? t("Inherit default ({level})", { level: inheritedReasoning })
+                : t("Default thinking strength")}
+            </option>
             {unsupported ? (
               <option value={level} disabled>
                 {t("Unavailable thinking strength: {level}", { level })}
@@ -202,50 +220,141 @@ export function OmoRoleCard({
       <div className="grid min-w-0 gap-1.5">
         <span className="text-xs text-muted-foreground">{t("Fallback models")}</span>
         {fallbacks.length > 0 ? (
-          <ul className="grid min-w-0 gap-1">
-            {fallbacks.map((fallback) => (
-              <li
-                key={fallback}
-                className="flex min-h-9 min-w-0 items-center gap-2 rounded-md border border-border/60 px-2"
-              >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                  {models.find((model) => model.slug === fallback)?.name ?? fallback}
-                </span>
-                {!readOnly ? (
-                  <Button
-                    type="button"
-                    size="compact"
-                    variant="ghost"
-                    aria-label={t("Remove fallback model {model}", { model: fallback })}
-                    onClick={() => onFallbackChange(fallbacks.filter((item) => item !== fallback))}
-                  >
-                    {t("Remove")}
-                  </Button>
-                ) : null}
-              </li>
-            ))}
+          <ul className="grid min-w-0 gap-1.5">
+            {fallbacks.map((fallbackEntry) => {
+              const fallbackSlug = omoFallbackModelSlug(fallbackEntry);
+              const fallbackLevel = omoFallbackReasoning(fallbackEntry) ?? "";
+              const fallbackName =
+                models.find((model) => model.slug === fallbackSlug)?.name ?? fallbackSlug;
+              const entryLevels = fallbackReasoningLevels(fallbackSlug);
+              const fallbackUnavailable =
+                managed && !models.some((model) => model.slug === fallbackSlug);
+              const fallbackUnsupported =
+                Boolean(fallbackLevel) &&
+                !entryLevels.some((candidate) => candidate === fallbackLevel);
+              return (
+                <li
+                  key={fallbackSlug}
+                  className="grid min-w-0 gap-1.5 rounded-md border border-border/60 bg-background/60 p-2"
+                >
+                  <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @min-[26rem]:grid-cols-[minmax(0,1fr)_minmax(0,9.5rem)_auto]">
+                    <span
+                      className={`col-span-2 min-w-0 truncate text-xs font-medium @min-[26rem]:col-span-1 ${fallbackUnavailable ? "text-destructive" : "text-foreground"}`}
+                    >
+                      {fallbackUnavailable
+                        ? t("Unavailable model: {model}", { model: fallbackSlug })
+                        : fallbackName}
+                    </span>
+                    <select
+                      aria-label={t("{role} fallback {model} thinking strength", {
+                        role,
+                        model: fallbackName,
+                      })}
+                      className={selectClassName}
+                      aria-invalid={fallbackUnsupported || undefined}
+                      value={fallbackLevel}
+                      disabled={readOnly || (entryLevels.length === 0 && !fallbackLevel)}
+                      onChange={(event) => {
+                        const selectedLevel = event.target.value as OmoReasoningLevel | "";
+                        onFallbackChange(
+                          fallbacks.map((item) =>
+                            omoFallbackModelSlug(item) === fallbackSlug
+                              ? normalizeOmoFallbackEntry(fallbackSlug, selectedLevel)
+                              : item,
+                          ),
+                        );
+                      }}
+                    >
+                      <option value="">{t("Default thinking strength")}</option>
+                      {fallbackUnsupported ? (
+                        <option value={fallbackLevel} disabled>
+                          {t("Unavailable thinking strength: {level}", { level: fallbackLevel })}
+                        </option>
+                      ) : null}
+                      {entryLevels.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                    {!readOnly ? (
+                      <Button
+                        type="button"
+                        size="xl"
+                        variant="ghost"
+                        aria-label={t("Remove fallback model {model}", { model: fallbackSlug })}
+                        onClick={() =>
+                          onFallbackChange(
+                            fallbacks.filter((item) => omoFallbackModelSlug(item) !== fallbackSlug),
+                          )
+                        }
+                      >
+                        {t("Remove")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {fallbackUnsupported ? (
+                    <span className="text-xs text-destructive [overflow-wrap:anywhere]">
+                      {t("This thinking strength is not supported by the selected model.")}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-xs text-muted-foreground">{t("No fallback models")}</p>
         )}
         {!readOnly && fallbacks.length < 4 ? (
-          <select
-            aria-label={t("Add fallback model")}
-            className={selectClassName}
-            value=""
-            onChange={(event) => {
-              if (event.target.value) onFallbackChange([...fallbacks, event.target.value]);
-            }}
-          >
-            <option value="">{t("Add fallback model")}</option>
-            {models
-              .filter((model) => model.slug !== slug && !fallbacks.includes(model.slug))
-              .map((model) => (
-                <option key={model.slug} value={model.slug}>
-                  {model.name}
-                </option>
-              ))}
-          </select>
+          managed ? (
+            <select
+              aria-label={t("Add fallback model")}
+              className={selectClassName}
+              value=""
+              onChange={(event) => {
+                if (event.target.value) onFallbackChange([...fallbacks, event.target.value]);
+              }}
+            >
+              <option value="">{t("Add fallback model")}</option>
+              {models
+                .filter((model) => model.slug !== slug && !fallbackSlugs.includes(model.slug))
+                .map((model) => (
+                  <option key={model.slug} value={model.slug}>
+                    {model.name}
+                  </option>
+                ))}
+            </select>
+          ) : (
+            <div className="flex min-w-0 gap-2">
+              <label className="flex min-h-11 min-w-0 flex-1 items-center">
+                <Input
+                  size="lg"
+                  aria-label={t("Add fallback model")}
+                  value={customFallback}
+                  placeholder="provider/model"
+                  onChange={(event) => setCustomFallback(event.target.value)}
+                />
+              </label>
+              <Button
+                type="button"
+                size="xl"
+                variant="outline"
+                disabled={
+                  !customFallback.trim() ||
+                  customFallback.trim() === slug ||
+                  fallbackSlugs.includes(customFallback.trim())
+                }
+                onClick={() => {
+                  const trimmed = customFallback.trim();
+                  if (!trimmed) return;
+                  onFallbackChange([...fallbacks, trimmed]);
+                  setCustomFallback("");
+                }}
+              >
+                {t("Add")}
+              </Button>
+            </div>
+          )
         ) : null}
       </div>
       {managed && info ? (

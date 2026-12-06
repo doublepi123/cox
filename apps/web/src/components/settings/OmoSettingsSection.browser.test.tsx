@@ -975,6 +975,130 @@ describe("OMO native roles", () => {
     );
   });
 
+  it("configures default model thinking strength and per-fallback thinking strengths with capability guards", async () => {
+    setLanguagePreference("en");
+    await using _viewport = await sizedViewport(390);
+    state.services = {
+      shared: decodeService({
+        name: "Shared",
+        baseUrl: "https://models.test/v1",
+        protocols: ["openai-responses"],
+        models: [
+          {
+            id: "Vendor/Exact",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High" },
+                    { id: "max", label: "Max" },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            id: "other",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "none", label: "Off" },
+                    { id: "low", label: "Low" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+    const save = vi.fn(async () => true);
+    await using screen = await render(
+      <ModelServiceBindingSection
+        environmentId={EnvironmentId.make("test")}
+        instance={instance}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+
+    const defaultModelSelect = screen.getByRole("combobox", { name: "Default model" });
+    const defaultReasoningSelect = screen.getByRole("combobox", {
+      name: "Default thinking strength",
+    });
+    await defaultModelSelect.selectOptions("Vendor/Exact");
+    await defaultReasoningSelect.selectOptions("high");
+    await expect.element(defaultReasoningSelect).toHaveValue("high");
+
+    const librarianStrength = screen.getByRole("combobox", { name: "librarian thinking strength" });
+    expect(librarianStrength.element().querySelector('option[value=""]')?.textContent).toBe(
+      "Inherit default (high)",
+    );
+
+    await defaultModelSelect.selectOptions("other");
+    await expect.element(defaultReasoningSelect).toHaveValue("");
+
+    await defaultModelSelect.selectOptions("Vendor/Exact");
+    await defaultReasoningSelect.selectOptions("high");
+
+    const exploreGroup = screen.getByRole("group", {
+      name: "Codebase search explore",
+      exact: true,
+    });
+    await exploreGroup
+      .getByRole("combobox", { name: "Add fallback model" })
+      .selectOptions("cox/other");
+    const fallbackReasoning = exploreGroup.getByRole("combobox", {
+      name: "explore fallback other thinking strength",
+    });
+    await fallbackReasoning.selectOptions("low");
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        modelService: expect.objectContaining({
+          defaultModel: "Vendor/Exact",
+          defaultReasoning: "high",
+        }),
+        config: expect.objectContaining({
+          agentFallbacks: {
+            explore: [{ model: "cox/other", reasoning: "low" }],
+          },
+        }),
+      }),
+    );
+
+    await screen.rerender(
+      <ModelServiceBindingSection
+        environmentId={EnvironmentId.make("test")}
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            agentFallbacks: {
+              explore: [{ model: "cox/other", reasoning: "max" }],
+            },
+          },
+        }}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Clear or reassign unsupported thinking strengths before saving.");
+  });
+
   it("lists saved legacy agents separately and removes them only from the draft", async () => {
     setLanguagePreference("en");
     const save = vi.fn();

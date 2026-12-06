@@ -472,7 +472,9 @@ export function resolveAppModelSelectionState(
       provider,
       model,
       models: entry.models,
-      modelOptions: selectedEntry && model === selection.model ? selection.options : undefined,
+      modelOptions:
+        (selectedEntry && model === selection.model ? selection.options : undefined) ??
+        (model === defaultSelection?.model ? defaultSelection.options : undefined),
       planModeEnabled: settings.planModeEnabled,
     });
 

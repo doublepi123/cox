@@ -77,6 +77,7 @@ describe("ProviderSettingsForm helpers", () => {
     expect(deriveProviderSettingsFields(omo!).map((field) => field.key)).toEqual([
       "provider",
       "model",
+      "defaultReasoning",
       "modelProfile",
       "automaticMemory",
       "apiKey",

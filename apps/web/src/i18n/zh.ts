@@ -449,7 +449,18 @@ export const zh = {
   Role: "角色",
   "Thinking strength": "思考强度",
   "{role} thinking strength": "{role} 思考强度",
+  "{role} fallback {model} thinking strength": "{role} 备用模型 {model} 思考强度",
   "Default thinking strength": "默认思考强度",
+  "Default thinking strength for the default model and roles that inherit it.":
+    "默认模型及继承该模型的角色的默认思考强度。",
+  "Model default": "模型默认",
+  "Inherit default ({level})": "继承默认（{level}）",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
   "Unavailable thinking strength: {level}": "不可用的思考强度：{level}",
   "This thinking strength is not supported by the selected model.": "所选模型不支持此思考强度。",
   "Clear or reassign unsupported thinking strengths before saving.":

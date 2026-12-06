@@ -10,7 +10,9 @@ import {
   modelServiceAgentProtocol,
   modelServiceDefaultRef,
   modelServiceDefaultRuntimeId,
+  modelServiceEffectiveDefaultTarget,
   modelServiceProtocols,
+  modelServiceReasoningDescriptor,
   modelServiceSourceLabels,
   modelServiceSources,
   modelServiceTargetName,
@@ -42,6 +44,28 @@ export function ModelServiceBindingFields({
   const sources = binding ? modelServiceSources(binding) : [];
   const targets = binding ? modelServiceTargets(services, binding) : [];
   const defaultId = binding ? modelServiceDefaultRuntimeId(binding) : undefined;
+  const effectiveDefaultTarget = binding
+    ? modelServiceEffectiveDefaultTarget(services, binding)
+    : undefined;
+  const reasoningDescriptor = effectiveDefaultTarget
+    ? modelServiceReasoningDescriptor(driver, effectiveDefaultTarget.model.capabilities)
+    : undefined;
+  const reasoningOptions = reasoningDescriptor?.options ?? [];
+  const unsupportedDefaultReasoning =
+    Boolean(binding?.defaultReasoning) &&
+    effectiveDefaultTarget !== undefined &&
+    effectiveDefaultTarget.model.capabilities !== null &&
+    !reasoningOptions.some((option) => option.id === binding?.defaultReasoning);
+  const sanitizeDefaultReasoning = (next: ModelServiceBinding): ModelServiceBinding => {
+    if (!next.defaultReasoning) return next;
+    const nextTarget = modelServiceEffectiveDefaultTarget(services, next);
+    if (!nextTarget || nextTarget.model.capabilities === null) return next;
+    const nextOptions =
+      modelServiceReasoningDescriptor(driver, nextTarget.model.capabilities)?.options ?? [];
+    if (nextOptions.some((option) => option.id === next.defaultReasoning)) return next;
+    const { defaultReasoning: _removedReasoning, ...withoutReasoning } = next;
+    return withoutReasoning;
+  };
   const sourceLabels = modelServiceSourceLabels(services);
   const showSource = sources.length > 1;
   const setSources = (nextSources: ReadonlyArray<ModelServiceSource>) => {
@@ -68,10 +92,10 @@ export function ModelServiceBindingFields({
       )
     ) {
       const { defaultModel: _legacy, defaultModelRef: _removed, ...remaining } = next;
-      onChange(remaining);
+      onChange(sanitizeDefaultReasoning(remaining));
       return;
     }
-    onChange(next);
+    onChange(sanitizeDefaultReasoning(next));
   };
   const choices = Object.entries(services)
     .filter(([serviceId]) => !sources.some((source) => source.serviceId === serviceId))
@@ -230,46 +254,97 @@ export function ModelServiceBindingFields({
         </div>
       )}
       {binding ? (
-        <label className="grid gap-1.5 text-sm" htmlFor={`${id}-default-model`}>
-          {t("Default model")}
-          <select
-            id={`${id}-default-model`}
-            className={selectClass}
-            value={defaultId ?? ""}
-            disabled={readOnly}
-            onChange={(event) => {
-              const model = targets.find((target) => target.id === event.target.value);
-              const { defaultModel: _legacy, defaultModelRef: _previous, ...rest } = binding;
-              onChange(
-                !model
-                  ? rest
-                  : binding.sources
-                    ? { ...rest, defaultModelRef: model.ref }
-                    : { ...rest, defaultModel: model.ref.modelId },
-              );
-            }}
-          >
-            <option value="">{t("First available model")}</option>
-            {defaultId && !targets.some((target) => target.id === defaultId) ? (
-              <option value={defaultId} disabled>
-                {t("Unavailable")}
-              </option>
-            ) : null}
-            {targets
-              .filter((target) => target.id === defaultId || isModelServiceTargetAvailable(target))
-              .map((target) => {
-                const available = isModelServiceTargetAvailable(target);
-                const name = modelServiceTargetName(target, false);
-                const source = sourceLabels.get(target.ref.serviceId);
-                return (
-                  <option key={target.id} value={target.id} disabled={!available}>
-                    {showSource && source ? `${source} · ${name}` : name}
-                    {available ? "" : ` (${t("Unavailable")})`}
+        <div className="@container grid min-w-0 gap-3">
+          <div className="grid min-w-0 gap-3 @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] @min-[32rem]:items-start">
+            <label className="grid min-w-0 gap-1.5 text-sm" htmlFor={`${id}-default-model`}>
+              {t("Default model")}
+              <select
+                id={`${id}-default-model`}
+                className={selectClass}
+                value={defaultId ?? ""}
+                disabled={readOnly}
+                onChange={(event) => {
+                  const model = targets.find((target) => target.id === event.target.value);
+                  const { defaultModel: _legacy, defaultModelRef: _previous, ...rest } = binding;
+                  onChange(
+                    sanitizeDefaultReasoning(
+                      !model
+                        ? rest
+                        : binding.sources
+                          ? { ...rest, defaultModelRef: model.ref }
+                          : { ...rest, defaultModel: model.ref.modelId },
+                    ),
+                  );
+                }}
+              >
+                <option value="">{t("First available model")}</option>
+                {defaultId && !targets.some((target) => target.id === defaultId) ? (
+                  <option value={defaultId} disabled>
+                    {t("Unavailable")}
                   </option>
-                );
-              })}
-          </select>
-        </label>
+                ) : null}
+                {targets
+                  .filter(
+                    (target) => target.id === defaultId || isModelServiceTargetAvailable(target),
+                  )
+                  .map((target) => {
+                    const available = isModelServiceTargetAvailable(target);
+                    const name = modelServiceTargetName(target, false);
+                    const source = sourceLabels.get(target.ref.serviceId);
+                    return (
+                      <option key={target.id} value={target.id} disabled={!available}>
+                        {showSource && source ? `${source} · ${name}` : name}
+                        {available ? "" : ` (${t("Unavailable")})`}
+                      </option>
+                    );
+                  })}
+              </select>
+            </label>
+            <div className="grid min-w-0 gap-1.5 text-sm">
+              <label htmlFor={`${id}-default-reasoning`}>{t("Default thinking strength")}</label>
+              <select
+                id={`${id}-default-reasoning`}
+                aria-label={t("Default thinking strength")}
+                className={selectClass}
+                aria-invalid={unsupportedDefaultReasoning || undefined}
+                aria-describedby={
+                  unsupportedDefaultReasoning ? `${id}-default-reasoning-error` : undefined
+                }
+                value={binding.defaultReasoning ?? ""}
+                disabled={readOnly || (reasoningOptions.length === 0 && !binding.defaultReasoning)}
+                onChange={(event) => {
+                  const nextReasoning = event.target.value;
+                  const { defaultReasoning: _previous, ...rest } = binding;
+                  onChange(nextReasoning ? { ...rest, defaultReasoning: nextReasoning } : rest);
+                }}
+              >
+                <option value="">{t("Model default")}</option>
+                {unsupportedDefaultReasoning && binding.defaultReasoning ? (
+                  <option value={binding.defaultReasoning} disabled>
+                    {t("Unavailable thinking strength: {level}", {
+                      level: binding.defaultReasoning,
+                    })}
+                  </option>
+                ) : null}
+                {reasoningOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {driver === "omo" || driver === "pi" || driver === "omp" || driver === "dsh"
+                      ? option.id
+                      : option.label || option.id}
+                  </option>
+                ))}
+              </select>
+              {unsupportedDefaultReasoning ? (
+                <span
+                  id={`${id}-default-reasoning-error`}
+                  className="text-xs text-destructive [overflow-wrap:anywhere]"
+                >
+                  {t("This thinking strength is not supported by the selected model.")}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );
