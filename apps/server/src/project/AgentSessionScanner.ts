@@ -1787,8 +1787,14 @@ export const make = Effect.gen(function* () {
             const configuredSessionDir = Option.isSome(configuredPaths)
               ? configuredPaths.value.sessionDir?.trim()
               : undefined;
-            const environmentAgentDir =
+            const rawEnvAgentDir =
               environment.OMO_CODING_AGENT_DIR ?? environment.SENPI_CODING_AGENT_DIR;
+            const environmentAgentDir =
+              rawEnvAgentDir !== undefined &&
+              !isCoxOwnedPath(rawEnvAgentDir) &&
+              !/[\\/]\.cox[\\/](?:model-services|providers)[\\/]/.test(rawEnvAgentDir)
+                ? rawEnvAgentDir
+                : undefined;
             const agentDir =
               configuredAgentDir || environmentAgentDir || path.join(homeDir, ".omo", "agent");
             const sessionDir = configuredSessionDir || path.join(agentDir, "sessions");

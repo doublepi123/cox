@@ -305,11 +305,12 @@ export const materializeOmoExtension: typeof materializePiT3McpExtension = Effec
 
 export const buildOmoLaunch: typeof buildPiRpcLaunch = (input) => {
   const launch = buildPiRpcLaunch(input);
+  const { COX_OMO_SESSION_SELECTION: _inheritedSelection, ...baseEnv } = launch.env;
   const preset = omoPermissionPreset(input.runtimeMode ?? "approval-required");
   return {
     args: [...launch.args, "--permission-preset", preset],
     env: {
-      ...launch.env,
+      ...baseEnv,
       ...(input.modelSelection === undefined
         ? {}
         : {

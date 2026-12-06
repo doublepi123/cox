@@ -125,7 +125,11 @@ export function OmoMemoryInspectorDialog({
                 }}
               >
                 <SelectTrigger aria-label={t("Filter memory category")}>
-                  <SelectValue />
+                  <SelectValue>
+                    {(value) =>
+                      value === "all" || typeof value !== "string" ? t("All categories") : t(value)
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All categories")}</SelectItem>

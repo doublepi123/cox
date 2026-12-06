@@ -1251,9 +1251,10 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       />
     );
   }
-  const renderProse = (text: string) =>
+  const renderProse = (text: string, key: string) =>
     text.length > 0 ? (
       <ChatMarkdown
+        key={key}
         text={text}
         cwd={props.markdownCwd}
         threadRef={ctx.threadRef ?? undefined}
@@ -1270,7 +1271,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   let cursor = 0;
   recalls.forEach((match) => {
     const start = match.index ?? cursor;
-    blocks.push(renderProse(props.text.slice(cursor, start)));
+    blocks.push(renderProse(props.text.slice(cursor, start), `prose-${cursor}`));
     const source = match[1];
     const body = match[2] ?? match[3] ?? "";
     blocks.push(
@@ -1291,7 +1292,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     );
     cursor = start + match[0].length;
   });
-  blocks.push(renderProse(props.text.slice(cursor)));
+  blocks.push(renderProse(props.text.slice(cursor), `prose-tail-${cursor}`));
   return <>{blocks}</>;
 });
 import { rememberCopiedComposerContext } from "../composerInlineTokenPaste";

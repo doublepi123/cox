@@ -50,7 +50,17 @@ export function omoEnvironment(
   if (settings.agentDir?.trim()) {
     next.OMO_CODING_AGENT_DIR = settings.agentDir.trim();
     next.SENPI_CODING_AGENT_DIR = settings.agentDir.trim();
+  } else {
+    delete next.OMO_CODING_AGENT_DIR;
+    delete next.SENPI_CODING_AGENT_DIR;
+    delete next.PI_CODING_AGENT_DIR;
   }
+  delete next.COX_OMO_SESSION_SELECTION;
+  delete next.COX_OMO_MANAGED_MODELS;
+  delete next.COX_OMO_ALLOWED_MODELS;
+  delete next.COX_OMO_TASK_CONFIG;
+  delete next.COX_OMO_FIXED_ROLES;
+  delete next.COX_OMO_PROFILE_UPSTREAM_IDS;
   next.COX_NATIVE_PERMISSIONS = "1";
   next.SENPI_PROMPT_SURFACE ??= "app";
   delete next.OMO_MEMORY_PUSH_SYNC;
