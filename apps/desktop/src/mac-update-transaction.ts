@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { cp, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { restoreUserdataSymlinks, snapshotUserdataSymlinks } from "./userdata-backup.ts";
 
 export interface MacUpdateTransaction {
   readonly schema: 1;
@@ -197,6 +198,7 @@ export async function runMacUpdateTransaction(
       verbatimSymlinks: true,
       mode: constants.COPYFILE_FICLONE,
     });
+  if (hadData) await snapshotUserdataSymlinks(data, paths.directory);
   if (hadState) await cp(state, join(paths.directory, "backend-state.json"));
   await writeMacUpdateState(paths.directory, "status.json", { phase: "armed", hadData, hadState });
   const reservation = join(home, "client-updates", "mac-applying.json");
@@ -302,6 +304,7 @@ export async function runMacUpdateTransaction(
             verbatimSymlinks: true,
             mode: constants.COPYFILE_FICLONE,
           });
+        if (hadData) await restoreUserdataSymlinks(paths.directory);
         if (hadState) {
           await mkdir(dirname(state), { recursive: true });
           await cp(join(paths.directory, "backend-state.json"), state);

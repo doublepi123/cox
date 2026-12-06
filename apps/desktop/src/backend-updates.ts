@@ -22,6 +22,7 @@ import {
   record,
   type BackendRelease,
 } from "./backend-install.ts";
+import { restoreUserdataSymlinks, snapshotUserdataSymlinks } from "./userdata-backup.ts";
 
 interface Installation {
   readonly id: string;
@@ -288,6 +289,7 @@ export class BackendUpdates {
         force: false,
       });
       await rename(restored, data);
+      await restoreUserdataSymlinks(backup);
     }
     await this.save({
       ...this.disk,
@@ -320,6 +322,7 @@ export class BackendUpdates {
         errorOnExist: true,
         force: false,
       });
+      await snapshotUserdataSymlinks(data, directory);
     }
     const transition = { from: this.disk.active, to: target, backup, hadData };
     await this.save({ ...this.disk, transition });

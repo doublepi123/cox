@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, readdir, symlink, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -577,6 +577,38 @@ describe("managed desktop Cox backend", () => {
     });
     expect((await next.check()).status).toBe("error");
     expect((await next.check(true)).status).toBe("available");
+  });
+
+  it("restores resolved SQLite files and sidecars after failed migration", async () => {
+    if (process.platform === "win32") return;
+    const test = await fixture();
+    const external = join(test.home, "ext");
+    const database = join(external, "statev2.sqlite");
+    await mkdir(test.data);
+    await mkdir(external);
+    await writeFile(database, "database-before");
+    await writeFile(database + "-wal", "wal-before");
+    await symlink(database, join(test.data, "statev2.sqlite"));
+    await test.manager.launch(test.start, test.stop);
+    await test.manager.check();
+    await test.manager.stage();
+    const next = test.make();
+    await next.launch(async (directory) => {
+      if (directory !== test.bundle) {
+        await writeFile(database, "database-after");
+        await writeFile(database + "-wal", "wal-after");
+        await writeFile(database + "-shm", "shm-after");
+        throw new Error("candidate failed");
+      }
+      expect(await readFile(join(test.data, "statev2.sqlite"), "utf8")).toBe("database-before");
+      expect(await readFile(database + "-wal", "utf8")).toBe("wal-before");
+      await expect(readFile(database + "-shm", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      return "http://127.0.0.1:12345";
+    }, test.stop);
+    expect((await lstat(join(test.data, "statev2.sqlite"))).isSymbolicLink()).toBe(true);
+    expect(await readFile(database, "utf8")).toBe("database-before");
+    expect(await readFile(database + "-wal", "utf8")).toBe("wal-before");
+    await expect(readFile(database + "-shm", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("recovers an interrupted activation before letting the old code read migrated data", async () => {

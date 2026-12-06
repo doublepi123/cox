@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdtemp,
   mkdir,
   readFile,
@@ -177,6 +178,44 @@ describe("macOS application update transactions", () => {
     expect(await readFile(join(test.paths.directory, "status.json"), "utf8")).toContain(
       '"phase":"rolled-back"',
     );
+  });
+
+  it("restores resolved SQLite files and sidecars after failed startup", async () => {
+    if (process.platform === "win32") return;
+    const test = await fixture();
+    const external = join(test.root, "ext");
+    const database = join(external, "statev2.sqlite");
+    await mkdir(external);
+    await writeFile(database, "database-before");
+    await writeFile(database + "-wal", "wal-before");
+    await rm(join(test.home, "userdata", "database"));
+    await symlink(database, join(test.home, "userdata", "statev2.sqlite"));
+    test.launch.mockImplementation(async (_application, current) => {
+      if (current) {
+        await writeFile(database, "database-after");
+        await writeFile(database + "-wal", "wal-after");
+        await writeFile(database + "-shm", "shm-after");
+        throw new Error("App could not start");
+      }
+      expect((await lstat(join(test.home, "userdata", "statev2.sqlite"))).isSymbolicLink()).toBe(
+        true,
+      );
+      expect(await readFile(join(test.home, "userdata", "statev2.sqlite"), "utf8")).toBe(
+        "database-before",
+      );
+      expect(await readFile(database + "-wal", "utf8")).toBe("wal-before");
+      await expect(readFile(database + "-shm", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      return { pid: 9, exited: () => false, stop: async () => {} };
+    });
+    expect(await runMacUpdateTransaction(test.home, test.transaction.id, test.operations)).toBe(
+      "rolled-back",
+    );
+    expect((await lstat(join(test.home, "userdata", "statev2.sqlite"))).isSymbolicLink()).toBe(
+      true,
+    );
+    expect(await readFile(database, "utf8")).toBe("database-before");
+    expect(await readFile(database + "-wal", "utf8")).toBe("wal-before");
+    await expect(readFile(database + "-shm", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses to restore data while an unresponsive replacement cannot be stopped", async () => {

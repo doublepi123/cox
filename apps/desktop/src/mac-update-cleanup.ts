@@ -12,9 +12,13 @@ const removalOptions = { recursive: true, force: true, maxRetries: 5, retryDelay
 async function assertDiscardable(directory: string, previous: string) {
   for (const path of [
     previous,
-    ...["status.json", "userdata-backup", "browser-backup", "backend-state.json"].map((name) =>
-      join(directory, name),
-    ),
+    ...[
+      "status.json",
+      "userdata-backup",
+      "symlinked-files",
+      "browser-backup",
+      "backend-state.json",
+    ].map((name) => join(directory, name)),
   ]) {
     const exists = await lstat(path)
       .then(() => true)

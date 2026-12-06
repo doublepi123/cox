@@ -165,23 +165,27 @@ describe("discarded macOS update cleanup", () => {
     },
   );
 
-  it.each(["previous", "status.json", "userdata-backup", "browser-backup", "backend-state.json"])(
-    "retains a transaction containing %s rollback evidence",
-    async (name) => {
-      const { home, target, paths, transaction, mark } = await fixture();
-      await mark();
-      const path = name === "previous" ? paths.previous : join(paths.directory, name);
-      await mkdir(path, { recursive: true });
-      await writeFile(join(path, "retained"), "rollback data");
-      const remove = vi.fn<typeof rm>(rm);
-      await expect(discardMacUpdate(home, transaction, remove)).rejects.toThrow("rollback data");
-      const report = vi.fn();
-      await cleanupDiscardedMacUpdates(home, target, report, remove);
-      expect(remove).not.toHaveBeenCalled();
-      expect(report).toHaveBeenCalledOnce();
-      expect(await readFile(join(path, "retained"), "utf8")).toBe("rollback data");
-    },
-  );
+  it.each([
+    "previous",
+    "status.json",
+    "userdata-backup",
+    "symlinked-files",
+    "browser-backup",
+    "backend-state.json",
+  ])("retains a transaction containing %s rollback evidence", async (name) => {
+    const { home, target, paths, transaction, mark } = await fixture();
+    await mark();
+    const path = name === "previous" ? paths.previous : join(paths.directory, name);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "retained"), "rollback data");
+    const remove = vi.fn<typeof rm>(rm);
+    await expect(discardMacUpdate(home, transaction, remove)).rejects.toThrow("rollback data");
+    const report = vi.fn();
+    await cleanupDiscardedMacUpdates(home, target, report, remove);
+    expect(remove).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledOnce();
+    expect(await readFile(join(path, "retained"), "utf8")).toBe("rollback data");
+  });
 
   it("unlinks a staged symlink without following it", async () => {
     if (process.platform === "win32") return;
