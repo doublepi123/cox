@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local HTTP fixtures exercise native launcher transport.
 import { createServer, type ServerResponse } from "node:http";
@@ -174,7 +175,7 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
               while (true) {
                 const value = yield* lookup();
                 if (value !== undefined) return value;
-                yield* Effect.sleep("100 millis");
+                yield* Queue.take(connection.events);
               }
             }).pipe(Effect.timeout("20 seconds"));
           yield* connection.request({

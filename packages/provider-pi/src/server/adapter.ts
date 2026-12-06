@@ -52,6 +52,10 @@ import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/s
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
+
+const decodeOmoSubagentConsoleResult = Schema.decodeUnknownEffect(
+  OrchestrationV2OmoSubagentConsoleResult,
+);
 import {
   mergeProviderInstanceEnvironment,
   scopeModelServiceEnvironment,
@@ -3287,151 +3291,153 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const registerThread = Effect.fnUntraced(
         function* (
-        threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
-        publish = true,
-      ) {
-        if (rollbackBarrier !== null)
-          return yield* protocolError("Cannot register a Pi thread during rollback");
-        if (threadState !== null && threadState.activeTurn !== null) {
-          return yield* protocolError("Cannot register a Pi thread while a turn is active");
-        }
-        if (pendingWake !== null) {
-          const state = threadState;
-          if (
-            state !== null &&
-            state === pendingWake.state &&
-            state.providerThread.appThreadId === threadInput.threadId &&
-            (threadInput.existingProviderThread === undefined ||
-              threadInput.existingProviderThread.nativeThreadRef?.nativeId ===
-                state.providerThread.nativeThreadRef?.nativeId)
-          )
-            return state.providerThread;
-          return yield* protocolError(
-            "Cannot switch Pi threads while native work is awaiting a turn",
-          );
-        }
-        const existing = threadInput.existingProviderThread;
-        const resumeId = existing?.nativeThreadRef?.nativeId;
-        const needsNewSession = resumeId == null && registrationAttempted;
-        registrationAttempted = true;
-        if (resumeId != null || needsNewSession) {
-          if (options.runtime?.prepareThread !== undefined)
-            yield* options.runtime.prepareThread(connection, threadInput);
-          lastNativeThreadId = resumeId ?? lastNativeThreadId;
-          // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
-          threadState = null;
-          appliedModel = null;
-          appliedThinking = null;
-          appliedSessionName = null;
-          baselineModel = null;
-          baselineThinking = null;
-          contextWindow = null;
-          const result =
-            resumeId != null && existing !== undefined
-              ? yield* reportingResume(
-                  lifecycleRequest({
-                    type: "switch_session",
-                    sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
-                  }),
-                )
-              : yield* lifecycleRequest({ type: "new_session" });
-          if (recordField(result, "cancelled") === true) {
-            return yield* protocolError("A Pi extension cancelled the session switch");
-          }
-        }
-        const freshBaseline =
-          resumeId == null && options.runtime?.prepareFreshThread !== undefined
-            ? yield* options.runtime.prepareFreshThread(connection, threadInput)
-            : false;
-        const stateData = yield* request({ type: "get_state" });
-        yield* applyRuntimePolicy(threadInput.runtimePolicy);
-        if (discoveredModels === null) yield* discoverModels();
-        contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
-        // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
-        if (baselineModel === null && appliedModel === null) {
-          const stateModel =
-            (freshBaseline ? undefined : recordField(stateData, "coxBaselineModel")) ??
-            recordField(stateData, "model");
-          const provider = recordString(stateModel, "provider");
-          const modelId = recordString(stateModel, "id");
-          if (provider !== undefined && modelId !== undefined) {
-            baselineModel = { provider, modelId };
-          }
-        }
-        if (baselineThinking === null && appliedThinking === null) {
-          baselineThinking =
-            (freshBaseline ? undefined : recordString(stateData, "coxBaselineThinking")) ??
-            recordString(stateData, "thinkingLevel") ??
-            null;
-          appliedThinking = recordString(stateData, "thinkingLevel") ?? null;
-        }
-        if (
-          recordField(stateData, "coxBaselineModel") !== undefined &&
-          threadInput.modelSelection.model !== PI_INHERIT_MODEL_SLUG
+          threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+          publish = true,
         ) {
-          const currentModel = recordField(stateData, "model");
-          const provider = recordString(currentModel, "provider");
-          const modelId = recordString(currentModel, "id");
-          if (provider !== undefined && modelId !== undefined)
-            appliedModel = `${provider}/${modelId}`;
-        }
-        // switch_session accepts a file path, not Pi's display session UUID.
-        const nativeId = recordString(stateData, "sessionFile");
-        if (nativeId === undefined) {
-          return yield* protocolError("get_state returned no persisted sessionFile", stateData);
-        }
-        if (needsNewSession && nativeId === lastNativeThreadId) {
-          return yield* protocolError("Pi did not create a distinct session file");
-        }
-        lastNativeThreadId = nativeId;
-        const createdAt = yield* DateTime.now;
-        const providerThread: OrchestrationV2ProviderThread =
-          existing !== undefined
-            ? {
-                ...existing,
-                providerSessionId: input.providerSessionId,
-                nativeThreadRef: providerRef(nativeId),
-                ...(needsNewSession ? { nativeConversationHeadRef: null, contextUsage: null } : {}),
-                status: "idle",
-                updatedAt: createdAt,
-              }
-            : {
-                id: idAllocator.derive.providerThread({
+          if (rollbackBarrier !== null)
+            return yield* protocolError("Cannot register a Pi thread during rollback");
+          if (threadState !== null && threadState.activeTurn !== null) {
+            return yield* protocolError("Cannot register a Pi thread while a turn is active");
+          }
+          if (pendingWake !== null) {
+            const state = threadState;
+            if (
+              state !== null &&
+              state === pendingWake.state &&
+              state.providerThread.appThreadId === threadInput.threadId &&
+              (threadInput.existingProviderThread === undefined ||
+                threadInput.existingProviderThread.nativeThreadRef?.nativeId ===
+                  state.providerThread.nativeThreadRef?.nativeId)
+            )
+              return state.providerThread;
+            return yield* protocolError(
+              "Cannot switch Pi threads while native work is awaiting a turn",
+            );
+          }
+          const existing = threadInput.existingProviderThread;
+          const resumeId = existing?.nativeThreadRef?.nativeId;
+          const needsNewSession = resumeId == null && registrationAttempted;
+          registrationAttempted = true;
+          if (resumeId != null || needsNewSession) {
+            if (options.runtime?.prepareThread !== undefined)
+              yield* options.runtime.prepareThread(connection, threadInput);
+            lastNativeThreadId = resumeId ?? lastNativeThreadId;
+            // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
+            threadState = null;
+            appliedModel = null;
+            appliedThinking = null;
+            appliedSessionName = null;
+            baselineModel = null;
+            baselineThinking = null;
+            contextWindow = null;
+            const result =
+              resumeId != null && existing !== undefined
+                ? yield* reportingResume(
+                    lifecycleRequest({
+                      type: "switch_session",
+                      sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
+                    }),
+                  )
+                : yield* lifecycleRequest({ type: "new_session" });
+            if (recordField(result, "cancelled") === true) {
+              return yield* protocolError("A Pi extension cancelled the session switch");
+            }
+          }
+          const freshBaseline =
+            resumeId == null && options.runtime?.prepareFreshThread !== undefined
+              ? yield* options.runtime.prepareFreshThread(connection, threadInput)
+              : false;
+          const stateData = yield* request({ type: "get_state" });
+          yield* applyRuntimePolicy(threadInput.runtimePolicy);
+          if (discoveredModels === null) yield* discoverModels();
+          contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
+          // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
+          if (baselineModel === null && appliedModel === null) {
+            const stateModel =
+              (freshBaseline ? undefined : recordField(stateData, "coxBaselineModel")) ??
+              recordField(stateData, "model");
+            const provider = recordString(stateModel, "provider");
+            const modelId = recordString(stateModel, "id");
+            if (provider !== undefined && modelId !== undefined) {
+              baselineModel = { provider, modelId };
+            }
+          }
+          if (baselineThinking === null && appliedThinking === null) {
+            baselineThinking =
+              (freshBaseline ? undefined : recordString(stateData, "coxBaselineThinking")) ??
+              recordString(stateData, "thinkingLevel") ??
+              null;
+            appliedThinking = recordString(stateData, "thinkingLevel") ?? null;
+          }
+          if (
+            recordField(stateData, "coxBaselineModel") !== undefined &&
+            threadInput.modelSelection.model !== PI_INHERIT_MODEL_SLUG
+          ) {
+            const currentModel = recordField(stateData, "model");
+            const provider = recordString(currentModel, "provider");
+            const modelId = recordString(currentModel, "id");
+            if (provider !== undefined && modelId !== undefined)
+              appliedModel = `${provider}/${modelId}`;
+          }
+          // switch_session accepts a file path, not Pi's display session UUID.
+          const nativeId = recordString(stateData, "sessionFile");
+          if (nativeId === undefined) {
+            return yield* protocolError("get_state returned no persisted sessionFile", stateData);
+          }
+          if (needsNewSession && nativeId === lastNativeThreadId) {
+            return yield* protocolError("Pi did not create a distinct session file");
+          }
+          lastNativeThreadId = nativeId;
+          const createdAt = yield* DateTime.now;
+          const providerThread: OrchestrationV2ProviderThread =
+            existing !== undefined
+              ? {
+                  ...existing,
+                  providerSessionId: input.providerSessionId,
+                  nativeThreadRef: providerRef(nativeId),
+                  ...(needsNewSession
+                    ? { nativeConversationHeadRef: null, contextUsage: null }
+                    : {}),
+                  status: "idle",
+                  updatedAt: createdAt,
+                }
+              : {
+                  id: idAllocator.derive.providerThread({
+                    driver: PI_PROVIDER,
+                    nativeThreadId: nativeId,
+                  }),
                   driver: PI_PROVIDER,
-                  nativeThreadId: nativeId,
-                }),
-                driver: PI_PROVIDER,
-                providerInstanceId: options.instanceId,
-                providerSessionId: input.providerSessionId,
-                appThreadId: threadInput.threadId,
-                ownerNodeId: null,
-                nativeThreadRef: providerRef(nativeId),
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                forkedFrom: null,
-                pendingBackgroundTasks: [],
-                createdAt,
-                updatedAt: createdAt,
-              };
-        threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
-        if (options.runtime?.todo !== undefined) yield* refreshTodoSnapshot(threadState);
-        if (options.runtime?.nativeSubagents !== undefined)
-          yield* refreshNativeSubagents(threadState);
-        const baselineEntries = yield* request({ type: "get_entries" }).pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
-        leafCursorStale = baselineEntries === undefined;
-        if (publish)
-          yield* emit({
-            type: "provider_thread.updated",
-            driver: PI_PROVIDER,
-            providerThread,
-          });
-        return providerThread;
+                  providerInstanceId: options.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  appThreadId: threadInput.threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: providerRef(nativeId),
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  pendingBackgroundTasks: [],
+                  createdAt,
+                  updatedAt: createdAt,
+                };
+          threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
+          if (options.runtime?.todo !== undefined) yield* refreshTodoSnapshot(threadState);
+          if (options.runtime?.nativeSubagents !== undefined)
+            yield* refreshNativeSubagents(threadState);
+          const baselineEntries = yield* request({ type: "get_entries" }).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
+          leafCursorStale = baselineEntries === undefined;
+          if (publish)
+            yield* emit({
+              type: "provider_thread.updated",
+              driver: PI_PROVIDER,
+              providerThread,
+            });
+          return providerThread;
         },
         (effect) =>
           Effect.acquireUseRelease(
@@ -3442,7 +3448,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return Effect.void;
             }),
             () => effect,
-            () => Effect.sync(() => { registrationInProgress = false; }),
+            () =>
+              Effect.sync(() => {
+                registrationInProgress = false;
+              }),
           ),
       );
 
@@ -4020,9 +4029,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ) =>
                 nativeSubagentConsole(input).pipe(
                   Effect.flatMap((response) =>
-                    Schema.decodeUnknownEffect(OrchestrationV2OmoSubagentConsoleResult)(
-                      response,
-                    ).pipe(
+                    decodeOmoSubagentConsoleResult(response).pipe(
                       Effect.mapError(() =>
                         protocolError("Invalid OmO subagent console response."),
                       ),
