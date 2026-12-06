@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.71 — 2026-12-06
+
+- When resuming from mobile suspension, `EnvironmentSupervisor` starts a concurrent single-route replacement socket if the live probe stays unanswered past `500ms`, adopting whichever answers first and closing the loser cleanly without waiting out the full probe timeout.
+- Snapshot external regular files referenced by symlinks inside `userdata` alongside their SQLite `-wal`, `-shm`, and `-journal` sidecars during desktop backend and macOS client updates, restoring pre-upgrade database and WAL state on rollback.
+- Add migration `114_ProjectionProjectsCustomTitle` and `OrchestrationProjectShell.hasCustomTitle` so manually renamed project groups keep their custom label when additional checkouts or worktrees join the repository group.
+- Clarify Simplified Chinese thread snooze (`稍后处理`), settle (`搞定` / `已搞定` / `恢复对话` / `自动标为已搞定`), and working-section (`工作中`) labels in `apps/web/src/i18n/zh.ts`.
+- Inject per-thread `COX_THREAD_ID` (alongside `T3CODE_THREAD_ID`) into eligible Codex stdio MCP server environments and reload loaded native Codex threads via `thread/unsubscribe` and `thread/resume` when a pinned stdio MCP server is removed.
+
 ## 0.2.70 — 2026-12-06
 
 - Resolve PATH symlinks into Cox's managed Codex runtime directory to the active managed release, maintain a stable `tools/codex/current` link across managed upgrades, and include eligible Cox-managed runtimes in Settings → Providers → Update all.
