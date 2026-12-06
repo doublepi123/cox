@@ -1,0 +1,10 @@
+sha	date	subject
+0060e6bada47bfd58382efdf1f91a25902392b45	2026-12-05	chore(port): stage clean 3-way upstream merge baseline (f12f1531..c4c0b716~1)
+640cc858b4a09c3ba9a11f3375ebf8fcc621b14f	2026-12-05	port(t3): complete Phase 1 semantic merge (f12f1531..c4c0b716~1) with zero workspace typecheck/lint errors
+63c0990ca1feb7311253dcaf09d08b33eca6ed2a	2026-12-06	feat: port T3 Phase 2 updates and regression fixes (c4c0b716c2..0667e88b047a)
+70230b0adf0f3fa178303aeee130171902234c95	2026-12-06	chore: merge origin/main (v0.2.67) into T3 port integration
+c873d528a01c545609085e1fa865bb232fe97f39	2026-12-06	fix(omo): hoist subagent console schema decoder and drive native test waits via RPC queue
+e13c28c6fab6398dd53d768ba72e9ba301bcf1e0	2026-12-06	fix(server): port cox --version fast path, remove upstream cloud launcher stubs, and format workspace
+0ee3f561abf5bd4d8612c0b26dc7fdc9071ee366	2026-12-06	fix(server): align CORS, session stream teardown, Muse replay fixtures, and workspace search
+7cf015b076a25fc25b530a01f201387e0eedd063	2026-12-06	chore: merge origin/main (v0.2.68) into T3 port integration
+0b9fd0daee8d9ae42ac8b26164243f1b94ad4021	2026-12-06	test(server): preserve chunk delivery and session getter in OpenCode2PendingSnapshots
