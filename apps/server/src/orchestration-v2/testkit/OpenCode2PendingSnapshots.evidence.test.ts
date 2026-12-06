@@ -73,8 +73,14 @@ const tappedHarness = (
                     adapter.openSession(input).pipe(
                       Effect.map((runtime) => ({
                         ...runtime,
+                        get providerSession() {
+                          return runtime.providerSession;
+                        },
                         events: runtime.events.pipe(
-                          Stream.tap((event) => Effect.sync(() => record(event))),
+                          Stream.map((event) => {
+                            record(event);
+                            return event;
+                          }),
                         ),
                       })),
                     ),
