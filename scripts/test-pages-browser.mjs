@@ -16,6 +16,8 @@ const contentTypes = {
   js: "text/javascript",
   svg: "image/svg+xml",
   png: "image/png",
+  txt: "text/plain",
+  xml: "application/xml",
 };
 
 test("website works under a project subpath on desktop and phones without contacting an agent", async () => {
@@ -378,7 +380,7 @@ test("website works under a project subpath on desktop and phones without contac
     }
     await page.reload();
     assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
-    await page.locator(".hero .button-secondary").click();
+    await page.locator('.hero a:has([data-i18n="hero.cox"])').click();
     assert.equal(page.url(), `${origin}/cox/#desktop`);
     assert.deepEqual(errors, []);
     await context.close();

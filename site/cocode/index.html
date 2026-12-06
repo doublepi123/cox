@@ -10,14 +10,24 @@
       name="description"
       content="CoCode 在 Android 手机和 iPhone 上本地运行 Cox 和编码智能体，无需电脑，也不需要 root 或越狱。"
     />
-    <meta property="og:title" content="CoCode — 把编码工作台装进口袋" />
+    <meta property="og:title" content="CoCode — Your coding workspace, in your pocket" />
     <meta
       property="og:description"
       content="Run Cox and your coding agents locally on Android or iPhone. No computer. No root or jailbreak."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://doublepi.dev/cocode/" />
-    <meta property="og:image" content="https://doublepi.dev/cocode/icon.png" />
+    <meta property="og:image" content="https://doublepi.dev/cocode/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="CoCode — Your coding workspace, in your pocket" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CoCode — Your coding workspace, in your pocket" />
+    <meta
+      name="twitter:description"
+      content="Run Cox and your coding agents locally on Android or iPhone. No computer. No root or jailbreak."
+    />
+    <meta name="twitter:image" content="https://doublepi.dev/cocode/social.png" />
     <title>CoCode — 把编码工作台装进口袋</title>
     <link rel="canonical" href="https://doublepi.dev/cocode/" />
     <link rel="icon" href="icon.png" type="image/png" />
@@ -126,6 +136,10 @@
         <path d="M12 3.5 19 6v5.5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6Z" />
         <path d="m9 12 2.2 2.2L15.5 10" />
       </symbol>
+      <symbol id="i-agent-omo" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="7.5" />
+        <circle cx="12" cy="12" r="2.75" />
+      </symbol>
       <symbol id="i-agent-codex" viewBox="0 0 24 24">
         <path d="m6.5 8.5 3.5 3.5-3.5 3.5M12.5 16h5" />
       </symbol>
@@ -215,12 +229,12 @@
                 ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
               ></a>
               <a
-                class="button button-primary"
+                class="button button-secondary"
                 href="https://github.com/doublepi123/co_code/releases?q=%22CoCode+iOS%22"
                 ><span data-i18n="hero.ios">下载 iOS 实验版</span
                 ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
               ></a>
-              <a class="button button-secondary" href="../#desktop"
+              <a class="button button-ghost" href="../#desktop"
                 ><span data-i18n="hero.cox">了解 Cox 桌面版</span
                 ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg
               ></a>
@@ -339,12 +353,18 @@
             </article>
 
             <article class="card card-agents">
-              <h3 data-i18n="feature2.title">按需&#8203;安装&#8203;你的&#8203;智能体</h3>
+              <h3 data-i18n="feature2.title">在 Cox 中&#8203;管理&#8203;你的&#8203;智能体</h3>
               <p data-i18n="feature2.description">
-                Android 版可按需安装下列智能体，Cursor 使用 Cox 内置
-                SDK，新增安装会保留已有的智能体。iOS 版的 Linux 镜像预装 Cox 与 OMO Native。
+                CoCode 只负责安装、更新和运行 Cox 与 Linux
+                环境；所有编码智能体的安装、更新、卸载与登录均在 Cox 提供商设置里完成。
               </p>
               <ul class="evidence agent-list">
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-agent-omo" /></svg>OMO Native
+                </li>
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-agent-pi" /></svg>Oh My Pi
+                </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-agent-codex" /></svg>Codex
                 </li>
@@ -388,38 +408,39 @@
                 <span class="binding-link"><span data-i18n="model.bind">绑定到智能体</span></span>
                 <ul class="binding-agents">
                   <li>
+                    <svg class="icon" aria-hidden="true"><use href="#i-agent-omo" /></svg>OMO
+                  </li>
+                  <li>
                     <svg class="icon" aria-hidden="true"><use href="#i-agent-codex" /></svg>Codex
                   </li>
                   <li>
                     <svg class="icon" aria-hidden="true"><use href="#i-agent-claude" /></svg>Claude
                     Code
                   </li>
-                  <li>
-                    <svg class="icon" aria-hidden="true"><use href="#i-agent-pi" /></svg>Pi
-                  </li>
                 </ul>
               </div>
             </article>
 
             <article class="card card-workspace">
-              <h3 data-i18n="feature4.title">项目&#8203;和&#8203;配置，由你&#8203;掌握</h3>
+              <h3 data-i18n="feature4.title">项目&#8203;与&#8203;凭据，清晰&#8203;隔离</h3>
               <p data-i18n="feature4.description">
-                使用 App 私有工作区，或明确授权后映射公共目录。凭据共享有风险，开启前需要单独确认。
+                默认使用 App
+                私有工作区；开启共享项目后仅映射项目目录，所有智能体的登录凭据与会话始终留在应用私有目录。
               </p>
               <ul class="evidence perm-list">
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
-                  ><span data-i18n="ws.private">App 私有工作区</span><code>~/projects</code>
+                  ><span data-i18n="ws.private">App 私有工作区</span><code>~/projects-private</code>
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg
-                  ><span data-i18n="ws.shared">映射公共目录</span
+                  ><span data-i18n="ws.shared">共享项目（仅项目）</span
                   ><span class="perm-state" data-i18n="ws.sharedState">明确授权</span>
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg
-                  ><span data-i18n="ws.creds">凭据共享</span
-                  ><span class="perm-state" data-i18n="ws.credsState">单独确认</span>
+                  ><span data-i18n="ws.creds">智能体凭据与会话</span
+                  ><span class="perm-state" data-i18n="ws.credsState">仅限私有</span>
                 </li>
               </ul>
             </article>
@@ -434,8 +455,9 @@
               电脑&#8203;不在&#8203;身边，工作&#8203;也能&#8203;继续
             </h2>
             <p class="section-lead" data-i18n="local.description">
-              CoCode 管理安装、启动和更新提示；Cox
-              负责你熟悉的工作台、认证和模型配置。运行时错误会通过系统通知提醒。
+              CoCode 统一托管 Cox 安装与更新，并在 Android
+              空闲时自动释放唤醒锁以省电（有代理任务、终端或定时任务时保持唤醒）；Cox
+              负责工作台、认证与智能体管理。运行时错误通过系统通知提醒。
             </p>
             <p class="local-caveat" data-i18n="local.caveat">
               本地运行不等于离线推理：智能体仍会调用你配置的模型服务，账号、订阅或 API 额度需自备。
@@ -473,7 +495,7 @@
                   >
                 </li>
                 <li class="runtime-agents">
-                  <span>Codex</span><span>Claude</span><span>OpenCode</span><span>Pi</span
+                  <span>OMO Native</span><span>Codex</span><span>Claude</span><span>Oh My Pi</span
                   ><span>+</span>
                 </li>
               </ol>
@@ -493,9 +515,10 @@
                 下一次&#8203;灵感，不必&#8203;等到&#8203;电脑前
               </h2>
               <p class="section-lead" data-i18n="download.description">
-                Android：下载签名 APK，安装后按提示准备本地运行环境；升级 APK 不会自动更新正在运行的
-                Cox。iOS 实验版尚未稳定：下载未签名的 IPA，用自己的 Apple
-                开发者账号签名后安装；首次启动会下载约 380 MB 的 Linux 镜像并校验 SHA-256。
+                Android：下载签名 APK，安装后按提示准备本地运行环境；Cox 更新由 CoCode
+                本地环境更新统一托管，覆盖升级 APK 不会中断正在运行的 Cox。iOS
+                实验版尚未稳定：下载未签名 IPA 并用自己的 Apple 开发者账号签名安装；首次启动会下载约
+                284 MB 压缩 Linux 镜像并校验 SHA-256，镜像、Cox 与智能体各自独立更新。
               </p>
             </div>
             <div class="download-side">
@@ -506,7 +529,7 @@
                   ><span data-i18n="download.button">下载 Android APK</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg></a
                 ><a
-                  class="button button-primary"
+                  class="button button-secondary"
                   href="https://github.com/doublepi123/co_code/releases?q=%22CoCode+iOS%22"
                   ><span data-i18n="download.ios">下载 iOS 实验版</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg></a

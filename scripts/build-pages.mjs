@@ -9,6 +9,8 @@ export const publicFiles = [
   "styles.css",
   "main.js",
   "content.js",
+  "robots.txt",
+  "sitemap.xml",
   "assets/cox.svg",
   "assets/social.png",
   "cox/index.html",
@@ -16,6 +18,7 @@ export const publicFiles = [
   "cocode/styles.css",
   "cocode/main.js",
   "cocode/icon.png",
+  "cocode/social.png",
   "cocode/LICENSE",
   "cocode/NOTICE",
 ];

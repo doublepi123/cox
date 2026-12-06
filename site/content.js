@@ -61,18 +61,19 @@ export const messages = {
     "caps.description": "Cox 把任务图、模型网关、消息队列和检查点放进同一个本地工作台。",
     "caps.omo.title": "依赖图驱动的​多智能体工作流",
     "caps.omo.description":
-      "mass ulw 工作流用实时依赖图展示波次、关键路径、重试与错误；停止后保留暂停的节点，由你明确恢复。",
-    "caps.omo.roles": "按角色分配模型：每个智能体与类别可绑定不同模型，留空则继承主模型",
-    "caps.omo.subagents": "原生子智能体出现在 Cox 的子智能体列表中，含角色、实际模型、任务与输出",
+      "一键发起 mass ulw 并行工作流，在实时依赖图查看波次、关键路径、重试与错误；停止后保留暂停节点，由你明确恢复。",
+    "caps.omo.roles": "模型档位与角色分配：支持 Daily / Obsessive 档位及按智能体、类别指定模型",
+    "caps.omo.subagents":
+      "单子智能体控制台：查看角色、实际模型、耗时与用量，可单独发送纠偏或停止单个子智能体",
     "caps.omo.todo": "结构化 Todo 同步到 Cox 的任务面板",
     "caps.omo.memory": "按实例隔离的持久记忆，保存在 Cox 状态目录，不使用全局 ~/.omo",
     "caps.omo.critical": "关键路径",
     "caps.omo.retry": "重试",
     "caps.gateway.title": "跨模型连接选择模型",
     "caps.gateway.description":
-      "OMO Native、Codex、Claude Code、Oh My Pi、Pi 和 OpenCode 可使用多个模型连接。每个新连接采用一种上游协议，Cox 按需转换下列协议。",
+      "OMO Native、Codex、Claude Code、Oh My Pi、Pi、OpenCode 和 DeepSeek Harness 可使用多个模型连接。Cox 按你配置的协议路由，并按需转换下列协议。",
     "caps.gateway.hub": "Cox 本地网关",
-    "caps.gateway.keys": "上游密钥存于本地密钥库，轮换即时生效",
+    "caps.gateway.keys": "上游密钥存于本地密钥库，轮换即时生效，自动补全 models.dev 元数据",
     "caps.gateway.recovery": "协议流边界校验与可配置重试预算",
     "caps.queue.title": "排队，或立即引导",
     "caps.queue.description":
@@ -94,12 +95,14 @@ export const messages = {
     "caps.local.point3": "无需 Cox 云端账号",
     "caps.local.caveat": "模型推理仍使用你配置的服务。",
     "caps.more.title": "为长时间工作​准备的细节",
+    "caps.more.workflows": "持久化 TypeScript 工作流：串接智能体、Webhook、PR 与人工审批，重启续跑",
     "caps.more.notify": "端到端加密 Web Push 与 Webhook 通知",
     "caps.more.language": "中英双语界面，切换不丢草稿",
-    "caps.more.usage": "订阅用量与重置时间",
+    "caps.more.mcp": "按对话和项目配置 MCP 与技能，已删对话可从回收站恢复",
+    "caps.more.usage": "订阅用量、重置时间与主机 CPU/内存/磁盘负载预警",
     "caps.more.schedule": "单次与周期定时任务，可按指定时区运行",
     "caps.more.updates": "每小时检查新版本，在“关于”中一键升级服务",
-    "caps.more.themes": "深浅主题与自定义快捷键",
+    "caps.more.themes": "深浅主题、图片标注与自定义快捷键",
     "workflow.title": "从一个想法，到一处​可审阅的变更",
     "workflow.description":
       "把任务交给智能体，也保留对过程的判断。选择智能体、排队引导、审阅差异、运行命令，都在同一个工作台里。",
@@ -117,9 +120,12 @@ export const messages = {
     "feature.providers.kind4": "Cursor SDK / CLI",
     "feature.providers.kind5": "本地配置",
     "feature.providers.kind6": "原生 RPC · 受管 Bun",
+    "feature.providers.kind7": "ACP · 绑定模型服务",
+    "feature.providers.kind8": "官方 CLI · 受管更新",
     "feature.providers.ready": "可用",
     "feature.providers.viewTitle": "智能体实例",
-    "feature.providers.add": "不预置任何智能体：按需添加、排序、删除，并配置自定义模型",
+    "feature.providers.add":
+      "不预置任何智能体：按需添加、支持 ACP Registry、排序、删除与自定义模型",
     "feature.queue.title": "不必等待，随时引导",
     "feature.queue.description":
       "智能体工作时，新消息先排队；需要时立即引导。调整顺序，让任务跟上思路。",
@@ -208,9 +214,9 @@ export const messages = {
     "desktop.feature2.title": "后端更新支持备份和回滚",
     "desktop.feature2.description":
       "桌面端的本地后端仅监听回环地址。更新会校验安装包并备份设置，失败时恢复旧版本。Linux 上由 systemd 管理的 Cox 服务同样可以在“关于”中升级。",
-    "desktop.feature4.title": "macOS 电脑操控（实验室）",
+    "desktop.feature4.title": "macOS 与 Windows 电脑操控（实验室）",
     "desktop.feature4.description":
-      "在“实验室”中启用后，支持 MCP 工具的智能体可以截屏、操作窗口和输入。设置页逐项引导屏幕录制与辅助功能权限，每个操作归属于各自的线程，可随时统一停止。",
+      "在“实验室”中启用后，智能体可在后台截屏、操作窗口和关联 Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。",
     "desktop.feature3.title": "HTTPS 与 Cloudflare Access 远程连接",
     "desktop.feature3.description":
       "连接自建 Cox 服务器要求 HTTPS 与密码，兼容 Cloudflare Access 身份验证。每个服务器拥有独立浏览器配置，可同时连接与单独断开。",
@@ -262,6 +268,7 @@ export const messages = {
     "footer.credit": "基于",
     "footer.built": "构建，以 MIT 许可发布。",
     "footer.source": "源码",
+    "footer.guides": "功能指南",
     "footer.releases": "版本发布",
     "footer.mobile": "Cox Mobile",
     "footer.npm": "npm 安装",
@@ -335,20 +342,21 @@ export const messages = {
       "Use task graphs, a local model gateway, queued follow-ups, and checkpoints in one workspace.",
     "caps.omo.title": "Multi-agent workflows on a dependency graph",
     "caps.omo.description":
-      "mass ulw workflows show waves, critical paths, retries, and errors on a live dependency graph. Stop keeps paused nodes so you can resume them explicitly.",
+      "Start a parallel mass ulw workflow in one click and follow waves, critical paths, retries, and errors on a live dependency graph. Stop keeps paused nodes so you can resume them explicitly.",
     "caps.omo.roles":
-      "Role-based models: assign a model to each agent and category; empty roles inherit the main model",
+      "Model profiles and role routing: pick Daily / Obsessive profiles or assign models per agent and category",
     "caps.omo.subagents":
-      "Native subagents appear in Cox’s subagent list with role, actual model, task, and output",
+      "Per-subagent console: inspect role, actual model, elapsed time, and usage, or steer and stop one child without interrupting siblings",
     "caps.omo.todo": "The structured Todo list mirrors into Cox’s Tasks panel",
     "caps.omo.memory": "Instance-scoped persistent memory under Cox state, never the global ~/.omo",
     "caps.omo.critical": "Critical path",
     "caps.omo.retry": "retry",
     "caps.gateway.title": "Choose models across connections",
     "caps.gateway.description":
-      "OMO Native, Codex, Claude Code, Oh My Pi, Pi, and OpenCode can use models from several connections. Each new connection uses one upstream protocol. Cox translates between the protocols below as needed.",
+      "OMO Native, Codex, Claude Code, Oh My Pi, Pi, OpenCode, and DeepSeek Harness can use models from several connections. Cox routes by your configured protocol and translates between the protocols below as needed.",
     "caps.gateway.hub": "Cox local gateway",
-    "caps.gateway.keys": "Upstream keys stay local; rotations apply live",
+    "caps.gateway.keys":
+      "Upstream keys stay local; rotations apply live with models.dev metadata enrichment",
     "caps.gateway.recovery": "Stream boundary validation and retry budgets",
     "caps.queue.title": "Queue it, or steer now",
     "caps.queue.description":
@@ -370,12 +378,16 @@ export const messages = {
     "caps.local.point3": "No Cox cloud account",
     "caps.local.caveat": "Model inference still uses the services you configure.",
     "caps.more.title": "Details for long sessions",
+    "caps.more.workflows":
+      "Durable TypeScript workflows chaining agents, webhooks, PRs, and approvals across restarts",
     "caps.more.notify": "End-to-end encrypted Web Push and webhooks",
     "caps.more.language": "Chinese and English UI, drafts kept on switch",
-    "caps.more.usage": "Subscription usage and reset times",
+    "caps.more.mcp":
+      "Per-thread and per-project MCP servers and skills, plus trash recovery for deleted threads",
+    "caps.more.usage": "Subscription usage, reset times, and host CPU/memory/disk pressure alerts",
     "caps.more.schedule": "One-shot and recurring tasks in a chosen time zone",
     "caps.more.updates": "Hourly update checks and one-click upgrades from About",
-    "caps.more.themes": "Light/dark themes and custom keybindings",
+    "caps.more.themes": "Light/dark themes, image annotations, and custom keybindings",
     "workflow.title": "From an idea to a reviewable change",
     "workflow.description":
       "Hand work to an agent without giving up your judgment. Pick agents, queue and steer, review diffs, and run commands in one workspace.",
@@ -393,10 +405,12 @@ export const messages = {
     "feature.providers.kind4": "Cursor SDK / CLI",
     "feature.providers.kind5": "Local configuration",
     "feature.providers.kind6": "Native RPC · Managed Bun",
+    "feature.providers.kind7": "ACP · Bound model service",
+    "feature.providers.kind8": "Official CLI · Managed updates",
     "feature.providers.ready": "Ready",
     "feature.providers.viewTitle": "Agent instances",
     "feature.providers.add":
-      "Nothing preinstalled: add, reorder, or remove agents and custom models",
+      "Nothing preinstalled: add agents or ACP Registry entries, reorder, remove, and customize models",
     "feature.queue.title": "Queue follow-ups or steer live",
     "feature.queue.description":
       "Follow-ups queue while an agent works, or steer right away. Reorder pending messages as your thinking evolves.",
@@ -489,9 +503,9 @@ export const messages = {
     "desktop.feature2.title": "Backend updates with backups and rollback",
     "desktop.feature2.description":
       "The desktop backend listens on loopback. Updates verify the package, back up settings, and roll back on failure. Linux servers managed by systemd upgrade from About the same way.",
-    "desktop.feature4.title": "macOS computer control (Labs)",
+    "desktop.feature4.title": "macOS and Windows computer control (Labs)",
     "desktop.feature4.description":
-      "Turn it on in Labs and agents with MCP tools can take screenshots, work with windows, and type. Settings walk you through Screen Recording and Accessibility, each action belongs to its thread, and one stop ends them all.",
+      "Turn it on in Labs so agents can capture screenshots, work with windows, and drive linked Chrome in the background without interrupting your foreground work. Guarded multi-step workflows verify checkpoints and resume safely; every action stays scoped to its thread with one-click stop.",
     "desktop.feature3.title": "HTTPS and Cloudflare Access remote servers",
     "desktop.feature3.description":
       "Connect to self-hosted Cox servers over HTTPS with a password and optional Cloudflare Access SSO. Each server stays in an isolated profile and disconnects independently.",
@@ -545,6 +559,7 @@ export const messages = {
     "footer.credit": "Built on",
     "footer.built": "and released under the MIT license.",
     "footer.source": "Source",
+    "footer.guides": "Feature guides",
     "footer.releases": "Releases",
     "footer.mobile": "Cox Mobile",
     "footer.npm": "Install with npm",

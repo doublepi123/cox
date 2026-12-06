@@ -138,6 +138,12 @@ test("uses the account homepage and preserves the previously shared project addr
   const html = await readFile(new URL("../site/index.html", import.meta.url), "utf8");
   assert.ok(html.includes('rel="canonical" href="https://doublepi.dev/"'));
   assert.ok(html.includes('property="og:image" content="https://doublepi.dev/assets/social.png"'));
+  assert.ok(html.includes('name="twitter:image" content="https://doublepi.dev/assets/social.png"'));
+  const robots = await readFile(new URL("../site/robots.txt", import.meta.url), "utf8");
+  assert.ok(robots.includes("Sitemap: https://doublepi.dev/sitemap.xml"));
+  const sitemap = await readFile(new URL("../site/sitemap.xml", import.meta.url), "utf8");
+  assert.ok(sitemap.includes("<loc>https://doublepi.dev/</loc>"));
+  assert.ok(sitemap.includes("<loc>https://doublepi.dev/cocode/</loc>"));
   const redirect = await readFile(new URL("../site/cox/index.html", import.meta.url), "utf8");
   assert.ok(redirect.includes('http-equiv="refresh" content="0;url=../"'));
   assert.ok(redirect.includes('href="../"'));
@@ -149,7 +155,9 @@ test("ships CoCode under the same domain with relative assets and preserved attr
   assert.ok(homepage.includes('class="mobile-link" href="cocode/"'));
   assert.ok(html.includes('rel="canonical" href="https://doublepi.dev/cocode/"'));
   assert.ok(html.includes('property="og:url" content="https://doublepi.dev/cocode/"'));
-  assert.ok(html.includes('property="og:image" content="https://doublepi.dev/cocode/icon.png"'));
+  assert.ok(html.includes('property="og:image" content="https://doublepi.dev/cocode/social.png"'));
+  assert.ok(html.includes('name="twitter:image" content="https://doublepi.dev/cocode/social.png"'));
+  assert.equal(html.includes("凭据共享"), false);
   assert.ok(html.includes('href="../#desktop"'));
   assert.ok(html.includes('href="../#mobile"'));
   assert.ok(html.includes('href="https://github.com/doublepi123/co_code/releases"'));

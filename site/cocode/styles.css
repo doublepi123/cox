@@ -518,6 +518,16 @@ h1 span {
 .button-secondary:hover {
   background: var(--accent-wash);
 }
+.button-ghost {
+  border-color: var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.button-ghost:hover {
+  border-color: var(--border-strong);
+  background: var(--accent-wash);
+  color: var(--text-primary);
+}
 .hero-note {
   color: var(--text-muted);
   font-size: var(--type-caption);

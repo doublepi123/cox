@@ -37,15 +37,15 @@ const messages = {
     "feature1.title": "一个\u200b本地的\u200b编码\u200b运行环境",
     "feature1.description":
       "Android 版通过 PRoot、iOS 版通过 Kernarium 虚拟机运行 Alpine Linux 与 Cox，无需 root 或越狱。服务仅监听本机回环地址。",
-    "feature2.title": "按需\u200b安装\u200b你的\u200b智能体",
+    "feature2.title": "在 Cox 中\u200b管理\u200b你的\u200b智能体",
     "feature2.description":
-      "Android 版可按需安装下列智能体，Cursor 使用 Cox 内置 SDK，新增安装会保留已有的智能体。iOS 版的 Linux 镜像预装 Cox 与 OMO Native。",
+      "CoCode 只负责安装、更新和运行 Cox 与 Linux 环境；所有编码智能体的安装、更新、卸载与登录均在 Cox 提供商设置里完成。",
     "feature3.title": "模型服务，集中\u200b配置",
     "feature3.description":
       "从首页进入 Cox 模型中心，配置服务地址、API 密钥、协议与模型，并绑定到智能体。",
-    "feature4.title": "项目\u200b和\u200b配置，由你\u200b掌握",
+    "feature4.title": "项目\u200b与\u200b凭据，清晰\u200b隔离",
     "feature4.description":
-      "使用 App 私有工作区，或明确授权后映射公共目录。凭据共享有风险，开启前需要单独确认。",
+      "默认使用 App 私有工作区；开启共享项目后仅映射项目目录，所有智能体的登录凭据与会话始终留在应用私有目录。",
     "model.hub": "Cox 模型中心",
     "model.url": "服务地址",
     "model.key": "API 密钥",
@@ -53,13 +53,13 @@ const messages = {
     "model.model": "模型",
     "model.bind": "绑定到智能体",
     "ws.private": "App 私有工作区",
-    "ws.shared": "映射公共目录",
+    "ws.shared": "共享项目（仅项目）",
     "ws.sharedState": "明确授权",
-    "ws.creds": "凭据共享",
-    "ws.credsState": "单独确认",
+    "ws.creds": "智能体凭据与会话",
+    "ws.credsState": "仅限私有",
     "local.title": "电脑\u200b不在\u200b身边，工作\u200b也能\u200b继续",
     "local.description":
-      "CoCode 管理安装、启动和更新提示；Cox 负责你熟悉的工作台、认证和模型配置。运行时错误会通过系统通知提醒。",
+      "CoCode 统一托管 Cox 安装与更新，并在 Android 空闲时自动释放唤醒锁以省电（有代理任务、终端或定时任务时保持唤醒）；Cox 负责工作台、认证与智能体管理。运行时错误通过系统通知提醒。",
     "local.caveat":
       "本地运行不等于离线推理：智能体仍会调用你配置的模型服务，账号、订阅或 API 额度需自备。",
     "runtime.title": "在这台手机上",
@@ -68,7 +68,7 @@ const messages = {
     "runtime.server": "本地服务 · 127.0.0.1:3773",
     "download.title": "下一次\u200b灵感，不必\u200b等到\u200b电脑前",
     "download.description":
-      "Android：下载签名 APK，安装后按提示准备本地运行环境；升级 APK 不会自动更新正在运行的 Cox。iOS 实验版尚未稳定：下载未签名的 IPA，用自己的 Apple 开发者账号签名后安装；首次启动会下载约 380 MB 的 Linux 镜像并校验 SHA-256。",
+      "Android：下载签名 APK，安装后按提示准备本地运行环境；Cox 更新由 CoCode 本地环境更新统一托管，覆盖升级 APK 不会中断正在运行的 Cox。iOS 实验版尚未稳定：下载未签名 IPA 并用自己的 Apple 开发者账号签名安装；首次启动会下载约 284 MB 压缩 Linux 镜像并校验 SHA-256，镜像、Cox 与智能体各自独立更新。",
     "download.button": "下载 Android APK",
     "download.ios": "下载 iOS 实验版",
     "download.docs": "查看安装与使用说明",
@@ -126,15 +126,15 @@ const messages = {
     "feature1.title": "A local coding runtime",
     "feature1.description":
       "Run Alpine Linux and Cox through PRoot on Android or a Kernarium virtual machine on iOS, without root or a jailbreak. The server listens only on loopback.",
-    "feature2.title": "Install the agents you need",
+    "feature2.title": "Manage agents inside Cox",
     "feature2.description":
-      "On Android, install the agents listed below as needed. Cursor uses the SDK bundled with Cox, and new installations keep existing agents. The iOS Linux image comes with Cox and OMO Native.",
+      "CoCode installs, updates, and runs Cox and its Linux environment. Install, update, remove, and sign in to coding agents directly in Cox’s Provider settings.",
     "feature3.title": "Model services, in one place",
     "feature3.description":
       "Open Cox model services from Home to configure service URLs, API keys, protocols, models, and agent bindings.",
-    "feature4.title": "Your projects and configuration",
+    "feature4.title": "Projects and credentials, cleanly separated",
     "feature4.description":
-      "Use the app-private workspace or explicitly grant shared-folder access. Credential sharing carries risks and requires separate consent.",
+      "Start with the app-private workspace, or opt into Shared Projects to map only project folders while keeping all agent credentials and sessions strictly private.",
     "model.hub": "Cox model services",
     "model.url": "Service URL",
     "model.key": "API key",
@@ -142,13 +142,13 @@ const messages = {
     "model.model": "Model",
     "model.bind": "Bound to agents",
     "ws.private": "App-private workspace",
-    "ws.shared": "Shared folders",
+    "ws.shared": "Shared projects only",
     "ws.sharedState": "Explicit grant",
-    "ws.creds": "Credential sharing",
-    "ws.credsState": "Separate consent",
+    "ws.creds": "Agent credentials & sessions",
+    "ws.credsState": "Private only",
     "local.title": "Keep building, away from your computer",
     "local.description":
-      "CoCode handles installation, startup, and update prompts. Cox provides the familiar workspace, authentication, and model configuration. Runtime errors arrive as system notifications.",
+      "CoCode manages Cox installation and updates, and releases the Android wake lock while idle to save battery (reacquiring it for active agent turns, terminals, or scheduled tasks). Cox provides the workspace, auth, and agent management, while runtime errors arrive as system notifications.",
     "local.caveat":
       "Local execution doesn’t mean offline inference. Agents still call the model services you configure, using your own accounts, subscriptions, or API credits.",
     "runtime.title": "On this phone",
@@ -157,7 +157,7 @@ const messages = {
     "runtime.server": "Local server · 127.0.0.1:3773",
     "download.title": "Your next idea shouldn’t have to wait",
     "download.description":
-      "Android: download the signed APK and follow the setup steps for the local runtime. Updating the APK does not automatically update a running Cox server. iOS is experimental and not yet stable: download the unsigned IPA and sign it with your own Apple developer account. The first launch downloads a 380 MB Linux image and verifies its SHA-256.",
+      "Android: download the signed APK and follow the setup steps for the local runtime. CoCode manages Cox upgrades in-app, and upgrading the APK never interrupts a running Cox server. iOS is experimental and not yet stable: download the unsigned IPA and sign it with your own Apple developer account. First launch downloads a ~284 MB compressed Linux image and verifies its SHA-256; the image, Cox, and agents update independently.",
     "download.button": "Download Android APK",
     "download.ios": "Download iOS (experimental)",
     "download.docs": "Read the setup guide",

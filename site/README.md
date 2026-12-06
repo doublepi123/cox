@@ -103,8 +103,9 @@ domain. The account homepage uses the custom domain `doublepi.dev`.
 - `assets/cox.svg`: Cox's existing logo, shared visually with the application.
 - `assets/social.svg` / `social.png`: editable source and its 1200×630 social sharing card.
   Render `social.png` from `social.svg` in a headless browser at 1200×630 after editing it.
+- `robots.txt` / `sitemap.xml`: crawler directives and canonical sitemap for `/` and `/cocode/`.
 - `cox/index.html`: compatibility redirect for the old project website address.
-- `cocode/`: bilingual Android product page and its own license and attribution. It keeps
+- `cocode/`: bilingual Android and experimental iOS product page, its 1200×630 `social.svg` / `social.png` card, and its own license and attribution. It keeps
   its own `data-theme` state and `cocode.site.theme` preference.
 - `redirects/cocode.html`: legacy subdomain redirect, deployed only to the old repository.
 
