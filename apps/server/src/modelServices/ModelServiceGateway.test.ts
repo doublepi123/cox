@@ -7116,4 +7116,101 @@ it.layer(layer)("model service gateway", (it) => {
         }
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "materializes defaultReasoning onto customModels, models.json, and OMO fallback settings",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ driver: "omo", protocol: "openai-responses" });
+        const fs = yield* FileSystem.FileSystem;
+        const current = (yield* h.settings.getSettings).modelServices[serviceId]!;
+        yield* h.settings.updateSettings({
+          modelServices: {
+            [serviceId]: {
+              ...current,
+              models: [
+                {
+                  id: "gpt-6.2-sol",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "reasoningEffort",
+                        label: "Reasoning",
+                        type: "select",
+                        options: [
+                          { id: "medium", label: "Medium" },
+                          { id: "high", label: "High" },
+                          { id: "xhigh", label: "Extra High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: "claude-fable-5-2",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "reasoningEffort",
+                        label: "Reasoning",
+                        type: "select",
+                        options: [
+                          { id: "medium", label: "Medium" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        });
+        const materialized = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+          [instanceId]: {
+            ...h.instances[instanceId]!,
+            config: {
+              agentFallbacks: {
+                explore: [{ model: "cox/claude-fable-5-2", reasoning: "medium" }],
+              },
+            },
+            modelService: {
+              serviceId,
+              modelIds: [],
+              defaultModel: "gpt-6.2-sol",
+              defaultReasoning: "xhigh",
+            },
+          },
+        });
+        const omoConfig = materialized[instanceId]!.config as Record<string, unknown>;
+        expect(omoConfig.defaultReasoning).toBe("xhigh");
+        expect(omoConfig.modelServiceWarning).toBeUndefined();
+        const customModels = omoConfig.customModels as Array<{
+          slug: string;
+          capabilities?: {
+            optionDescriptors?: Array<{ currentValue?: string; options?: unknown }>;
+          };
+        }>;
+        expect(customModels[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+          currentValue: "xhigh",
+          options: [
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Extra High", isDefault: true },
+          ],
+        });
+        const modelsJson = JSON.parse(
+          yield* fs.readFileString(String(omoConfig.agentDir) + "/models.json"),
+        );
+        expect(modelsJson.providers.cox.models[0]).toMatchObject({
+          id: "gpt-6.2-sol",
+          defaultThinkingLevel: "xhigh",
+        });
+        expect(modelsJson.providers.cox.models[1]?.defaultThinkingLevel).toBeUndefined();
+        const settingsJson = JSON.parse(
+          yield* fs.readFileString(String(omoConfig.agentDir) + "/settings.json"),
+        );
+        expect(settingsJson.retry.modelFallback).toBe(true);
+      }).pipe(Effect.scoped),
+  );
 });

@@ -1,5 +1,6 @@
 import {
   ModelServiceError,
+  OmoReasoningLevel,
   type ModelServiceBinding,
   type ModelServiceProtocol,
   type ProviderInstanceConfigMap,
@@ -15,6 +16,7 @@ import {
   modelServiceDefaultRuntimeId,
   modelServiceModelSlug,
   modelServiceProtocols,
+  modelServiceReasoningDescriptor,
   modelServiceSources,
   modelServiceTargetName,
   modelServiceTargets,
@@ -113,6 +115,13 @@ const FORCED_TOOL_CHOICE_REJECTING_MODEL_ID =
   /^claude-(?:(?:fable|mythos)(?:-|$)|(?:opus|sonnet)-5[.-]5(?:[.-]|$))/i;
 const PREFIX = "/api/model-gateway";
 const isModelServiceError = Schema.is(ModelServiceError);
+const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
+const extractRoleModelSlug = (entry: unknown): string | undefined =>
+  typeof entry === "string"
+    ? entry
+    : typeof record(entry).model === "string"
+      ? String(record(entry).model)
+      : undefined;
 const ZERO_TOKEN_STOP_CODE = "cox_model_service_zero_token_stop";
 const ZERO_TOKEN_STOP_MESSAGE =
   "The model service completed without generating any content, reasoning or tool calls and reported zero output tokens. Check the service's history reasoning replay compatibility before trying again.";
@@ -333,13 +342,16 @@ export const make = Effect.gen(function* () {
                 ].flatMap((roleModels, index) =>
                   Object.entries(record(roleModels)).flatMap(([role, selection]) => {
                     const slugs = Array.isArray(selection) ? selection : [selection];
-                    return slugs.flatMap((slug) =>
-                      slug !== "" &&
-                      (typeof slug !== "string" ||
-                        !activeModels.some((model) => `cox/${model.id}` === slug))
-                        ? [`${index % 2 === 0 ? "agent" : "category"} ${role} (${String(slug)})`]
-                        : [],
-                    );
+                    return slugs.flatMap((entry) => {
+                      const slug = extractRoleModelSlug(entry);
+                      return slug !== "" &&
+                        (slug === undefined ||
+                          !activeModels.some((model) => `cox/${model.id}` === slug))
+                        ? [
+                            `${index % 2 === 0 ? "agent" : "category"} ${role} (${slug ?? String(entry)})`,
+                          ]
+                        : [];
+                    });
                   }),
                 )
               : [];
@@ -357,6 +369,21 @@ export const make = Effect.gen(function* () {
             return;
           }
           const defaultId = modelServiceDefaultRuntimeId(binding);
+          const selectedModel =
+            activeModels.find((model) => model.id === defaultId) ?? activeModels[0]!;
+          const selected = selectedModel.id;
+          const service = selectedModel.service;
+          const selectedReasoningDescriptor = modelServiceReasoningDescriptor(
+            instance.driver,
+            selectedModel.capabilities,
+          );
+          const effectiveDefaultReasoning =
+            binding.defaultReasoning &&
+            selectedReasoningDescriptor?.options.some(
+              (option) => option.id === binding.defaultReasoning,
+            )
+              ? binding.defaultReasoning
+              : undefined;
           const warnings = [
             ...(unavailableRoles.length > 0
               ? [
@@ -368,12 +395,15 @@ export const make = Effect.gen(function* () {
                   "The agent's configured default model is unavailable. Select an available model or update the default in settings.",
                 ]
               : []),
+            ...(binding.defaultReasoning &&
+            effectiveDefaultReasoning === undefined &&
+            selectedModel.capabilities !== null
+              ? [
+                  `The agent's configured default thinking strength (${binding.defaultReasoning}) is not supported by ${selectedModel.name ?? selected} and was ignored. Choose a supported strength in settings.`,
+                ]
+              : []),
           ];
           const warning = warnings.join(" ") || undefined;
-          const selectedModel =
-            activeModels.find((model) => model.id === defaultId) ?? activeModels[0]!;
-          const selected = selectedModel.id;
-          const service = selectedModel.service;
           const timeoutMs =
             activeModels.reduce(
               (longest, model) => Math.max(longest, model.service.recovery.budgetMs),
@@ -402,7 +432,13 @@ export const make = Effect.gen(function* () {
             slug: modelServiceModelSlug(instance.driver, model.id),
             name: model.name ?? model.id,
             ...(model.capabilities
-              ? { capabilities: modelServiceAgentCapabilities(instance.driver, model.capabilities) }
+              ? {
+                  capabilities: modelServiceAgentCapabilities(
+                    instance.driver,
+                    model.capabilities,
+                    model.id === selected ? effectiveDefaultReasoning : undefined,
+                  ),
+                }
               : {}),
           }));
           const environment = [...(instance.environment ?? [])].filter(
@@ -449,6 +485,7 @@ export const make = Effect.gen(function* () {
                 const descriptors = modelServiceAgentCapabilities(
                   "codex",
                   model.capabilities,
+                  model.id === selected ? effectiveDefaultReasoning : undefined,
                 )?.optionDescriptors;
                 const reasoning = descriptors?.find(
                   (descriptor) => descriptor.id === "reasoningEffort",
@@ -564,13 +601,15 @@ export const make = Effect.gen(function* () {
                           record(native).categoryFallbacks,
                         ].some((roles) =>
                           Object.values(record(roles)).some(
-                            (slugs) =>
-                              Array.isArray(slugs) &&
-                              slugs.some(
-                                (slug) =>
-                                  typeof slug === "string" &&
-                                  activeModels.some((model) => `cox/${model.id}` === slug),
-                              ),
+                            (entries) =>
+                              Array.isArray(entries) &&
+                              entries.some((entry) => {
+                                const slug = extractRoleModelSlug(entry);
+                                return (
+                                  slug !== undefined &&
+                                  activeModels.some((model) => `cox/${model.id}` === slug)
+                                );
+                              }),
                           ),
                         ),
                       }
@@ -626,6 +665,11 @@ export const make = Effect.gen(function* () {
                         ...(levels.length
                           ? {
                               reasoning: true,
+                              ...(model.id === selected &&
+                              effectiveDefaultReasoning &&
+                              effectiveDefaultReasoning !== "off"
+                                ? { defaultThinkingLevel: effectiveDefaultReasoning }
+                                : {}),
                               thinkingLevelMap: Object.fromEntries(
                                 ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(
                                   (level) => [
@@ -668,6 +712,9 @@ export const make = Effect.gen(function* () {
               ...(instance.driver === "omo"
                 ? {
                     modelServiceManaged: true,
+                    ...(effectiveDefaultReasoning && isOmoReasoningLevel(effectiveDefaultReasoning)
+                      ? { defaultReasoning: effectiveDefaultReasoning }
+                      : {}),
                     modelServiceUpstreamIds: Object.fromEntries(
                       activeModels.map((model) => ["cox/" + model.id, model.upstreamModel.id]),
                     ),
@@ -908,6 +955,7 @@ export const make = Effect.gen(function* () {
           }
           const withoutWarning = { ...native };
           delete withoutWarning.modelServiceWarning;
+          if (instance.driver === "omo") delete withoutWarning.defaultReasoning;
           next[id] = {
             ...instance,
             environment,

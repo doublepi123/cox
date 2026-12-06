@@ -16,7 +16,7 @@ import {
   modelServiceTargets,
   sameModelServiceRef,
 } from "@t3tools/shared/modelServices";
-import { OmoSettings } from "@t3tools/provider-omo/settings";
+import { omoFallbackModelSlug, OmoSettings } from "@t3tools/provider-omo/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -78,6 +78,7 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
         ? [decoded.value.agentFallbacks, decoded.value.categoryFallbacks].flatMap((roles) =>
             Object.values(roles)
               .flat()
+              .map(omoFallbackModelSlug)
               .filter((slug) => slug !== ""),
           )
         : [];
