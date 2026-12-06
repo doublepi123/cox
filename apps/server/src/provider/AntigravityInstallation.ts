@@ -1416,7 +1416,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             installedVersion: installed.version,
-            source: "managed",
+            source: "managed" as const,
           }));
         }),
       ),
