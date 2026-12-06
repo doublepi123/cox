@@ -680,37 +680,41 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
           ),
         ),
     }),
-    options.projections
-      ? Layer.succeed(ProjectionStore.ProjectionStoreV2, options.projections)
-      : Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadsWithPullRequests: (_threadId, readOptions) =>
-            Ref.get(snapshots).pipe(
-              Effect.map((snapshot) =>
-                snapshot.threads
-                  .filter(
-                    (thread) => readOptions?.includeArchived === true || thread.archivedAt === null,
-                  )
-                  .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadsWithPullRequests: (_threadId, readOptions) =>
+        Ref.get(snapshots).pipe(
+          Effect.map((snapshot) =>
+            snapshot.threads
+              .filter(
+                (thread) => readOptions?.includeArchived === true || thread.archivedAt === null,
+              )
+              .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
+          ),
+        ),
+      ...options.projections,
+      getSettlementCandidates: (threadId) =>
+        Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
+          Effect.andThen(Ref.updateAndGet(snapshotReadCount, (count) => count + 1)),
+          Effect.tap((count) => Queue.offer(snapshotReads, count)),
+          Effect.andThen(
+            options.projections?.getSettlementCandidates(threadId) ??
+              Ref.get(snapshots).pipe(
+                Effect.map((snapshot) =>
+                  threadId === undefined
+                    ? snapshot.threads
+                    : snapshot.threads.filter((thread) => thread.id === threadId),
+                ),
               ),
-            ),
-          getSettlementCandidates: (threadId) =>
-            Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
-              Effect.andThen(Ref.updateAndGet(snapshotReadCount, (count) => count + 1)),
-              Effect.tap((count) => Queue.offer(snapshotReads, count)),
-              Effect.andThen(Ref.get(snapshots)),
-              Effect.map((snapshot) =>
-                threadId === undefined
-                  ? snapshot.threads
-                  : snapshot.threads.filter((thread) => thread.id === threadId),
-              ),
-            ),
-          getThread: (threadId) => {
-            const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
-            return thread
-              ? Effect.succeed(thread)
-              : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
-          },
-        }),
+          ),
+        ),
+      getThread: (threadId) => {
+        if (options.projections) return options.projections.getThread(threadId);
+        const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
+        return thread
+          ? Effect.succeed(thread)
+          : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
+      },
+    }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       streamDomainEvents: Stream.fromPubSub(domainEvents),
       dispatch,
@@ -808,11 +812,10 @@ const startHarness = Effect.fn("startThreadSettlementHarness")(function* (
   reactor: ThreadSettlementService.ThreadSettlementServiceV2["Service"],
   activation: Deferred.Deferred<void>,
   snapshotReads: Queue.Queue<number>,
-  waitForSnapshot = true,
 ) {
   yield* reactor.start();
   yield* Deferred.succeed(activation, undefined);
-  if (waitForSnapshot) yield* Queue.take(snapshotReads);
+  yield* Queue.take(snapshotReads);
   yield* reactor.drain;
 });
 
@@ -2081,7 +2084,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       const beforeRestart = yield* makeHarness(options);
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads, false);
+        yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads);
         for (const thread of [first, second, marker]) {
           const event = settledEvent(thread);
           yield* projections.apply(event);
@@ -2098,7 +2101,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       const afterRestart = yield* makeHarness(options);
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads, false);
+        yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads);
         yield* TestClock.adjust("0 seconds");
         assert.equal((yield* projections.getThread(second.id)).settledOverride, "settled");
         assert.isFalse(yield* Ref.get(resourceRunning));

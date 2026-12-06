@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
 
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -65,6 +67,10 @@ export class WorkspaceEntriesReadDirectoryError extends Schema.TaggedError<Works
     cause: Schema.Defect(),
   },
 ) {
+  get pathMissing(): boolean {
+    return (this.cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+  }
+
   override get message(): string {
     const cwd = this.cwd ? ` from '${this.cwd}'` : "";
     return `Failed to read workspace directory '${this.parentPath}' while browsing '${this.partialPath}'${cwd}.`;
@@ -103,7 +109,7 @@ export class WorkspaceEntries extends Context.Service<
       input: ProjectSearchEntriesInput,
     ) => Effect.Effect<ProjectSearchEntriesResult, WorkspaceEntriesError>;
     readonly listIgnoredFiles: (
-      input: ProjectListIgnoredFilesInput & { readonly query?: string | undefined },
+      input: ProjectListIgnoredFilesInput,
     ) => Effect.Effect<ProjectListIgnoredFilesResult, WorkspaceEntriesError>;
     readonly searchContents: (
       input: ProjectSearchContentsInput,
@@ -150,7 +156,7 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
 });
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
-const SYMLINK_TARGET_STAT_TIMEOUT = "1 second";
+const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
@@ -183,6 +189,18 @@ export const make = Effect.gen(function* () {
     return yield* workspacePaths.normalizeWorkspaceRoot(cwd);
   });
 
+  // Refreshing goes through `get`, which restarts the map's idle timer, so idleness is measured
+  // from the last search, not the last refresh.
+  const lastSearchedAt = new Map<string, number>();
+  const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
+  const markSearched = (indexKey: string, now: number) => {
+    // A record older than the timeout counts the same as none, so it can go.
+    for (const [key, searchedAt] of lastSearchedAt) {
+      if (now - searchedAt >= indexIdleMillis) lastSearchedAt.delete(key);
+    }
+    lastSearchedAt.set(indexKey, now);
+  };
+
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd, mode) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(cwd).pipe(
@@ -193,11 +211,16 @@ export const make = Effect.gen(function* () {
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
           continue;
         }
+        const searchedAt = lastSearchedAt.get(indexKey) ?? 0;
+        if ((yield* Clock.currentTimeMillis) - searchedAt >= indexIdleMillis) {
+          lastSearchedAt.delete(indexKey);
+          yield* workspaceSearchIndexes.invalidate(indexKey);
+          continue;
+        }
         const recoverRefreshFailure = Effect.fn("WorkspaceEntries.recoverRefreshFailure")(
           function* (
             cause:
               | WorkspaceSearchIndex.WorkspaceSearchIndexCreateFailed
-              | WorkspaceSearchIndex.WorkspaceSearchIndexScanTimedOut
               | WorkspaceSearchIndex.WorkspaceSearchIndexRefreshFailed,
           ) {
             yield* Effect.logWarning("Failed to refresh workspace search index", {
@@ -215,7 +238,6 @@ export const make = Effect.gen(function* () {
           Effect.provide(workspaceSearchIndexes.get(indexKey)),
           Effect.catchTags({
             WorkspaceSearchIndexCreateFailed: recoverRefreshFailure,
-            WorkspaceSearchIndexScanTimedOut: recoverRefreshFailure,
             WorkspaceSearchIndexRefreshFailed: recoverRefreshFailure,
           }),
         );
@@ -254,6 +276,7 @@ export const make = Effect.gen(function* () {
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
+        // Project workspace roots are trimmed on decode, so a trailing-space folder would add a different path.
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
           (!showHidden && dirent.name.startsWith(".")) ||
@@ -298,16 +321,12 @@ export const make = Effect.gen(function* () {
       const normalizedQuery = normalizeSearchQuery(input.query, {
         trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
       });
+      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
+      markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
-      }).pipe(
-        Effect.provide(
-          workspaceSearchIndexes.get(
-            WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths"),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
       if (input.kind === "directory" || input.imageOnly) return result;
       const worktreeFiles = yield* findNestedWorktreeFiles(
         normalizedCwd,
@@ -400,16 +419,12 @@ export const make = Effect.gen(function* () {
     "WorkspaceEntries.searchContents",
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
+    markSearched(indexKey, yield* Clock.currentTimeMillis);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
       return yield* searchIndex.searchContents(input);
-    }).pipe(
-      Effect.provide(
-        workspaceSearchIndexes.get(
-          WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content"),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
   });
 
   const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(
@@ -499,21 +514,16 @@ export const make = Effect.gen(function* () {
                 )),
               );
             }
-            // Git refuses to classify paths beyond a symbolic link.
-            const throughSymlink = relative !== target.relativePath.split("/").join(path.sep);
-            const nestedGitRoots: string[] = [];
-            if (!throughSymlink && target.relativePath !== "") {
-              let candidate = "";
-              for (const segment of target.relativePath.split("/")) {
-                candidate = candidate ? `${candidate}/${segment}` : segment;
-                const marker = await NodeFSP.lstat(
-                  path.join(normalizedCwd, candidate, ".git"),
-                ).catch(() => undefined);
-                if (marker?.isFile() || marker?.isDirectory()) nestedGitRoots.push(candidate);
-              }
+            const nestedGitRoots: Array<string> = [];
+            const segments = target.relativePath.split("/").filter(Boolean);
+            for (let index = 1; index <= segments.length; index += 1) {
+              const candidate = segments.slice(0, index).join("/");
+              const dotGit = await NodeFSP.lstat(path.join(normalizedCwd, candidate, ".git")).catch(
+                () => null,
+              );
+              if (dotGit) nestedGitRoots.push(candidate);
             }
             return {
-              throughSymlink,
               nestedGitRoots,
               entries: children.flatMap((child, index): ProjectEntry[] => {
                 const kind = kinds[index];
@@ -525,10 +535,13 @@ export const make = Effect.gen(function* () {
                   },
                 ];
               }),
+              // Git refuses to classify paths beyond a symbolic link.
+              throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
             };
           },
           catch: toError,
         });
+        let gitRoot = "";
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
@@ -538,18 +551,18 @@ export const make = Effect.gen(function* () {
               operation: "WorkspaceEntries.list",
               command: "git",
               args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
-              cwd: path.join(normalizedCwd, gitPrefix),
-              stdin: `${paths.map((gitPath) => `./${gitPath}`).join("\0")}\0`,
+              cwd: path.join(normalizedCwd, gitRoot),
+              stdin: `${paths.map((entryPath) => `./${entryPath.slice(gitPrefix.length)}`).join("\0")}\0`,
               allowNonZeroExit: true,
               timeoutMs: 10_000,
               maxOutputBytes: 16 * 1024 * 1024,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
+        // Git refuses paths inside a submodule (128) but still answers for nested clones.
         for (const nestedGitRoot of nestedGitRoots) {
-          const probe = yield* checkIgnore([`${nestedGitRoot.slice(gitPrefix.length)}/.git`]);
-          if (probe?.exitCode === 128 && probe.stderr.includes(" is in submodule ")) {
-            gitPrefix = `${nestedGitRoot}/`;
-          }
+          if ((yield* checkIgnore([`${nestedGitRoot}/.git`]))?.exitCode !== 128) continue;
+          gitRoot = nestedGitRoot;
+          gitPrefix = `${gitRoot}/`;
         }
         const directoryGitPath = target.relativePath.slice(gitPrefix.length);
         // Check ignored folders once to avoid child index lookups; exit 0 guarantees no tracked descendants.
@@ -559,7 +572,7 @@ export const make = Effect.gen(function* () {
           directoryGitPath !== "" &&
           !throughSymlink &&
           !/[*?[\\]/.test(directoryGitPath) &&
-          (yield* checkIgnore([directoryGitPath]))?.exitCode === 0
+          (yield* checkIgnore([target.relativePath]))?.exitCode === 0
         ) {
           return {
             entries: entries.map((entry) => ({ ...entry, ignored: true })),
@@ -573,13 +586,11 @@ export const make = Effect.gen(function* () {
         const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
         for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
-            plainPaths
-              .slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE)
-              .map((entryPath) => entryPath.slice(gitPrefix.length)),
+            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
           );
           if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
           for (const ignoredPath of result.stdout.split("\0")) {
-            if (ignoredPath !== "") ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
           }
         }
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
@@ -604,7 +615,7 @@ export const make = Effect.gen(function* () {
                   operation: "WorkspaceEntries.list",
                   command: "git",
                   args: ["rev-parse", "--show-prefix"],
-                  cwd: path.join(normalizedCwd, gitPrefix),
+                  cwd: path.join(normalizedCwd, gitRoot),
                   allowNonZeroExit: true,
                   timeoutMs: 10_000,
                 })
@@ -636,7 +647,7 @@ export const make = Effect.gen(function* () {
                 "--",
                 ...batch,
               ],
-              cwd: path.join(normalizedCwd, gitPrefix),
+              cwd: path.join(normalizedCwd, gitRoot),
               allowNonZeroExit: true,
               timeoutMs: 10_000,
               maxOutputBytes: 16 * 1024 * 1024,
@@ -667,16 +678,12 @@ export const make = Effect.gen(function* () {
           truncated: false,
         };
       }
+      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
+      markSearched(indexKey, yield* Clock.currentTimeMillis);
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.list();
-      }).pipe(
-        Effect.provide(
-          workspaceSearchIndexes.get(
-            WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths"),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
     },
   );
 

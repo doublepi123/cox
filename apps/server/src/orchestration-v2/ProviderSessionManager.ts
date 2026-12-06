@@ -3024,9 +3024,8 @@ export const layerWithOptions = (
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
         return entry.runtime.events.pipe(
-          // Stop after the current event once the session scope closes. interruptWhen
-          // turns a finished queue into a failure and skips the close.
-          Stream.haltWhen(Deferred.await(sessionClosed)),
+          // Several adapters never end their event stream, and a parked pump retains the whole session.
+          Stream.interruptWhen(Deferred.await(sessionClosed)),
           Stream.runForEach((nativeEvent) => {
             if (shutdownSignal.received) return Effect.void;
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.

@@ -84,7 +84,7 @@ describe("assertCheckoutIdle", () => {
     readonly failWorktreeLookup?: boolean;
   }) =>
     Layer.mergeAll(
-      NodePath.layer,
+      NodeServices.layer,
       Layer.mock(GitWorkflowService.GitWorkflowService)({
         repositoryRoot: (cwd) =>
           Effect.succeed(

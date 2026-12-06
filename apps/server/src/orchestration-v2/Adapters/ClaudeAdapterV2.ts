@@ -1378,6 +1378,10 @@ export const layerQueryRunner: Layer.Layer<
             env: {
               ...(sdkOptions.env ?? hostEnvironment),
               [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+              CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+                sdkOptions.env ?? hostEnvironment,
+                input.threadId,
+              ),
             },
           };
           // The SDK can prepend a scope wrapper to native binaries; script entries run through node.

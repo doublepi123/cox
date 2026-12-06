@@ -142,6 +142,9 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
       ? [index]
       : [],
   );
+  if (matches.length > 1 && matches.every((index) => kept[index]!.htmlHash === htmlHash)) {
+    return matches[0]!;
+  }
   return matches.length === 1 ? matches[0]! : -1;
 };
 

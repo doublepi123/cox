@@ -301,7 +301,7 @@ patchedDependencies:
   '@cursor/sdk@1.5.4': 2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e
   '@effect/platform-node-shared@4.1.6': 82486fd0ba46bea2793896ab16c0cefbbf6273a605a67d973ffeb4b17beee771
   '@effect/vitest@4.1.6': f87ba071dd4f5cfa3b1ba14d5d59363e64372cd49af4d8282c322939e6bf3af2
-  '@ff-labs/fff-node@0.11.0': 1e5e25dd38172e9c31829f7ccc51b273af8fefd28a996c3e316c22e0cf697aff
+  '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
   '@legendapp/list@3.3.5': 091ec09d2670ba0b96920e9459f21e544350ab41e4a35da8cf958208263c34cf
   '@muse-code/sdk@1.4.6': 7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101
   '@opencode-ai/sdk@1.19.5': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
@@ -438,7 +438,7 @@ importers:
         version: 4.1.6(patch_hash=82486fd0ba46bea2793896ab16c0cefbbf6273a605a67d973ffeb4b17beee771)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
       '@ff-labs/fff-node':
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=1e5e25dd38172e9c31829f7ccc51b273af8fefd28a996c3e316c22e0cf697aff)
+        version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)
@@ -7578,7 +7578,7 @@ snapshots:
   '@ff-labs/fff-bin-win32-x64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-node@0.11.0(patch_hash=1e5e25dd38172e9c31829f7ccc51b273af8fefd28a996c3e316c22e0cf697aff)':
+  '@ff-labs/fff-node@0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)':
     dependencies:
       ffi-rs: 1.3.7
     optionalDependencies:

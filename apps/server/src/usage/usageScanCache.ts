@@ -211,11 +211,9 @@ export function decodeScanCache(
   const decodeRecords = (
     rows: readonly unknown[],
     provider: UsageProviderKind,
-    format: TranscriptUsageFormat<unknown>,
   ): UsageRecord[] | null => {
     const records: UsageRecord[] = [];
     const isClaude = provider === "claude";
-    const isLegacyGrok = provider === "grok" && version < 17;
     const supportsUnresolvedTier = version >= 7;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -302,15 +300,7 @@ export function decodeScanCache(
         },
         reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
         speed,
-        dedupeKey:
-          typeof dedupeKey !== "string"
-            ? null
-            : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-              isLegacyGrok &&
-                dedupeKey.endsWith(`:${model}`) &&
-                !dedupeKey.endsWith(`:${timestampMs}:${model}`)
-              ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
-              : dedupeKey,
+        dedupeKey: typeof dedupeKey === "string" ? dedupeKey : null,
       };
       if (rateModel !== undefined) record.rateModel = rateModel;
       if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
@@ -372,8 +362,8 @@ export function decodeScanCache(
     const resumable = !legacy && !undated;
 
     const provider = entry.p;
-    const records = decodeRecords(entry.r, provider, format);
-    const tailRecords = decodeRecords(entry.t, provider, format);
+    const records = decodeRecords(entry.r, provider);
+    const tailRecords = decodeRecords(entry.t, provider);
     if (records === null || tailRecords === null) continue;
 
     cache.set(path, {

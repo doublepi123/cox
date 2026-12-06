@@ -155,6 +155,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          findAppOwnedTaskThreadId: () => Effect.succeed(parentThreadId),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId

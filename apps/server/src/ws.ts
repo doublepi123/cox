@@ -1386,6 +1386,7 @@ export const layerWsRpc = (
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const checkoutGuardContext = yield* Effect.context<
+        | FileSystem.FileSystem
         | Path.Path
         | GitWorkflowService.GitWorkflowService
         | ProjectService.ProjectService

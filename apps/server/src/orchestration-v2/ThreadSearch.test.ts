@@ -527,8 +527,6 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(remoteDelegate, "index-remote-delegate", "assistant", "remote delegate answer"),
           thread(workflowStep, project, { workflowStep: true }),
           message(workflowStep, "index-workflow-step", "assistant", "workflow step answer"),
-          thread(departed, project, { departed: true }),
-          message(departed, "index-departed", "assistant", "departed answer"),
         ],
         projections.apply,
         { discard: true },
@@ -538,7 +536,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         FROM orchestration_v2_message_search AS search
         INNER JOIN orchestration_v2_projection_messages AS messages
           ON messages.rowid = search.rowid
-        WHERE messages.thread_id IN (${parent}, ${subagent}, ${remoteDelegate}, ${workflowStep}, ${departed})
+        WHERE messages.thread_id IN (${parent}, ${subagent}, ${remoteDelegate}, ${workflowStep})
       `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
       assert.deepEqual(yield* indexedThreads, [parent]);
 
@@ -598,8 +596,6 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             message(delegate, "delegate-pelican", "assistant", "pelican payload ready"),
             thread(workflow, project, { title: "Pelican step", workflowStep: true }),
             message(workflow, "workflow-pelican", "assistant", "pelican payload ready"),
-            thread(departed, project, { title: "Pelican rollout", departed: true }),
-            message(departed, "departed-pelican", "assistant", "pelican payload ready"),
           ],
           projections.apply,
           { discard: true },
