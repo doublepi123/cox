@@ -53,6 +53,7 @@ import {
   ProviderInstallState,
   ProviderSetupError,
   ProviderSetupInput,
+  ProviderInstallStartInput,
 } from "./providerSetup.ts";
 
 import {
@@ -778,7 +779,7 @@ const WsProviderAuthSubscribeRpc = Rpc.make(WS_METHODS.providerAuthSubscribe, {
 });
 
 const WsProviderInstallStartRpc = Rpc.make(WS_METHODS.providerInstallStart, {
-  payload: ProviderSetupInput,
+  payload: ProviderInstallStartInput,
   success: ProviderInstallState,
   error: ProviderSetupRpcError,
 });

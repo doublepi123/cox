@@ -704,6 +704,8 @@ interface ProviderInstanceCardProps {
   readonly onRunUpdate?: (() => void) | undefined;
   readonly onInstallRecommended?: (() => void) | undefined;
   readonly isUpdating?: boolean | undefined;
+  readonly managedUpdateProgress?: string | null;
+  readonly managedUpdateProblem?: string | null;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
@@ -751,6 +753,8 @@ export function ProviderInstanceCard({
   onRunUpdate,
   onInstallRecommended,
   isUpdating = false,
+  managedUpdateProgress,
+  managedUpdateProblem,
   onAcceptUrlAuth,
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
@@ -799,12 +803,16 @@ export function ProviderInstanceCard({
   const updateProgress = isUpdating
     ? ((updateState?.status === "queued" || updateState?.status === "running"
         ? updateState.message
-        : null) ?? t("Starting update"))
+        : null) ??
+      managedUpdateProgress ??
+      t("Starting update"))
     : null;
-  const updateProblem =
-    !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
-      ? updateState.message
-      : null;
+  const updateProblem = !isUpdating
+    ? (managedUpdateProblem ??
+      (updateState?.status === "failed" || updateState?.status === "unchanged"
+        ? updateState.message
+        : null))
+    : null;
   const hasCompatibilityWarning =
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
@@ -816,6 +824,11 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
+  const latestVersionLabel = getProviderVersionLabel(
+    versionAdvisory?.targetVersion ?? liveProvider?.versionAdvisory?.latestVersion,
+  );
+  const documentationUrl = liveProvider?.setup?.documentationUrl;
+  const updateTitle = versionAdvisory ? t(versionAdvisory.title) : null;
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
@@ -987,7 +1000,7 @@ export function ProviderInstanceCard({
         disabled={isUpdating}
         onClick={onRunVersionAction}
       >
-        {isUpdating ? <Spinner /> : <DownloadIcon />}
+        {isUpdating ? <Spinner aria-hidden /> : <DownloadIcon aria-hidden />}
         {isUpdating
           ? t("Updating")
           : versionAdvisory.targetVersion
@@ -1027,99 +1040,137 @@ export function ProviderInstanceCard({
         ) : null}
       </>
     );
-  const versionAdvisoryNode = versionAdvisory ? (
-    <span className={mode === "list" ? "pointer-events-auto relative shrink-0" : undefined}>
-      <Popover>
-        <SharedTooltipTrigger
-          render={
-            <PopoverTrigger
-              render={
-                <Button
-                  type="button"
-                  size={mode === "list" ? "icon-micro" : "icon-xs"}
-                  variant="ghost-muted"
-                  aria-label={t("{status}, view details", {
-                    status: updateProgress ? t("Updating") : versionAdvisory.title,
-                  })}
-                >
-                  {updateProgress ? (
-                    <Spinner tone="muted" {...(mode === "list" ? { size: "sm" as const } : {})} />
-                  ) : (
-                    <VersionAdvisoryIcon
-                      className={cn(
-                        mode === "list" && "size-3.5",
-                        (hasCompatibilityWarning || isReinstall) && "text-warning",
-                      )}
-                    />
+  const versionAdvisoryNode =
+    versionAdvisory && updateTitle ? (
+      <span className={mode === "list" ? "pointer-events-auto relative shrink-0" : undefined}>
+        <Popover>
+          <SharedTooltipTrigger
+            render={
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    size={mode === "list" ? "icon-micro" : "icon-xs"}
+                    variant="ghost-muted"
+                    aria-label={t("{status}, view details", {
+                      status: updateProgress ? t("Updating") : updateTitle,
+                    })}
+                  >
+                    {updateProgress ? (
+                      <Spinner tone="muted" {...(mode === "list" ? { size: "sm" as const } : {})} />
+                    ) : (
+                      <VersionAdvisoryIcon
+                        className={cn(
+                          mode === "list" && "size-3.5",
+                          (hasCompatibilityWarning || isReinstall) && "text-warning",
+                        )}
+                      />
+                    )}
+                  </Button>
+                }
+              />
+            }
+            side="top"
+            label={<>{updateProgress ? t("Updating") : updateTitle}</>}
+          />
+          <PopoverPopup side="bottom" align="end" width="md" aria-label={updateTitle}>
+            <div className="grid min-w-0 gap-3">
+              <div className="grid gap-0.5">
+                <p className="text-sm font-semibold leading-tight text-foreground">{updateTitle}</p>
+                <p
+                  className={cn(
+                    "text-xs leading-snug [overflow-wrap:anywhere]",
+                    versionAdvisory.emphasis === "strong"
+                      ? "text-warning"
+                      : "text-muted-foreground",
                   )}
+                >
+                  {onRunVersionAction &&
+                  !isReinstall &&
+                  !hasCompatibilityWarning &&
+                  liveProvider?.versionAdvisory?.status === "behind_latest"
+                    ? t("Update this provider without leaving the list.")
+                    : versionAdvisory.detail}
+                </p>
+              </div>
+              {versionLabel || latestVersionLabel ? (
+                <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
+                  {versionLabel ? (
+                    <>
+                      <dt className="text-muted-foreground">{t("Installed version")}</dt>
+                      <dd className="font-mono">{versionLabel}</dd>
+                    </>
+                  ) : null}
+                  {latestVersionLabel ? (
+                    <>
+                      <dt className="text-muted-foreground">
+                        {t(
+                          versionAdvisory.targetVersion ? "Recommended version" : "Latest version",
+                        )}
+                      </dt>
+                      <dd className="font-mono">{latestVersionLabel}</dd>
+                    </>
+                  ) : null}
+                </dl>
+              ) : null}
+              {onRunVersionAction ? <div className="grid">{versionUpdateButton}</div> : null}
+              {updateProgress || updateProblem ? (
+                <p
+                  aria-live="polite"
+                  className={cn(
+                    "text-xs leading-snug [overflow-wrap:anywhere]",
+                    updateProblem ? "text-warning" : "text-muted-foreground",
+                  )}
+                >
+                  {updateProgress ?? updateProblem}
+                </p>
+              ) : null}
+              {onRunVersionAction && updateCommand ? (
+                <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <span aria-hidden className="h-px flex-1 bg-border" />
+                  {t("or, update manually using")}
+                  <span aria-hidden className="h-px flex-1 bg-border" />
+                </div>
+              ) : null}
+              {updateCommand ? (
+                <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2">
+                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
+                    {updateCommand}
+                  </code>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        onClick={() =>
+                          copyToClipboard(updateCommand, { providerName: displayName })
+                        }
+                        aria-label={t("Copy update command")}
+                      >
+                        <CopyIcon className="size-3" />
+                      </Button>
+                    }
+                    side="top"
+                    label={t("Copy command")}
+                  />
+                </div>
+              ) : null}
+              {!onRunVersionAction && !updateCommand && documentationUrl?.startsWith("https://") ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  render={<a href={documentationUrl} target="_blank" rel="noreferrer" />}
+                >
+                  <ExternalLinkIcon />
+                  {t("Open docs")}
                 </Button>
-              }
-            />
-          }
-          side="top"
-          label={<>{updateProgress ? t("Updating") : versionAdvisory.title}</>}
-        />
-        <PopoverPopup side="bottom" align="end" width="md" aria-label={versionAdvisory.title}>
-          <div className="grid min-w-0 gap-3">
-            <div className="grid gap-0.5">
-              <p className="text-sm font-semibold leading-tight text-foreground">
-                {versionAdvisory.title}
-              </p>
-              <p
-                className={cn(
-                  "text-xs leading-snug [overflow-wrap:anywhere]",
-                  versionAdvisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
-                )}
-              >
-                {versionAdvisory.detail}
-              </p>
+              ) : null}
             </div>
-            {onRunVersionAction ? <div className="grid">{versionUpdateButton}</div> : null}
-            {updateProgress || updateProblem ? (
-              <p
-                aria-live="polite"
-                className={cn(
-                  "text-xs leading-snug [overflow-wrap:anywhere]",
-                  updateProblem ? "text-warning" : "text-muted-foreground",
-                )}
-              >
-                {updateProgress ?? updateProblem}
-              </p>
-            ) : null}
-            {onRunVersionAction && updateCommand ? (
-              <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-                <span aria-hidden className="h-px flex-1 bg-border" />
-                {t("or, update manually using")}
-                <span aria-hidden className="h-px flex-1 bg-border" />
-              </div>
-            ) : null}
-            {updateCommand ? (
-              <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2">
-                <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
-                  {updateCommand}
-                </code>
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      onClick={() => copyToClipboard(updateCommand, { providerName: displayName })}
-                      aria-label={t("Copy update command")}
-                    >
-                      <CopyIcon className="size-3" />
-                    </Button>
-                  }
-                  side="top"
-                  label={t("Copy command")}
-                />
-              </div>
-            ) : null}
-          </div>
-        </PopoverPopup>
-      </Popover>
-    </span>
-  ) : null;
+          </PopoverPopup>
+        </Popover>
+      </span>
+    ) : null;
 
   if (mode === "list") {
     return (
@@ -1166,6 +1217,8 @@ export function ProviderInstanceCard({
                 >
                   {updateProgress ? (
                     t("Updating · {status}", { status: updateProgress })
+                  ) : updateProblem ? (
+                    <span className="text-warning">{updateProblem}</span>
                   ) : (
                     <>
                       {summary.headline}

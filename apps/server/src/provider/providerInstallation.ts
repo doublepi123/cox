@@ -3,6 +3,7 @@ import {
   CodexSettings,
   ProviderDriverKind,
   type ProviderInstallCancelInput,
+  type ProviderInstallStartInput,
   type ProviderInstallState,
   type ProviderInstanceId,
   ProviderSetupError,
@@ -35,7 +36,7 @@ export class ProviderInstallation extends Context.Service<
   ProviderInstallation,
   {
     readonly start: (
-      input: ProviderSetupInput,
+      input: ProviderInstallStartInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
     readonly cancel: (
       input: ProviderInstallCancelInput,
@@ -126,8 +127,42 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     ) =>
       new ProviderSetupError({ instanceId, operation: error.operation, detail: error.detail });
 
-  const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
+  const start = Effect.fn("ProviderInstallation.start")(function* (
+    input: ProviderInstallStartInput,
+  ) {
     const instance = yield* instances.getInstance(input.instanceId);
+    if (input.updateManagedOnly) {
+      const changes =
+        instance?.installation?.changes ??
+        (yield* requireInstance(input.instanceId, "update", true)).installation.changes;
+      const state = Option.getOrUndefined(yield* Stream.runHead(changes));
+      const provider = (yield* providers.getProviders).find(
+        (provider) => provider.instanceId === input.instanceId,
+      );
+      const compatibility = provider?.compatibilityAdvisory;
+      if (
+        !provider?.enabled ||
+        !provider.installed ||
+        !provider.setup?.canInstall ||
+        state?.source !== "managed" ||
+        !state.installedVersion ||
+        provider.version?.replace(/^v/i, "") !== state.installedVersion.replace(/^v/i, "") ||
+        provider.versionAdvisory?.status !== "behind_latest" ||
+        (compatibility?.recommendedVersion &&
+          (compatibility.status === "graceful" ||
+            compatibility.status === "broken" ||
+            compatibility.status === "unsupported")) ||
+        compatibility?.latestVersionStatus === "broken" ||
+        compatibility?.latestVersionStatus === "unsupported"
+      ) {
+        return yield* new ProviderSetupError({
+          instanceId: input.instanceId,
+          operation: "update",
+          detail:
+            "This provider does not have an eligible Cox-managed update. Refresh its status and try again.",
+        });
+      }
+    }
     if (instance?.installation) return yield* instance.installation.start;
     const { installation, driver } = yield* requireInstance(input.instanceId, "install", true);
     const started = yield* installation.start.pipe(Effect.mapError(failure(input.instanceId)));

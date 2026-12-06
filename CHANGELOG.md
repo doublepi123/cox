@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.67 — 2026-12-06
+
+- Update eligible provider runtimes from their version badge in Settings → Providers, with installed and available versions, progress, errors, and manual instructions when Cox cannot perform the update.
+
 ## 0.2.66 — 2026-12-05
 
 - Control individual OmO Native subagents from thread details: inspect their available records and token usage, direct a message, or stop one subagent without stopping the parent.

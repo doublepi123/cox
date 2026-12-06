@@ -845,6 +845,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               ...current,
               phase: "succeeded",
               installedVersion: asset.version,
+              source: "managed",
               message: null,
             }) satisfies ProviderInstallState,
         );
@@ -1369,6 +1370,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 phase: "idle",
                 downloadedBytes: 0,
                 installedVersion: null,
+                source: null,
                 canRemove: false,
                 message: null,
               }) satisfies ProviderInstallState,
@@ -1414,6 +1416,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             installedVersion: installed.version,
+            source: "managed",
           }));
         }),
       ),

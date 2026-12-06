@@ -2327,6 +2327,11 @@ export const en = {
   "Overridden for this project": "Overridden for this project",
   On: "On",
   "Starting update": "Starting update",
+  "Update available": "Update available",
+  "Latest version": "Latest version",
+  "Recommended version": "Recommended version",
+  "Update this provider without leaving the list.":
+    "Update this provider without leaving the list.",
   "Run it in a terminal when you are ready to update.":
     "Run it in a terminal when you are ready to update.",
   "Limited support": "Limited support",
