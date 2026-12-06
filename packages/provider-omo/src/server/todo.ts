@@ -66,16 +66,22 @@ export const OMO_TODO_BRIDGE_SOURCE = `
   const todoSnapshots = new Map();
   const todoGeneration = crypto.randomUUID();
   const todoContexts = new Map();
+  let todoReadSequence = 0;
   const validPhases = phases => Array.isArray(phases) && phases.every(phase =>
     phase && typeof phase.name === "string" && Array.isArray(phase.tasks) && phase.tasks.every(task =>
       task && typeof task.content === "string" && ["pending", "in_progress", "completed", "abandoned", "cancelled"].includes(task.status)));
-  const readTodos = ctx => {
+  const readTodos = async ctx => {
     const manager = ctx?.sessionManager;
     const sessionFile = manager?.getSessionFile();
     if (!sessionFile) return;
+    const readId = ++todoReadSequence;
+    const entries = await manager.getBranch();
+    if (manager.getSessionFile() !== sessionFile) return;
+    const previous = todoSnapshots.get(sessionFile);
+    if (previous && previous.readId > readId) return previous.snapshot;
     let phases = [];
     let hasList = false;
-    for (const entry of manager.getBranch()) {
+    for (const entry of entries) {
       const message = entry.type === "message" ? entry.message : undefined;
       const payload = entry.type === "custom" && entry.customType === "senpi.todo-state" ? entry.data :
         message?.role === "toolResult" && ["todo", "todowrite"].includes(message.toolName) && !message.isError ? message.details : undefined;
@@ -93,15 +99,14 @@ export const OMO_TODO_BRIDGE_SOURCE = `
       }
     }
     const signature = JSON.stringify([hasList, phases]);
-    const previous = todoSnapshots.get(sessionFile);
-    const snapshot = { sessionFile, generation: todoGeneration, hasList, phases, revision: previous ? previous.revision + (previous.signature === signature ? 0 : 1) : 0 };
-    todoSnapshots.set(sessionFile, { signature, revision: snapshot.revision });
+    const snapshot = { sessionFile, generation: todoGeneration, hasList, phases, revision: previous ? previous.snapshot.revision + (previous.signature === signature ? 0 : 1) : 0 };
+    todoSnapshots.set(sessionFile, { signature, snapshot, readId });
     if (todoSnapshots.size > 64) todoSnapshots.delete(todoSnapshots.keys().next().value);
     return snapshot;
   };
-  const publishTodos = ctx => {
-    const snapshot = readTodos(ctx);
-    if (snapshot) {
+  const publishTodos = async ctx => {
+    const snapshot = await readTodos(ctx);
+    if (snapshot && ctx.sessionManager.getSessionFile() === snapshot.sessionFile && todoSnapshots.get(snapshot.sessionFile)?.snapshot === snapshot) {
       todoContexts.set(snapshot.sessionFile, ctx);
       if (todoContexts.size > 64) todoContexts.delete(todoContexts.keys().next().value);
       pi.rpc.emit("cox.omo.todo.updated", snapshot);
@@ -110,14 +115,14 @@ export const OMO_TODO_BRIDGE_SOURCE = `
   const todoHooks = { runs: "brain" };
   pi.on("session_start", (_event, ctx) => publishTodos(ctx), todoHooks);
   pi.on("session_tree", (_event, ctx) => publishTodos(ctx), todoHooks);
-  pi.on("session_compact", (event, ctx) => { if (event.accepted !== false) publishTodos(ctx); }, todoHooks);
+  pi.on("session_compact", (event, ctx) => { if (event.accepted !== false) return publishTodos(ctx); }, todoHooks);
   pi.on("before_agent_start", (_event, ctx) => publishTodos(ctx), todoHooks);
   pi.on("agent_end", (_event, ctx) => publishTodos(ctx), todoHooks);
   pi.on("tool_result", (event, ctx) => {
-    if (["todo", "todowrite"].includes(event.toolName) && !event.isError) publishTodos(ctx);
+    if (["todo", "todowrite"].includes(event.toolName) && !event.isError) return publishTodos(ctx);
   }, todoHooks);
   pi.on("message_end", (event, ctx) => {
-    if (event.message?.role === "toolResult" && ["todo", "todowrite"].includes(event.message.toolName) && !event.message.isError) publishTodos(ctx);
+    if (event.message?.role === "toolResult" && ["todo", "todowrite"].includes(event.message.toolName) && !event.message.isError) return publishTodos(ctx);
   }, todoHooks);
   pi.rpc.handle("cox.omo.todo", data => {
     const ctx = todoContexts.get(data?.nativeThreadId);

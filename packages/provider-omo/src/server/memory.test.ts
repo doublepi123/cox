@@ -7,7 +7,10 @@ type Handler = (
   ctx?: {
     model?: Model;
     modelRegistry?: object;
-    sessionManager?: { getSessionId(): string; getEntries(): ReadonlyArray<unknown> };
+    sessionManager?: {
+      getSessionId(): string;
+      getEntries(): ReadonlyArray<unknown> | Promise<ReadonlyArray<unknown>>;
+    };
   },
 ) => unknown;
 type NativeConfig = {
@@ -171,12 +174,17 @@ describe("Cox native global memory", () => {
         },
       },
     });
-    await handlers.get("session_start")?.(
+    const history = Promise.withResolvers<typeof entries>();
+    const started = handlers.get("session_start")!(
       {},
       {
-        sessionManager: { getSessionId: () => "restored", getEntries: () => entries },
+        sessionManager: { getSessionId: () => "restored", getEntries: () => history.promise },
       },
     );
+    expect(started).toBeInstanceOf(Promise);
+    expect(recovered).toEqual([]);
+    history.resolve(entries);
+    await started;
     expect(recovered).toEqual(entries.slice(0, 3).map((value) => value.data.key));
   });
 

@@ -315,11 +315,13 @@ async function createCoxOmoMemoryComponent(options) {
   const workGeneration = crypto.randomUUID();
   const ownedWork = new Set();
   const running = new Set();
-  const recoverWork = ctx => {
+  const recoverWork = async (ctx, sessionCustody) => {
     const sessionId = ctx?.sessionManager?.getSessionId();
-    if (!custody || typeof sessionId !== "string") return;
+    if (!sessionCustody || typeof sessionId !== "string") return;
+    const entries = await ctx.sessionManager.getEntries();
+    if (ctx.sessionManager.getSessionId() !== sessionId) return;
     const records = new Map();
-    for (const entry of ctx.sessionManager.getEntries()) {
+    for (const entry of entries) {
       const value = entry.type === "custom" && entry.customType === "work-custody" ? entry.data : undefined;
       if (value && value.sessionId === sessionId && typeof value.id === "string") records.set(value.id, value);
     }
@@ -328,7 +330,7 @@ async function createCoxOmoMemoryComponent(options) {
         value.detail !== "Local automatic memory" || typeof value.key !== "string" ||
         !/^cox-memory:[1-9]\d*:[1-9]\d*(?::[0-9a-f-]{36})?$/.test(value.key) ||
         value.ticketId !== undefined || value.payload !== undefined || ownedWork.has(value.key)) continue;
-      custody.open(value.key, "background", value.detail).close("cancelled");
+      sessionCustody.open(value.key, "background", value.detail).close("cancelled");
     }
   };
   const work = {
@@ -407,7 +409,7 @@ async function createCoxOmoMemoryComponent(options) {
         throw new Error("Cox memory requires native background lifecycle custody.");
       pi.on("session_start", (_event, ctx) => {
         custody = lifecycle?.obligations;
-        recoverWork(ctx);
+        return recoverWork(ctx, custody);
       });
       const owned = new Proxy(pi, {
         get(target, key) {

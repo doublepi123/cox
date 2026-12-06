@@ -102,7 +102,7 @@ function bridge() {
     },
     { randomUUID: () => "extension-1" },
   );
-  let entries: ReadonlyArray<Entry> = [];
+  let entries: ReadonlyArray<Entry> | Promise<ReadonlyArray<Entry>> = [];
   let sessionFile = "/fixture/root.jsonl";
   const ctx = { sessionManager: { getBranch: () => entries, getSessionFile: () => sessionFile } };
   return {
@@ -110,7 +110,7 @@ function bridge() {
     rpc,
     updates,
     ctx,
-    setEntries: (next: ReadonlyArray<Entry>) => {
+    setEntries: (next: ReadonlyArray<Entry> | Promise<ReadonlyArray<Entry>>) => {
       entries = next;
     },
     setSession: (next: string) => {
@@ -120,7 +120,42 @@ function bridge() {
 }
 
 describe("OMO Todo extension bridge", () => {
-  it("detaches snapshots from native entries and does not reinterpret malformed v2 state as legacy", () => {
+  it("keeps the latest branch snapshot when an earlier history read finishes last", async () => {
+    const test = bridge();
+    const history = Promise.withResolvers<ReadonlyArray<Entry>>();
+    test.setEntries(history.promise);
+    const started = test.handlers.get("session_start")!({}, test.ctx);
+    expect(test.updates).toHaveLength(0);
+    const phases = snapshot([{ content: "Latest", status: "completed" }]).phases;
+    test.setEntries(
+      Promise.resolve([{ type: "custom", customType: "senpi.todo-state", data: { phases } }]),
+    );
+    await test.handlers.get("before_agent_start")!({}, test.ctx);
+    history.resolve([]);
+    await started;
+    expect(test.updates.length).toBeGreaterThan(0);
+    for (const { data } of test.updates) expect(data).toMatchObject({ phases, revision: 0 });
+    expect(
+      await test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" }),
+    ).toMatchObject({ phases, revision: 0 });
+  });
+
+  it("drops a pending branch read after switching sessions", async () => {
+    const test = bridge();
+    const history = Promise.withResolvers<ReadonlyArray<Entry>>();
+    test.setEntries(history.promise);
+    const pending = test.handlers.get("message_end")!(
+      { message: { role: "toolResult", toolName: "todo" } },
+      test.ctx,
+    );
+    expect(pending).toBeInstanceOf(Promise);
+    test.setSession("/fixture/other.jsonl");
+    history.resolve([]);
+    await pending;
+    expect(test.updates).toHaveLength(0);
+  });
+
+  it("detaches snapshots from native entries and does not reinterpret malformed v2 state as legacy", async () => {
     const test = bridge();
     const phases = [{ name: "Build", tasks: [{ content: "Implement", status: "pending" }] }];
     test.setEntries([
@@ -135,9 +170,9 @@ describe("OMO Todo extension bridge", () => {
         },
       },
     ]);
-    test.handlers.get("session_start")!({}, test.ctx);
+    await test.handlers.get("session_start")!({}, test.ctx);
     const emitted = test.updates.at(-1)?.data;
-    const read = test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" });
+    const read = await test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" });
     phases[0]!.tasks[0]!.status = "completed";
     phases.push({ name: "Later", tasks: [] });
     expect(emitted).toMatchObject({
@@ -148,7 +183,9 @@ describe("OMO Todo extension bridge", () => {
       phases: [{ name: "Build", tasks: [{ content: "Implement", status: "pending" }] }],
       revision: 0,
     });
-    const refreshed = test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" });
+    const refreshed = await test.rpc.get("cox.omo.todo")!({
+      nativeThreadId: "/fixture/root.jsonl",
+    });
     expect(refreshed).toMatchObject({
       phases: [
         { name: "Build", tasks: [{ content: "Implement", status: "completed" }] },
@@ -158,7 +195,7 @@ describe("OMO Todo extension bridge", () => {
     });
   });
 
-  it("reads only structured branch state, publishes updates and exposes a session-scoped snapshot", () => {
+  it("reads only structured branch state, publishes updates and exposes a session-scoped snapshot", async () => {
     const test = bridge();
     test.setEntries([
       {
@@ -166,8 +203,10 @@ describe("OMO Todo extension bridge", () => {
         message: { role: "assistant", content: [{ type: "text", text: "- [x] Not a Todo state" }] },
       },
     ]);
-    test.handlers.get("session_start")!({}, test.ctx);
-    expect(test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" })).toMatchObject({
+    await test.handlers.get("session_start")!({}, test.ctx);
+    expect(
+      await test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" }),
+    ).toMatchObject({
       phases: [],
       revision: 0,
     });
@@ -175,12 +214,14 @@ describe("OMO Todo extension bridge", () => {
     test.setEntries([
       { type: "custom", customType: "senpi.todo-state", data: { schema: "v2", phases } },
     ]);
-    test.handlers.get("tool_result")!({ toolName: "todo", isError: false }, test.ctx);
+    await test.handlers.get("tool_result")!({ toolName: "todo", isError: false }, test.ctx);
     expect(test.updates.at(-1)).toMatchObject({
       name: "cox.omo.todo.updated",
       data: { phases, revision: 1 },
     });
-    expect(test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" })).toMatchObject({
+    expect(
+      await test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" }),
+    ).toMatchObject({
       phases,
       revision: 1,
     });
@@ -188,12 +229,12 @@ describe("OMO Todo extension bridge", () => {
       test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/child.jsonl" }),
     ).toBeUndefined();
     const count = test.updates.length;
-    test.handlers.get("tool_result")!({ toolName: "task", isError: false }, test.ctx);
-    test.handlers.get("tool_result")!({ toolName: "todo", isError: true }, test.ctx);
+    await test.handlers.get("tool_result")!({ toolName: "task", isError: false }, test.ctx);
+    await test.handlers.get("tool_result")!({ toolName: "todo", isError: true }, test.ctx);
     expect(test.updates).toHaveLength(count);
   });
 
-  it("restores branch snapshots after navigation, compaction and clears while ignoring malformed entries", () => {
+  it("restores branch snapshots after navigation, compaction and clears while ignoring malformed entries", async () => {
     const test = bridge();
     const phases = snapshot([{ content: "Keep", status: "pending" }]).phases;
     test.setEntries([
@@ -204,12 +245,12 @@ describe("OMO Todo extension bridge", () => {
         data: { schema: "v2", phases: [{ name: "Bad", tasks: [null] }] },
       },
     ]);
-    test.handlers.get("session_start")!({}, test.ctx);
+    await test.handlers.get("session_start")!({}, test.ctx);
     expect(test.updates.at(-1)?.data).toMatchObject({ phases, revision: 0 });
     test.setEntries([
       { type: "custom", customType: "senpi.todo-state", data: { schema: "v2", phases: [] } },
     ]);
-    test.handlers.get("session_tree")!({}, test.ctx);
+    await test.handlers.get("session_tree")!({}, test.ctx);
     expect(test.updates.at(-1)?.data).toMatchObject({ phases: [], revision: 1 });
     test.setEntries([
       {
@@ -226,9 +267,9 @@ describe("OMO Todo extension bridge", () => {
         },
       },
     ]);
-    test.handlers.get("session_compact")!({ accepted: false }, test.ctx);
+    await test.handlers.get("session_compact")!({ accepted: false }, test.ctx);
     expect(test.updates.at(-1)?.data).toMatchObject({ phases: [], revision: 1 });
-    test.handlers.get("session_compact")!({ accepted: true }, test.ctx);
+    await test.handlers.get("session_compact")!({ accepted: true }, test.ctx);
     expect(test.updates.at(-1)?.data).toMatchObject({
       phases: [
         {
@@ -245,7 +286,7 @@ describe("OMO Todo extension bridge", () => {
     expect(
       test.rpc.get("cox.omo.todo")!({ nativeThreadId: "/fixture/root.jsonl" }),
     ).toBeUndefined();
-    test.handlers.get("session_start")!({}, test.ctx);
+    await test.handlers.get("session_start")!({}, test.ctx);
     expect(test.updates.at(-1)?.data).toMatchObject({
       sessionFile: "/fixture/other.jsonl",
       revision: 0,
