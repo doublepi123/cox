@@ -30,6 +30,15 @@ const categories: readonly OmoMemoryCategory[] = [
   "other",
 ];
 
+const categoryLabels: Readonly<Record<OmoMemoryCategory, string>> = {
+  system: "System",
+  notes: "Notes",
+  reference: "Reference",
+  people: "People",
+  skills: "Skills",
+  other: "Other",
+};
+
 export function OmoMemoryInspectorDialog({
   environmentId,
   instanceId,
@@ -127,7 +136,13 @@ export function OmoMemoryInspectorDialog({
                 <SelectTrigger aria-label={t("Filter memory category")}>
                   <SelectValue>
                     {(value) =>
-                      value === "all" || typeof value !== "string" ? t("All categories") : t(value)
+                      value === "all" || typeof value !== "string"
+                        ? t("All categories")
+                        : t(
+                            Object.hasOwn(categoryLabels, value)
+                              ? categoryLabels[value as OmoMemoryCategory]
+                              : value,
+                          )
                     }
                   </SelectValue>
                 </SelectTrigger>
@@ -135,7 +150,7 @@ export function OmoMemoryInspectorDialog({
                   <SelectItem value="all">{t("All categories")}</SelectItem>
                   {categories.map((item) => (
                     <SelectItem key={item} value={item}>
-                      {t(item)}
+                      {t(categoryLabels[item])}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -161,7 +176,7 @@ export function OmoMemoryInspectorDialog({
                   return files.length === 0 ? null : (
                     <li key={group}>
                       <p className="px-2 py-1 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
-                        {t(group)}
+                        {t(categoryLabels[group])}
                       </p>
                       <ul className="space-y-1">
                         {files.map((file) => (
