@@ -147,6 +147,7 @@ describe("runMigrations", () => {
         [111, "CleanMessageSearchIndex"],
         [112, "ProviderTurnAttemptIndex"],
         [113, "CommandReadIndexes"],
+        [114, "ProjectionProjectsCustomTitle"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
