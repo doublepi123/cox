@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.70 — 2026-12-06
+
+- Resolve PATH symlinks into Cox's managed Codex runtime directory to the active managed release, maintain a stable `tools/codex/current` link across managed upgrades, and include eligible Cox-managed runtimes in Settings → Providers → Update all.
+
 ## 0.2.69 — 2026-12-06
 
 - Port T3 upstream updates across bounded orchestration reads, ACP/Claude/Cursor/Muse provider lifecycles and usage history, model mentions (`model:provider/slug`), pending-question custom answer and attachment preservation, command palette thread drag and shortcut numbering, file/archive/Office/HTML previews, Forgejo deleted-branch pull request lookup, `cox --version` fast path, and SQLite message search index maintenance.
