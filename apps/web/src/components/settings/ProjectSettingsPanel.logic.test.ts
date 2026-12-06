@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { projectGroupTitleNeedsUpdate } from "./ProjectSettingsPanel.logic";
 
 describe("project removal confirmation", () => {
   const local = {
@@ -79,5 +80,21 @@ describe("project removal confirmation", () => {
     expect(plan.confirmationMessage).toContain(
       "This removes only the project entries, not the files on disk.",
     );
+  });
+});
+
+describe("projectGroupTitleNeedsUpdate", () => {
+  const folderTitle = { title: "repo" };
+  const renamed = { title: "repo", hasCustomTitle: true };
+
+  it("records a rename that matches the folder title", () => {
+    expect(projectGroupTitleNeedsUpdate([folderTitle, folderTitle], "repo", true)).toBe(true);
+  });
+
+  it("skips untouched fields and titles already recorded on every member", () => {
+    expect(projectGroupTitleNeedsUpdate([folderTitle, { title: "other" }], "repo", false)).toBe(
+      false,
+    );
+    expect(projectGroupTitleNeedsUpdate([renamed, renamed], "repo", true)).toBe(false);
   });
 });

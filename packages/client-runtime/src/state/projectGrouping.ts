@@ -280,9 +280,7 @@ function isSubfolderOfRepositoryGroup(
 function singleGroupRenameTitle(
   groupKey: string,
   members: ReadonlyArray<
-    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
-      readonly hasCustomTitle?: boolean | undefined;
-    }
+    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
   >,
 ): string | null {
   // A rename reaches only the checkouts that exist at that moment; one added later, on any
@@ -302,9 +300,7 @@ export function deriveProjectGroupLabel(input: {
   readonly groupKey: string;
   readonly representative: Pick<EnvironmentProject, "title" | "repositoryIdentity">;
   readonly members: ReadonlyArray<
-    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
-      readonly hasCustomTitle?: boolean | undefined;
-    }
+    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
   >;
 }): string {
   const renamedTitle = singleGroupRenameTitle(input.groupKey, input.members);
@@ -459,12 +455,10 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 
 function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   entry: ResolvedPhysicalProject<TProject>,
-): Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
-  readonly hasCustomTitle?: boolean | undefined;
-} {
+): Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot"> {
   return {
     title: entry.winner.title,
-    hasCustomTitle: (entry.winner as { readonly hasCustomTitle?: boolean }).hasCustomTitle,
+    hasCustomTitle: entry.winner.hasCustomTitle,
     repositoryIdentity: entry.identitySource.repositoryIdentity,
     workspaceRoot: entry.winner.workspaceRoot,
   };
@@ -579,11 +573,7 @@ export function resolveProjectDisplayTitle(
   projects: ReadonlyArray<EnvironmentProject>,
   settings: ProjectGroupingSettings,
 ): string {
-  if (
-    (project as { readonly hasCustomTitle?: boolean }).hasCustomTitle === true ||
-    project.isScratch ||
-    projects.length <= 1
-  ) {
+  if (project.hasCustomTitle === true || project.isScratch || projects.length <= 1) {
     return project.title;
   }
   const resolved = resolvePhysicalProjects(projects, settings);
@@ -592,9 +582,7 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   const groupMembers: Array<
-    Pick<EnvironmentProject, "title" | "repositoryIdentity" | "workspaceRoot"> & {
-      readonly hasCustomTitle?: boolean | undefined;
-    }
+    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
   > = [];
   for (const entry of resolved.values()) {
     if (entry.logicalKey !== target.logicalKey) continue;

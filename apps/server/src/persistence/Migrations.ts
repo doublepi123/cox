@@ -125,6 +125,7 @@ import Migration0110 from "./Migrations/110_PendingSettleScripts.ts";
 import Migration0111 from "./Migrations/111_CleanMessageSearchIndex.ts";
 import Migration0112 from "./Migrations/112_ProviderTurnAttemptIndex.ts";
 import Migration0113 from "./Migrations/113_CommandReadIndexes.ts";
+import Migration0114 from "./Migrations/114_ProjectionProjectsCustomTitle.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -241,6 +242,7 @@ const migrationEntries = [
   [111, "CleanMessageSearchIndex", Migration0111],
   [112, "ProviderTurnAttemptIndex", Migration0112],
   [113, "CommandReadIndexes", Migration0113],
+  [114, "ProjectionProjectsCustomTitle", Migration0114],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

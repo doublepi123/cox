@@ -146,5 +146,54 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
         }),
     );
+    it.effect("marks renamed titles custom and preserves them across baseline upserts", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const projectId = ProjectId.make("project-renamed");
+        const event = {
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: "2026-03-24T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+        } as const;
+        const create = (sequence: number) =>
+          projects.apply({
+            ...event,
+            sequence,
+            eventId: EventId.make(`event-project-renamed-${sequence}`),
+            type: "project.created",
+            payload: {
+              projectId,
+              title: "repo",
+              workspaceRoot: "/tmp/repo",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: event.occurredAt,
+              updatedAt: event.occurredAt,
+            },
+          });
+        const hasCustomTitle = () =>
+          projects
+            .getShell(projectId)
+            .pipe(Effect.map((shell) => Option.getOrNull(shell)?.hasCustomTitle));
+        yield* create(1);
+        assert.strictEqual(yield* hasCustomTitle(), false);
+        yield* projects.apply({
+          ...event,
+          sequence: 2,
+          eventId: EventId.make("event-project-renamed-title"),
+          type: "project.meta-updated",
+          payload: { projectId, title: "custom repo", updatedAt: event.occurredAt },
+        });
+        assert.strictEqual(yield* hasCustomTitle(), true);
+        yield* create(3);
+        const shell = Option.getOrNull(yield* projects.getShell(projectId));
+        assert.strictEqual(shell?.hasCustomTitle, true);
+        assert.strictEqual(shell?.title, "custom repo");
+      }),
+    );
   },
 );

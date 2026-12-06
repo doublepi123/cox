@@ -337,6 +337,50 @@ describe("buildProjectGroups", () => {
     expect(groups[1]?.label).toBe("julius/t3code-fork");
   });
 
+  it("labels a renamed group by its title even when it matches the repository name", () => {
+    const folderTitles = [
+      makeProject("t3code", "/work/t3code", { title: "t3code" }),
+      makeProject("t3code-2", "/work/t3code-2", { title: "t3code" }),
+    ];
+    const renamed = folderTitles.map((project) => ({ ...project, hasCustomTitle: true }));
+    const label = (projects: ReadonlyArray<EnvironmentProject>) =>
+      buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
+    expect(label(folderTitles)).toBe("Cox");
+    expect(label(renamed)).toBe("t3code");
+  });
+
+  it("keeps a group rename when another checkout or subfolder joins", () => {
+    const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
+      makeProject(id, root, {
+        title: "t3code",
+        repositoryIdentity: { ...repositoryIdentity, rootPath: root },
+        ...overrides,
+      });
+    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
+    const joined = checkout("joined", "/remote/t3code", {
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+      title: "Web",
+      hasCustomTitle: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+    });
+    const label = (projects: ReadonlyArray<EnvironmentProject>) =>
+      buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
+    expect(label([renamed, joined])).toBe("T3");
+    expect(label([joined, renamedSubfolder])).toBe("Cox");
+    expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
+    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+    });
+    const folderGroupLabel = buildProjectGroups({
+      projects: [renamedSubfolder, joinedSubfolder],
+      settings: settings("repository_path"),
+    })[0]?.label;
+    expect(folderGroupLabel).toBe("Web");
+  });
+
   it.each([
     ["/", ["/", "/app", "/tools"]],
     ["D:\\", ["D:/", "D:/app", "D:/tools"]],

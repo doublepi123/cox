@@ -104,6 +104,7 @@ const layerWithWorkspace = <E>(workspace: Layer.Layer<WorkspaceFolders.Workspace
             workspaceRoot: "/project-root",
             defaultModelSelection: null,
             defaultThreadEnvMode: null,
+            hasCustomTitle: false,
             autoPull: false,
             faviconPath: null,
             projectIcon: null,
