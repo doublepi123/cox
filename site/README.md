@@ -97,7 +97,8 @@ domain. The account homepage uses the custom domain `doublepi.dev`.
   `[data-theme="light"]` and `prefers-color-scheme: light`), responsive layout, container
   queries for the illustrated workspace, system fonts, and reduced-motion support.
 - `content.js`: matching Chinese/English text, per-language links and language selection.
-- `main.js`: persisted language preference, the theme cycle and its storage key, the hero
+- `downloads.js`: canonical rolling direct-download URLs, current release versions, and client-side OS/architecture detection without runtime API calls.
+- `main.js`: persisted language preference, the theme cycle and its storage key, OS-aware direct download links, the desktop bundled/client-only switcher, the hero
   canvas lattice, the agent illustration, keyboard-accessible workflow and mobile surface
   switchers, and clipboard feedback.
 - `assets/cox.svg`: Cox's existing logo, shared visually with the application.

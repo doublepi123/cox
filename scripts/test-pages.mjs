@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { buildPages, publicFiles } from "./build-pages.mjs";
 import { messages, resolveLanguage } from "../site/content.js";
+import { detectPlatform, downloadUrls } from "../site/downloads.js";
 
 test("builds only the explicit public website files and removes stale artifacts", async () => {
   const destination = await mkdtemp(join(tmpdir(), "cox-pages-"));
@@ -32,7 +33,9 @@ test("builds only the explicit public website files and removes stale artifacts"
     const main = await readFile(new URL("../site/main.js", import.meta.url), "utf8");
     assert.equal(
       await readFile(join(destination, "main.js"), "utf8"),
-      main.replace('"./content.js"', `"./${await versionedPath("content.js")}"`),
+      main
+        .replace('"./content.js"', `"./${await versionedPath("content.js")}"`)
+        .replace('"./downloads.js"', `"./${await versionedPath("downloads.js")}"`),
     );
     for (const directory of ["", "cocode"]) {
       let html = await readFile(join("site", directory, "index.html"), "utf8");
@@ -107,6 +110,61 @@ test("draws CoCode icons with inline SVG instead of symbol glyphs", async () => 
     const source = await readFile(new URL(`../site/${file}`, import.meta.url), "utf8");
     assert.deepEqual(source.match(/[\u2190-\u2bff\u{1f300}-\u{1faff}]/gu) ?? [], [], file);
   }
+});
+
+test("detects operating system and CPU architecture for direct downloads", () => {
+  assert.deepEqual(
+    detectPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32" }),
+    { os: "windows", target: "win-x64", archKnown: true },
+  );
+  assert.deepEqual(
+    detectPlatform({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+      uadPlatform: "macOS",
+      uadArchitecture: "arm",
+    }),
+    { os: "macos", target: "mac-arm64", archKnown: true },
+  );
+  assert.deepEqual(
+    detectPlatform({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+      uadPlatform: "macOS",
+      uadArchitecture: "x86",
+    }),
+    { os: "macos", target: "mac-x64", archKnown: true },
+  );
+  assert.deepEqual(
+    detectPlatform({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15",
+      platform: "MacIntel",
+    }),
+    { os: "macos", target: "mac-arm64", archKnown: false },
+  );
+  assert.deepEqual(
+    detectPlatform({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+      platform: "MacIntel",
+      maxTouchPoints: 5,
+    }),
+    { os: "ios", target: "ios", archKnown: true },
+  );
+  assert.deepEqual(
+    detectPlatform({
+      userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+      platform: "Linux armv8l",
+    }),
+    { os: "android", target: "android", archKnown: true },
+  );
+  assert.deepEqual(
+    detectPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }),
+    { os: "linux", target: "linux", archKnown: true },
+  );
+  assert.ok(downloadUrls.desktop.bundled["mac-arm64"].endsWith("/Cox-Desktop-mac-arm64.dmg"));
+  assert.ok(
+    downloadUrls.desktop["client-only"]["win-x64"].endsWith("/Cox-Desktop-client-only-win-x64.exe"),
+  );
+  assert.ok(downloadUrls.cocode.android.endsWith("/releases/latest/download/CoCode.apk"));
+  assert.ok(downloadUrls.cocode.ios.endsWith("/cocode-ios-latest/CoCode-unsigned.ipa"));
 });
 
 test("detects a supported language and respects a saved preference", () => {

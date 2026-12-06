@@ -323,13 +323,25 @@
               等智能体，随时查看任务和代码变更。对话、终端和检查点都留在运行 Cox 的机器上。
             </p>
             <div class="hero-actions">
-              <a class="button button-primary" href="#desktop"
+              <a class="button button-primary" href="#desktop" data-hero-primary
                 ><span data-i18n="hero.cta">下载桌面版</span
-                ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg
+                ><svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-right" data-hero-primary-icon /></svg
               ></a>
-              <a class="button button-secondary" href="#mobile"
+              <a class="button button-secondary" href="#mobile" data-hero-secondary
                 ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
                 ><span data-i18n="hero.mobileCta">iOS 与 Android 客户端</span></a
+              >
+            </div>
+            <div class="download-links hero-alt-links">
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-x64.dmg"
+                data-hero-intel
+                hidden
+                ><span data-i18n="hero.intelAlt">改下 Intel 芯片版 (.dmg)</span></a
+              >
+              <a href="#desktop" data-hero-all
+                ><span data-i18n="hero.allPlatforms">全部平台与校验值</span></a
               >
             </div>
             <div class="command">
@@ -349,6 +361,20 @@
             <p class="hero-note" data-i18n="hero.note">
               macOS 与 Windows 桌面端 · iOS 与 Android 移动端 · 通过 npm 启动本地服务
             </p>
+            <div class="release-strip" aria-label="当前发布版本" data-i18n-aria="releases.label">
+              <a href="https://github.com/doublepi123/cox/releases/latest"
+                ><span>Cox</span><code data-version="cox">v0.2.66</code></a
+              >
+              <a href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                ><span>Desktop</span><code data-version="desktop">v0.2.49</code></a
+              >
+              <a href="https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
+                ><span>Mobile</span><code data-version="mobile">v0.1.15</code></a
+              >
+              <a href="https://github.com/doublepi123/co_code/releases/latest"
+                ><span>CoCode</span><code data-version="cocode">v1.0.7</code></a
+              >
+            </div>
           </div>
 
           <div class="hero-stage">
@@ -956,6 +982,26 @@
                   ></span
                 >
               </button>
+              <button
+                id="tab-automation"
+                class="workflow-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="workflow-panel"
+                tabindex="-1"
+                data-workflow="automation"
+              >
+                <span class="workflow-icon"
+                  ><svg class="icon" aria-hidden="true"><use href="#i-graph" /></svg></span
+                ><span class="workflow-tab-copy"
+                  ><strong data-i18n="feature.automation.title">持久化工作流与 PR 审阅</strong
+                  ><span data-i18n="feature.automation.description"
+                    >用 TypeScript 串接智能体、Webhook、CI
+                    与人工审批，重启后自动续跑；在工作台内直接审阅多平台 PR。</span
+                  ></span
+                >
+              </button>
             </div>
             <div
               class="workflow-panel"
@@ -1159,6 +1205,60 @@
                     <div><span class="t-prompt">$</span> <span class="t-cursor"></span></div>
                   </div>
                 </div>
+                <div class="workflow-view" data-workflow-view="automation" hidden>
+                  <div class="view-heading">
+                    <span data-i18n="feature.automation.viewTitle"
+                      >持久化工作流 · release-gate.ts</span
+                    ><code>step 3/4</code>
+                  </div>
+                  <div class="review-meta">
+                    <span class="chip"
+                      ><svg class="icon"><use href="#i-branch" /></svg>PR #142</span
+                    ><span class="chip">GitHub</span><span class="chip">GitLab</span
+                    ><span class="chip">Forgejo</span><span class="chip">Azure DevOps</span>
+                  </div>
+                  <div class="checkpoints">
+                    <div class="checkpoint is-done">
+                      <svg class="icon"><use href="#i-check" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step1">拉取 PR 差异与 CI 日志</strong
+                        ><small data-i18n="feature.automation.step1detail"
+                          >行级评审草稿已保存 · 命中步骤缓存 14s</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-check" /></svg>
+                    </div>
+                    <div class="checkpoint is-done">
+                      <svg class="icon"><use href="#i-check" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step2">隔离工作树回归测试</strong
+                        ><small data-i18n="feature.automation.step2detail"
+                          >pnpm test · 38 项通过 · 结果已落盘</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-check" /></svg>
+                    </div>
+                    <div class="checkpoint is-current">
+                      <svg class="icon"><use href="#i-flag" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step3"
+                          >ask("ship") · 等待人工确认</strong
+                        ><small data-i18n="feature.automation.step3detail"
+                          >服务重启后从当前步骤续跑，不重复执行已完成节点</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-restore" /></svg>
+                    </div>
+                  </div>
+                  <div class="steer-box">
+                    <span data-i18n="feature.automation.prompt"
+                      >CI 已全绿，是否合并 PR #142 并触发发布？</span
+                    ><span class="mq-steer"
+                      ><svg class="icon"><use href="#i-check" /></svg
+                      ><span data-i18n="feature.automation.approve">批准继续</span></span
+                    >
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1178,14 +1278,37 @@
                 <a
                   class="button button-primary"
                   href="https://github.com/doublepi123/cox/releases?q=%22Cox+Mobile%22"
+                  data-mobile-primary
                   ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
                   ><span data-i18n="mobile.download">下载 Cox Mobile</span
-                  ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#i-arrow-up-right" data-mobile-primary-icon /></svg
                 ></a>
                 <a class="button button-secondary" href="cocode/"
                   ><span data-i18n="mobile.cocodeCta">探索 CoCode</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg
                 ></a>
+              </div>
+              <div class="download-links">
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/Cox-Mobile-android.apk"
+                  data-mobile-apk
+                  >Android APK</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/Cox-Mobile-ios.ipa"
+                  data-mobile-ios
+                  >iOS IPA</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/MOBILE-SHA256SUMS.txt"
+                  >SHA-256</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases?q=%22Cox+Mobile%22"
+                  data-i18n="mobile.releaseNotes"
+                  >发布说明</a
+                >
               </div>
               <p class="mobile-platforms" data-i18n="mobile.platforms">
                 iOS 17+（IPA）· Android 8+（APK）
@@ -1491,16 +1614,66 @@
               macOS 和 Windows 客户端自带运行环境。组合包已包含 Cox
               后端。仅客户端版在首次本地连接时联网安装 Cox。
             </p>
+            <div class="desktop-flavor">
+              <span
+                class="demo-switch-label"
+                id="desktop-flavor-label"
+                data-i18n="desktop.flavorLabel"
+                >安装包类型</span
+              >
+              <div class="segmented" role="group" aria-labelledby="desktop-flavor-label">
+                <button type="button" data-desktop-flavor="bundled" aria-pressed="true">
+                  <span data-i18n="desktop.flavorBundled">含 Cox 后端</span>
+                </button>
+                <button
+                  type="button"
+                  data-desktop-flavor="client-only"
+                  aria-pressed="false"
+                  tabindex="-1"
+                >
+                  <span data-i18n="desktop.flavorClient">仅客户端</span>
+                </button>
+              </div>
+            </div>
             <div class="desktop-downloads">
               <a
                 class="button button-primary"
                 href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                data-desktop-primary
                 ><svg class="icon" aria-hidden="true"><use href="#i-monitor" /></svg
                 ><span data-i18n="desktop.download">下载桌面版</span
-                ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+                ><svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-up-right" data-desktop-primary-icon /></svg
               ></a>
               <span class="desktop-platforms" data-i18n="desktop.platforms"
                 >macOS Apple Silicon / Intel · Windows x64</span
+              >
+            </div>
+            <div class="download-links" data-desktop-links>
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-arm64.dmg"
+                data-dl-target="mac-arm64"
+                >macOS Apple Silicon (.dmg)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-x64.dmg"
+                data-dl-target="mac-x64"
+                >macOS Intel (.dmg)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-win-x64.exe"
+                data-dl-target="win-x64"
+                >Windows x64 (.exe)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/DESKTOP-SHA256SUMS.txt"
+                data-dl-checksums
+                >SHA-256</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                data-i18n="desktop.releaseNotes"
+                >发布说明</a
               >
             </div>
             <p class="desktop-note" data-i18n="desktop.note">
@@ -1772,10 +1945,11 @@
           </h2>
           <p data-i18n="closing.description">开源、本地运行、由你掌控。</p>
           <div class="closing-actions">
-            <a class="button button-primary" href="#desktop"
+            <a class="button button-primary" href="#desktop" data-closing-primary
               ><span data-i18n="closing.cta">下载 Cox 桌面版</span
-              ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg></a
-            ><a class="button button-secondary" href="#mobile"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#i-arrow-right" data-closing-primary-icon /></svg></a
+            ><a class="button button-secondary" href="#mobile" data-closing-mobile
               ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
               ><span data-i18n="closing.mobileCta">获取移动端客户端</span></a
             ><a class="button button-ghost" href="https://github.com/doublepi123/cox"
