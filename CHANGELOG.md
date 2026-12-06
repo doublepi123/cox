@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.68 — 2026-12-06
+
+- Support native multi-question, multi-select, and non-blocking `ask_user_question` prompts, preserve session and path permission options, set `SENPI_PROMPT_SURFACE="app"`, and fail closed on OMO memory security patches.
+- Sync OMO Native 5.1.83 official role model chains, add sequential per-role fallback model lists with gateway fallback support, and expose configurable subagent nesting depth and worktree isolation.
+- Add subagent redispatch and child-thread console controls with tool-argument transcripts, preserve `firstRunAt` on repeating `schedule_prompt` intervals, and discover/import external local OMO session history.
+- Add the OMO Memory Inspector for viewing and committing `$MEMORY_DIR` notes, render collapsible Kibitzer `<recalled-memory>` cards in chat, surface OMO Browser Bridge status and one-click stop, and bridge `show_html_page` to inline `html_render` alongside `/btw` and `setWidget` banners.
+
 ## 0.2.67 — 2026-12-06
 
 - Update eligible provider runtimes from their version badge in Settings → Providers, with installed and available versions, progress, errors, and manual instructions when Cox cannot perform the update.
