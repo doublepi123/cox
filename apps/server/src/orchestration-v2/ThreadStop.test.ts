@@ -1381,7 +1381,13 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)(
+it.effect.each([
+  "missing session",
+  "missing OmO session",
+  "completed",
+  "failed",
+  "cancelled",
+] as const)(
   "a native child Stop only settles a confirmed %s outcome and preserves its owner and sibling",
   (providerState) =>
     Effect.gen(function* () {
@@ -1395,14 +1401,19 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
       const before = yield* orchestrator.getThreadProjection(threadId);
       const run = before.runs[0]!;
       const now = yield* DateTime.now;
+      const omo = providerState === "missing OmO session";
+      const nativeDriver = omo ? ProviderDriverKind.make("omo") : CLAUDE_PROVIDER;
+      const nativeInstance = ProviderInstanceId.make(omo ? "omo" : "claudeAgent");
+      const nativeTaskId = omo ? "st_abcd0123" : "claude-task";
       const subagent = {
         ...before.subagents[0]!,
         origin: "provider_native" as const,
-        driver: CLAUDE_PROVIDER,
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: nativeDriver,
+        providerInstanceId: nativeInstance,
+        providerThreadId: run.providerThreadId,
         nativeTaskRef: {
-          driver: CLAUDE_PROVIDER,
-          nativeId: "claude-task",
+          driver: nativeDriver,
+          nativeId: nativeTaskId,
           strength: "strong" as const,
         },
         status: "running" as const,
@@ -1489,9 +1500,20 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
         occurredAt: now,
         payload: {
           ...providerThread,
-          driver: CLAUDE_PROVIDER,
-          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: nativeDriver,
+          providerInstanceId: nativeInstance,
           providerSessionId: ProviderSessionId.make("session:native-child-stop"),
+          ...(omo
+            ? {
+                appThreadId: threadId,
+                status: "idle" as const,
+                nativeThreadRef: {
+                  driver: nativeDriver,
+                  nativeId: "/parent.jsonl",
+                  strength: "strong" as const,
+                },
+              }
+            : {}),
         },
       });
       const providerTurnId = ProviderTurnId.make("turn:native-child-stop");
@@ -1520,7 +1542,9 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
         occurredAt: now,
         payload: { ...run, status: "completed", startedAt: now, completedAt: now },
       });
-      yield* send(threadId, "queued", "queue_after_active");
+      // The generic send fixture creates a new active Codex provider thread.
+      // Keep the OmO task's native parent bound for the missing-runtime variant.
+      if (!omo) yield* send(threadId, "queued", "queue_after_active");
       const stateBefore = yield* threadState(threadId);
       const eventStore = yield* EventStore.EventStoreV2;
       const afterSequence = yield* eventStore.latestSequence({ threadId });
@@ -1550,7 +1574,7 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
         providerSessionId: "session:native-child-stop",
         providerThreadId: providerThread.id,
         providerTurnId,
-        subagent: { id: subagent.id, nativeTaskId: "claude-task" },
+        subagent: { id: subagent.id, nativeTaskId },
       });
       assert.equal(
         (yield* orchestrator.getThreadProjection(threadId)).subagents[0]?.status,
@@ -1568,7 +1592,7 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
       assert.isTrue(Exit.isFailure(unrelated));
       yield* TestClock.adjust("1 second");
       yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE command_id != ${commandId}`;
-      if (providerState === "missing session") {
+      if (providerState === "missing session" || omo) {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* worker.drain();
       } else {

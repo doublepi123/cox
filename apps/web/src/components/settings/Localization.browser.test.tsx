@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { OmoSettings } from "@t3tools/provider-omo/settings";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import type { ComponentProps, ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -191,6 +192,35 @@ for (const [driverKind, settingsSchema] of [
     });
   }
 }
+
+it("offers manual and four OmO profiles and saves the selected lane", async () => {
+  using _language = chineseLanguage();
+  const onChange = vi.fn();
+  await using screen = await render(
+    <ProviderSettingsForm
+      definition={{ driverKind: ProviderDriverKind.make("omo"), settingsSchema: OmoSettings }}
+      fieldKeys={["modelProfile"]}
+      idPrefix="omo-model-profile"
+      value={{ modelServiceManaged: true }}
+      variant="settings"
+      onChange={onChange}
+    />,
+    { router: false },
+  );
+  const picker = screen.getByRole("combobox", { name: "主 Agent 模型档位" });
+  await expect.element(picker).toHaveTextContent("手动");
+  await picker.click();
+  for (const lane of [
+    "Daily · Normal",
+    "Daily · Heavy",
+    "Obsessive · Normal",
+    "Obsessive · Heavy",
+  ]) {
+    await expect.element(page.getByRole("option", { name: lane, exact: true })).toBeVisible();
+  }
+  await page.getByRole("option", { name: "Obsessive · Heavy", exact: true }).click();
+  expect(onChange).toHaveBeenCalledWith({ modelServiceManaged: true, modelProfile: "geeky-heavy" });
+});
 
 it("localizes the saved gateway secret placeholder and clear action without exposing the secret", async () => {
   using _language = chineseLanguage();

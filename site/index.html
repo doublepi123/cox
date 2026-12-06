@@ -22,6 +22,12 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Cox — Your agents. One local cockpit." />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Cox — Your agents. One local cockpit." />
+    <meta
+      name="twitter:description"
+      content="Run OMO Native, Codex, Claude Code, DeepSeek Harness, Grok Build, and other coding agents from one local workspace."
+    />
+    <meta name="twitter:image" content="https://doublepi.dev/assets/social.png" />
     <title>Cox — 你的智能体，同一个本地驾驶舱</title>
     <link rel="canonical" href="https://doublepi.dev/" />
     <link rel="icon" href="assets/cox.svg" type="image/svg+xml" />
@@ -317,13 +323,25 @@
               等智能体，随时查看任务和代码变更。对话、终端和检查点都留在运行 Cox 的机器上。
             </p>
             <div class="hero-actions">
-              <a class="button button-primary" href="#desktop"
+              <a class="button button-primary" href="#desktop" data-hero-primary
                 ><span data-i18n="hero.cta">下载桌面版</span
-                ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg
+                ><svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-right" data-hero-primary-icon /></svg
               ></a>
-              <a class="button button-secondary" href="#mobile"
+              <a class="button button-secondary" href="#mobile" data-hero-secondary
                 ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
                 ><span data-i18n="hero.mobileCta">iOS 与 Android 客户端</span></a
+              >
+            </div>
+            <div class="download-links hero-alt-links">
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-x64.dmg"
+                data-hero-intel
+                hidden
+                ><span data-i18n="hero.intelAlt">改下 Intel 芯片版 (.dmg)</span></a
+              >
+              <a href="#desktop" data-hero-all
+                ><span data-i18n="hero.allPlatforms">全部平台与校验值</span></a
               >
             </div>
             <div class="command">
@@ -343,6 +361,20 @@
             <p class="hero-note" data-i18n="hero.note">
               macOS 与 Windows 桌面端 · iOS 与 Android 移动端 · 通过 npm 启动本地服务
             </p>
+            <div class="release-strip" aria-label="当前发布版本" data-i18n-aria="releases.label">
+              <a href="https://github.com/doublepi123/cox/releases/latest"
+                ><span>Cox</span><code data-version="cox">v0.2.66</code></a
+              >
+              <a href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                ><span>Desktop</span><code data-version="desktop">v0.2.49</code></a
+              >
+              <a href="https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
+                ><span>Mobile</span><code data-version="mobile">v0.1.15</code></a
+              >
+              <a href="https://github.com/doublepi123/co_code/releases/latest"
+                ><span>CoCode</span><code data-version="cocode">v1.0.7</code></a
+              >
+            </div>
           </div>
 
           <div class="hero-stage">
@@ -377,7 +409,7 @@
                 <div class="window-bar">
                   <span class="window-dots"><i></i><i></i><i></i></span>
                   <span class="window-url"
-                    ><svg class="icon"><use href="#i-lock" /></svg>127.0.0.1:4773</span
+                    ><svg class="icon"><use href="#i-lock" /></svg>127.0.0.1:3773</span
                   >
                   <span class="window-badge" data-i18n="demo.illustrative">示意</span>
                 </div>
@@ -596,8 +628,8 @@
               </div>
               <h3 class="card-title-lg" data-i18n="caps.omo.title">依赖图驱动的​多智能体工作流</h3>
               <p data-i18n="caps.omo.description">
-                mass ulw
-                工作流用实时依赖图展示波次、关键路径、重试与错误；停止后保留暂停的节点，由你明确恢复。
+                一键发起 mass ulw
+                并行工作流，在实时依赖图查看波次、关键路径、重试与错误；停止后保留暂停节点，由你明确恢复。
               </p>
               <div class="wave-board" aria-hidden="true">
                 <div class="wave">
@@ -640,13 +672,13 @@
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
                   ><span data-i18n="caps.omo.roles"
-                    >按角色分配模型：每个智能体与类别可绑定不同模型，留空则继承主模型</span
+                    >模型档位与角色分配：支持 Daily / Obsessive 档位及按智能体、类别指定模型</span
                   >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-users" /></svg
                   ><span data-i18n="caps.omo.subagents"
-                    >原生子智能体出现在 Cox 的子智能体列表中，含角色、实际模型、任务与输出</span
+                    >单子智能体控制台：查看角色、实际模型、耗时与用量，可单独发送纠偏或停止单个子智能体</span
                   >
                 </li>
                 <li>
@@ -670,14 +702,15 @@
               </div>
               <h3 data-i18n="caps.gateway.title">跨模型连接选择模型</h3>
               <p data-i18n="caps.gateway.description">
-                OMO Native、Codex、Claude Code、Oh My Pi、Pi 和 OpenCode
-                可使用多个模型连接。每个新连接采用一种上游协议，Cox 按需转换下列协议。
+                OMO Native、Codex、Claude Code、Oh My Pi、Pi、OpenCode 和 DeepSeek Harness
+                可使用多个模型连接。Cox 按你配置的协议路由，并按需转换下列协议。
               </p>
               <div class="switchboard" aria-hidden="true">
                 <div class="sb-row">
                   <span class="sb-chip">OMO</span><span class="sb-chip">Codex</span
                   ><span class="sb-chip">Claude Code</span><span class="sb-chip">Oh My Pi</span
-                  ><span class="sb-chip">Pi</span><span class="sb-chip">OpenCode</span>
+                  ><span class="sb-chip">DeepSeek Harness</span><span class="sb-chip">Pi</span
+                  ><span class="sb-chip">OpenCode</span>
                 </div>
                 <span class="sb-link"></span>
                 <div class="sb-hub">
@@ -693,7 +726,9 @@
               <ul class="fact-list is-compact">
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-key" /></svg
-                  ><span data-i18n="caps.gateway.keys">上游密钥存于本地密钥库，轮换即时生效</span>
+                  ><span data-i18n="caps.gateway.keys"
+                    >上游密钥存于本地密钥库，轮换即时生效，自动补全 models.dev 元数据</span
+                  >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-restore" /></svg
@@ -811,12 +846,24 @@
               <h3 data-i18n="caps.more.title">为长时间工作​准备的细节</h3>
               <ul class="more-list">
                 <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-graph" /></svg
+                  ><span data-i18n="caps.more.workflows"
+                    >持久化 TypeScript 工作流：串接智能体、Webhook、PR 与人工审批，重启续跑</span
+                  >
+                </li>
+                <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg
                   ><span data-i18n="caps.more.notify">端到端加密 Web Push 与 Webhook 通知</span>
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-calendar" /></svg
                   ><span data-i18n="caps.more.schedule">单次与周期定时任务，可按指定时区运行</span>
+                </li>
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
+                  ><span data-i18n="caps.more.mcp"
+                    >按对话和项目配置 MCP 与技能，已删对话可从回收站恢复</span
+                  >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-arrow-down" /></svg
@@ -826,7 +873,9 @@
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-gauge" /></svg
-                  ><span data-i18n="caps.more.usage">订阅用量与重置时间</span>
+                  ><span data-i18n="caps.more.usage"
+                    >订阅用量、重置时间与主机 CPU/内存/磁盘负载预警</span
+                  >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-languages" /></svg
@@ -834,7 +883,7 @@
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-keyboard" /></svg
-                  ><span data-i18n="caps.more.themes">深浅主题与自定义快捷键</span>
+                  ><span data-i18n="caps.more.themes">深浅主题、图片标注与自定义快捷键</span>
                 </li>
               </ul>
             </article>
@@ -933,6 +982,26 @@
                   ></span
                 >
               </button>
+              <button
+                id="tab-automation"
+                class="workflow-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="workflow-panel"
+                tabindex="-1"
+                data-workflow="automation"
+              >
+                <span class="workflow-icon"
+                  ><svg class="icon" aria-hidden="true"><use href="#i-graph" /></svg></span
+                ><span class="workflow-tab-copy"
+                  ><strong data-i18n="feature.automation.title">持久化工作流与 PR 审阅</strong
+                  ><span data-i18n="feature.automation.description"
+                    >用 TypeScript 串接智能体、Webhook、CI
+                    与人工审批，重启后自动续跑；在工作台内直接审阅多平台 PR。</span
+                  ></span
+                >
+              </button>
             </div>
             <div
               class="workflow-panel"
@@ -950,7 +1019,7 @@
               <div class="workflow-views">
                 <div class="workflow-view" data-workflow-view="providers">
                   <div class="view-heading">
-                    <span data-i18n="feature.providers.viewTitle">智能体实例</span><code>6</code>
+                    <span data-i18n="feature.providers.viewTitle">智能体实例</span><code>8</code>
                   </div>
                   <div class="instance">
                     <span class="agent-avatar"
@@ -995,6 +1064,22 @@
                   <div class="instance">
                     <span class="agent-avatar"
                       ><svg class="icon"><use href="#i-layers" /></svg></span
+                    ><span class="instance-name">DeepSeek Harness</span
+                    ><span class="instance-kind" data-i18n="feature.providers.kind7"
+                      >ACP · 绑定模型服务</span
+                    ><span class="instance-status" data-i18n="feature.providers.ready">可用</span>
+                  </div>
+                  <div class="instance">
+                    <span class="agent-avatar"
+                      ><svg class="icon"><use href="#i-terminal" /></svg></span
+                    ><span class="instance-name">Grok Build 2.x</span
+                    ><span class="instance-kind" data-i18n="feature.providers.kind8"
+                      >官方 CLI · 受管更新</span
+                    ><span class="instance-status" data-i18n="feature.providers.ready">可用</span>
+                  </div>
+                  <div class="instance">
+                    <span class="agent-avatar"
+                      ><svg class="icon"><use href="#i-layers" /></svg></span
                     ><span class="instance-name">OpenCode</span
                     ><span class="instance-kind" data-i18n="feature.providers.kind5">本地配置</span
                     ><span class="instance-status" data-i18n="feature.providers.ready">可用</span>
@@ -1002,7 +1087,7 @@
                   <div class="view-footnote">
                     <svg class="icon"><use href="#i-plus" /></svg
                     ><span data-i18n="feature.providers.add"
-                      >不预置任何智能体：按需添加、排序、删除，并配置自定义模型</span
+                      >不预置任何智能体：按需添加、支持 ACP Registry、排序、删除与自定义模型</span
                     >
                   </div>
                 </div>
@@ -1120,6 +1205,60 @@
                     <div><span class="t-prompt">$</span> <span class="t-cursor"></span></div>
                   </div>
                 </div>
+                <div class="workflow-view" data-workflow-view="automation" hidden>
+                  <div class="view-heading">
+                    <span data-i18n="feature.automation.viewTitle"
+                      >持久化工作流 · release-gate.ts</span
+                    ><code>step 3/4</code>
+                  </div>
+                  <div class="review-meta">
+                    <span class="chip"
+                      ><svg class="icon"><use href="#i-branch" /></svg>PR #142</span
+                    ><span class="chip">GitHub</span><span class="chip">GitLab</span
+                    ><span class="chip">Forgejo</span><span class="chip">Azure DevOps</span>
+                  </div>
+                  <div class="checkpoints">
+                    <div class="checkpoint is-done">
+                      <svg class="icon"><use href="#i-check" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step1">拉取 PR 差异与 CI 日志</strong
+                        ><small data-i18n="feature.automation.step1detail"
+                          >行级评审草稿已保存 · 命中步骤缓存 14s</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-check" /></svg>
+                    </div>
+                    <div class="checkpoint is-done">
+                      <svg class="icon"><use href="#i-check" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step2">隔离工作树回归测试</strong
+                        ><small data-i18n="feature.automation.step2detail"
+                          >pnpm test · 38 项通过 · 结果已落盘</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-check" /></svg>
+                    </div>
+                    <div class="checkpoint is-current">
+                      <svg class="icon"><use href="#i-flag" /></svg>
+                      <div>
+                        <strong data-i18n="feature.automation.step3"
+                          >ask("ship") · 等待人工确认</strong
+                        ><small data-i18n="feature.automation.step3detail"
+                          >服务重启后从当前步骤续跑，不重复执行已完成节点</small
+                        >
+                      </div>
+                      <svg class="icon checkpoint-mark"><use href="#i-restore" /></svg>
+                    </div>
+                  </div>
+                  <div class="steer-box">
+                    <span data-i18n="feature.automation.prompt"
+                      >CI 已全绿，是否合并 PR #142 并触发发布？</span
+                    ><span class="mq-steer"
+                      ><svg class="icon"><use href="#i-check" /></svg
+                      ><span data-i18n="feature.automation.approve">批准继续</span></span
+                    >
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1139,14 +1278,37 @@
                 <a
                   class="button button-primary"
                   href="https://github.com/doublepi123/cox/releases?q=%22Cox+Mobile%22"
+                  data-mobile-primary
                   ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
                   ><span data-i18n="mobile.download">下载 Cox Mobile</span
-                  ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#i-arrow-up-right" data-mobile-primary-icon /></svg
                 ></a>
                 <a class="button button-secondary" href="cocode/"
                   ><span data-i18n="mobile.cocodeCta">探索 CoCode</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg
                 ></a>
+              </div>
+              <div class="download-links">
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/Cox-Mobile-android.apk"
+                  data-mobile-apk
+                  >Android APK</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/Cox-Mobile-ios.ipa"
+                  data-mobile-ios
+                  >iOS IPA</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/MOBILE-SHA256SUMS.txt"
+                  >SHA-256</a
+                >
+                <a
+                  href="https://github.com/doublepi123/cox/releases?q=%22Cox+Mobile%22"
+                  data-i18n="mobile.releaseNotes"
+                  >发布说明</a
+                >
               </div>
               <p class="mobile-platforms" data-i18n="mobile.platforms">
                 iOS 17+（IPA）· Android 8+（APK）
@@ -1452,16 +1614,66 @@
               macOS 和 Windows 客户端自带运行环境。组合包已包含 Cox
               后端。仅客户端版在首次本地连接时联网安装 Cox。
             </p>
+            <div class="desktop-flavor">
+              <span
+                class="demo-switch-label"
+                id="desktop-flavor-label"
+                data-i18n="desktop.flavorLabel"
+                >安装包类型</span
+              >
+              <div class="segmented" role="group" aria-labelledby="desktop-flavor-label">
+                <button type="button" data-desktop-flavor="bundled" aria-pressed="true">
+                  <span data-i18n="desktop.flavorBundled">含 Cox 后端</span>
+                </button>
+                <button
+                  type="button"
+                  data-desktop-flavor="client-only"
+                  aria-pressed="false"
+                  tabindex="-1"
+                >
+                  <span data-i18n="desktop.flavorClient">仅客户端</span>
+                </button>
+              </div>
+            </div>
             <div class="desktop-downloads">
               <a
                 class="button button-primary"
                 href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                data-desktop-primary
                 ><svg class="icon" aria-hidden="true"><use href="#i-monitor" /></svg
                 ><span data-i18n="desktop.download">下载桌面版</span
-                ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+                ><svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-up-right" data-desktop-primary-icon /></svg
               ></a>
               <span class="desktop-platforms" data-i18n="desktop.platforms"
                 >macOS Apple Silicon / Intel · Windows x64</span
+              >
+            </div>
+            <div class="download-links" data-desktop-links>
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-arm64.dmg"
+                data-dl-target="mac-arm64"
+                >macOS Apple Silicon (.dmg)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-mac-x64.dmg"
+                data-dl-target="mac-x64"
+                >macOS Intel (.dmg)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/Cox-Desktop-win-x64.exe"
+                data-dl-target="win-x64"
+                >Windows x64 (.exe)</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/download/cox-desktop-latest/DESKTOP-SHA256SUMS.txt"
+                data-dl-checksums
+                >SHA-256</a
+              >
+              <a
+                href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
+                data-i18n="desktop.releaseNotes"
+                >发布说明</a
               >
             </div>
             <p class="desktop-note" data-i18n="desktop.note">
@@ -1513,10 +1725,10 @@
                 ><svg class="icon" aria-hidden="true"><use href="#i-pointer" /></svg
               ></span>
               <div>
-                <h3 data-i18n="desktop.feature4.title">macOS 电脑操控（实验室）</h3>
+                <h3 data-i18n="desktop.feature4.title">macOS 与 Windows 电脑操控（实验室）</h3>
                 <p data-i18n="desktop.feature4.description">
-                  在“实验室”中启用后，支持 MCP
-                  工具的智能体可以截屏、操作窗口和输入。设置页逐项引导屏幕录制与辅助功能权限，每个操作归属于各自的线程，可随时统一停止。
+                  在“实验室”中启用后，智能体可在后台截屏、操作窗口和关联
+                  Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。
                 </p>
               </div>
             </article>
@@ -1733,10 +1945,11 @@
           </h2>
           <p data-i18n="closing.description">开源、本地运行、由你掌控。</p>
           <div class="closing-actions">
-            <a class="button button-primary" href="#desktop"
+            <a class="button button-primary" href="#desktop" data-closing-primary
               ><span data-i18n="closing.cta">下载 Cox 桌面版</span
-              ><svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg></a
-            ><a class="button button-secondary" href="#mobile"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#i-arrow-right" data-closing-primary-icon /></svg></a
+            ><a class="button button-secondary" href="#mobile" data-closing-mobile
               ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
               ><span data-i18n="closing.mobileCta">获取移动端客户端</span></a
             ><a class="button button-ghost" href="https://github.com/doublepi123/cox"
@@ -1762,6 +1975,10 @@
         </div>
         <nav class="footer-links" aria-label="页脚链接" data-i18n-aria="footer.label">
           <a href="https://github.com/doublepi123/cox" data-i18n="footer.source">源码</a
+          ><a
+            href="https://github.com/doublepi123/cox/tree/main/docs/user"
+            data-i18n="footer.guides"
+            >功能指南</a
           ><a href="https://github.com/doublepi123/cox/releases" data-i18n="footer.releases"
             >版本发布</a
           ><a

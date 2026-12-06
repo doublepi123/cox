@@ -12954,7 +12954,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       subagent === undefined ||
       subagent.runId !== command.runId ||
       subagent.origin !== "provider_native" ||
-      subagent.driver !== "claudeAgent" ||
+      (subagent.driver !== "claudeAgent" && subagent.driver !== "omo") ||
+      (subagent.driver === "omo" &&
+        (subagent.workflow !== undefined || subagent.nativeTaskRef?.driver !== "omo")) ||
       subagent.nativeTaskRef?.strength !== "strong" ||
       subagent.nativeTaskRef.nativeId === null
     ) {
@@ -12974,6 +12976,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       providerThread?.providerSessionId == null ||
       providerTurn === undefined ||
+      (subagent.driver === "omo" &&
+        (providerThread.id !== subagent.providerThreadId ||
+          providerThread.id !== projection.thread.activeProviderThreadId ||
+          providerThread.appThreadId !== command.threadId)) ||
       providerThread.driver !== subagent.driver ||
       providerThread.providerInstanceId !== subagent.providerInstanceId
     ) {

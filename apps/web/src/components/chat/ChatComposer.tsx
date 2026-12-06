@@ -1,3 +1,4 @@
+import { OmoWorkflowStarter } from "./OmoWorkflowStarter";
 import { useTranslation } from "../../i18n";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -3721,6 +3722,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {composerAttachmentFileList}
 
+              {selectedProvider === "omo" &&
+              multipleModelSelections === null &&
+              canOperateThread &&
+              !isComposerCollapsedMobile &&
+              !isEditingQueuedMessage &&
+              !isComposerApprovalState &&
+              !activePendingProgress ? (
+                <div className="px-2 pb-1">
+                  <OmoWorkflowStarter onEditDraft={editPromptFromTraitsStable} />
+                </div>
+              ) : null}
               <div className="relative">
                 {previewFile ? (
                   <ComposerFilePreviewDialog

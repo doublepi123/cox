@@ -478,6 +478,10 @@ it.layer(layer)("model service gateway", (it) => {
           yield* fs.readFileString(String(h.config.agentDir) + "/models.json"),
         );
         expect(h.config.model).toBe(secondaryId);
+        expect(h.config.modelServiceUpstreamIds).toEqual({
+          [`cox/${primaryId}`]: modelId,
+          [`cox/${secondaryId}`]: modelId,
+        });
         expect(native.providers.cox.models).toEqual([
           expect.objectContaining({ id: primaryId, api: "openai-completions" }),
           expect.objectContaining({ id: secondaryId, api: "anthropic-messages" }),

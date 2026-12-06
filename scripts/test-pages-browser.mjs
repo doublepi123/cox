@@ -16,6 +16,8 @@ const contentTypes = {
   js: "text/javascript",
   svg: "image/svg+xml",
   png: "image/png",
+  txt: "text/plain",
+  xml: "application/xml",
 };
 
 test("website works under a project subpath on desktop and phones without contacting an agent", async () => {
@@ -156,11 +158,11 @@ test("website works under a project subpath on desktop and phones without contac
     assert.equal(await page.locator("[data-workflow-view='review']").isVisible(), true);
     await page.getByRole("tab", { name: /不必等待/ }).press("End");
     assert.equal(
-      await page.locator("[data-workflow='terminal']").getAttribute("aria-selected"),
+      await page.locator("[data-workflow='automation']").getAttribute("aria-selected"),
       "true",
     );
-    assert.equal(await page.locator("[data-workflow-view='terminal']").isVisible(), true);
-    await page.getByRole("tab", { name: /终端与 Git/ }).press("Home");
+    assert.equal(await page.locator("[data-workflow-view='automation']").isVisible(), true);
+    await page.getByRole("tab", { name: /持久化工作流/ }).press("Home");
     assert.equal(
       await page.locator("[data-workflow='providers']").getAttribute("aria-selected"),
       "true",
@@ -169,6 +171,20 @@ test("website works under a project subpath on desktop and phones without contac
     await page.getByRole("tab", { name: /终端与 Git/ }).click();
     assert.equal(await page.locator("[data-workflow-view='terminal']").isVisible(), true);
     await page.getByRole("tab", { name: /你的智能体/ }).click();
+    assert.match(
+      await page.locator('[data-dl-target="mac-arm64"]').getAttribute("href"),
+      /Cox-Desktop-mac-arm64\.dmg$/,
+    );
+    await page.locator('[data-desktop-flavor="client-only"]').click();
+    assert.equal(
+      await page.locator('[data-desktop-flavor="client-only"]').getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.match(
+      await page.locator('[data-dl-target="mac-arm64"]').getAttribute("href"),
+      /Cox-Desktop-client-only-mac-arm64\.dmg$/,
+    );
+    await page.locator('[data-desktop-flavor="bundled"]').click();
     await page.locator("[data-copy]").first().click();
     assert.equal(await page.evaluate(() => window.copiedCommand), "npx @doublepi123/cox@latest");
     assert.match(await page.getByRole("status").textContent(), /已复制/);
@@ -333,11 +349,11 @@ test("website works under a project subpath on desktop and phones without contac
     );
     assert.equal(
       await page.locator('.hero a:has([data-i18n="hero.download"])').getAttribute("href"),
-      "https://github.com/doublepi123/co_code/releases",
+      "https://github.com/doublepi123/co_code/releases/latest/download/CoCode.apk",
     );
     assert.equal(
       await page.locator('.hero a:has([data-i18n="hero.ios"])').getAttribute("href"),
-      "https://github.com/doublepi123/co_code/releases?q=%22CoCode+iOS%22",
+      "https://github.com/doublepi123/co_code/releases/download/cocode-ios-latest/CoCode-unsigned.ipa",
     );
     const cocodeTheme = page.locator("[data-theme-toggle]");
     await cocodeTheme.click();
@@ -378,7 +394,7 @@ test("website works under a project subpath on desktop and phones without contac
     }
     await page.reload();
     assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
-    await page.locator(".hero .button-secondary").click();
+    await page.locator('.hero a:has([data-i18n="hero.cox"])').click();
     assert.equal(page.url(), `${origin}/cox/#desktop`);
     assert.deepEqual(errors, []);
     await context.close();
@@ -447,6 +463,57 @@ test("website works under a project subpath on desktop and phones without contac
     assert.ok(latticeSize.width > 0 && latticeSize.height > 0, JSON.stringify(latticeSize));
     assert.deepEqual(reducedErrors, []);
     await reduced.close();
+
+    for (const profile of [
+      {
+        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
+        platform: "Win32",
+        expectedHero: /Cox-Desktop-win-x64\.exe$/,
+        expectedDesktopClient: /Cox-Desktop-client-only-win-x64\.exe$/,
+        intelVisible: false,
+      },
+      {
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.2 Safari/605.1.15",
+        platform: "MacIntel",
+        expectedHero: /Cox-Desktop-mac-arm64\.dmg$/,
+        expectedDesktopClient: /Cox-Desktop-client-only-mac-arm64\.dmg$/,
+        intelVisible: true,
+      },
+      {
+        ua: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36",
+        platform: "Linux armv8l",
+        expectedHero: /Cox-Mobile-android\.apk$/,
+        expectedDesktopClient: null,
+        intelVisible: false,
+      },
+    ]) {
+      const osCtx = await browser.newContext({ locale: "zh-CN", userAgent: profile.ua });
+      await osCtx.route("**/*", (route) =>
+        route.request().url().startsWith(`${origin}/`) ? route.continue() : route.abort(),
+      );
+      await osCtx.addInitScript((plat) => {
+        Object.defineProperty(navigator, "platform", { configurable: true, get: () => plat });
+        Object.defineProperty(navigator, "userAgentData", {
+          configurable: true,
+          get: () => undefined,
+        });
+      }, profile.platform);
+      const osPage = await osCtx.newPage();
+      await osPage.goto(`${origin}/cox/`);
+      assert.match(
+        await osPage.locator("[data-hero-primary]").getAttribute("href"),
+        profile.expectedHero,
+      );
+      assert.equal(await osPage.locator("[data-hero-intel]").isVisible(), profile.intelVisible);
+      if (profile.expectedDesktopClient) {
+        await osPage.locator('[data-desktop-flavor="client-only"]').click();
+        assert.match(
+          await osPage.locator("[data-desktop-primary]").getAttribute("href"),
+          profile.expectedDesktopClient,
+        );
+      }
+      await osCtx.close();
+    }
   } finally {
     await browser?.close();
     if (server.listening) await new Promise((resolve) => server.close(resolve));

@@ -5,7 +5,9 @@ import type {
 } from "@t3tools/contracts";
 
 export type OmoDagGraph = OrchestrationV2WorkflowGraph;
-export type OmoDagGraphNode = OmoDagGraph["nodes"][number];
+export type OmoDagGraphNode = OmoDagGraph["nodes"][number] & {
+  readonly subagentId?: OrchestrationV2Subagent["id"];
+};
 export type OmoDagNodeState = OmoDagGraphNode["state"];
 export type OmoDagRunStatus = OmoDagGraph["status"];
 
@@ -16,6 +18,7 @@ export type OmoDagProjectionSubagent = Pick<
   | "origin"
   | "driver"
   | "providerInstanceId"
+  | "providerThreadId"
   | "childThreadId"
   | "nativeTaskRef"
   | "model"
@@ -34,10 +37,10 @@ export type OmoDagRun = Omit<OmoDagGraph, "nodes"> & {
 };
 
 function nativeTaskKey(
-  subagent: Pick<OmoDagProjectionSubagent, "providerInstanceId" | "threadId">,
+  subagent: Pick<OmoDagProjectionSubagent, "providerInstanceId" | "providerThreadId" | "threadId">,
   taskId: string,
 ): string {
-  return `${subagent.providerInstanceId}\0${subagent.threadId}\0${taskId}`;
+  return `${subagent.providerInstanceId}\0${subagent.threadId}\0${subagent.providerThreadId ?? ""}\0${taskId}`;
 }
 
 export function deriveOmoDagRuns(
@@ -80,6 +83,7 @@ export function deriveOmoDagRuns(
           ...node,
           model: resolved?.model ?? node.model ?? undefined,
           childThreadId: resolved?.childThreadId ?? undefined,
+          ...(resolved === undefined ? {} : { subagentId: resolved.id }),
           progress: node.progress ?? resolved?.progress ?? undefined,
           ...(node.lastError === undefined &&
           node.state === "failed" &&

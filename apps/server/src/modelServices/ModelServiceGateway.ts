@@ -643,7 +643,14 @@ export const make = Effect.gen(function* () {
               provider: "cox",
               model: selected,
               apiKey: "",
-              ...(instance.driver === "omo" ? { modelServiceManaged: true } : {}),
+              ...(instance.driver === "omo"
+                ? {
+                    modelServiceManaged: true,
+                    modelServiceUpstreamIds: Object.fromEntries(
+                      activeModels.map((model) => ["cox/" + model.id, model.upstreamModel.id]),
+                    ),
+                  }
+                : {}),
             });
           }
           if (instance.driver === "omp") {

@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstallState,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -59,6 +60,7 @@ function instance(kind = driver, id = instanceId): ProviderInstance {
 const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function* (
   input: {
     instance?: ProviderInstance;
+    provider?: ServerProvider;
     settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
@@ -76,6 +78,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       listInstances: Effect.succeed([configured]),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
+      getProviders: Effect.succeed(input.provider ? [input.provider] : []),
       refreshInstance: () =>
         Effect.sync(() => {
           calls.push("refresh");
@@ -146,6 +149,81 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
 });
 
 describe("provider installation routing", () => {
+  it.effect.each([
+    { source: "managed", version: "v1.0.0", latestStatus: "supported", allowed: true },
+    { source: "local", version: "1.0.0", latestStatus: "supported", allowed: false },
+    { source: "managed", version: "1.0.1", latestStatus: "supported", allowed: false },
+    { source: "managed", version: "1.0.0", latestStatus: "unsupported", allowed: false },
+  ] as const)(
+    "routes a list update only for an eligible managed runtime ($source, $version, $latestStatus)",
+    ({ source, version, latestStatus, allowed }) =>
+      Effect.gen(function* () {
+        const kind = ProviderDriverKind.make("omo");
+        const id = ProviderInstanceId.make("omo");
+        const current: ProviderInstallState = {
+          ...state,
+          driver: kind,
+          source,
+          installedVersion: "1.0.0",
+        };
+        const harness = yield* makeHarness({
+          instance: {
+            instanceId: id,
+            driverKind: kind,
+            enabled: true,
+            continuationIdentity: { driverKind: kind, continuationKey: id },
+            displayName: undefined,
+            get snapshot(): never {
+              throw new Error("Unexpected snapshot access");
+            },
+            get orchestrationAdapter(): never {
+              throw new Error("Unexpected session start");
+            },
+            get textGeneration(): never {
+              throw new Error("Unexpected model call");
+            },
+            installation: {
+              start: Effect.succeed({ ...current, phase: "downloading" }),
+              cancel: () => Effect.succeed(current),
+              changes: Stream.succeed(current),
+            },
+          },
+          provider: {
+            instanceId: id,
+            driver: kind,
+            enabled: true,
+            installed: true,
+            version,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-12-06T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+            setup: { canInstall: true, canAuthenticate: false },
+            versionAdvisory: {
+              status: "behind_latest",
+              currentVersion: version,
+              latestVersion: "1.1.0",
+              updateCommand: null,
+              canUpdate: false,
+              checkedAt: "2026-12-06T00:00:00.000Z",
+              message: null,
+            },
+            compatibilityAdvisory: {
+              status: "supported",
+              recommendedVersion: null,
+              recommendedRange: null,
+              latestVersionStatus: latestStatus,
+              message: null,
+            },
+          },
+        });
+        const update = harness.router.start({ instanceId: id, updateManagedOnly: true });
+        if (allowed) assert.strictEqual((yield* update).phase, "downloading");
+        else assert.include((yield* Effect.flip(update)).detail, "does not have an eligible");
+      }).pipe(Effect.scoped),
+  );
   it.effect.each([
     { binaryPath: "codex", succeeds: true },
     { binaryPath: "/external/codex", succeeds: false },

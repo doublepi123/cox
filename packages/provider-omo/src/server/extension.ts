@@ -11,6 +11,11 @@ import { OMO_MEMORY_SOURCE } from "./memory.ts";
 import { OMO_MODEL_TIMING_SOURCE } from "./modelTiming.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type { ModelSelection } from "@t3tools/contracts";
+import {
+  OMO_MODEL_PROFILE_CANDIDATES,
+  OMO_MODEL_PROFILE_LABELS,
+  resolveOmoModelProfile,
+} from "../modelProfiles.ts";
 
 export function omoSessionSelection(selection: ModelSelection) {
   return {
@@ -31,6 +36,10 @@ ${OMO_RUNTIME_ASSETS_SOURCE}
 ${OMO_MEMORY_SOURCE}
 ${OMO_MODEL_TIMING_SOURCE}
 
+const profiles = ${JSON.stringify(OMO_MODEL_PROFILE_CANDIDATES)};
+const profileLabels = ${JSON.stringify(OMO_MODEL_PROFILE_LABELS)};
+const resolveModelProfile = ${resolveOmoModelProfile.toString()};
+
 const excluded = new Set([
   "config-startup", "config-watch", "model-profile", "onboarding", "onboarding-scan",
   "side-panel", "telemetry", "device-service", "feedback", "thread",
@@ -48,6 +57,30 @@ export default async function coxOmo(pi) {
   const allowed = new Set(JSON.parse(process.env.COX_OMO_ALLOWED_MODELS || "[]"));
   let selectionError;
   let selectionBaseline;
+  let profileContext;
+  let activeProfile;
+  const clearProfile = () => { profileContext = undefined; activeProfile = undefined; };
+  pi.on("session_before_switch", clearProfile);
+  pi.on("session_shutdown", clearProfile);
+  pi.rpc.handle("cox.omo.apply-profile", async data => {
+    const ctx = profileContext;
+    const profile = data?.profile;
+    if (!ctx || !Object.hasOwn(profiles, profile) ||
+        (await ctx.sessionManager.getEntries()).some(entry => entry.type === "message"))
+      return { applied: false, message: "OmO profiles can only select a model for a fresh chat." };
+    const selected = resolveModelProfile(profiles[profile], await ctx.modelRegistry.getAvailable(),
+      managed ? allowed : undefined, JSON.parse(process.env.COX_OMO_PROFILE_UPSTREAM_IDS || "{}"));
+    if (!selected)
+      return { applied: false, message: "No available model in this OmO instance matches " + profileLabels[profile] + ". Choose a specific model, or connect a matching model in this instance." };
+    if (!(await pi.setSessionModel(selected.model)))
+      return { applied: false, message: "OmO could not select the profile model. Choose a specific model to continue." };
+    pi.setSessionThinkingLevel(selected.thinking);
+    const thinking = pi.getThinkingLevel?.();
+    if (thinking !== selected.thinking)
+      return { applied: false, message: "OmO did not apply the profile's thinking level. Choose a specific model to continue." };
+    activeProfile = { profile, model: selected.model, thinking };
+    return { applied: true };
+  });
   pi.rpc.handle("cox.omo.prepare", async data => {
     process.env.COX_OMO_SESSION_SELECTION = JSON.stringify(data);
     return { prepared: true };
@@ -55,6 +88,8 @@ export default async function coxOmo(pi) {
   pi.on("session_start", async (event, ctx) => {
     if (event.reason === "reload") return;
     selectionError = undefined;
+    activeProfile = undefined;
+    profileContext = ctx;
     selectionBaseline = { model: ctx.model, thinkingLevel: pi.getThinkingLevel?.() };
     try {
       const selection = JSON.parse(process.env.COX_OMO_SESSION_SELECTION || "{}");
@@ -178,6 +213,13 @@ export default async function coxOmo(pi) {
     }
     if (!pi.getPermissionPreset?.()) throw new Error("OMO Native's permission system is not active.");
     await pi.session.persistHeaderNow();
+    if (activeProfile) {
+      const { profile, model, thinking } = activeProfile;
+      const current = ctx.model?.provider === model.provider && ctx.model?.id === model.id &&
+        pi.getThinkingLevel?.() === thinking;
+      ctx.ui.setStatus("cox-omo-model-profile", current ?
+        profileLabels[profile] + ": " + (model.name || model.id) + " · " + thinking : undefined);
+    }
     if (process.env.COX_OMO_MANAGED_MODELS === "1" && ctx.model?.provider !== "cox")
       throw new Error("This OMO Native instance must use a model from its Cox model service binding.");
     if (ctx.model?.provider && ctx.model?.id) {

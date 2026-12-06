@@ -20,6 +20,10 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironmentProviders: (() => new Map([[environmentId, [provider, omoProvider]]])) as never,
 }));
 
+vi.mock(import("./OmoSubagentConsole"), () => ({
+  OmoSubagentConsole: ({ subagentId }) => <div data-testid="subagent-console">{subagentId}</div>,
+}));
+
 import { act, fakeTimers, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/language";
@@ -184,12 +188,14 @@ it("keeps native task details and terminal output available without a child thre
   const toggle = screen.getByRole("button", { name: "Details for subagent atlas" });
   const details = document.getElementById(toggle.element().getAttribute("aria-controls")!)!;
   expect(details.hidden).toBe(true);
+  expect(screen.getByTestId("subagent-console").query()).toBeNull();
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(toggle).toHaveAccessibleDescription("Running Native OMO · raw-model-name");
   await userEvent.tab();
   await expect.element(toggle).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(details.hidden).toBe(false);
+  await expect.element(screen.getByTestId("subagent-console")).toHaveTextContent("atlas");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   await expect.element(screen.getByText(task, { exact: true })).toBeVisible();
   const values = details.querySelectorAll("dd");

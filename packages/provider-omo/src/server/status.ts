@@ -26,6 +26,7 @@ import {
 import type { OmoSettings } from "../settings.ts";
 import { buildOmoLaunch } from "./extension.ts";
 import { makeOmoRpcConnection, OMO_STARTUP_TIMEOUT_MS } from "./runtime.ts";
+import { OMO_MODEL_PROFILE_LABELS } from "../modelProfiles.ts";
 import { OMO_MINIMUM_VERSION, isSupportedOmoVersion } from "./configuration.ts";
 
 const presentation = {
@@ -48,12 +49,16 @@ function modelsFromSettings(
   discovered: ReadonlyArray<ServerProviderModel> = [],
 ) {
   return providerModelsFromSettings(
-    settings.modelServiceManaged
+    settings.modelServiceManaged && settings.modelProfile === "manual"
       ? discovered
       : [
           {
             slug: "default",
-            name: "OMO default",
+            name:
+              settings.modelProfile === "manual"
+                ? "OMO default"
+                : `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`,
+            ...(settings.modelProfile === "manual" ? {} : { isDefault: true }),
             isCustom: false,
             capabilities: EMPTY_PI_MODEL_CAPABILITIES,
           },

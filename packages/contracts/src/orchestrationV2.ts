@@ -4000,6 +4000,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorkflowScript: "orchestration.getWorkflowScript",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  omoSubagentConsole: "orchestration.omoSubagentConsole",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -4412,6 +4413,46 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
   }
 }
 
+const OmoSubagentConsoleTarget = { threadId: ThreadId, subagentId: NodeId };
+export const OrchestrationV2OmoSubagentConsoleInput = Schema.Union([
+  Schema.Struct({ ...OmoSubagentConsoleTarget, action: Schema.Literal("inspect") }),
+  Schema.Struct({
+    ...OmoSubagentConsoleTarget,
+    action: Schema.Literal("send"),
+    message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32_000)),
+  }),
+]);
+export type OrchestrationV2OmoSubagentConsoleInput =
+  typeof OrchestrationV2OmoSubagentConsoleInput.Type;
+
+export const OrchestrationV2OmoSubagentConsoleResult = Schema.Struct({
+  canSend: Schema.Boolean,
+  canStop: Schema.Boolean,
+  transcript: Schema.optional(
+    Schema.Struct({
+      entries: Schema.Array(
+        Schema.Struct({
+          index: Schema.Int,
+          kind: Schema.Literals(["assistant", "tool", "error"]),
+          text: Schema.String,
+          toolName: Schema.optional(Schema.String),
+          isError: Schema.optional(Schema.Boolean),
+        }),
+      ),
+      truncated: Schema.Boolean,
+    }),
+  ),
+  totalTokens: Schema.optional(Schema.Int),
+  outputTokens: Schema.optional(Schema.Int),
+});
+export type OrchestrationV2OmoSubagentConsoleResult =
+  typeof OrchestrationV2OmoSubagentConsoleResult.Type;
+
+export class OrchestrationV2OmoSubagentConsoleError extends Schema.TaggedError<OrchestrationV2OmoSubagentConsoleError>()(
+  "OrchestrationV2OmoSubagentConsoleError",
+  { message: Schema.String },
+) {}
+
 export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
@@ -4636,6 +4677,10 @@ export const OrchestrationV2RpcSchemas = {
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,
     output: Schema.Void,
+  },
+  omoSubagentConsole: {
+    input: OrchestrationV2OmoSubagentConsoleInput,
+    output: OrchestrationV2OmoSubagentConsoleResult,
   },
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,

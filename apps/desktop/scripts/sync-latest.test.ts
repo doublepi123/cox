@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { desktopLatestNotes, desktopLatestTag, syncDesktopLatest } from "./sync-latest.ts";
+import {
+  desktopLatestNotes,
+  desktopLatestTag,
+  resolveDesktopLatestBundle,
+  syncDesktopLatest,
+} from "./sync-latest.ts";
 import { parseClientUpdateFeed } from "../src/client-updates.ts";
 
 const commit = "1234567890abcdef1234567890abcdef12345678";
@@ -234,5 +239,67 @@ describe("rolling desktop download release", () => {
       "roll the desktop update feed back",
     );
     expect(options.publishFeed).not.toHaveBeenCalled();
+  });
+
+  it("selects newer combination installers published on a Cox vX.Y.Z release and maps rolling alias filenames", async () => {
+    const { api, source, options } = fixture(true);
+    const publishRollingAssets = vi.fn(async () => {});
+    const coxRelease = {
+      tag_name: "v0.2.66",
+      draft: false,
+      prerelease: false,
+      assets: [
+        "DESKTOP-SHA256SUMS-client-0.2.3-cox-0.2.66.txt",
+        "cox-desktop-0.2.3-cox-0.2.66-mac-arm64.dmg",
+        "cox-desktop-0.2.3-cox-0.2.66-mac-arm64.dmg.sha256",
+        "cox-desktop-0.2.3-cox-0.2.66-mac-x64.dmg",
+        "cox-desktop-0.2.3-cox-0.2.66-mac-x64.dmg.sha256",
+        "cox-desktop-0.2.3-cox-0.2.66-win-x64.exe",
+        "cox-desktop-0.2.3-cox-0.2.66-win-x64.exe.sha256",
+      ].map((name) => ({ name, size: 120 })),
+    };
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path.startsWith("releases?") ? [source, coxRelease] : original(path, method, body),
+    );
+    const resolved = resolveDesktopLatestBundle(source, [source, coxRelease]);
+    expect(resolved.bundledTag).toBe("v0.2.66");
+    expect(resolved.backendVersion).toBe("0.2.66");
+    await syncDesktopLatest(api, { ...options, publishRollingAssets });
+    expect(api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body).toContain(
+      "releases/download/v0.2.66/cox-desktop-0.2.3-cox-0.2.66-mac-arm64.dmg",
+    );
+    expect(publishRollingAssets).toHaveBeenCalledWith([
+      {
+        releaseTag: "v0.2.66",
+        sourceName: "cox-desktop-0.2.3-cox-0.2.66-mac-arm64.dmg",
+        targetName: "Cox-Desktop-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "v0.2.66",
+        sourceName: "cox-desktop-0.2.3-cox-0.2.66-mac-x64.dmg",
+        targetName: "Cox-Desktop-mac-x64.dmg",
+      },
+      {
+        releaseTag: "v0.2.66",
+        sourceName: "cox-desktop-0.2.3-cox-0.2.66-win-x64.exe",
+        targetName: "Cox-Desktop-win-x64.exe",
+      },
+      {
+        releaseTag: "desktop-v0.2.3",
+        sourceName: "cox-desktop-0.2.3-client-only-mac-arm64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.3",
+        sourceName: "cox-desktop-0.2.3-client-only-mac-x64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-x64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.3",
+        sourceName: "cox-desktop-0.2.3-client-only-win-x64.exe",
+        targetName: "Cox-Desktop-client-only-win-x64.exe",
+      },
+    ]);
   });
 });

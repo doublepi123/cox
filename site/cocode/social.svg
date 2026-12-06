@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <radialGradient id="amber-glow" cx="300" cy="-60" r="660" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#efc56f" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#efc56f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lime-glow" cx="920" cy="340" r="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b7ed81" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#b7ed81" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="dot-fade" cx="320" cy="40" r="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floor-fade" x1="0" x2="0" y1="380" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <mask id="dot-mask"><rect width="1200" height="630" fill="url(#dot-fade)"/></mask>
+    <mask id="floor-mask"><rect y="380" width="1200" height="250" fill="url(#floor-fade)"/></mask>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#fff" fill-opacity="0.12"/>
+    </pattern>
+    <linearGradient id="accent" x1="68" x2="540" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fce5b2"/>
+      <stop offset="0.5" stop-color="#efc56f"/>
+      <stop offset="1" stop-color="#b7ed81"/>
+    </linearGradient>
+    <linearGradient id="card-sheen" x1="0" x2="0" y1="54" y2="576" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.24"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.06"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="30" stdDeviation="30" flood-color="#000" flood-opacity="0.8"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="630" fill="#070908"/>
+  <rect width="1200" height="630" fill="url(#dots)" mask="url(#dot-mask)"/>
+  <g mask="url(#floor-mask)" stroke="#efc56f" stroke-opacity="0.15" fill="none">
+    <path d="M0 404H1200M0 428H1200M0 460H1200M0 500H1200M0 552H1200M0 616H1200"/>
+    <path d="M600 384-1200 630M600 384-750 630M600 384-300 630M600 384 150 630M600 384 450 630M600 384 750 630M600 384 1050 630M600 384 1500 630M600 384 1950 630M600 384 2400 630"/>
+  </g>
+  <rect width="1200" height="630" fill="url(#amber-glow)"/>
+  <rect width="1200" height="630" fill="url(#lime-glow)"/>
+
+  <g transform="translate(72 52) scale(0.75)">
+    <rect width="64" height="64" rx="15" fill="#18150f" stroke="#efc56f" stroke-opacity="0.35" stroke-width="1.4"/>
+    <rect x="17" y="10" width="30" height="44" rx="7" fill="none" stroke="#f5efe1" stroke-width="3.4"/>
+    <path d="m25 27 6 5-6 5M33 37h7" fill="none" stroke="#efc56f" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="134" y="87" fill="#f3f5ef" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="700">CoCode</text>
+
+  <rect x="72.5" y="128.5" width="358" height="31" rx="15.5" fill="#fff" fill-opacity="0.04" stroke="#fff" stroke-opacity="0.14"/>
+  <circle cx="90" cy="144" r="7" fill="#efc56f" fill-opacity="0.2"/>
+  <circle cx="90" cy="144" r="3.5" fill="#efc56f"/>
+  <text x="104" y="149" fill="#b6beb3" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">Cox on your phone · <tspan fill="#f3f5ef" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13">127.0.0.1:3773</tspan></text>
+
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="54" font-weight="700" letter-spacing="-1.6">
+    <text x="68" y="230" fill="#f3f5ef">Your coding</text>
+    <text x="68" y="294" fill="#f3f5ef">workspace,</text>
+    <text x="68" y="358" fill="url(#accent)">in your pocket.</text>
+  </g>
+
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600">
+    <rect x="72.5" y="396.5" width="184" height="31" rx="8" fill="#efc56f" fill-opacity="0.12" stroke="#efc56f" stroke-opacity="0.44"/>
+    <text x="90" y="417" fill="#fce5b2">Android · PRoot</text>
+
+    <rect x="266.5" y="396.5" width="234" height="31" rx="8" fill="#fff" fill-opacity="0.04" stroke="#fff" stroke-opacity="0.16"/>
+    <text x="284" y="417" fill="#d5ddd8">iOS Experimental · VM</text>
+
+    <rect x="72.5" y="437.5" width="188" height="31" rx="8" fill="#b7ed81" fill-opacity="0.1" stroke="#b7ed81" stroke-opacity="0.4"/>
+    <text x="90" y="458" fill="#e2ffbf">Managed by Cox</text>
+
+    <rect x="270.5" y="437.5" width="214" height="31" rx="8" fill="#fff" fill-opacity="0.04" stroke="#fff" stroke-opacity="0.16"/>
+    <text x="288" y="458" fill="#d5ddd8">No root · No jailbreak</text>
+  </g>
+
+  <rect x="72.5" y="504.5" width="380" height="50" rx="14" fill="#0e1311" stroke="#fff" stroke-opacity="0.14"/>
+  <text x="96" y="535" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17"><tspan fill="#efc56f">doublepi.dev</tspan><tspan fill="#f3f5ef">/cocode/</tspan></text>
+
+  <g filter="url(#shadow)">
+    <rect x="734" y="54" width="356" height="522" rx="44" fill="#0d110f"/>
+  </g>
+  <rect x="734.5" y="54.5" width="355" height="521" rx="43.5" fill="none" stroke="url(#card-sheen)"/>
+  <rect x="748" y="68" width="328" height="494" rx="34" fill="#080b09" stroke="#fff" stroke-opacity="0.08"/>
+  <rect x="872" y="80" width="80" height="16" rx="8" fill="#171e1a"/>
+  <text x="774" y="93" fill="#b6beb3" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">9:41</text>
+
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="774" y="132" fill="#f3f5ef" font-size="17" font-weight="700">CoCode</text>
+    <rect x="944" y="114" width="108" height="24" rx="12" fill="#b7ed81" fill-opacity="0.12" stroke="#b7ed81" stroke-opacity="0.4"/>
+    <circle cx="959" cy="126" r="3.5" fill="#b7ed81"/>
+    <text x="970" y="130" fill="#e2ffbf" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11">loopback</text>
+
+    <rect x="772" y="156" width="280" height="62" rx="14" fill="#131916" stroke="#fff" stroke-opacity="0.1"/>
+    <text x="790" y="180" fill="#8f998e" font-size="11.5">LOCAL RUNTIME</text>
+    <text x="790" y="203" fill="#f3f5ef" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.5">Alpine Linux · Cox 127.0.0.1</text>
+
+    <rect x="772" y="232" width="280" height="148" rx="14" fill="#131916" stroke="#efc56f" stroke-opacity="0.3"/>
+    <text x="790" y="256" fill="#efc56f" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">AGENTS IN COX SETTINGS</text>
+    <g font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">
+      <rect x="790" y="270" width="114" height="28" rx="8" fill="#b7ed81" fill-opacity="0.12" stroke="#b7ed81" stroke-opacity="0.42"/>
+      <text x="847" y="288" fill="#e2ffbf" text-anchor="middle">OMO Native</text>
+      <rect x="914" y="270" width="120" height="28" rx="8" fill="#1a221d" stroke="#fff" stroke-opacity="0.12"/>
+      <text x="974" y="288" fill="#f3f5ef" text-anchor="middle">Oh My Pi</text>
+      <rect x="790" y="306" width="114" height="28" rx="8" fill="#1a221d" stroke="#fff" stroke-opacity="0.12"/>
+      <text x="847" y="324" fill="#f3f5ef" text-anchor="middle">Codex</text>
+      <rect x="914" y="306" width="120" height="28" rx="8" fill="#1a221d" stroke="#fff" stroke-opacity="0.12"/>
+      <text x="974" y="324" fill="#f3f5ef" text-anchor="middle">Claude Code</text>
+      <text x="790" y="362" fill="#8f998e" font-size="11.5">+ OpenCode · Grok · Pi · Cursor SDK</text>
+    </g>
+
+    <rect x="772" y="394" width="280" height="82" rx="14" fill="#131916" stroke="#fff" stroke-opacity="0.1"/>
+    <text x="790" y="418" fill="#8f998e" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">STORAGE &amp; POWER</text>
+    <text x="790" y="441" fill="#f3f5ef" font-size="13">Private credentials · Projects only</text>
+    <text x="790" y="462" fill="#b6beb3" font-size="12.5">Idle wake-lock release on Android</text>
+
+    <rect x="772" y="492" width="280" height="44" rx="12" fill="#1a221d" stroke="#efc56f" stroke-opacity="0.35"/>
+    <circle cx="792" cy="514" r="4" fill="#efc56f"/>
+    <text x="806" y="519" fill="#f3f5ef" font-size="13" font-weight="600">Cox running on this device</text>
+    <rect x="866" y="548" width="92" height="4" rx="2" fill="#fff" fill-opacity="0.22"/>
+  </g>
+</svg>

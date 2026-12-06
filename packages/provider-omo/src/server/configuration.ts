@@ -256,6 +256,9 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
   env.COX_OMO_ALLOWED_MODELS = yield* encodeJson(
     configured.customModels.map((model) => (typeof model === "string" ? model : model.slug)),
   );
+  env.COX_OMO_PROFILE_UPSTREAM_IDS = yield* encodeJson(
+    configured.modelServiceManaged ? configured.modelServiceUpstreamIds : {},
+  );
   yield* fs.makeDirectory(agentDir, { recursive: true });
   return {
     settings: warning ? { ...configured, modelServiceWarning: warning } : configured,

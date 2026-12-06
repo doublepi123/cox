@@ -6,6 +6,8 @@ import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
@@ -517,5 +519,46 @@ it.effect("denies manual cleanup before the handler without settings permission"
       requiredPermission: AuthSettingsWriteScope,
     });
     expect(handled).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("denies an OmO subagent mutation before its handler without operate permission", () =>
+  Effect.gen(function* () {
+    const tag = ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (method): method is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => method !== tag,
+      ),
+    );
+    let calls = 0;
+    const handler = group.toLayerHandler(tag, () =>
+      Effect.sync(() => {
+        calls++;
+        return { canSend: true, canStop: true };
+      }),
+    );
+    const makeClient = (
+      scopes: ReadonlyArray<
+        typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope
+      >,
+    ) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.mergeAll(handler, RpcAuthorization.layer(scopes))),
+      );
+    const request = {
+      action: "send" as const,
+      threadId: ThreadId.make("thread:omo"),
+      subagentId: NodeId.make("node:omo-subagent"),
+      message: "Only this subagent",
+    };
+    const readOnly = yield* makeClient([AuthOrchestrationReadScope]);
+    expect(yield* readOnly[tag](request).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(calls).toEqual(0);
+    const operator = yield* makeClient([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    expect(yield* operator[tag](request)).toEqual({ canSend: true, canStop: true });
+    expect(calls).toEqual(1);
   }).pipe(Effect.scoped),
 );

@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import {
   WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
@@ -364,6 +365,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       execute: startThreadTurn,
       scheduler,
       concurrency,
+    }),
+    omoSubagentConsole: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:omo-subagent-console",
+      tag: ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole,
     }),
     interruptTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:interrupt-turn",

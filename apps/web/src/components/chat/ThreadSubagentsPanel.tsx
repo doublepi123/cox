@@ -7,7 +7,7 @@ import {
   type VisibleSubagentInstance,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
-import { ThreadId, type EnvironmentId, type ServerProvider } from "@t3tools/contracts";
+import { NodeId, ThreadId, type EnvironmentId, type ServerProvider } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   CheckCircleIcon,
@@ -27,6 +27,7 @@ import { useQuietThreadProjection } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
+import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -87,7 +88,9 @@ function SubagentInstanceRow({
   agent,
   environmentId,
   providers,
+  threadId,
 }: {
+  readonly threadId: ThreadId;
   readonly agent: VisibleSubagentInstance;
   readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -234,6 +237,15 @@ function SubagentInstanceRow({
           </button>
           <div id={detailsId} hidden={!expanded}>
             <NativeSubagentDetails agent={agent} />
+            {expanded && agent.driver === "omo" && agent.kind === "subagent" ? (
+              <OmoSubagentConsole
+                key={`${environmentId}:${threadId}:${agent.id}`}
+                threadId={threadId}
+                environmentId={environmentId}
+                subagentId={NodeId.make(agent.id)}
+                inactive={terminal}
+              />
+            ) : null}
           </div>
         </>
       ) : (
@@ -282,6 +294,7 @@ export function ThreadSubagentsPanel(props: {
             agent={agent}
             environmentId={props.environmentId}
             providers={providers}
+            threadId={props.threadId}
           />
         ))}
       </ul>

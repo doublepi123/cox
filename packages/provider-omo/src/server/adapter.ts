@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makePiAdapterV2,
+  PiRpcError,
   PiProviderCapabilitiesV2,
   type PiAdapterV2DriverEnv,
 } from "@t3tools/provider-pi/server";
@@ -56,6 +57,33 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
           connect: makeOmoRpcConnection,
           materializeExtension: materializeOmoExtension,
           buildLaunch: buildOmoLaunch,
+          prepareFreshThread: Effect.fn("OmoAdapter.prepareFreshThread")(
+            function* (connection, thread) {
+              const profile = configured.settings.modelProfile;
+              if (profile === "manual" || thread.modelSelection.model !== "default") return false;
+              const result = yield* connection.request({
+                type: "extension_request",
+                name: "cox.omo.apply-profile",
+                data: { profile },
+              });
+              if (
+                typeof result !== "object" ||
+                result === null ||
+                !("applied" in result) ||
+                result.applied !== true
+              ) {
+                const message =
+                  typeof result === "object" &&
+                  result !== null &&
+                  "message" in result &&
+                  typeof result.message === "string"
+                    ? result.message
+                    : "This OmO runtime cannot apply the model profile. Choose a specific model to continue.";
+                return yield* new PiRpcError({ operation: "apply model profile", detail: message });
+              }
+              return true;
+            },
+          ),
           prepareThread: (connection, input) =>
             connection
               .request({
@@ -64,7 +92,10 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
                 data: omoSessionSelection(input.modelSelection),
               })
               .pipe(Effect.asVoid),
-          nativeSubagents: { requestName: "cox.omo.tasks" },
+          nativeSubagents: {
+            requestName: "cox.omo.tasks",
+            consoleRequestName: "cox.omo.task-console",
+          },
           modelTimingEventName: OMO_MODEL_TIMING_EVENT,
           applyRuntimePolicy: applyOmoRuntimePolicy,
           todo: {

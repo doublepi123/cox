@@ -68,6 +68,7 @@ import {
 import { useEnvironmentSessionState } from "../../state/session";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentQuery } from "../../state/query";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import {
   ConnectionStatusDot,
@@ -567,6 +568,9 @@ export function EnvironmentProviderSettings({
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
+  const startProviderInstall = useAtomCommand(serverEnvironment.startProviderInstall, {
+    reportFailure: false,
+  });
   const uninstallAcpRegistryManagedBinary = useAtomCommand(
     serverEnvironment.uninstallAcpRegistryManagedBinary,
     { reportFailure: false },
@@ -655,6 +659,7 @@ export function EnvironmentProviderSettings({
     async (
       candidate: Pick<ProviderSettingsUpdateCandidate, "driver" | "instanceId">,
       targetVersion?: string,
+      managed = false,
     ) => {
       if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
       // Guard re-entry with a ref; deferred state updates cannot gate dispatch.
@@ -664,14 +669,19 @@ export function EnvironmentProviderSettings({
       updatingInstanceIdsRef.current.add(candidate.instanceId);
       setUpdatingProviderInstanceIds((previous) => new Set(previous).add(candidate.instanceId));
 
-      const result = await updateProvider({
-        environmentId,
-        input: {
-          provider: candidate.driver,
-          instanceId: candidate.instanceId,
-          ...(targetVersion ? { targetVersion } : {}),
-        },
-      });
+      const result = managed
+        ? await startProviderInstall({
+            environmentId,
+            input: { instanceId: candidate.instanceId, updateManagedOnly: true },
+          })
+        : await updateProvider({
+            environmentId,
+            input: {
+              provider: candidate.driver,
+              instanceId: candidate.instanceId,
+              ...(targetVersion ? { targetVersion } : {}),
+            },
+          });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -1227,6 +1237,7 @@ interface ProviderInstanceRowActions {
   readonly runProviderUpdate: (
     candidate: Pick<ProviderSettingsUpdateCandidate, "driver" | "instanceId">,
     targetVersion?: string,
+    managed?: boolean,
   ) => Promise<void>;
   readonly updateInstance: (
     instanceId: ProviderInstanceId,
@@ -1314,7 +1325,32 @@ function ProviderInstanceRow({
   const instance = explicitInstance ?? { driver };
   const retired = isRetiredProviderDriver(driver);
   const readOnly = scopeReadOnly || retired;
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canUpdate = canManageProviders && !readOnly;
   const driverOption = providerClients.get(driver);
+  const mayUpdateManaged =
+    canUpdate &&
+    liveProvider?.enabled === true &&
+    liveProvider.installed &&
+    liveProvider.setup?.canInstall === true &&
+    liveProvider.versionAdvisory?.status === "behind_latest" &&
+    liveProvider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
+    liveProvider.compatibilityAdvisory?.latestVersionStatus !== "unsupported";
+  const managedInstall = useEnvironmentQuery(
+    mayUpdateManaged
+      ? serverEnvironment.providerInstallState({ environmentId, input: { instanceId } })
+      : null,
+  );
+  const installation = managedInstall.data;
+  const hasManagedUpdate =
+    installation?.source === "managed" &&
+    installation.installedVersion !== null &&
+    liveProvider?.version?.replace(/^v/i, "") === installation.installedVersion.replace(/^v/i, "");
+  const isManagedUpdating =
+    hasManagedUpdate &&
+    (installation.phase === "downloading" ||
+      installation.phase === "extracting" ||
+      installation.phase === "verifying");
   const updateCandidate =
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||
@@ -1322,7 +1358,9 @@ function ProviderInstanceRow({
       ? liveProvider
       : undefined;
   const isInstanceUpdateRunning =
-    isUpdateDispatching || (liveProvider !== undefined && isProviderUpdateActive(liveProvider));
+    isUpdateDispatching ||
+    isManagedUpdating ||
+    (liveProvider !== undefined && isProviderUpdateActive(liveProvider));
   const hiddenModels = modelPreferences?.hiddenModels ?? NO_MODELS;
   const modelOrder = modelPreferences?.modelOrder ?? NO_MODELS;
   const favoriteModels = Arr.filterMap(favorites, (favorite) =>
@@ -1341,7 +1379,7 @@ function ProviderInstanceRow({
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
-    !readOnly &&
+    canUpdate &&
     liveProvider !== undefined &&
     Boolean(liveProvider.compatibilityAdvisory?.message) &&
     Boolean(recommendedVersion) &&
@@ -1555,13 +1593,19 @@ function ProviderInstanceRow({
           : undefined
       }
       onRunUpdate={
-        !readOnly && updateCandidate
+        canUpdate && liveProvider && (hasManagedUpdate || updateCandidate)
           ? () => {
-              if (!isInstanceUpdateRunning) void actions.runProviderUpdate(updateCandidate);
+              if (!isInstanceUpdateRunning) {
+                void actions.runProviderUpdate(liveProvider, undefined, hasManagedUpdate);
+              }
             }
           : undefined
       }
       isUpdating={isInstanceUpdateRunning}
+      managedUpdateProgress={isManagedUpdating ? installation.message : null}
+      managedUpdateProblem={
+        hasManagedUpdate && installation.phase === "failed" ? installation.message : null
+      }
     />
   );
 }

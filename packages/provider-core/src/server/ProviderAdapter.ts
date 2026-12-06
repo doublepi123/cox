@@ -1,4 +1,7 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  OrchestrationV2OmoSubagentConsoleResult,
+} from "@t3tools/contracts";
 import {
   ChatAttachment,
   CheckpointId,
@@ -763,6 +766,13 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  readonly omoSubagentConsole?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly nativeTaskId: string;
+    readonly requestedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+    readonly action: "inspect" | "send";
+    readonly message?: string;
+  }) => Effect.Effect<OrchestrationV2OmoSubagentConsoleResult, ProviderAdapterV2Error>;
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;

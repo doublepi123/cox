@@ -9,6 +9,9 @@ export const publicFiles = [
   "styles.css",
   "main.js",
   "content.js",
+  "downloads.js",
+  "robots.txt",
+  "sitemap.xml",
   "assets/cox.svg",
   "assets/social.png",
   "cox/index.html",
@@ -16,6 +19,7 @@ export const publicFiles = [
   "cocode/styles.css",
   "cocode/main.js",
   "cocode/icon.png",
+  "cocode/social.png",
   "cocode/LICENSE",
   "cocode/NOTICE",
 ];
@@ -33,11 +37,11 @@ export async function buildPages(destination = join(root, "site/dist")) {
     return `${file}?v=${version}`;
   };
   const mainPath = join(destination, "main.js");
-  const main = await readFile(mainPath, "utf8");
-  await writeFile(
-    mainPath,
-    main.replace('"./content.js"', `"./${await versionedPath("content.js")}"`),
-  );
+  let main = await readFile(mainPath, "utf8");
+  for (const mod of ["content.js", "downloads.js"]) {
+    main = main.replace(`"./${mod}"`, `"./${await versionedPath(mod)}"`);
+  }
+  await writeFile(mainPath, main);
   for (const directory of ["", "cocode"]) {
     const indexPath = join(destination, directory, "index.html");
     let html = await readFile(indexPath, "utf8");

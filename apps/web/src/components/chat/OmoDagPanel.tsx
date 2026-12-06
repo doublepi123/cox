@@ -52,6 +52,7 @@ import { useEnvironmentProviders } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Dialog, DialogBackdrop, DialogClose } from "../ui/dialog";
+import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -829,13 +830,28 @@ function GraphListView({
 function GraphNodeDetails({
   run,
   node,
+  environmentId,
   variant,
 }: {
   readonly run: OmoDagRun;
   readonly node: OmoDagGraphNode;
+  readonly environmentId: EnvironmentId;
   readonly variant: "panel" | "expanded";
 }) {
   const { t } = useTranslation();
+  const [openedConsoleKey, setOpenedConsoleKey] = useState<string>();
+  const consoleKey =
+    node.subagentId === undefined
+      ? undefined
+      : JSON.stringify([
+          environmentId,
+          run.parentThreadId,
+          run.id,
+          node.id,
+          node.attempt,
+          node.subagentId,
+        ]);
+  const consoleOpen = consoleKey !== undefined && consoleKey === openedConsoleKey;
   const dependencies = nodeDependencyLabels(run, node.id);
   const fields = [
     { label: t("Status"), value: t(NODE_STATUS[node.state].label) },
@@ -888,6 +904,28 @@ function GraphNodeDetails({
           </div>
         ))}
       </dl>
+      {node.subagentId !== undefined && node.childThreadId === undefined ? (
+        <div className="mt-2">
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            aria-expanded={consoleOpen}
+            onClick={() => setOpenedConsoleKey(consoleOpen ? undefined : consoleKey)}
+          >
+            {t("Open workflow subagent")}
+          </Button>
+          {consoleOpen ? (
+            <OmoSubagentConsole
+              key={consoleKey}
+              environmentId={environmentId}
+              threadId={run.parentThreadId}
+              subagentId={node.subagentId}
+              inactive={["cancelled", "completed", "failed", "skipped"].includes(node.state)}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -971,7 +1009,12 @@ function ExpandedGraphContent({
           )}
         </div>
         {selectedNode ? (
-          <GraphNodeDetails run={run} node={selectedNode} variant="expanded" />
+          <GraphNodeDetails
+            run={run}
+            node={selectedNode}
+            environmentId={environmentId}
+            variant="expanded"
+          />
         ) : null}
       </div>
     </>
@@ -1090,7 +1133,14 @@ function OmoDagRunsPanel({
           variant="panel"
         />
       )}
-      {selectedNode ? <GraphNodeDetails run={run} node={selectedNode} variant="panel" /> : null}
+      {selectedNode ? (
+        <GraphNodeDetails
+          run={run}
+          node={selectedNode}
+          environmentId={environmentId}
+          variant="panel"
+        />
+      ) : null}
       <Dialog
         open={expandedRun !== undefined}
         onOpenChange={(open, eventDetails) => {

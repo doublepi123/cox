@@ -27,6 +27,12 @@ vi.mock(import("../../state/environments"), () => ({
 import { act, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/language";
+vi.mock(import("./OmoSubagentConsole"), () => ({
+  OmoSubagentConsole: ({ subagentId }) => (
+    <div data-testid="workflow-subagent-console">{subagentId}</div>
+  ),
+}));
+
 import { OmoDagPanel } from "./OmoDagPanel";
 
 const environmentId = EnvironmentId.make("environment");
@@ -649,4 +655,37 @@ it("returns no panel for graph-less workflows", async () => {
     <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
   );
   expect(screen.container.querySelector("[data-omo-dag-panel]")).toBeNull();
+});
+
+it("opens the latest native subagent for a workflow node and never links an unassigned node", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  const initial = graph();
+  state.subagents = [coordinator(initial), nativeTask("task-build")];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await screen.getByRole("button", { name: "Select graph node Build" }).click();
+  await screen.getByRole("button", { name: "Open workflow subagent" }).click();
+  await expect
+    .element(screen.getByTestId("workflow-subagent-console"))
+    .toHaveTextContent("native-task-build");
+
+  const retry = {
+    ...initial,
+    lastSeq: initial.lastSeq + 1,
+    nodes: initial.nodes.map((node) =>
+      node.id === "build" ? { ...node, taskId: "task-build-retry", attempt: 2 } : node,
+    ),
+  };
+  state.subagents = [coordinator(retry), nativeTask("task-build"), nativeTask("task-build-retry")];
+  await screen.rerender(<OmoDagPanel environmentId={environmentId} threadId={threadId} />);
+  expect(screen.getByTestId("workflow-subagent-console").query()).toBeNull();
+  await screen.getByRole("button", { name: "Open workflow subagent" }).click();
+  await expect
+    .element(screen.getByTestId("workflow-subagent-console"))
+    .toHaveTextContent("native-task-build-retry");
+
+  await screen.getByRole("button", { name: `Select graph node ${longLabel}` }).click();
+  expect(screen.getByRole("button", { name: "Open workflow subagent" }).query()).toBeNull();
 });

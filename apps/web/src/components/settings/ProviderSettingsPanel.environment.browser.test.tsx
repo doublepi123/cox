@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderAuthState,
+  type ProviderInstallState,
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
@@ -22,6 +23,9 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
+  providerInstallQuery: null as unknown as Atom.Writable<
+    AsyncResult.AsyncResult<ProviderInstallState | null, never>
+  >,
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
   canWriteSettings: true,
@@ -32,6 +36,7 @@ const state = vi.hoisted(() => ({
   mutationEnvironmentIds: [] as string[],
   refresh: vi.fn(),
   updateProvider: vi.fn(),
+  startInstall: vi.fn(),
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
   confirm: vi.fn(),
@@ -43,15 +48,20 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+  const { Atom, AsyncResult } = await import("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
+  const providerInstall = Atom.make<AsyncResult.AsyncResult<ProviderInstallState | null, never>>(
+    AsyncResult.success(null),
+  ).pipe(Atom.keepAlive);
+  state.providerInstallQuery = providerInstall;
   const commandLabels = {
     refreshProviders: "refresh",
     updateProvider: "update",
+    startProviderInstall: "install",
     uninstallAcpRegistryManagedBinary: "uninstall",
     acceptAcpRegistryUrlAuth: "accept-url-auth",
   } as const;
@@ -69,6 +79,7 @@ vi.mock(import("../../state/server"), async (original) => {
       ...labelled,
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
+      providerInstallState: (() => providerInstall) as never,
       providersValueAtom: (() => providers) as never,
     } as never,
   };
@@ -79,19 +90,30 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
     ({
       refresh: state.refresh,
       update: state.updateProvider,
+      install: state.startInstall,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: ((query: unknown) => ({
-    data: query === state.providerAuthQuery ? state.providerAuth : null,
-    error: null,
-    isPending: false,
-    refresh: vi.fn(),
-  })) as never,
-}));
+vi.mock(import("../../state/query"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironmentQuery: ((query: unknown) => {
+      const install = actual.useEnvironmentQuery(
+        query === state.providerInstallQuery ? state.providerInstallQuery : null,
+      );
+      return query === state.providerInstallQuery
+        ? install
+        : {
+            data: query === state.providerAuthQuery ? state.providerAuth : null,
+            error: null,
+            isPending: false,
+            refresh: vi.fn(),
+          };
+    }) as never,
+  };
+});
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: ((
@@ -218,6 +240,8 @@ function provider(): ServerProvider {
 
 const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
+const setProviderInstall = (value: ProviderInstallState | null) =>
+  act(async () => appAtomRegistry.set(state.providerInstallQuery, AsyncResult.success(value)));
 
 function panel(options?: {
   readonly readOnly?: boolean;
@@ -249,6 +273,7 @@ async function setup() {
   state.searchTargetId = null;
   state.environments = null;
   state.providerAuth = null;
+  await setProviderInstall(null);
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
@@ -258,6 +283,7 @@ async function setup() {
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.refresh.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.startInstall.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
   state.confirm.mockReset().mockResolvedValue(true);
@@ -600,6 +626,147 @@ describe("EnvironmentProviderSettings routing", () => {
 
     expect(state.updateProvider).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    "omo",
+    "codex",
+    "cursorCli",
+    "claudeAgent",
+    "opencode",
+    "pi",
+    "omp",
+    "dsh",
+    "antigravity",
+  ])("updates a Cox-managed %s from the list without opening its editor", async (kind) => {
+    await setup();
+    const driver = ProviderDriverKind.make(kind);
+    const instanceId = ProviderInstanceId.make(kind);
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: { driver, enabled: true } },
+    };
+    const base = provider();
+    const live: ServerProvider = {
+      ...base,
+      driver,
+      instanceId,
+      setup: { canInstall: true, canAuthenticate: true },
+      versionAdvisory: { ...base.versionAdvisory!, canUpdate: false, updateCommand: null },
+    };
+    const installed: ProviderInstallState = {
+      driver,
+      operationId: null,
+      phase: "idle",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: null,
+      installedVersion: "1.0.0",
+      source: "managed",
+      message: null,
+      canRemove: true,
+    };
+    await setProviderInstall(installed);
+    await setProviders([live]);
+    await using _screen = await render(panel());
+    const indicator = page.getByRole("button", { name: "Update available, view details" }).first();
+    await userEvent.click(indicator);
+    const popup = page.getByRole("dialog", { name: "Update available" });
+    await expect.element(popup.getByText("v1.0.0", { exact: true })).toBeVisible();
+    await expect.element(popup.getByText("v1.1.0", { exact: true })).toBeVisible();
+    await userEvent.click(popup.getByRole("button", { name: "Update now" }));
+    expect(state.startInstall).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "remote-device",
+      input: { instanceId, updateManagedOnly: true },
+    });
+    expect(state.updateProvider).not.toHaveBeenCalled();
+    if (kind === "omo") {
+      await setProviders([
+        {
+          ...live,
+          version: "1.1.0",
+          versionAdvisory: { ...live.versionAdvisory!, status: "current", currentVersion: "1.1.0" },
+        },
+      ]);
+      await expect.element(page.getByText("v1.1.0", { exact: true }).first()).toBeVisible();
+      expect(indicator.query()).toBeNull();
+    }
+  });
+
+  it.each([
+    { phase: "downloading", message: "Downloading update.", pending: true },
+    { phase: "failed", message: "Could not download update.", pending: false },
+  ] as const)(
+    "shows the managed $phase state and the correct update action in the list",
+    async ({ phase, message, pending }) => {
+      await setup();
+      const live = provider();
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: { [codexId]: { driver: live.driver, enabled: true } },
+      };
+      await setProviders([{ ...live, setup: { canInstall: true, canAuthenticate: false } }]);
+      await setProviderInstall({
+        driver: live.driver,
+        operationId: "install-1",
+        phase,
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: "1.1.0",
+        installedVersion: "1.0.0",
+        source: "managed",
+        message,
+        canRemove: false,
+      });
+      await using _screen = await render(panel());
+      const indicator = page
+        .getByRole("button", {
+          name: pending ? "Updating, view details" : "Update available, view details",
+        })
+        .first();
+      await userEvent.click(indicator);
+      const popup = page.getByRole("dialog", { name: "Update available" });
+      await expect.element(popup.getByText(message, { exact: true })).toBeVisible();
+      const button = popup.getByRole("button", {
+        name: pending ? "Updating" : "Update now",
+        exact: true,
+      });
+      if (pending) await expect.element(button).toBeDisabled();
+      else await expect.element(button).toBeEnabled();
+      expect(state.startInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "keeps manual instructions without a write action (can manage: %s)",
+    async (canManage) => {
+      await setup();
+      state.canManageProviders = canManage;
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: {
+          [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+      };
+      const live = provider();
+      await setProviders([
+        {
+          ...live,
+          versionAdvisory: { ...live.versionAdvisory!, canUpdate: !canManage },
+        },
+      ]);
+      await using _screen = await render(panel());
+      await userEvent.click(
+        page.getByRole("button", { name: "Update available, view details" }).first(),
+      );
+      const popup = page.getByRole("dialog", { name: "Update available" });
+      await expect
+        .element(popup.getByRole("button", { name: "Copy update command" }))
+        .toBeVisible();
+      expect(popup.getByRole("button", { name: "Update now" }).query()).toBeNull();
+      expect(state.updateProvider).not.toHaveBeenCalled();
+      expect(state.startInstall).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("ProviderSettingsForm", () => {
