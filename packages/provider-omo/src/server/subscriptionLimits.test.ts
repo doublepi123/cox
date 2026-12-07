@@ -30,9 +30,12 @@ it("decodes the recorded Senpi subscription response and keeps account windows d
     }),
   ).toEqual({
     checkedAt: "2026-10-15T02:58:10.412Z",
-    windows: ["default", "second"].map((slot) => ({
+    windows: [
+      ["default", "ChatGPT 7d"],
+      ["second", "ChatGPT (second) 7d"],
+    ].map(([slot, label]) => ({
       id: JSON.stringify(["chatgpt-subscription", slot, "codex:primary"]),
-      label: "7d",
+      label,
       kind: "weekly",
       usedPercent: 99,
       windowDurationMins: 10080,

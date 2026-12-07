@@ -8,7 +8,9 @@ import {
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 
-export type OmoSubscriptionLimitsHandler = (limits: ServerProviderUsageLimits) => Effect.Effect<void>;
+export type OmoSubscriptionLimitsHandler = (
+  limits: ServerProviderUsageLimits,
+) => Effect.Effect<void>;
 
 const isAccount = Schema.is(
   Schema.Struct({
@@ -34,6 +36,16 @@ function windowKind(minutes: number | undefined): ServerProviderUsageWindow["kin
   return minutes !== undefined && minutes > 0 && minutes <= 24 * 60 ? "session" : "other";
 }
 
+const providerNames: Readonly<Record<string, string>> = {
+  "chatgpt-subscription": "ChatGPT",
+  "anthropic-subscription": "Claude",
+};
+
+function windowLabel(provider: string, account: string, label: string): string {
+  const name = providerNames[provider] ?? provider;
+  return account === "default" ? `${name} ${label}` : `${name} (${account}) ${label}`;
+}
+
 export function omoSubscriptionLimits(payload: unknown): ServerProviderUsageLimits | undefined {
   if (
     typeof payload !== "object" ||
@@ -55,7 +67,7 @@ export function omoSubscriptionLimits(payload: unknown): ServerProviderUsageLimi
         "resetsAt" in window && isTimestamp(window.resetsAt) ? window.resetsAt : undefined;
       windows.push({
         id: JSON.stringify([account.provider, account.account, window.id]),
-        label: window.label,
+        label: windowLabel(account.provider, account.account, window.label),
         kind: windowKind(minutes),
         usedPercent: window.usedPercent,
         ...(minutes === undefined ? {} : { windowDurationMins: minutes }),
