@@ -1,6 +1,8 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -184,6 +186,7 @@ export interface CommandPaletteThreadContentMatch {
   readonly source: "user" | "assistant";
   readonly snippet: string;
   readonly query: string;
+  readonly quality?: number | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -546,7 +549,7 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Server message matches stay in a final group so late results cannot move earlier rows.
+ * Exact message phrases go after whole names and before weaker matches.
  */
 export function filterCommandPaletteGroups(input: {
   activeGroups: ReadonlyArray<CommandPaletteGroup>;
@@ -634,37 +637,52 @@ export function filterCommandPaletteGroups(input: {
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
-  const groups = ranked.map(({ group, ranked }): CommandPaletteGroup => {
+  const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
+  const currentQuery = searchQuery.trim();
+  const phraseItems = messageItems.filter(
+    (item) =>
+      item.threadContentMatch?.query === currentQuery &&
+      isMessagePhraseMatch(item.threadContentMatch.quality),
+  );
+  const phraseValues = new Set(phraseItems.map((item) => item.value));
+  const wholeNames: CommandPaletteGroup[] = [];
+  const groups: CommandPaletteGroup[] = [];
+  for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
       group.value === "threads-search"
         ? PALETTE_THREAD_LIMIT
         : group.value === "nested-search" || (searchesEverything && threadsMatch)
           ? PALETTE_SECONDARY_LIMIT
-          : ranked.length;
+          : entries.length;
     // Hints are built only for the rows shown.
-    const items = ranked
-      .toSorted(
-        (left, right) =>
-          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
-      )
-      .slice(0, limit)
-      .map(({ item, match }) => {
-        if (match.ranges.length > 0) return item;
-        // Built only for the rows shown.
-        const matchHint = match.explain?.();
-        return matchHint ? { ...item, matchHint } : item;
-      });
-    return { value: group.value, label: group.label, items };
-  });
+    const exactItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    const items: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    for (const { item, match } of entries.toSorted(
+      (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+    )) {
+      if (exactItems.length + items.length >= limit) break;
+      const wholeName = phraseValues.size > 0 && isWholeNameMatch(match.quality);
+      if (!wholeName && phraseValues.has(item.value)) continue;
+      const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
+      const result = matchHint ? { ...item, matchHint } : item;
+      (wholeName ? exactItems : items).push(result);
+    }
+    if (exactItems.length > 0) {
+      wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
+    }
+    if (items.length > 0) groups.push({ ...group, items });
+  }
 
   if (!searchesEverything) return groups;
   const listed = new Set(groups.flatMap((group) => group.items.map((item) => item.value)));
   // The items arrive cut to what the palette shows; see `nextShownOrder`.
-  const messageItems = (input.threadMessageItems ?? []).filter((item) => !listed.has(item.value));
-  return messageItems.length === 0
+  const unlistedMessageItems = (input.threadMessageItems ?? []).filter(
+    (item) => !listed.has(item.value),
+  );
+  return unlistedMessageItems.length === 0
     ? groups
-    : [...groups, { value: "threads-messages", label: "In messages", items: messageItems }];
+    : [...groups, { value: "threads-messages", label: "In messages", items: unlistedMessageItems }];
 }
 
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */

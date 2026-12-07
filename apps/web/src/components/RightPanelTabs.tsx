@@ -72,7 +72,7 @@ import {
   useState,
 } from "react";
 
-import type { RightPanelSurface } from "~/rightPanelStore";
+import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
@@ -144,6 +144,7 @@ export interface RightPanelTabsProps {
   onCloseAllSurfaces: () => void;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
+  onKeepFile?: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
@@ -851,6 +852,7 @@ function SortableTabList(props: {
 }
 
 interface RightPanelTabHandlers {
+  onKeepFile?: (relativePath: string) => void;
   onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void;
   onClose: (surface: RightPanelSurface) => void;
   onAuxClick: (event: ReactMouseEvent, surface: RightPanelSurface) => void;
@@ -955,7 +957,9 @@ function RightPanelTab(
               aria-label={sideChatState === null ? undefined : `${title}, ${sideChatState}`}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span className="truncate">{title}</span>
+              <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+                {title}
+              </span>
             </button>
           }
           label={title}
@@ -1134,7 +1138,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (event.defaultPrevented || event.isComposing) return;
     if (
       resolveShortcutCommand(event, props.keybindings, {
-        context: { ...props.getShortcutContext(), rightPanelOpen: true },
+        matchCommand: (candidate) => candidate === "rightPanel.new",
+        readContext: () => ({ ...props.getShortcutContext(), rightPanelOpen: true }),
       }) !== "rightPanel.new"
     )
       return;
@@ -1256,6 +1261,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     },
   );
   const onCloseTab = useStableCallback(props.onCloseSurface);
+  const onKeepFileTab = useStableCallback((relativePath: string) => {
+    props.onKeepFile?.(relativePath);
+  });
   const onTabAuxClick = useStableCallback(handleTabAuxClick);
   const onTabContextMenu = useStableCallback(
     (event: ReactMouseEvent, surface: RightPanelSurface) => {
@@ -1379,6 +1387,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       renaming={renamingDevice === surface.id}
                       canRename={false}
                       onActivate={onActivateTab}
+                      onKeepFile={onKeepFileTab}
                       onClose={onCloseTab}
                       onAuxClick={onTabAuxClick}
                       onContextMenu={onTabContextMenu}

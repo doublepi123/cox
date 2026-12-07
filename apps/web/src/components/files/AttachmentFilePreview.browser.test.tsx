@@ -1,6 +1,7 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ToastProvider } from "~/components/ui/toast";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -4579,7 +4580,7 @@ it.each(["audio/aiff", "application/octet-stream"])(
     const file = new Blob([new Uint8Array(12)], { type: mimeType });
     await using screen = await render(
       <AttachmentFilePreview
-        name="speech.aiff"
+        name="audio.aiff"
         mimeType={mimeType}
         sizeBytes={file.size}
         file={file}
@@ -4595,7 +4596,7 @@ it("mounts the player for a WAV attachment", async () => {
   const file = new Blob([new Uint8Array(44)], { type: "audio/wav" });
   await using screen = await render(
     <AttachmentFilePreview
-      name="speech.wav"
+      name="audio.wav"
       mimeType={file.type}
       sizeBytes={file.size}
       file={file}
@@ -4726,4 +4727,25 @@ it("copies CSV rows outside the viewport after Select All", async () => {
     .element()
     .dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
   expect(clipboardData.getData("text/plain")).toBe(csv);
+});
+
+it("reports a denied clipboard write when copying an attached file's contents", async () => {
+  const file = new File(["attached notes\n"], "notes.txt", { type: "text/plain" });
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <AttachmentFilePreview
+        name="notes.txt"
+        mimeType="text/plain"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </ToastProvider>,
+  );
+  using write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(page.getByText("Could not copy file")).toBeVisible();
+  expect(write).toHaveBeenCalledWith("attached notes\n");
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
 });

@@ -206,7 +206,8 @@ function registerThreadUndoCommands(
           event,
           appAtomRegistry.get(primaryServerKeybindingsAtom),
           {
-            context: {
+            matchCommand: (candidate) => candidate === "thread.undo",
+            readContext: () => ({
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
               ...readRoutePanelsOpen(router),
@@ -215,7 +216,7 @@ function registerThreadUndoCommands(
                 isEditableFocused(event.target) &&
                 !(readSidebarVisible() && threadUndoClaimsShortcut()),
               modelPickerOpen: isModelPickerOpen(),
-            },
+            }),
           },
         );
         if (command !== "thread.undo") {
@@ -231,7 +232,7 @@ function registerThreadUndoCommands(
       },
     },
   );
-  // Pastes from a menu, dictation and drops edit text without a keypress.
+  // Pastes from a menu and drops edit text without a keypress.
   const onInput = () => {
     if (threadSidebarShown()) releaseThreadUndoShortcut();
   };

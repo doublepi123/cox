@@ -42,6 +42,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import {
   inheritComposerImageThumbnail,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -172,6 +173,8 @@ export function useComposerAttachmentIntake(input: {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
+      const normalizedImage =
+        attachmentKind === "image" ? normalizeComposerImageFileMimeType(file) : null;
       const matchingReattachMarker =
         attachmentKind === "file"
           ? reattachMarkers.find(
@@ -200,8 +203,12 @@ export function useComposerAttachmentIntake(input: {
         error = `'${file.name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`;
         continue;
       }
-      if (attachmentKind === "image") {
-        acceptedImages.push(normalizeComposerImageFileMimeType(file));
+      if (normalizedImage !== null && file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
+        error = t("'{name}' is too large to attach, even after compression.", { name: file.name });
+        continue;
+      }
+      if (normalizedImage !== null) {
+        acceptedImages.push(normalizedImage);
       } else {
         if (fileStagingLimit === null) {
           error = "This server does not support file attachments.";

@@ -10,13 +10,12 @@ import { useState } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { percentOf, summarizeHostStorage } from "./ThreadDetailsMachineLoad.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
-
-const percent = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
 
 /** CPU, memory and disk on the machine the thread runs on, colored by whether work there stalls. */
 export function ThreadDetailsMachineLoad({
@@ -41,8 +40,7 @@ export function ThreadDetailsMachineLoad({
   if (!connected || sample === null || sample === staleSample) return null;
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
-  const diskFree = snapshot.diskFreeBytes ?? null;
-  const diskTotal = snapshot.diskTotalBytes ?? null;
+  const storage = summarizeHostStorage(snapshot);
   const cpuTone =
     pressure === undefined
       ? null
@@ -57,13 +55,13 @@ export function ThreadDetailsMachineLoad({
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={t("CPU")}
-          fill={snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization)}
+          fill={snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization)}
           tone={cpuTone}
           muted
           value={
             snapshot.cpuUtilization === null
               ? t("Unavailable")
-              : `${percent(snapshot.cpuUtilization)}%`
+              : `${percentOf(snapshot.cpuUtilization)}%`
           }
           tooltip={
             <span className="text-foreground">
@@ -78,7 +76,7 @@ export function ThreadDetailsMachineLoad({
         <UsageRow
           label={t("Memory")}
           fill={
-            snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null
+            snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null
           }
           tone={toneOf(pressure?.memory)}
           muted
@@ -93,13 +91,13 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
-        {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
+        {storage !== null ? (
           <UsageRow
             label={t("Disk")}
-            fill={percent((diskTotal - diskFree) / diskTotal)}
+            fill={storage.primary.usedPercent}
             tone={toneOf(pressure?.disk)}
             muted
-            value={t("{free} free", { free: formatBytes(diskFree) })}
+            value={t("{free} free", { free: formatBytes(storage.primary.freeBytes) })}
             tooltip={
               <span className="text-foreground">{t("Where Cox keeps its data and worktrees")}</span>
             }

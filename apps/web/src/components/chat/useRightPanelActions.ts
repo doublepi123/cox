@@ -66,7 +66,7 @@ interface RightPanelActionsInput {
 
 /**
  * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
- * requests, device, and terminal tabs.
+ * requests, and terminal tabs.
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
   const {
@@ -153,11 +153,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
-  const openFileSurface = (relativePath: string) => {
+  const openFileSurface = (relativePath: string, tabMode?: "preview" | "kept") => {
     if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
+    useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
+  const keepFileSurface = (relativePath: string) => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().keepFile(activeThreadRef, relativePath);
+  };
+  const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = (floatPreview = true) => {
     if (activeThreadRef) {
       if (
@@ -354,6 +359,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     createBrowserSurface,
     createBrowserSurfaceStable,
     duplicateBrowserSurfaceStable,
+    keepFileSurfaceStable,
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
     onToggleDiffStable,

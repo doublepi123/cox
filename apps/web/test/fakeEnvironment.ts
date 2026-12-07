@@ -242,6 +242,9 @@ function run(threadId: ThreadId, id: RunId, ordinal: number, userMessageId: stri
 
 export interface FakeThread {
   readonly woke?: true;
+  /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
+  readonly deleted?: true;
+  readonly olderSettled?: true;
   readonly id: ThreadId;
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -518,7 +521,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledOverride: null,
       settledAt: null,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deleted ? AT : null,
     },
     runs: [...thread.runs],
     attempts: [],
@@ -558,15 +561,34 @@ const configSnapshot = () => ({
   type: "snapshot" as const,
   config: buildServerConfig(settingsOverride),
 });
-let configSubscriber: Queue.Queue<ReturnType<typeof configSnapshot>> | null = null;
+const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
+  kind: "snapshot",
+  snapshot: {
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects: [project, ...additionalProjects.map((extra) => ({ ...project, ...extra }))],
+    threads: threads.filter((thread) => !thread.olderSettled && !thread.deleted).map(shellOf),
+    archivedThreads: [],
+  },
+});
+const publishSnapshots = () => {
+  for (const subscriber of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  }
+  if (shellSubscriber !== undefined) {
+    sequence += 1;
+    Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
+  }
+};
+const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
   Stream.unwrap(
     awaitConfig.pipe(
       Effect.as(
         subscribe([configSnapshot()], (queue) => {
-          configSubscriber = queue;
+          configSubscribers.add(queue);
           return () => {
-            if (configSubscriber === queue) configSubscriber = null;
+            configSubscribers.delete(queue);
           };
         }),
       ),
@@ -764,8 +786,10 @@ export function installFakeEnvironment(
   settingsOverride = options?.settings ?? {};
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
-  if (configSubscriber !== null && configGate === null) {
-    Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));
+  if (configGate === null) {
+    for (const subscriber of configSubscribers) {
+      Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+    }
   }
   threads = fixtures;
   additionalProjects = projects;

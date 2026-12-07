@@ -5,10 +5,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
-import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
+import {
+  type ComposerThreadTarget,
+  composerTargetKey,
+  DraftId,
+  useComposerDraftStore,
+} from "./composerDraftStore";
 import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
+  getPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
@@ -75,6 +81,40 @@ export function countQuestionAttachments(keys: ReadonlyArray<DraftId>): number {
   }, 0);
 }
 
+// Setting a question's attachments aside or clearing it ends its slot, even when a later
+// attachment reopens the same key; work held on the old slot must not land in the new one.
+const preparationSlots = new Map<string, object>();
+
+/** Reserves a question attachment slot for work that lands later, until it is released. */
+export function holdQuestionAttachmentPreparation(key: DraftId) {
+  let slot = preparationSlots.get(key);
+  if (!slot) {
+    slot = {};
+    preparationSlots.set(key, slot);
+  }
+  const held = slot;
+  let holding = true;
+  changeQuestionAttachmentPreparation(key, 1);
+  const owns = () => preparationSlots.get(key) === held;
+  return {
+    owns,
+    release: () => {
+      if (!holding) return;
+      holding = false;
+      if (owns()) changeQuestionAttachmentPreparation(key, -1);
+    },
+  };
+}
+
+function endQuestionAttachmentPreparation(key: DraftId): void {
+  preparationSlots.delete(key);
+  useQuestionAttachmentPreparation.setState(({ counts }) => {
+    const next = { ...counts };
+    delete next[key];
+    return { counts: next };
+  });
+}
+
 export function changeQuestionAttachmentPreparation(key: DraftId, delta: number): void {
   useQuestionAttachmentPreparation.setState((state) =>
     delta < 0 && !(key in state.counts)
@@ -96,11 +136,7 @@ export function clearQuestionAttachmentDraft(key: DraftId): void {
   }
   store.clearComposerContent(key);
   cancelPreparingComposerImages(key);
-  useQuestionAttachmentPreparation.setState(({ counts }) => {
-    const next = { ...counts };
-    delete next[key];
-    return { counts: next };
-  });
+  endQuestionAttachmentPreparation(key);
 }
 
 /**
@@ -133,22 +169,30 @@ export function moveDraftAttachments(
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
 }
 
+/** The files and images `draft` holds or is still compressing; each takes a send slot. */
+function countDraftAttachments(draft: ComposerThreadTarget): number {
+  const current = useComposerDraftStore.getState().getComposerDraft(draft);
+  return (
+    (current?.images.length ?? 0) +
+    (current?.files.length ?? 0) +
+    countPreparingComposerImages(composerTargetKey(draft))
+  );
+}
+
 /**
- * An option replaced the question's custom answer, so what was attached to that answer leaves
- * the question for `target` with its text; left behind, it would be sent with the option.
- * Images still compressing land in the thread's own draft.
+ * An option replaced the question's custom answer, which can be attachments alone, so they
+ * leave the question for `target`; left behind, they would be sent with the option.
+ * Images still compressing land, under the ids returned, in the thread's own draft. A
+ * destination without room for all of them would release the rest, so nothing moves: null.
  */
 export function setQuestionAttachmentsAside(key: DraftId, thread: ScopedThreadRef): string[] {
   const store = useComposerDraftStore.getState();
   const attachments = store.getComposerDraft(key);
   if (countPreparingComposerImages(key) > 0) {
     movePreparingComposerImagesToThread(key, thread);
-    useQuestionAttachmentPreparation.setState(({ counts }) => {
-      const next = { ...counts };
-      delete next[key];
-      return { counts: next };
-    });
   }
+  // Downloads in flight hold this slot too; ending it keeps them off the question.
+  endQuestionAttachmentPreparation(key);
   if (!attachments) return [];
   store.recoverQuestionAttachments(key, thread);
   const moved = new Set(

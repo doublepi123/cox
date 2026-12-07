@@ -25,6 +25,7 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { trimMessageText } from "@t3tools/shared/model";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
@@ -114,7 +115,7 @@ async function submitQueuedRunEdit(input: {
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = content.prompt.trim();
+  const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {

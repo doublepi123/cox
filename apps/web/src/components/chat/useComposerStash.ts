@@ -169,6 +169,8 @@ export function useComposerStash(input: {
   );
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
   const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
+  const closeStashMenu = () => setIsStashMenuOpen(false);
+  const toggleOpen = () => setIsStashMenuOpen((open) => !open);
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
@@ -212,7 +214,7 @@ export function useComposerStash(input: {
       });
       return;
     }
-    setIsStashMenuOpen(false);
+    closeStashMenu();
 
     // An expired upload restores as a needs-reattach row instead of a reference
     // the next send would fail to verify. Verify BEFORE taking: the take
@@ -498,7 +500,7 @@ export function useComposerStash(input: {
   const deleteStashEntry = (entry: PromptStashEntry) => {
     const { entry: removed, durable } = takeStashEntry(entry.id);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
-      setIsStashMenuOpen(false);
+      closeStashMenu();
     }
     if (durable && removed) {
       for (const file of removed.files ?? []) {
@@ -564,7 +566,7 @@ export function useComposerStash(input: {
       if (entry && !entry.pendingImageCount) {
         await restoreStashEntry(entry);
       } else {
-        setIsStashMenuOpen((open) => !open);
+        toggleOpen();
       }
       return;
     }
@@ -766,7 +768,7 @@ export function useComposerStash(input: {
       setIsStashMenuOpen(true);
       return;
     }
-    setIsStashMenuOpen((open) => !open);
+    toggleOpen();
   };
   const toggleStashMenuStable = useStableCallback(toggleStashMenu);
 
@@ -800,7 +802,7 @@ export function useComposerStash(input: {
     )
       return;
     if (pendingUserInputs.length > 0) {
-      setIsStashMenuOpen((open) => !open);
+      toggleOpen();
       return;
     }
     if (projectSelectionRequired || activePendingProgress !== null) return;
@@ -835,7 +837,7 @@ export function useComposerStash(input: {
   return {
     stashQueue,
     isStashMenuOpen,
-    setIsStashMenuOpen,
+    closeStashMenu,
     stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,

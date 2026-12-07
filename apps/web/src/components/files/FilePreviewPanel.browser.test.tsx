@@ -12,7 +12,7 @@ import BinaryViewer from "./BinaryViewer";
 import Presentation from "./office/Presentation";
 import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
@@ -39,12 +39,25 @@ const state = vi.hoisted(() => ({
   diffWorkersReady: true,
   canWriteFiles: true,
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
+  assetVersion: 0,
+  assetListeners: new Set<() => void>(),
+  notifyAssetUrl() {
+    state.assetVersion += 1;
+    for (const listener of state.assetListeners) listener();
+  },
 }));
 
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: () => refreshAssetUrl,
   useAssetUrlState: (_environmentId, resource, revision) => {
+    useSyncExternalStore(
+      (listener) => {
+        state.assetListeners.add(listener);
+        return () => state.assetListeners.delete(listener);
+      },
+      () => state.assetVersion,
+    );
     if (resource) state.assetResources.push(resource);
     return state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl;
   },
@@ -955,6 +968,9 @@ describe("workspace large file preview refresh", () => {
     waitingForRefresh = true;
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     waitingForRefresh = false;
+    await act(() => {
+      state.notifyAssetUrl();
+    });
     await screen.rerender(filePreview("large.md", null, threadRef, workspaceMutationId));
 
     await expect.element(screen.getByText("Updated large body.")).toBeVisible();
@@ -2408,4 +2424,36 @@ it.each([
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
   if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
+});
+
+it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
+  using _settings = setup();
+  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+  const file = (contents: string) => {
+    state.file = {
+      relativePath: "server.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    return filePreview("server.ts");
+  };
+  const lineNumber = (line: number) =>
+    [...document.querySelectorAll("*")]
+      .map((element) =>
+        element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+      )
+      .find((cell) => cell != null);
+
+  await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
+  await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+  await userEvent.click(lineNumber(3)!);
+  await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
+
+  await screen.rerender(file("const a = 1;\n"));
+  await vi.waitFor(() => expect(lineNumber(3)).toBeUndefined());
+  await userEvent.click(lineNumber(1)!);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
+    .toBeInTheDocument();
 });

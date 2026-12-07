@@ -25,7 +25,7 @@ import { useSoftwareKeyboardOpen } from "~/hooks/useSoftwareKeyboardOpen";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import type { PendingUserInput } from "../../session-logic";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { questionAttachmentDraftId } from "../../questionAttachments";
@@ -211,7 +211,7 @@ function MobileChatComposerFixture() {
           onResume={() => {}}
           onInterrupt={() => {}}
           onImplementPlanInNewThread={() => {}}
-          onSelectActivePendingUserInputOption={() => {}}
+          onSelectActivePendingUserInputOption={() => true}
           onAdvanceActivePendingUserInput={() => {}}
           onDismissActivePendingUserInput={() => {}}
           onPreviousActivePendingUserInputQuestion={() => {}}
@@ -584,9 +584,12 @@ it("keeps the integrated composer answer and submit controls above a 480px softw
   }
 });
 
-it("sets the custom answer's image aside with its text when an option replaces it", async () => {
+it.each([
+  { name: "sets the custom answer's image aside with its text", text: "Maybe this shade" },
+  { name: "sets an image-only custom answer aside", text: "" },
+])("$name when an option replaces it", async ({ text }) => {
   using _timers = fakeTimers();
-  const environmentId = EnvironmentId.make("displaced-attachments-environment");
+  const environmentId = EnvironmentId.make(`displaced-attachments-environment-${text.length}`);
   const projection = questionProjection(threadRef.threadId, ["displaced"]);
   const threadDraft = { environmentId, threadId: projection.thread.id };
   const questionDraft = questionAttachmentDraftId(
@@ -598,29 +601,38 @@ it("sets the custom answer's image aside with its text when an option replaces i
   await using _screen = await render(
     <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
   );
-  await act(() =>
-    requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Maybe this shade"),
-  );
-  useComposerDraftStore.getState().addImages(questionDraft, [
-    {
-      type: "image",
-      id: "shade",
-      name: "shade.png",
-      mimeType: "image/png",
-      sizeBytes: 5,
-      previewUrl: "blob:shade",
-      file: new File(["shade"], "shade.png", { type: "image/png" }),
-    },
-  ]);
+  if (text) {
+    await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", text));
+  }
+  const image = (id: string) => ({
+    type: "image" as const,
+    id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 5,
+    previewUrl: `blob:${id}`,
+    file: new File([id], `${id}.png`, { type: "image/png" }),
+  });
+  useComposerDraftStore.getState().addImages(questionDraft, [image("shade")]);
 
-  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  let taken = false;
+  await act(() => {
+    taken = requests.onSelectActivePendingUserInputOption("question-0", "Incremental");
+  });
 
   const store = useComposerDraftStore.getState();
-  expect(store.getComposerDraft(threadDraft)).toMatchObject({
-    prompt: "Maybe this shade",
-    images: [expect.objectContaining({ id: "shade" })],
+  const ids = (draft: typeof threadDraft | typeof questionDraft) =>
+    (store.getComposerDraft(draft)?.images ?? []).map(({ id }) => id);
+  expect(taken).toBe(true);
+  expect(store.getComposerDraft(threadDraft)?.prompt ?? "").toBe(text);
+  expect(ids(threadDraft)).toContain("shade");
+  expect(ids(questionDraft)).not.toContain("shade");
+  // What is submitted: the option alone, or still the custom answer with its image.
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: "",
+    selectedOptionValues: ["Incremental"],
+    attachmentCount: 0,
   });
-  expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {

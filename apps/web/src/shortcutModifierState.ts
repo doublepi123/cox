@@ -38,7 +38,7 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     state = next;
     for (const listener of listeners) listener();
   };
-  // Dictation tools can omit Meta keyup after synthetic paste, leaving jump hints stuck.
+  // Synthetic paste can omit Meta keyup, leaving jump hints stuck.
   const onResetEvent = () => {
     heldModifierCodes.clear();
     updateState(EMPTY_SHORTCUT_MODIFIER_STATE);
@@ -131,7 +131,7 @@ export function shortcutModifierStateAfterKeyboardEvent(
       [normalizedModifierKey]: event.type === "keydown",
     };
   } else {
-    // Dictation paste can poison real events with metaKey=true until a physical Meta press.
+    // Synthetic paste can poison real events with metaKey=true until a physical Meta press.
     nextState = {
       metaKey: currentState.metaKey && event.metaKey,
       ctrlKey: currentState.ctrlKey && event.ctrlKey,

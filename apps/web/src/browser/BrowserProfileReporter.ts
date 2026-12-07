@@ -1,9 +1,9 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { Atom } from "effect/reactivity";
 
+import { environmentCatalog } from "~/connection/catalog";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -21,14 +21,16 @@ export interface ProfileReport {
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
 }
 
-/** Server-browser environments this client may operate, with the config each currently runs. */
+/** Server-browser environments this client may operate, keyed by live RPC session generation. */
 const reportTargetsAtom = Atom.make((get) => {
-  const targets = new Map<EnvironmentId, EnvironmentServerConfig>();
+  const targets = new Map<EnvironmentId, number>();
   for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
     if (!config.environment.capabilities.serverBrowser) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
-    targets.set(environmentId, config);
+    const sessionGeneration = get(environmentCatalog.sessionGenerationAtom(environmentId));
+    if (sessionGeneration === 0) continue;
+    targets.set(environmentId, sessionGeneration);
   }
   return targets;
 }).pipe(Atom.withLabel("browser-profile-report-targets"));
@@ -38,15 +40,17 @@ const MAX_REPORT_ATTEMPTS = 3;
 
 /**
  * Keeps every operable server browser on this client's profiles. An environment is reported
- * again when its server config changes (a restarted server has forgotten them), when it becomes
- * operable, and when the profile settings change.
+ * again when a new session connects (a restarted server has forgotten them), when it becomes
+ * operable, and when the profile settings change. A failed report is retried a bounded number
+ * of times before it waits for the next change.
  */
 export function startBrowserProfileReporting(): () => void {
   const reported: ReportedProfiles = new Map();
+  let disposed = false;
   const retries = new Map<
     EnvironmentId,
     {
-      readonly config: EnvironmentServerConfig;
+      readonly sessionGeneration: number;
       readonly input: ProfileReport;
       readonly failures: number;
     }
@@ -58,7 +62,7 @@ export function startBrowserProfileReporting(): () => void {
     retryTimers.delete(environmentId);
   };
   const report = () => {
-    if (!getClientSettingsHydratedSnapshot()) return;
+    if (disposed || !getClientSettingsHydratedSnapshot()) return;
     const settings = getClientSettings();
     const input: ProfileReport = {
       profiles: settings.browserProfiles,
@@ -66,43 +70,50 @@ export function startBrowserProfileReporting(): () => void {
       recordingFrameRate: settings.browserRecordingFrameRate,
     };
     const targets = appAtomRegistry.get(reportTargetsAtom);
-    for (const environmentId of takeDueProfileReports(reported, targets, input)) {
-      const entry = reported.get(environmentId);
-      if (entry === undefined) continue;
-      clearRetry(environmentId);
-      void runAtomCommand(
-        appAtomRegistry,
-        previewEnvironment.reportProfiles,
-        { environmentId, input },
-        { reportFailure: false },
-      ).then((result) => {
-        if (reported.get(environmentId) !== entry) return;
-        if (result._tag === "Success") {
-          retries.delete(environmentId);
-          return;
-        }
-        reported.delete(environmentId);
-        const previous = retries.get(environmentId);
-        const failures =
-          previous !== undefined &&
-          previous.config === entry.config &&
-          sameReportInput(previous.input, entry.input)
-            ? previous.failures + 1
-            : 1;
-        if (failures >= MAX_REPORT_ATTEMPTS) {
-          retries.delete(environmentId);
-          return;
-        }
-        retries.set(environmentId, { config: entry.config, input: entry.input, failures });
-        retryTimers.set(
-          environmentId,
-          setTimeout(() => {
-            retryTimers.delete(environmentId);
-            report();
-          }, REPORT_RETRY_DELAY_MS),
-        );
-      });
-    }
+    void dispatchDueProfileReports(
+      reported,
+      targets,
+      input,
+      (environmentId, reportInput, entry) => {
+        clearRetry(environmentId);
+        return runAtomCommand(
+          appAtomRegistry,
+          previewEnvironment.reportProfiles,
+          { environmentId, input: reportInput },
+          { reportFailure: false },
+        ).then((result) => {
+          if (reported.get(environmentId) !== entry) return result;
+          if (result._tag === "Success") {
+            retries.delete(environmentId);
+            return result;
+          }
+          const previous = retries.get(environmentId);
+          const failures =
+            previous !== undefined &&
+            previous.sessionGeneration === entry.sessionGeneration &&
+            sameReportInput(previous.input, entry.input)
+              ? previous.failures + 1
+              : 1;
+          if (failures >= MAX_REPORT_ATTEMPTS) {
+            retries.delete(environmentId);
+            return result;
+          }
+          retries.set(environmentId, {
+            sessionGeneration: entry.sessionGeneration,
+            input: entry.input,
+            failures,
+          });
+          retryTimers.set(
+            environmentId,
+            setTimeout(() => {
+              retryTimers.delete(environmentId);
+              report();
+            }, REPORT_RETRY_DELAY_MS),
+          );
+          return result;
+        });
+      },
+    );
   };
   const unsubscribes = [
     appAtomRegistry.subscribe(reportTargetsAtom, report),
@@ -111,6 +122,7 @@ export function startBrowserProfileReporting(): () => void {
   ];
   report();
   return () => {
+    disposed = true;
     for (const unsubscribe of unsubscribes) unsubscribe();
     for (const timer of retryTimers.values()) clearTimeout(timer);
     retryTimers.clear();
@@ -118,10 +130,17 @@ export function startBrowserProfileReporting(): () => void {
   };
 }
 
-export type ReportedProfiles = Map<
-  EnvironmentId,
-  { readonly config: EnvironmentServerConfig; readonly input: ProfileReport }
->;
+export interface ReportedProfileEntry {
+  readonly sessionGeneration: number;
+  readonly input: ProfileReport;
+}
+
+export type ReportedProfiles = Map<EnvironmentId, ReportedProfileEntry>;
+
+export interface DueProfileReport {
+  readonly environmentId: EnvironmentId;
+  readonly entry: ReportedProfileEntry;
+}
 
 /**
  * Returns the targets that need `input` reported and records them in `reported`. An
@@ -130,20 +149,52 @@ export type ReportedProfiles = Map<
  */
 export function takeDueProfileReports(
   reported: ReportedProfiles,
-  targets: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>,
+  targets: ReadonlyMap<EnvironmentId, number>,
   input: ProfileReport,
-): EnvironmentId[] {
+): DueProfileReport[] {
   for (const environmentId of reported.keys()) {
     if (!targets.has(environmentId)) reported.delete(environmentId);
   }
-  const due: EnvironmentId[] = [];
-  for (const [environmentId, config] of targets) {
+  const due: DueProfileReport[] = [];
+  for (const [environmentId, sessionGeneration] of targets) {
     const last = reported.get(environmentId);
-    if (last && last.config === config && sameReportInput(last.input, input)) continue;
-    reported.set(environmentId, { config, input });
-    due.push(environmentId);
+    if (last && last.sessionGeneration === sessionGeneration && sameReportInput(last.input, input))
+      continue;
+    const entry: ReportedProfileEntry = { sessionGeneration, input };
+    reported.set(environmentId, entry);
+    due.push({ environmentId, entry });
   }
   return due;
+}
+
+/**
+ * Dispatches due profile reports and clears failed entries only if no newer report superseded
+ * them. `send` receives the recorded entry so it can schedule follow-up work for that attempt.
+ */
+export function dispatchDueProfileReports(
+  reported: ReportedProfiles,
+  targets: ReadonlyMap<EnvironmentId, number>,
+  input: ProfileReport,
+  send: (
+    environmentId: EnvironmentId,
+    input: ProfileReport,
+    entry: ReportedProfileEntry,
+  ) => Promise<AtomCommandResult<unknown, unknown>>,
+): Promise<void>[] {
+  return takeDueProfileReports(reported, targets, input).map(({ environmentId, entry }) =>
+    send(environmentId, input, entry).then(
+      (result) => {
+        if (result._tag !== "Success" && reported.get(environmentId) === entry) {
+          reported.delete(environmentId);
+        }
+      },
+      () => {
+        if (reported.get(environmentId) === entry) {
+          reported.delete(environmentId);
+        }
+      },
+    ),
+  );
 }
 
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {

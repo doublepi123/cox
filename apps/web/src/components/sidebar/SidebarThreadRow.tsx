@@ -43,6 +43,7 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -58,6 +59,7 @@ import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
+  BotIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -1245,10 +1247,33 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const diff = latestRunDiff(thread);
+  const runningSubagents = thread.runningSubagentCount ?? 0;
+  const subagentsLabel =
+    runningSubagents === 1
+      ? t("1 subagent running")
+      : t("{count} subagents running", { count: runningSubagents });
+  const subagentsBadge =
+    runningSubagents > 0 ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={subagentsLabel}
+            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs"
+          />
+        }
+        side="top"
+        label={subagentsLabel}
+      >
+        <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+        {runningSubagents}
+      </SharedTooltipTrigger>
+    ) : null;
   // Only the trailing icons would remain, so the row moves them to the title line instead.
   const metaLineEmpty =
     props.environmentLabel === null &&
     prBadge === null &&
+    subagentsBadge === null &&
     diff === null &&
     runningTerminalIds.length === 0;
   const metaLine = metaLineEmpty ? null : (
@@ -1267,6 +1292,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       )}
       {terminalStatusIcon}
       {prBadge}
+      {subagentsBadge}
       {diff ? (
         <span className="shrink-0 font-mono">
           <span className="text-diff-addition-foreground">+{formatDiffCount(diff.insertions)}</span>{" "}
@@ -1486,16 +1512,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           return timeSlot;
         case "spacer":
           return <span />;
-        case "subagents": {
-          const running = thread.pendingBackgroundTasks.filter(
-            (task) => task.kind === "subagent",
-          ).length;
-          return running > 0 ? (
-            <span aria-label={t("Running subagents")} className="tabular-nums">
-              {running}
-            </span>
-          ) : null;
-        }
+        case "subagents":
+          return subagentsBadge;
         case "issues":
           return null;
       }

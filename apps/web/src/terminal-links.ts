@@ -48,8 +48,11 @@ const FILE_PATH_PATTERN =
   /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._-])[\p{L}\p{M}\p{N}._-]+(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+(?:\(\d+,\d+\)(?=:\s+(?:error|warning) CS\d+:)|(?::\d+){0,2})/gu;
 const BASH_SCRIPT_DIAGNOSTIC_PATTERN =
   /^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
-const QUOTED_FILE_PATH_PATTERN =
-  /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
+const QUOTED_PATH_CONTENT_PATTERN =
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$/u;
+const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
+const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
+const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
@@ -122,16 +125,55 @@ function overlaps(a: { start: number; end: number }, b: { start: number; end: nu
   return a.start < b.end && b.start < a.end;
 }
 
+function isBlank(character: string): boolean {
+  return character.trim() === "";
+}
+
+type LinkCandidate = Pick<RegExpExecArray, 0 | "index" | "groups">;
+
+// Pairs quotes the way a reader does, so the quote that closes `"done"` cannot open a path. A
+// quote with a space only after it closes, one with a space only before it opens, and an
+// apostrophe inside a word opens nothing. `\"` pairs with `\"`, as inside a JSON string, and
+// also closes a plain quote: the last separator of `"C:\My Folder\"`.
+function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
+  const openers = new Map<string, { index: number; escaped: boolean }>();
+  for (const { 0: quote, index } of line.matchAll(/["'`]/gu)) {
+    let runStart = index;
+    while (line.charAt(runStart - 1) === "\\") runStart -= 1;
+    const escaped = (index - runStart) % 2 === 1;
+    const before = line.charAt((escaped ? runStart : index) - 1);
+    const after = line.charAt(index + 1);
+    const opener = openers.get(quote);
+    openers.delete(quote);
+
+    if (opener && (escaped || !opener.escaped) && (!isBlank(before) || isBlank(after))) {
+      const path = line.slice(opener.index + 1, escaped && opener.escaped ? index - 1 : index);
+      if (!QUOTED_PATH_CONTENT_PATTERN.test(path)) continue;
+      POSITION_AFTER_QUOTE_PATTERN.lastIndex = index + 1;
+      const position = opener.escaped ? "" : (POSITION_AFTER_QUOTE_PATTERN.exec(line)?.[0] ?? "");
+      yield { 0: quote + path + quote + position, index: opener.index, groups: { path, position } };
+      continue;
+    }
+
+    const isApostrophe =
+      quote === "'" &&
+      LATIN_WORD_CHARACTER_PATTERN.test(before) &&
+      LATIN_WORD_CHARACTER_PATTERN.test(after) &&
+      !STRING_PREFIX_PATTERN.test(line.slice(Math.max(0, runStart - 3), runStart));
+    if (!isApostrophe && (!isBlank(after) || isBlank(before)))
+      openers.set(quote, { index, escaped });
+  }
+}
+
 function collectMatches(
   line: string,
   kind: TerminalLinkKind,
-  pattern: RegExp,
+  candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
-  pattern.lastIndex = 0;
 
-  for (const rawMatch of line.matchAll(pattern)) {
+  for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
     const raw =
       quotedPath === undefined ? rawMatch[0] : quotedPath + (rawMatch.groups?.position ?? "");
@@ -222,22 +264,22 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const urlMatches = collectMatches(line, "url", URL_PATTERN, promptMatches);
-  const quotedMatches = collectMatches(line, "path", QUOTED_FILE_PATH_PATTERN, [
+  const urlMatches = collectMatches(line, "url", line.matchAll(URL_PATTERN), promptMatches);
+  const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
   ]);
-  const pathMatches = collectMatches(line, "path", FILE_PATH_PATTERN, [
-    ...promptMatches,
-    ...urlMatches,
-    ...quotedMatches,
-  ]);
-  const scriptMatches = collectMatches(line, "path", BASH_SCRIPT_DIAGNOSTIC_PATTERN, [
+  const pathMatches = collectMatches(line, "path", line.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
     ...quotedMatches,
-    ...pathMatches,
   ]);
+  const scriptMatches = collectMatches(
+    line,
+    "path",
+    line.matchAll(BASH_SCRIPT_DIAGNOSTIC_PATTERN),
+    [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches],
+  );
   return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches, ...scriptMatches]
     .filter(
       (match) =>

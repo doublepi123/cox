@@ -11,7 +11,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { ChevronDown, ChevronUp } from "lucide";
-import { useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
+import { type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
@@ -19,6 +19,7 @@ import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-r
 import { useProjects } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import { MorphIcon } from "~/components/MorphIcon";
 import { prStatusIndicator, useLinkedPullRequestStatus } from "../ThreadStatusIndicators";
@@ -82,7 +83,7 @@ export function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
@@ -130,7 +131,7 @@ export function ThreadDetailsPrRows({
         fill
         variant="ghost"
         size="sm"
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
         part="row"
         tone="muted"
       >

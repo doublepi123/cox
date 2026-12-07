@@ -1094,12 +1094,13 @@ describe("waitForRevertedMessage", () => {
   });
 
   it.each([
-    ["same", "streamed"],
-    ["replacement", "streamed"],
-    ["replacement", "refetched"],
+    ["same", "streamed", 0],
+    ["replacement", "streamed", 0],
+    ["replacement", "refetched", 0],
+    ["replacement", "streamed", 1],
   ] as const)(
-    "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s)",
-    async (providerIdentity, projectionSource) => {
+    "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s, ordinal %d)",
+    async (providerIdentity, projectionSource, turnCount) => {
       vi.useFakeTimers();
       const { state, projection } = projectionAtom();
       const latestRunId = RunId.make("latest-run-9");
@@ -1115,6 +1116,7 @@ describe("waitForRevertedMessage", () => {
         messages: [],
         providerThreads: projection.providerThreads.map((thread) => ({
           ...thread,
+          firstRunOrdinal: turnCount + 1,
           lastRunOrdinal: 9,
         })),
         runs: [
@@ -1134,11 +1136,11 @@ describe("waitForRevertedMessage", () => {
         ...(providerIdentity === "replacement"
           ? { id: ProviderThreadId.make("replacement-provider-thread"), firstRunOrdinal: null }
           : {}),
-        lastRunOrdinal: null,
+        lastRunOrdinal: turnCount || null,
       };
       appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
-      const waiting = waitForRevertedMessage(threadRef, 0, requestId, async () => {}).then(
+      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
         () => {
           outcome = "reverted";
         },

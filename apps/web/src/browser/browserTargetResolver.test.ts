@@ -20,7 +20,7 @@ describe("browser target resolver", () => {
   it("refuses a system-browser localhost URL the client has no route to", async () => {
     const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://remote.example.com" });
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();

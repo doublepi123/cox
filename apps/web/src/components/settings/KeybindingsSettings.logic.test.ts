@@ -128,16 +128,21 @@ describe("KeybindingsSettings.logic", () => {
         )?.previewLabels.length === 0,
       ).toBe(sendShortcut === "enter");
     }
-    for (const command of ["composer.sendAlternate", "composer.sendBackground"] as const) {
+    for (const command of [
+      "composer.sendAlternate",
+      "composer.sendBackground",
+      "composer.sendAndNextThread",
+      "chat.new",
+    ] as const) {
       const binding = compileResolvedKeybindingsConfig([{ command, key: "mod+enter" }]);
       const labels = (mode: "enter" | "mod-enter" | "mod-enter-multiline") =>
         buildKeybindingRows(binding, "Win32", mode)[0]?.previewLabels;
       expect(labels("enter")).toEqual(["Ctrl+Enter"]);
       expect(labels("mod-enter")).toEqual([
-        command === "composer.sendAlternate" ? "Ctrl+Shift+Enter" : "Ctrl+Enter",
+        command !== "chat.new" ? "Ctrl+Shift+Enter" : "Ctrl+Enter",
       ]);
       expect(labels("mod-enter-multiline")).toEqual(
-        command === "composer.sendAlternate" ? ["Ctrl+Enter", "Ctrl+Shift+Enter"] : ["Ctrl+Enter"],
+        command !== "chat.new" ? ["Ctrl+Enter", "Ctrl+Shift+Enter"] : ["Ctrl+Enter"],
       );
     }
     const shiftedBindings = compileResolvedKeybindingsConfig([

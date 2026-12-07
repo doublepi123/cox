@@ -17,10 +17,10 @@ import {
   shouldTypeToFocusComposer,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
-import { composerShortcutCommands } from "./composerShortcuts";
+import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
-type ChatShortcutHandler = (context: {
+export type ChatShortcutHandler = (context: {
   readonly event: KeyboardEvent;
   readonly terminalFocusOwner: TerminalFocusOwner | null;
 }) => boolean | void;
@@ -70,8 +70,8 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
-  return isInsidePortalledPopup(target) &&
-    popupOwner?.isConnected &&
+  return popupOwner?.isConnected &&
+    isInsidePortalledPopup(target) &&
     popupOwner.closest("[inert]") === null
     ? popupOwner
     : null;
@@ -131,21 +131,33 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       rightPanelOpen: input.composerRef.current?.isRightPanelOpen?.() ?? false,
     };
     composerKeyShortcutContexts.set(event, shortcutContext);
+    const getShortcutContext = () => shortcutContext;
 
-    if (
-      !inSideChatPane &&
-      !shortcutContext.terminalFocus &&
-      !shortcutContext.modelPickerOpen &&
-      shouldTypeToFocusComposer(event) &&
-      input.composerRef.current?.insertTextAtEnd(event.key) === true
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+    if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+      const shortcutContext = getShortcutContext();
+      if (
+        !shortcutContext.terminalFocus &&
+        !shortcutContext.modelPickerOpen &&
+        input.composerRef.current?.insertTextAtEnd(event.key) === true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
     }
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      context: shortcutContext,
+      ...(input.scriptKeybindings.length === 0
+        ? {
+            matchCommand: (candidate) =>
+              inSideChatPane
+                ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
+                : input.commands[candidate] !== undefined ||
+                  COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+                  input.fallback(candidate) !== undefined,
+          }
+        : {}),
+      readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;

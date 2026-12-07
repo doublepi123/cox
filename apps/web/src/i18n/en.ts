@@ -5183,4 +5183,77 @@ export const en = {
   "Main agent model profile": "Main agent model profile",
   "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.":
     "For new chats using the profile in the model picker. A specific model selection and existing chats keep their own model.",
+  "Turned off": "Turned off",
+  "Plain HTTP": "Plain HTTP",
+  "Uses headers": "Uses headers",
+  "No sign-in": "No sign-in",
+  "Needs no sign-in. Every agent gets it.": "Needs no sign-in. Every agent gets it.",
+  "Uses the headers set here. Every agent gets it.":
+    "Uses the headers set here. Every agent gets it.",
+  "Runs on this machine; agents start it themselves.":
+    "Runs on this machine; agents start it themselves.",
+  "Couldn't reach it to check for a sign-in.": "Couldn't reach it to check for a sign-in.",
+  "Turned off in settings. Cox still holds its sign-in.":
+    "Turned off in settings. Cox still holds its sign-in.",
+  "Runs on this machine. Cox still holds its sign-in.":
+    "Runs on this machine. Cox still holds its sign-in.",
+  "Plain HTTP to another machine; Cox won't send it a sign-in. Cox still holds its sign-in.":
+    "Plain HTTP to another machine; Cox won't send it a sign-in. Cox still holds its sign-in.",
+  "Plain HTTP to another machine; Cox won't send it a sign-in.":
+    "Plain HTTP to another machine; Cox won't send it a sign-in.",
+  "Turned off in settings.": "Turned off in settings.",
+  "Add one here, or from the servers your agents use below.":
+    "Add one here, or from the servers your agents use below.",
+  "Add server": "Add server",
+  "Add to Cox": "Add to Cox",
+  "Add {server} to Cox": "Add {server} to Cox",
+  "Address or command": "Address or command",
+  "Agents stop getting it from Cox, and Cox signs out of it.":
+    "Agents stop getting it from Cox, and Cox signs out of it.",
+  "Agents stop getting it from Cox.": "Agents stop getting it from Cox.",
+  "All agents": "All agents",
+  "Already in Cox. From {agents}.": "Already in Cox. From {agents}.",
+  "Check again": "Check again",
+  "Check {server} again": "Check {server} again",
+  "Checking your MCP servers…": "Checking your MCP servers…",
+  "Couldn't check your MCP servers": "Couldn't check your MCP servers",
+  "Couldn't read your agents' configs": "Couldn't read your agents' configs",
+  "Couldn't remove {server}": "Couldn't remove {server}",
+  "Couldn't sign out of {server}": "Couldn't sign out of {server}",
+  "Found in your agents": "Found in your agents",
+  "From {agents}.": "From {agents}.",
+  "More for {server}": "More for {server}",
+  "Needs sign-in": "Needs sign-in",
+  "No MCP servers": "No MCP servers",
+  "No MCP servers found": "No MCP servers found",
+  "Open Labs": "Open Labs",
+  "Other servers": "Other servers",
+  "Reading your agents' configs…": "Reading your agents' configs…",
+  "Remove {server}?": "Remove {server}?",
+  "Removed {server}": "Removed {server}",
+  "Show servers from": "Show servers from",
+  "Sign in to {server}": "Sign in to {server}",
+  "Sign out of {server}": "Sign out of {server}",
+  "Signed in. Every agent reaches it through Cox.":
+    "Signed in. Every agent reaches it through Cox.",
+  "Signed in. Turn on Labs → MCP gateway for agents to use it.":
+    "Signed in. Turn on Labs → MCP gateway for agents to use it.",
+  "Signed out of {server}": "Signed out of {server}",
+  "Signing out…": "Signing out…",
+  "Signs in with OAuth. Sign in once and every agent can use it.":
+    "Signs in with OAuth. Sign in once and every agent can use it.",
+  "The MCP gateway is off, so agents don't use these sign-ins.":
+    "The MCP gateway is off, so agents don't use these sign-ins.",
+  "The MCP gateway is off, so you can't sign in here.":
+    "The MCP gateway is off, so you can't sign in here.",
+  "The MCP gateway is off. Turn it on in Labs to use sign-ins here.":
+    "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
+  "Turn on Labs → MCP gateway to sign in here.": "Turn on Labs → MCP gateway to sign in here.",
+  "Uses SSE, which Cox doesn't support. From {agents}.":
+    "Uses SSE, which Cox doesn't support. From {agents}.",
+  Local: "Local",
+  "Could not load pull request activity": "Could not load pull request activity",
+  "Composer: Send And Next Thread": "Composer: Send And Next Thread",
+  "1 subagent running": "1 subagent running",
+  "{count} subagents running": "{count} subagents running",
 } as const;

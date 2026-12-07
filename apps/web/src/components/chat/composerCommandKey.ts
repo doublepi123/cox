@@ -247,8 +247,18 @@ export function composerCommandKeyHandler(input: {
       toggleInteractionMode();
       return true;
     }
-    const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
+    // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const trigger =
+      !isLiteralPendingAnswer &&
+      (key === "Escape" ||
+        key === "ArrowDown" ||
+        key === "ArrowUp" ||
+        key === "Enter" ||
+        key === "Tab" ||
+        key === "ArrowRight")
+        ? resolveActiveComposerTrigger().trigger
+        : null;
+    const menuIsActive = trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (
@@ -291,7 +301,7 @@ export function composerCommandKeyHandler(input: {
       promptRef.current,
     );
     if (
-      key === "Tab" &&
+      (key === "Tab" || key === "ArrowRight") &&
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&

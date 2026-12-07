@@ -622,3 +622,78 @@ it("hands panel focus from the loading diff to the diff once the diff workers st
   });
   await expect.poll(() => container.querySelector(".diff-render-surface:focus")).not.toBeNull();
 });
+
+it("keeps an unsent reply to a review conversation through a background diff refresh", async () => {
+  setup({ paged: false });
+  mocks.reviewFixture = true;
+  mocks.refreshed = false;
+  using _fixture = {
+    [Symbol.dispose]() {
+      mocks.reviewFixture = false;
+      mocks.refreshed = false;
+    },
+  };
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const reviewable: PullRequestDetailView = {
+    ...detail,
+    reviewThreads: [
+      {
+        id: "thread-1",
+        path: "a.ts",
+        line: 1,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          {
+            id: "comment-1",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            body: "Please rename this.",
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
+    ],
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, reply: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const reviewTab = (backgroundRefreshToken: number) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={reviewable}
+      detail={reviewable}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+      backgroundRefreshToken={backgroundRefreshToken}
+    />
+  );
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(reviewTab(0), { container });
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  const input = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await input().fill("Unsent reply");
+
+  mocks.refreshed = true;
+  await screen.rerender(reviewTab(1));
+  await expect.element(screen.getByText("2 files", { exact: true })).toBeVisible();
+  await expect.element(input()).toHaveValue("Unsent reply");
+
+  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+  mocks.refreshed = false;
+  await screen.rerender(reviewTab(2));
+  await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
+  await expect.element(input()).not.toBeInTheDocument();
+});

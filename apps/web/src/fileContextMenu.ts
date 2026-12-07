@@ -96,7 +96,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const availableEditors = canOperateHost ? (serverConfig?.availableEditors ?? []) : [];
   const capabilities: FileContextMenuCapabilities = {
-    // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
+    // A Linux host can reveal in Windows Explorer; use server wording.
     revealLabel:
       canOperateHost &&
       serverConfig?.shellRevealInFileManager === true &&

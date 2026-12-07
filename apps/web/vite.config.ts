@@ -66,7 +66,7 @@ const unitTestProject = {
 } satisfies TestProjectInlineConfiguration;
 
 // Hash checkout paths to ports 20000-23999; Vitest's fixed port collides under inherited strictPort.
-// Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
+// Stay below ephemeral ranges: Windows reserves blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
 const browserTestProject = {

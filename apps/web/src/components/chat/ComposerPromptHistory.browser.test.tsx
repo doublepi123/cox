@@ -142,7 +142,7 @@ function PromptHistoryFixture({ store }: { readonly store: { current: HistorySto
       onResume={() => {}}
       onInterrupt={() => {}}
       onImplementPlanInNewThread={() => {}}
-      onSelectActivePendingUserInputOption={() => {}}
+      onSelectActivePendingUserInputOption={() => true}
       onAdvanceActivePendingUserInput={() => {}}
       onDismissActivePendingUserInput={() => {}}
       onPreviousActivePendingUserInputQuestion={() => {}}

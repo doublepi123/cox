@@ -12,7 +12,6 @@ import {
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
-  US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 
 import {
@@ -20,6 +19,7 @@ import {
   shortcutConflictKey,
   shortcutForContext,
   shortcutKeyFromEvent,
+  US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";

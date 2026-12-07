@@ -1,6 +1,6 @@
 /**
- * Project actions reuse only an idle drawer terminal (the active one first). Right-panel ids
- * are excluded even when drawer state lists them: reusing one renders a single PTY in both
+ * Project actions reuse only an idle drawer terminal (the active one first). Right-panel ids are
+ * excluded even when drawer state lists them: reusing one renders a single PTY in both
  * surfaces, and closing the drawer copy kills the panel shell.
  */
 export function findReusableProjectScriptTerminal(input: {

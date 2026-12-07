@@ -2,7 +2,7 @@ import { useState } from "react";
 
 // NVDA reads a polite region's leftover text again when focus returns from a
 // dialog, so an announcement is cleared once it has had time to be spoken.
-// Clearing doesn't cut off speech that already started.
+// Clearing doesn't cut off an announcement already in progress.
 const CLEAR_AFTER_MS = 7_000;
 
 /**

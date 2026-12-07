@@ -1,6 +1,9 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import {
+  type EnvironmentCatalogState,
+  enabledEnvironmentIds,
+} from "@t3tools/client-runtime/state/connections";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -81,6 +84,32 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
   );
 }
 
+/** Keeps active primary-environment detail streams warm for instant thread switches. */
+export function localKeepAliveEnvironmentIds(
+  catalog: EnvironmentCatalogState,
+): ReadonlyArray<EnvironmentId> {
+  const environmentIds: Array<EnvironmentId> = [];
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    const entry = catalog.entries.get(environmentId);
+    if (entry?.target._tag === "PrimaryConnectionTarget") {
+      environmentIds.push(environmentId);
+    }
+  }
+  return environmentIds;
+}
+
+export function createLocalKeepAliveEnvironmentIdsAtom(
+  catalogValueAtom: Atom.Atom<EnvironmentCatalogState>,
+) {
+  let previous: ReadonlyArray<EnvironmentId> = [];
+  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
+    const next = localKeepAliveEnvironmentIds(get(catalogValueAtom));
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
+}
+
 /** Keeps stopped threads mounted until their independent detail stream is live and also reports stopped. */
 export function createRunningThreadKeepAliveAtom<E>(input: {
   readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
@@ -127,9 +156,7 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 }
 
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
-  environmentIdsAtom: Atom.map(environmentCatalog.catalogValueAtom, (catalog) => [
-    ...enabledEnvironmentIds(catalog),
-  ]),
+  environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });

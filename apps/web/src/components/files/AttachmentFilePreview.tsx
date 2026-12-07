@@ -155,7 +155,15 @@ export function AttachmentFilePreview(props: {
       workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
     });
   };
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: props.name });
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: props.name,
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: t("Could not copy file"),
+        description: error.message,
+      }),
+  });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
   // rebuild `asset` on every render, so the attachment resource derives only from its fields.
   const assetResource = props.asset && "resource" in props.asset ? props.asset.resource : null;

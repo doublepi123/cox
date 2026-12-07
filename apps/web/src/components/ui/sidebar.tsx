@@ -372,7 +372,6 @@ function Sidebar({
             <div
               className={cn(
                 "flex h-full w-full flex-col pb-safe pt-safe",
-                SIDEBAR_TITLEBAR_CONTROL_SIZE,
                 side === "left" ? "pl-safe" : "pr-safe",
               )}
               {...props}
@@ -823,8 +822,7 @@ function SidebarContent({
           hideScrollbars
           scrollFade
           scrollFadePadding={false}
-          // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
-          // interaction boundary.
+          // Rows provide keyboard access; exclude the viewport from tab order for screen readers.
           viewportTabIndex={-1}
         >
           <div

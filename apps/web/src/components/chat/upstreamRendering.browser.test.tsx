@@ -38,7 +38,7 @@ it("keeps a provider question's authored line breaks", async () => {
       respondingRequestIds={[]}
       answers={{}}
       questionIndex={0}
-      onToggleOption={() => {}}
+      onToggleOption={() => true}
       onAdvance={() => {}}
       onDismiss={() => {}}
     />,

@@ -107,6 +107,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
+      if (!isBrowserSurfaceFocused()) return false;
       claim(event);
       const environmentId =
         readRouteThreadRef()?.environmentId ?? readThreadContext().activeDraftThread?.environmentId;

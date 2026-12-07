@@ -2,6 +2,8 @@ interface CommentSubmitShortcutEvent {
   readonly key: string;
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
 }
 
 export function isCommentSubmitShortcut(

@@ -587,7 +587,7 @@ function ProjectScriptEditorForm({
               type="button"
               variant="destructive-outline"
               disabled={isSaving || !canEditActions}
-              onClick={() => onRequestDelete(name)}
+              onClick={() => onRequestDelete(request.initial.name)}
             >
               {t("Delete")}
             </Button>

@@ -51,7 +51,7 @@ describe("sidebar list motion", () => {
     using _motion = { [Symbol.dispose]: () => motion.dispose() };
     viewport.scrollTop = 200;
     expect(viewport.scrollTop).toBe(200);
-    motion.release();
+    motion.release(0);
     list.lastElementChild?.remove();
     list.lastElementChild?.remove();
     motion.update(false);

@@ -1,4 +1,4 @@
-import { parseNewThreadLink } from "@t3tools/shared/promptLinks";
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import { expect, it, vi } from "vite-plus/test";
 
 import { promptLinkFor } from "./copyPromptLink";
