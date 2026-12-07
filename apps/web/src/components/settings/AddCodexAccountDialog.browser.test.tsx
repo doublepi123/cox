@@ -10,6 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import "../../index.css";
 import { AppAtomRegistryProvider, appAtomRegistry as registry } from "../../rpc/atomRegistry";
 
 const setup = vi.hoisted(() => ({

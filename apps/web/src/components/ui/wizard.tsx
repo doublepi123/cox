@@ -16,9 +16,7 @@ export function WizardPopup({
 }) {
   return (
     <DialogPopup {...props} width={size === "wide" ? "3xl" : "xl"}>
-      <ScrollArea scrollbarInset>
-        <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
-      </ScrollArea>
+      <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
     </DialogPopup>
   );
 }

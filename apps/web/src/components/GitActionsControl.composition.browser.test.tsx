@@ -12,6 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import "../index.css";
 import { GitActionsControl } from "./GitActionsControl";
 
 const commit = vi.hoisted(() => ({
