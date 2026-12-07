@@ -1,0 +1,5 @@
+sha	date	subject
+0a9be7b2dc168da73331e4996cde7a4d56d2ed2a	2026-12-07	feat(packages): port T3 2026-12-07 contracts, shared, providers, and client-runtime updates
+6926e2fab6920940e933733635c9fdc01f349ae6	2026-12-07	feat(server): port T3 2026-12-07 server, VCS, workflows, and migrations 115-117
+d14d3978e36ee4728b8ca1a061808fbee35f6cc0	2026-12-07	feat(web): port T3 2026-12-07 web UI, preview, diff, pull-request, and bilingual updates
+76a03b882c7d11b7f58904b9c14abddf231df7a2	2026-12-07	fix(server): wire raw non-UTF-8 search ranges, context budget, and symlink/scan/replay invariants
