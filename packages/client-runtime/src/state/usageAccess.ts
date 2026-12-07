@@ -75,11 +75,10 @@ export function usageAccessReadsLabel(
   switch (driver) {
     case "claudeAgent":
     case "grok":
+    case "antigravity":
       return resolve("Session history and sign-in");
     case "opencode":
       return resolve("Usage database and Go key");
-    case "antigravity":
-      return resolve("Conversation history");
     case "cursor":
       return resolve("Account usage from Cursor");
     default:

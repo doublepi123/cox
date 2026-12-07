@@ -19,6 +19,7 @@ import {
   dedupeSnapshotBodies,
   restoreSnapshotBodies,
   restoreSubagentBodies,
+  restoreTurnItemBodies,
 } from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
@@ -191,6 +192,47 @@ describe("deduped snapshot bodies", () => {
       prompt: "",
       result: "done",
       promptOmitted: true,
+    });
+  });
+
+  it("preserves filesOmitted on empty or partial checkpoint restores and strips markers only when complete", () => {
+    const emptySource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [],
+      subagent: () => undefined,
+    };
+    const compacted = {
+      ...checkpoint("cp-empty-record", "c-missing-files", []),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true as const,
+    };
+    expect(restoreTurnItemBodies(compacted, emptySource)).toBe(compacted);
+
+    const completeSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [
+        { path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 },
+        { path: "src/b.ts", kind: "modified", additions: 4, deletions: 1 },
+      ],
+      subagent: () => undefined,
+    };
+    const completeRestored = restoreTurnItemBodies(compacted, completeSource);
+    expect(completeRestored).toMatchObject({
+      files: completeSource.checkpointFiles(),
+    });
+    expect("filesOmitted" in completeRestored).toBe(false);
+    expect("filesTotal" in completeRestored).toBe(false);
+
+    const cappedSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [{ path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 }],
+      subagent: () => undefined,
+    };
+    const cappedRestored = restoreTurnItemBodies(compacted, cappedSource);
+    expect(cappedRestored).toMatchObject({
+      files: cappedSource.checkpointFiles(),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true,
     });
   });
 });

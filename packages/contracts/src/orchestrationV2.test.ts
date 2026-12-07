@@ -2,7 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { NodeId, RunAttemptId, RunId, TrimmedNonEmptyString } from "./index.ts";
+import {
+  MessageId,
+  NodeId,
+  PlanId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./index.ts";
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
@@ -12,7 +21,9 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2Subagent,
+  OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadShellJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2ThreadHistoryPage,
@@ -253,6 +264,34 @@ describe("orchestration V2 contracts", () => {
         },
       ]),
     ).toThrow();
+  });
+
+  it("keeps shell synchronized completion markers wire-compatible across old and new peers", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const decodeLegacy = Schema.decodeUnknownSync(
+      Schema.toCodecJson(
+        Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("synchronized") }),
+          Schema.Struct({ kind: Schema.Literal("snapshot-required") }),
+        ]),
+      ),
+    );
+
+    // New server -> new client & old client.
+    const withSequence = encode({ kind: "synchronized", throughSequence: 10_900 });
+    expect(withSequence).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decode(withSequence)).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decodeLegacy(withSequence)).toEqual({ kind: "synchronized" });
+
+    // Old server -> new client & old client.
+    const bare = encode({ kind: "synchronized" });
+    expect(bare).toEqual({ kind: "synchronized" });
+    expect(decode(bare)).toEqual({ kind: "synchronized" });
+    expect(decodeLegacy(bare)).toEqual({ kind: "synchronized" });
+
+    expect(() => decode({ kind: "synchronized", throughSequence: -1 })).toThrow();
   });
 
   it("decodes persisted capability snapshots that predate runtimePolicy", () => {
@@ -729,5 +768,64 @@ describe("repositoryRewindCheckpoint", () => {
     expect(repositoryRewindCheckpoint(checkpoints, target)?.ordinalWithinScope ?? null).toBe(
       restores,
     );
+  });
+});
+
+describe("thread stream text-delta contract", () => {
+  const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.subscribeThread.output);
+  const encodeItem = Schema.encodeSync(codec);
+  const decodeItem = Schema.decodeUnknownSync(codec);
+  const decodeSubscribeInput = Schema.decodeUnknownSync(OrchestrationV2SubscribeThreadInput);
+
+  it("round-trips message, turn-item, and plan text-delta frames", () => {
+    const later = DateTime.makeUnsafe("2026-04-20T00:00:01.000Z");
+    const items = [
+      {
+        kind: "text-delta" as const,
+        sequence: 10,
+        target: "message" as const,
+        id: MessageId.make("msg-1"),
+        mirrorItemId: TurnItemId.make("item-1"),
+        offset: 5,
+        chunk: " world",
+        occurredAt: later,
+        updatedAt: now,
+        mirrorUpdatedAt: later,
+        done: true as const,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 11,
+        target: "turn-item" as const,
+        id: TurnItemId.make("reasoning-1"),
+        offset: 12,
+        chunk: " next step",
+        occurredAt: later,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 12,
+        target: "plan" as const,
+        id: PlanId.make("plan-1"),
+        mirrorItemId: TurnItemId.make("plan-item-1"),
+        offset: 8,
+        chunk: "\n- step 2",
+        occurredAt: later,
+      },
+    ];
+    for (const item of items) {
+      const wire = JSON.parse(JSON.stringify(encodeItem(item)));
+      expect(decodeItem(wire)).toEqual(item);
+    }
+  });
+
+  it("accepts acceptTextDeltas as an additive opt-in on subscribeThread", () => {
+    expect(decodeSubscribeInput({ threadId: "thread-1" })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+    });
+    expect(decodeSubscribeInput({ threadId: "thread-1", acceptTextDeltas: true })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+      acceptTextDeltas: true,
+    });
   });
 });

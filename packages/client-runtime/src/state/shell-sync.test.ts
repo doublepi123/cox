@@ -1081,6 +1081,9 @@ describe("environment shell synchronization", () => {
       expect(yield* Queue.take(subscribeInputs)).toMatchObject({
         omitIdleSubagents: true,
         omitOlderSettled: true,
+        compactShell: true,
+        compactIds: true,
+        acceptShellDeltas: true,
         requestCompletionMarker: true,
       });
       yield* Deferred.await(firstLoad);
@@ -1374,5 +1377,233 @@ describe("environment shell synchronization", () => {
       const links = yield* Fiber.join(loader);
       expect(links.get(v2ThreadShell.id)).toEqual([link(7)]);
     }),
+  );
+});
+
+describe("environment shell wire deltas", () => {
+  const makeDeltaHarness = Effect.fn("test.makeShellDeltaHarness")(function* (input: {
+    readonly cachedSequence: number;
+  }) {
+    const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+    const subscribeInputs = yield* Queue.unbounded<Record<string, unknown>>();
+    const loadOptions = yield* Queue.unbounded<Record<string, unknown>>();
+    const loads = yield* Ref.make(0);
+    const client = {
+      [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+        Stream.unwrap(
+          Queue.offer(subscribeInputs, input as Record<string, unknown>).pipe(
+            Effect.as(Stream.fromQueue(events)),
+          ),
+        ),
+    } as unknown as WsRpcProtocolClient;
+    const familySession: RpcSession.RpcSession = { ...session(client) };
+    const activeSession = yield* SubscriptionRef.make(Option.some(familySession));
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: TARGET,
+      state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+      session: activeSession,
+      prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+      connect: Effect.void,
+      disconnect: Effect.void,
+      retryNow: Effect.void,
+    } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const cache = Persistence.EnvironmentCacheStore.of({
+      loadShell: () =>
+        Effect.succeedSome({
+          ...LIVE_SHELL_SNAPSHOT,
+          snapshotSequence: input.cachedSequence,
+          threads: [v2ThreadShell],
+        }),
+      saveShell: () => Effect.void,
+      loadThread: () => Effect.succeedNone,
+      saveThread: () => Effect.void,
+      removeThread: () => Effect.void,
+      loadServerConfig: () => Effect.succeedNone,
+      saveServerConfig: () => Effect.void,
+      loadVcsRefs: () => Effect.succeedNone,
+      saveVcsRefs: () => Effect.void,
+      removeVcsRefs: () => Effect.void,
+      clearVcsRefs: () => Effect.void,
+      clear: () => Effect.void,
+    });
+    const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+      load: (_prepared, options = {}) =>
+        Ref.updateAndGet(loads, (count) => count + 1).pipe(
+          Effect.flatMap(() => Queue.offer(loadOptions, options as Record<string, unknown>)),
+          Effect.as(Effect.succeedNone),
+          Effect.flatten,
+        ),
+    });
+    const shellState = yield* makeEnvironmentShellState().pipe(
+      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+      Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+    );
+    // Observes before the items are offered, so a fast batch cannot land first.
+    const liveAfter = (sequence: number, items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
+      Effect.gen(function* () {
+        const observed = SubscriptionRef.changes(shellState).pipe(
+          Stream.filter(
+            (state) =>
+              state.status === "live" &&
+              Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === sequence),
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const fiber = yield* observed;
+        yield* Queue.offerAll(events, items);
+        return Option.getOrThrow(yield* Fiber.join(fiber));
+      });
+    // A replacement session subscribes again from the rows the client holds.
+    const resubscribe = Effect.gen(function* () {
+      yield* SubscriptionRef.set(activeSession, Option.some({ ...familySession }));
+      return yield* Queue.take(subscribeInputs);
+    });
+    return { shellState, events, subscribeInputs, loadOptions, loads, liveAfter, resubscribe };
+  });
+
+  it.effect(
+    "advances the cursor on synchronized throughSequence, applies bundled deltas first, and never regresses",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeDeltaHarness({ cachedSequence: 10_000 });
+        expect(yield* Queue.take(h.subscribeInputs)).toMatchObject({
+          afterSequence: 10_000,
+          compactShell: true,
+          compactIds: true,
+          acceptShellDeltas: true,
+          requestCompletionMarker: true,
+        });
+        expect((yield* SubscriptionRef.get(h.shellState)).status).toBe("synchronizing");
+
+        // Bundled replay applies row deltas before advancing to throughSequence.
+        const afterBundled = yield* h.liveAfter(11_001, [
+          {
+            kind: "thread.updated",
+            sequence: 10_950,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "Updated during replay" },
+          },
+          { kind: "synchronized", throughSequence: 11_001 },
+        ]);
+        const bundledSnapshot = Option.getOrThrow(afterBundled.snapshot);
+        expect(bundledSnapshot.threads[0]?.title).toBe("Updated during replay");
+
+        // Lower throughSequence never regresses the cursor or allocates a new snapshot object.
+        expect(yield* h.resubscribe).toMatchObject({ afterSequence: 11_001 });
+        const afterLower = yield* h.liveAfter(11_001, [
+          { kind: "synchronized", throughSequence: 10_500 },
+        ]);
+        expect(Option.getOrThrow(afterLower.snapshot)).toBe(bundledSnapshot);
+
+        // Old server omitting throughSequence keeps the held cursor and reaches live.
+        expect(yield* h.resubscribe).toMatchObject({ afterSequence: 11_001 });
+        const afterLegacy = yield* h.liveAfter(11_001, [{ kind: "synchronized" }]);
+        expect(Option.getOrThrow(afterLegacy.snapshot)).toBe(bundledSnapshot);
+
+        // An authoritative snapshot followed by an older marker keeps the snapshot's cursor.
+        expect(yield* h.resubscribe).toMatchObject({ afterSequence: 11_001 });
+        yield* h.liveAfter(11_500, [
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...bundledSnapshot,
+              snapshotSequence: 11_500,
+              threads: [{ ...v2ThreadShell, title: "Midstream snapshot" }],
+            },
+          },
+          { kind: "synchronized", throughSequence: 11_200 },
+        ]);
+        // Stale delta <= 11,500 is ignored; live delta at 11,501 applies.
+        const afterLive = yield* h.liveAfter(11_501, [
+          {
+            kind: "thread.patched",
+            sequence: 11_400,
+            location: "active",
+            threadId: v2ThreadShell.id,
+            patch: { title: "Stale patch" },
+          },
+          {
+            kind: "thread.updated",
+            sequence: 11_501,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "Live after midstream" },
+          },
+        ]);
+        expect(Option.getOrThrow(afterLive.snapshot).threads[0]?.title).toBe(
+          "Live after midstream",
+        );
+
+        // Authoritative snapshot + higher throughSequence in one chunk never lets the
+        // marker overwrite the authoritative snapshot's cursor.
+        expect(yield* h.resubscribe).toMatchObject({ afterSequence: 11_501 });
+        const afterAuthoritativeBundled = yield* h.liveAfter(11_700, [
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...bundledSnapshot,
+              snapshotSequence: 11_700,
+              threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
+            },
+          },
+          { kind: "synchronized", throughSequence: 11_900 },
+        ]);
+        expect(Option.getOrThrow(afterAuthoritativeBundled.snapshot).threads[0]?.title).toBe(
+          "Authoritative rewind",
+        );
+        // One HTTP load per subscription attempt, and none for a missing patch.
+        expect(yield* Ref.get(h.loads)).toBe(4);
+      }),
+  );
+
+  it.effect(
+    "reloads the HTTP snapshot after a missing thread.patched and ignores stale patches",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeDeltaHarness({ cachedSequence: 100 });
+        expect(yield* Queue.take(h.subscribeInputs)).toMatchObject({
+          afterSequence: 100,
+          requestCompletionMarker: true,
+        });
+        yield* Queue.take(h.loadOptions);
+        expect(yield* Ref.get(h.loads)).toBe(1);
+
+        // A patch for a row this client does not hold asks for the HTTP snapshot again.
+        yield* Queue.offer(h.events, {
+          kind: "thread.patched",
+          sequence: 101,
+          location: "active",
+          threadId: ThreadId.make("thread-missing"),
+          patch: { title: "Unknown row" },
+        });
+        // The held rows stay; the next subscription still resumes from them, beside the reload.
+        expect(yield* Queue.take(h.subscribeInputs)).toMatchObject({
+          afterSequence: 100,
+          requestCompletionMarker: true,
+        });
+        const reloaded = yield* Queue.take(h.loadOptions);
+        expect(reloaded).toEqual({ omitIdleSubagents: false, omitOlderSettled: false });
+        expect(yield* Ref.get(h.loads)).toBe(2);
+
+        // The reloaded rows replace the held ones; a patch older than them is ignored.
+        const live = yield* h.liveAfter(200, [
+          {
+            kind: "snapshot",
+            snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 200, threads: [v2ThreadShell] },
+          },
+          { kind: "synchronized" },
+        ]);
+        yield* Queue.offer(h.events, {
+          kind: "thread.patched",
+          sequence: 150,
+          location: "active",
+          threadId: v2ThreadShell.id,
+          patch: { title: "Stale patch" },
+        });
+        yield* TestClock.adjust("1 millis");
+        const after = yield* SubscriptionRef.get(h.shellState);
+        expect(Option.getOrThrow(after.snapshot)).toBe(Option.getOrThrow(live.snapshot));
+      }),
   );
 });

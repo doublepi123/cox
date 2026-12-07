@@ -124,7 +124,7 @@ export type QueryAnswerHandler<Input, A> = (
 interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly sensitiveInput?: boolean;
   readonly label: string;
-  readonly subscribe: (input: Input) => Stream.Stream<A, E, R>;
+  readonly subscribe: (input: Input, environmentId: EnvironmentIdType) => Stream.Stream<A, E, R>;
   readonly completeWhen?: (value: A) => boolean;
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
@@ -541,9 +541,13 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
+        const cacheAtom = self.initialValueTarget ?? self;
+        const wasLive = get.registry.getNodes().has(cacheAtom);
         get.subscribe(self, (value) => get.setSelf(value));
         const changed =
-          readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current);
+          wasLive &&
+          readUnder.has(get.registry) &&
+          !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
         if (changed && !isFinal(get.once(self))) get.refresh(self);
         return get.once(self);
@@ -888,7 +892,10 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     return runtime
       .atom(
         Stream.suspend(() =>
-          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)),
+          followStreamInEnvironment(
+            target.environmentId,
+            options.subscribe(target.input, target.environmentId),
+          ),
         ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
       )
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));

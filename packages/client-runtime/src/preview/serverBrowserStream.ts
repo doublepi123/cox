@@ -20,6 +20,7 @@ export interface PreviewStreamControl {
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
+    readonly dialogId?: string;
     readonly type: string;
     readonly message: string;
     readonly defaultValue: string;
@@ -204,6 +205,8 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  /** Starts with frame streaming paused while keeping viewer presence attached. */
+  readonly paused?: boolean;
 }
 
 export interface PreviewStreamEvents {
@@ -228,25 +231,29 @@ export interface PreviewStreamEvents {
 
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
+  readonly setPaused: (paused: boolean) => void;
   readonly stop: () => void;
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
+const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
+const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
-  const query = new URLSearchParams({
-    threadId: target.threadId,
-    tabId: target.tabId,
-    maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-    maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
-  });
-  if (target.interactive === false) query.set("interactive", "false");
-  const url = withBrowserStreamQuery(
-    `${target.access.wsBase}/ws?${query.toString()}`,
-    target.access,
-  );
+  let paused = target.paused === true;
+  const streamUrl = () => {
+    const query = new URLSearchParams({
+      threadId: target.threadId,
+      tabId: target.tabId,
+      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
+      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+    });
+    if (target.interactive === false) query.set("interactive", "false");
+    if (paused) query.set("paused", "true");
+    return withBrowserStreamQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+  };
   let stopped = false;
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -254,6 +261,8 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
+  let pausedFrame: ArrayBuffer | null = null;
 
   // A menu's answer only reaches the server session that offered it.
   const withdrawSelectMenu = () => {
@@ -264,7 +273,8 @@ export function createPreviewStreamClient(
 
   const connect = () => {
     if (stopped) return;
-    const ws = new WebSocket(url);
+    const connectedPaused = paused;
+    const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
@@ -272,6 +282,7 @@ export function createPreviewStreamClient(
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
+      if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
@@ -280,7 +291,9 @@ export function createPreviewStreamClient(
         failures = 0;
         ws.send(ACK_MESSAGE);
         // An empty message is the server timing the link by its ack.
-        if (event.data.byteLength > 0) events.onFrame(event.data);
+        if (event.data.byteLength === 0) return;
+        if (paused) pausedFrame = event.data;
+        else events.onFrame(event.data);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -409,6 +422,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
@@ -443,12 +457,23 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify(input));
       return true;
     },
+    setPaused: (nextPaused) => {
+      if (stopped || paused === nextPaused) return;
+      paused = nextPaused;
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+      }
+      const frame = pausedFrame;
+      pausedFrame = null;
+      if (!nextPaused && frame) events.onFrame(frame);
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawSelectMenu();
       ws?.close();
     },

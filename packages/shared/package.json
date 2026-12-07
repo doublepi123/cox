@@ -715,9 +715,17 @@
       "types": "./src/paletteSearchCopy.ts",
       "import": "./src/paletteSearchCopy.ts"
     },
+    "./reviewCommentFormat": {
+      "types": "./src/reviewCommentFormat.ts",
+      "import": "./src/reviewCommentFormat.ts"
+    },
     "./markdownTaskEdits": {
       "types": "./src/markdownTaskEdits.ts",
       "import": "./src/markdownTaskEdits.ts"
+    },
+    "./turnFoldReplies": {
+      "types": "./src/turnFoldReplies.ts",
+      "import": "./src/turnFoldReplies.ts"
     }
   },
   "scripts": {

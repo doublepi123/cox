@@ -1,5 +1,6 @@
 export * from "./baseSchemas.ts";
 export * from "./mobileShellBridge.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
@@ -34,6 +35,7 @@ export * from "./pullRequestReviewGuide.ts";
 export * from "./orchestrationDispatch.ts";
 export * from "./orchestrationProject.ts";
 export * from "./orchestrationV2.ts";
+export * from "./orchestrationV2ShellWire.ts";
 export * from "./guestShare.ts";
 export * from "./applicationEvent.ts";
 export * from "./orchestratorMcp.ts";

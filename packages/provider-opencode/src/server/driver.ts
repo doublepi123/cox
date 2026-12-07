@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as Queue from "effect/Queue";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -526,18 +527,35 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(Digest.Digest, digest),
     );
-    const checkUsageLimits =
-      !effectiveConfig.enabled || effectiveConfig.serverUrl.trim().length === 0
-        ? legacyUsageLimits
-        : Effect.gen(function* () {
-            const runtime = yield* runtimeProbe.get.pipe(Effect.option);
-            if (Option.isNone(runtime) || runtime.value.generation !== "v2")
-              return yield* legacyUsageLimits;
-            const limits = yield* openCode2Server
-              .withConnection((connection) => connection.usageLimits?.(undefined) ?? Effect.void)
-              .pipe(Effect.orElseSucceed(() => undefined));
-            return limits ?? (yield* legacyUsageLimits);
-          });
+    let unsupportedUsageVersion: string | undefined;
+    const checkUsageLimits = Effect.gen(function* () {
+      if (!effectiveConfig.enabled) return yield* legacyUsageLimits;
+      const runtime = yield* runtimeProbe.get;
+      if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
+        return yield* legacyUsageLimits;
+      const limits = yield* openCode2Server.withConnection(
+        (connection) =>
+          connection.usageLimits?.(connection.external ? undefined : host.paths.cwd) ?? Effect.void,
+      );
+      if (limits === undefined) unsupportedUsageVersion = runtime.version;
+      if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
+      // Without a Console workspace the server reports nothing, but a local Go key still has usage.
+      const legacy = yield* legacyUsageLimits;
+      return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
+    }).pipe(
+      // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
+      // so cold starts and probe-timeout overrides are not cut off at 10s.
+      Effect.catch(() =>
+        Effect.map(DateTime.now, (now) => ({
+          checkedAt: DateTime.formatIso(now),
+          windows: [],
+          unavailable: {
+            reason: "probeFailed" as const,
+            message: "OpenCode could not read workspace usage.",
+          },
+        })),
+      ),
+    );
     const checkProvider = Effect.all(
       {
         provider: checkOpenCodeProviderStatus(

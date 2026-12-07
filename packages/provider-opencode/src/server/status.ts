@@ -860,8 +860,9 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
   loadModels: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>,
   loadAgents: Effect.Effect<OpenCode2Agents>,
 ) {
-  const agents = yield* loadAgents;
-  const result = yield* Effect.exit(loadModels);
+  const [agents, result] = yield* Effect.all([loadAgents, Effect.exit(loadModels)], {
+    concurrency: "unbounded",
+  });
   const probe = (status: "ready" | "warning" | "error", message: string) => ({
     installed: true,
     version,

@@ -63,3 +63,11 @@ export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
     ? media(`https://${RAW_HOST}/${repositoryFile[1]}/${repositoryFile[2]}/${repositoryFile[3]}`)
     : null;
 }
+
+/** Where GitHub serves a Git LFS object; a raw read of an LFS-tracked file returns its pointer. */
+export function gitHubLfsMediaUrl(rawUrl: string): string | null {
+  const url = URL.parse(rawUrl);
+  return url?.protocol === "https:" && url.hostname.toLowerCase() === RAW_HOST
+    ? `https://${LFS_HOST}/media${url.pathname}${url.search}`
+    : null;
+}

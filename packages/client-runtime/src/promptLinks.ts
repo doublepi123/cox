@@ -10,17 +10,207 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import type {
+  NewThreadLink,
+  PromptLinkPullRequest,
+  PromptLinkRepository,
+  PromptLinkResult,
+  PromptLinkSourceControl,
+} from "@t3tools/shared/promptLinks";
+import { parseNewThreadLink as parseNewThreadLinkWith } from "@t3tools/shared/promptLinks";
 import type { AsyncResult } from "effect/reactivity";
-import type { PromptLinkPullRequest, PromptLinkRepository } from "@t3tools/shared/promptLinks";
+import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
-// A link's `owner/name` is GitHub's. GitCafe syncs a repository two-way with GitHub under the
-// same path, so a checkout cloned from git.cafe counts as the linked repository.
-const PROMPT_LINK_REPOSITORY_HOSTS = ["github.com", "git.cafe", "staging.git.cafe"];
+interface HostPageRoutes {
+  /** Matches an issue's page below its repository; group 1 is the repository path. */
+  readonly issue: RegExp;
+  /** Matches a repository page below its repository; group 1 is the repository path. */
+  readonly page: RegExp;
+  /** Whether the routes also apply on a host no definition recognizes. */
+  readonly anyHost: boolean;
+}
+
+// Cox's source-control definitions do not describe their repository pages, so the routes that
+// reduce a page to its repository, and refuse an issue's page, stay beside the links that read them.
+const HOST_PAGE_ROUTES: Readonly<Record<string, HostPageRoutes>> = {
+  github: {
+    issue: /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u,
+    page: /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u,
+    anyHost: false,
+  },
+  gitlab: {
+    issue:
+      /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u,
+    page: /^\/([^/]+(?:\/[^/]+)+?)\/-\//u,
+    anyHost: true,
+  },
+  bitbucket: {
+    issue: /^$/u,
+    page: /^\/([^/]+\/[^/]+)\/src\/[^/]/u,
+    anyHost: false,
+  },
+  "azure-devops": {
+    issue: /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u,
+    page: /^$/u,
+    anyHost: false,
+  },
+  forgejo: {
+    issue: /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u,
+    page: /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u,
+    anyHost: true,
+  },
+  gitcafe: {
+    issue: /^$/u,
+    page: /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u,
+    anyHost: false,
+  },
+};
+
+function httpUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostKindOf(url: URL): string {
+  return sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
+}
+
+/** Whether an issue's page is below the repository `url` names, on a host that serves issues. */
+function isIssuePage(url: URL): boolean {
+  const known = hostKindOf(url) !== "unknown";
+  return sourceControlClients.definitions.some(({ kind }) => {
+    const routes = HOST_PAGE_ROUTES[kind];
+    return routes !== undefined && (known || routes.anyHost) && routes.issue.test(url.pathname);
+  });
+}
+
+/** The repository a page inside one belongs to; null when the page may already be the clone URL. */
+function repositoryUrlFromPage(url: URL): string | null {
+  const kind = hostKindOf(url);
+  if (kind !== "unknown") {
+    const routes = HOST_PAGE_ROUTES[kind];
+    const repository = routes?.page.exec(url.pathname)?.[1];
+    if (repository === undefined) return null;
+    // Keeps the credentials and port a private clone relies on.
+    const repositoryUrl = new URL(url);
+    repositoryUrl.pathname = `/${repository}`;
+    repositoryUrl.search = "";
+    repositoryUrl.hash = "";
+    return repositoryUrl.href;
+  }
+  // Elsewhere a path ending in `.git` is already a clone URL, whatever routes it contains.
+  if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
+  // On an unrecognized host, only rewrite when every route that matches agrees.
+  const answers = new Set(
+    sourceControlClients.definitions.flatMap(({ kind }) => {
+      const routes = HOST_PAGE_ROUTES[kind];
+      if (routes === undefined || !routes.anyHost) return [];
+      const repository = routes.page.exec(url.pathname)?.[1];
+      if (repository === undefined) return [];
+      const repositoryUrl = new URL(url);
+      repositoryUrl.pathname = `/${repository}`;
+      repositoryUrl.search = "";
+      repositoryUrl.hash = "";
+      return [repositoryUrl.href];
+    }),
+  );
+  const [repositoryUrl] = answers;
+  return answers.size === 1 && repositoryUrl !== undefined && repositoryUrl !== url.href
+    ? repositoryUrl
+    : null;
+}
+
+/** The repository URL a change request, commit or page URL is in; else the value itself. */
+function repositoryUrlOf(value: string): string {
+  const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
+  if (changeRequest !== null) return changeRequest.link.repositoryUrl;
+  const commit = sourceControlClients.parseCommitUrl(value);
+  if (commit !== null) {
+    const url = new URL(value);
+    const depth = commit.link.repository.split("/").length;
+    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+  }
+  const url = httpUrl(value);
+  return url === null ? value : (repositoryUrlFromPage(url) ?? value);
+}
+
+// Only the host knows how deep its repository paths go, so a path is a repository when the host
+// reads a change request built below it as that repository's. A deeper page never passes.
+function isRepositoryRoot(kind: string, host: string, path: string, webUrl: string): boolean {
+  const changeRequestUrl = sourceControlClients
+    .find(kind)
+    ?.changeRequestUrl({ host, repository: path, number: 1, webUrl });
+  const parsed = changeRequestUrl
+    ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
+    : null;
+  return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
+}
+
+function readRepository(value: string): PromptLinkRepository | null {
+  // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
+  const linked = httpUrl(value);
+  if (linked !== null && isIssuePage(linked)) return null;
+  const url = httpUrl(repositoryUrlOf(value));
+  if (url === null) return null;
+  if (url.hostname.toLowerCase() === "www.github.com") url.hostname = "github.com";
+  // A link may only clone from a host Cox knows.
+  const kind = hostKindOf(url);
+  if (kind === "unknown") return null;
+  const written = url.pathname.replace(/\/+$/u, "").replace(/^\/+/u, "");
+  // Most hosts drop a trailing `.git`; one whose repository keys keep it (Azure) names it literally.
+  const keepsGitSuffix = /\.git$/iu.test(
+    sourceControlClients.repositoryKeyFromRemote(`${url.origin}/${written}`),
+  );
+  const path = keepsGitSuffix ? written : written.replace(/\.git$/iu, "");
+  const segments = path.split("/");
+  if (segments.length < 2 || segments.some((segment) => /^(?:\.+)?$/u.test(segment))) return null;
+  const host = url.hostname.toLowerCase();
+  // A link may say http, but the clone it offers always goes over https.
+  const webUrl = `https://${url.host}/${path}`;
+  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
+}
+
+/** Reads a link's repository and pull request URLs with every built-in source control host. */
+export const promptLinkSourceControl: PromptLinkSourceControl = {
+  repository: readRepository,
+  pullRequest: (value) => {
+    const parsed = sourceControlClients.parseChangeRequestUrl(value);
+    if (parsed === null) return null;
+    const { definition, link } = parsed;
+    const repository = readRepository(link.repositoryUrl);
+    if (repository === null) return null;
+    const url = definition.changeRequestUrl({
+      host: link.host,
+      repository: repository.path,
+      number: link.number,
+      webUrl: repository.url,
+    });
+    return { repository, number: link.number, url: url ?? value };
+  },
+};
+
+export function parseNewThreadLink(search: string): PromptLinkResult<NewThreadLink> {
+  return parseNewThreadLinkWith(search, promptLinkSourceControl);
+}
+
+// GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from
+// git.cafe counts as the linked GitHub repository.
+const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "github.com": ["git.cafe", "staging.git.cafe"],
+};
+
+const repositoryKey = (key: string) =>
+  sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
 /**
  * The repository's projects in the order given. Callers pass projects most recently active
@@ -29,12 +219,12 @@ const PROMPT_LINK_REPOSITORY_HOSTS = ["github.com", "git.cafe", "staging.git.caf
 export function findPromptLinkProjects<
   P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
-  const path = `${repository.owner}/${repository.name}`.toLowerCase();
-  const keys = new Set(PROMPT_LINK_REPOSITORY_HOSTS.map((host) => `${host}/${path}`));
+  const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
+  const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
       project.repositoryIdentity != null &&
-      keys.has(repositoryGroupingKeyOf(project.repositoryIdentity).toLowerCase()),
+      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
 }
 
@@ -47,8 +237,8 @@ export function findPromptLinkPullRequestThread<
   },
 >(threads: ReadonlyArray<T>, pullRequest: PromptLinkPullRequest): T | undefined {
   const key = threadPullRequestKeyOf({
-    host: "github.com",
-    repository: `${pullRequest.owner}/${pullRequest.name}`,
+    host: pullRequest.repository.host,
+    repository: pullRequest.repository.path,
     number: pullRequest.number,
   });
   let latest: T | undefined;

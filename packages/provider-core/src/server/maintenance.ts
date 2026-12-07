@@ -13,6 +13,8 @@ export interface ProviderMaintenanceCapabilities {
    */
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
   readonly latestVersionCacheKey?: string;
+  /** Fail closed when the live version lookup cannot verify what an unpinned updater would install. */
+  readonly requireVerifiedLatestVersion?: boolean;
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;

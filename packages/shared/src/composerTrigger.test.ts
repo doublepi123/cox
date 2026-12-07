@@ -3,7 +3,11 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { assert, describe, expect, it } from "vite-plus/test";
 
-import { detectComposerTrigger, serializeComposerFileLink } from "./composerTrigger.ts";
+import {
+  detectComposerTrigger,
+  parseSideChatCommand,
+  serializeComposerFileLink,
+} from "./composerTrigger.ts";
 import { resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 interface MarkdownNode {
@@ -161,5 +165,14 @@ describe("serializeComposerFileLink", () => {
     expect(serializeComposerFileLink("@scope/package.json")).toBe(
       "[package.json](@scope/package.json)",
     );
+  });
+
+  it("keeps the first line's indentation of a fragment on the lines after /side", () => {
+    expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
+      prompt: '    if ready:\n        print("go")',
+    });
+    expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
+      prompt: "  retries: 3\n  timeout: 30",
+    });
   });
 });

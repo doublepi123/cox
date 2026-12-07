@@ -31,7 +31,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
-  applyShellStreamEvents,
+  applyShellStreamEventsWithStatus,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
@@ -226,19 +226,29 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let waiting = yield* Ref.get(awaitingCompletion);
     let next = initial;
     let receivedAuthoritativeSnapshot = false;
+    let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
+        const applied = applyShellStreamEventsWithStatus(next.snapshot.value, deltas);
+        // A patch for a row this client does not hold: the rows are stale and reload.
+        if (applied.missingPatchTarget) {
+          snapshotRequired = true;
+          deltas = [];
+          return;
+        }
+        const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
         let removedAt: Map<ThreadId, number> | undefined;
         for (const delta of deltas) {
-          if (delta.sequence <= sequence) continue;
+          if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
           switch (delta.kind) {
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
+            case "thread.patched":
             case "project.updated":
             case "project.removed":
               break;
@@ -250,7 +260,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
-          snapshot: Option.some(applyShellStreamEvents(next.snapshot.value, deltas)),
+          snapshot: Option.some(applied.snapshot),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
         };
@@ -264,10 +274,26 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }
       // Snapshots can reset the cursor; completion markers change the sync status.
       flushDeltas();
+      if (snapshotRequired) {
+        break;
+      }
       if (item.kind === "synchronized") {
         waiting = false;
         if (Option.isSome(next.snapshot)) {
-          next = { ...next, status: "live", error: Option.none() };
+          // A replay the server filtered advances the cursor through the events it left out.
+          const current = next.snapshot.value;
+          const snapshot =
+            !receivedAuthoritativeSnapshot &&
+            item.throughSequence !== undefined &&
+            item.throughSequence > current.snapshotSequence
+              ? { ...current, snapshotSequence: item.throughSequence }
+              : current;
+          next = {
+            ...next,
+            snapshot: snapshot === current ? next.snapshot : Option.some(snapshot),
+            status: "live",
+            error: Option.none(),
+          };
         }
         continue;
       }
@@ -299,6 +325,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
+    if (snapshotRequired) {
+      // The next subscription cannot resume from these rows, so it reloads the HTTP snapshot.
+      yield* Ref.set(authoritativeOmission, null);
+      yield* Queue.offer(reloadRequests, undefined);
+    }
     if (next === initial) return;
     if (pendingLinkIds !== undefined && Option.isSome(next.snapshot)) {
       pendingLinkRows =
@@ -391,6 +422,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
   });
   const defectRetryRequests = yield* Queue.unbounded<void>();
+  const reloadRequests = yield* Queue.unbounded<void>();
   let defectRetries = 0;
 
   yield* setSynchronizing;
@@ -431,6 +463,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          compactShell: true as const,
+          compactIds: true as const,
+          acceptShellDeltas: true as const,
         };
         // A warm authoritative shell already resumes from its cursor. Otherwise
         // the socket subscribes immediately and HTTP refreshes beside it. HTTP
@@ -504,7 +539,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         },
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
-        resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(defectRetryRequests)),
+        resubscribe: Stream.merge(
+          foregroundResubscriptions,
+          Stream.merge(Stream.fromQueue(defectRetryRequests), Stream.fromQueue(reloadRequests)),
+        ),
       },
     ).pipe(
       Stream.runForEachArray((entries) =>

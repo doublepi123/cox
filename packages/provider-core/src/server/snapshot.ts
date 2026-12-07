@@ -14,7 +14,10 @@ export interface ManagedServerProvider {
   }) => Effect.Effect<ProviderMaintenanceCapabilities>;
   readonly getSnapshot: Effect.Effect<ServerProvider>;
   readonly refresh: Effect.Effect<ServerProvider>;
-  readonly refreshUsage?: Effect.Effect<void, ServerSettingsError>;
+  /** `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads. */
+  readonly refreshUsage?: (options?: {
+    readonly fresh?: boolean;
+  }) => Effect.Effect<void, ServerSettingsError>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /** Merge windows by ID; updates with no usable window leave the snapshot untouched. */
   readonly applyUsageLimits: (
