@@ -1,8 +1,9 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderUsageLimits } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -108,6 +109,7 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
         provider: OMO_DRIVER,
         packageName: "omo-ai",
       });
+      const liveLimits = yield* Ref.make<ServerProviderUsageLimits | undefined>(undefined);
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<OmoSettings>>({
         resolveMaintenance: () => Effect.succeed(maintenance),
         getSettings: snapshotSettings.getSettings,
@@ -115,7 +117,17 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
         haveSettingsChanged: haveProviderSnapshotSettingsChanged,
         initialSnapshot: (settings) =>
           initialOmoSnapshot(settings.provider).pipe(Effect.map(stamp)),
+        checkUsageLimits: Ref.get(liveLimits),
         checkProvider: checkOmoStatus(config, environment, host.paths.cwd, extensionPath).pipe(
+          Effect.flatMap((draft) =>
+            Ref.get(liveLimits).pipe(
+              Effect.map((limits) =>
+                draft.usageLimits === undefined && limits !== undefined
+                  ? { ...draft, usageLimits: limits }
+                  : draft,
+              ),
+            ),
+          ),
           Effect.map(stamp),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
@@ -129,18 +141,32 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
           ),
         retryFailedCheck: (snapshot) => snapshot.auth.status === "unknown",
       });
-      const adapter = yield* OmoAdapterDriver.create({
-        ...input,
-        config,
-        environment: [
-          ...input.environment,
-          {
-            name: installation.pathKey,
-            value: environment[installation.pathKey]!,
-            sensitive: false,
-          },
-        ],
-      }).pipe(
+      const adapter = yield* OmoAdapterDriver.create(
+        {
+          ...input,
+          config,
+          environment: [
+            ...input.environment,
+            {
+              name: installation.pathKey,
+              value: environment[installation.pathKey]!,
+              sensitive: false,
+            },
+          ],
+        },
+        (reading) =>
+          Ref.update(liveLimits, (previous) => {
+            if (previous === undefined) return reading;
+            const newer = Date.parse(reading.checkedAt) >= Date.parse(previous.checkedAt);
+            const windows = new Map(
+              [...previous.windows, ...reading.windows].map((window) => [window.id, window]),
+            );
+            return {
+              checkedAt: newer ? reading.checkedAt : previous.checkedAt,
+              windows: [...windows.values()],
+            };
+          }).pipe(Effect.andThen(snapshot.refreshUsage?.() ?? Effect.void), Effect.ignore),
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );

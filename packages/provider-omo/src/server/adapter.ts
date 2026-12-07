@@ -24,15 +24,20 @@ import { makeOmoRpcConnection } from "./runtime.ts";
 import { omoTodoSnapshot } from "./todo.ts";
 import { applyOmoRuntimePolicy } from "./permissions.ts";
 
+import type { OmoSubscriptionLimitsHandler } from "./subscriptionLimits.ts";
+
 export const OMO_DRIVER = ProviderDriverKind.make("omo");
 const decodeOmoSettings = Schema.decodeSync(OmoSettings);
 export type OmoAdapterEnv = PiAdapterV2DriverEnv | Path.Path;
 
-export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv> = {
+export const OmoAdapterDriver = {
   driverKind: OMO_DRIVER,
   configSchema: OmoSettings,
   defaultConfig: () => decodeOmoSettings({}),
-  create: (input) =>
+  create: (
+    input: Parameters<ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>["create"]>[0],
+    onUsageLimits?: OmoSubscriptionLimitsHandler,
+  ) =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const hostEnvironment = yield* HostProcess.Environment;
@@ -54,7 +59,7 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
         runtime: {
           driver: OMO_DRIVER,
           label: "OMO",
-          connect: makeOmoRpcConnection,
+          connect: (options) => makeOmoRpcConnection(options, onUsageLimits),
           materializeExtension: materializeOmoExtension,
           buildLaunch: buildOmoLaunch,
           prepareFreshThread: Effect.fn("OmoAdapter.prepareFreshThread")(
@@ -133,4 +138,4 @@ export const OmoAdapterDriver: ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>
           }),
       ),
     ),
-};
+} satisfies ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>;

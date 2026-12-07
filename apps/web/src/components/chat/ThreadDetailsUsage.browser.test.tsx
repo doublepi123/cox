@@ -12,13 +12,13 @@ import { ThreadDetailsUsage } from "./ThreadDetailsUsage";
 vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-10-30T12:00" }));
 
 const environmentId = EnvironmentId.make("usage-description");
-const instanceId = ProviderInstanceId.make("claudeAgent");
 const checkedAt = "2026-10-30T12:00:00.000Z";
 
-function renderUsage(usageLimits: ServerProviderUsageLimits) {
+function renderUsage(usageLimits: ServerProviderUsageLimits, driver = "claudeAgent") {
+  const instanceId = ProviderInstanceId.make(driver);
   const provider: ServerProvider = {
     instanceId,
-    driver: ProviderDriverKind.make("claudeAgent"),
+    driver: ProviderDriverKind.make(driver),
     enabled: true,
     installed: true,
     version: null,
@@ -57,6 +57,17 @@ it("names the reset time and pace before the usage tooltip opens", async () => {
   });
   const row = screen.getByLabelText("Session: 20% left", { exact: true });
   await expect.element(row).toHaveAccessibleDescription(/Resets in .*Ahead of pace/);
+});
+
+it("renders the selected OMO instance’s weekly subscription limit", async () => {
+  await using screen = await renderUsage(
+    {
+      checkedAt,
+      windows: [{ id: "codex:primary", kind: "weekly", label: "7d", usedPercent: 99 }],
+    },
+    "omo",
+  );
+  await expect.element(screen.getByLabelText("7d: 1% left", { exact: true })).toBeVisible();
 });
 
 it("exposes the reason a usage snapshot is unavailable", async () => {

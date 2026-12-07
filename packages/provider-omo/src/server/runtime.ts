@@ -8,6 +8,7 @@ import {
   type PiRpcSpawnOptions,
 } from "@t3tools/provider-pi/server";
 import { OMO_MINIMUM_VERSION } from "./compatibility.ts";
+import { omoSubscriptionLimits, type OmoSubscriptionLimitsHandler } from "./subscriptionLimits.ts";
 import { omoTaskTranscript } from "./subagents.ts";
 import { OmoDagUpdates, omoDagRunIdsFromRpc, omoDagSnapshotFromRpc } from "./dag.ts";
 import { OmoFailureRecovery } from "./failureRecovery.ts";
@@ -258,8 +259,8 @@ export function omoMemoryWarningEvent(value: unknown): PiRpcRecord | undefined {
 
 export const OMO_STARTUP_TIMEOUT_MS = 120_000;
 
-export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeOmoRpcConnection")(
-  function* (options: PiRpcSpawnOptions) {
+export const makeOmoRpcConnection = Effect.fn("makeOmoRpcConnection")(
+  function* (options: PiRpcSpawnOptions, onUsageLimits?: OmoSubscriptionLimitsHandler) {
     const scope = yield* Effect.scope;
     const managed = options.env.COX_OMO_MANAGED_MODELS === "1";
     const allowed = new Set(
@@ -566,6 +567,11 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
     yield* Effect.gen(function* () {
       while (true) {
         let event = yield* Queue.take(connection.events);
+        if (event.type === "subscription_limits") {
+          const limits = omoSubscriptionLimits({ accounts: [event] });
+          if (limits !== undefined && onUsageLimits !== undefined) yield* onUsageLimits(limits);
+          continue;
+        }
         const permission = omoPermissionRequest(event);
         if (permission !== undefined) event = permission;
         if (
@@ -716,6 +722,16 @@ export const makeOmoRpcConnection: typeof makePiRpcConnection = Effect.fn("makeO
         detail:
           "OMO Native must support set_permission_preset_v1 to synchronize Cox permission modes safely.",
       });
+    if (onUsageLimits !== undefined && info.capabilities.includes("subscription_limits")) {
+      yield* connection.request({ type: "get_subscription_limits" }, 2_000).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.flatMap((payload) => {
+          const limits = omoSubscriptionLimits(payload);
+          return limits === undefined ? Effect.void : onUsageLimits(limits);
+        }),
+        Effect.forkScoped,
+      );
+    }
     if (options.env.COX_OMO_EXTENSION_REQUIRED === "1") {
       const initialized = record(
         yield* connection.request(

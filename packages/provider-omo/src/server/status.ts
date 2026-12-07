@@ -27,6 +27,7 @@ import type { OmoSettings } from "../settings.ts";
 import { buildOmoLaunch } from "./extension.ts";
 import { makeOmoRpcConnection, OMO_STARTUP_TIMEOUT_MS } from "./runtime.ts";
 import { OMO_MODEL_PROFILE_LABELS } from "../modelProfiles.ts";
+import { omoSubscriptionLimits } from "./subscriptionLimits.ts";
 import { OMO_MINIMUM_VERSION, isSupportedOmoVersion } from "./configuration.ts";
 
 const presentation = {
@@ -177,6 +178,11 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
     const commands = parsePiDiscoveredCommands(
       yield* connection.request({ type: "get_commands" }).pipe(Effect.orElseSucceed(() => ({}))),
     );
+    const usageLimits = omoSubscriptionLimits(
+      yield* connection
+        .request({ type: "get_subscription_limits" }, 2_000)
+        .pipe(Effect.orElseSucceed(() => undefined)),
+    );
     return buildServerProvider({
       presentation,
       enabled: true,
@@ -187,6 +193,7 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
       probe: {
         installed: true,
         version,
+        ...(usageLimits === undefined ? {} : { usageLimits }),
         status: discovered.length ? "ready" : "warning",
         auth: { status: discovered.length ? "authenticated" : "unauthenticated", type: "omo" },
         ...(discovered.length && !settings.modelServiceWarning
