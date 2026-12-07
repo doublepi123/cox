@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.75 — 2026-12-07
+
+- OMO Native session history: the thread menu opens an OMO history dialog to edit assistant replies on the active branch, continue from the edited reply, switch between branch tips (workspace files stay unchanged), and download the native session as HTML. The timeline and the next turn's context follow the selected branch, and Edit from here keeps working on prompts sent after a branch switch.
+- OMO private secret input: extensions that request a secret get a masked card in the thread; the value goes straight to the requesting extension, stays out of chat, transcripts and Cox state, and Decline returns a cancelled result.
+- OMO and Pi service tiers: models whose Model Services gateway reports service tiers offer a Standard/Fast choice, and Fast sends `service_tier=priority` upstream.
+- OMO subscription limits: ChatGPT and other subscription windows reported by OMO appear in thread usage details with per-account labels such as `ChatGPT 7d` and `ChatGPT (second) 7d`.
+- OMO model routing: Settings > Providers > OMO Native shows each role's effective model and whether it comes from an override, falls back to the provider default, or is unresolved.
+
 ## 0.2.74 — 2026-12-07
 
 - Port T3 upstream updates (`69cff07beb7f..9e6c4996610c`, 123 ported / 48 excluded across 171 reviewed commits): first-use lazy loading for all six built-in source-control drivers, deferred Web dialogs/panels/mini-player/review-comment chunks, PR Timeline and Code tab fold/scroll/tree restoration across thread switches, collapsible tool groups after settled failed turns, routine trace span sampling and throttled browser trace uploads, Korean CP949 legacy encoding detection, OpenCode WAL checkpoint usage retention, Muse Auto mode, Forgejo and GitCafe PR checkout command linking, Unicode decomposed-accent search across models/projects/ capabilities/file picker, and `vite-plus` 1.9.0 / `@vitest/browser` 5.1.2.
