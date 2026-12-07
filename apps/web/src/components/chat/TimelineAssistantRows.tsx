@@ -7,7 +7,7 @@ import { use, useState } from "react";
 import { MessageId } from "@t3tools/contracts";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon } from "lucide-react";
+import { GitForkIcon, PencilIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -17,6 +17,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { AnswerImageButton } from "./AnswerImageButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
+import { omoHistoryAssistantEntryId } from "./omoHistory.logic";
 
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -165,8 +166,13 @@ function AssistantMessageMeta({
   copyStreaming: boolean;
   alwaysVisible?: boolean;
 }) {
-  const { language } = useTranslation();
+  const { t, language } = useTranslation();
   const ctx = use(TimelineRowCtx);
+  const onEditOmoReply = ctx.onEditOmoReply;
+  const omoEntryId =
+    projectedItem === undefined || message.streaming
+      ? null
+      : omoHistoryAssistantEntryId(projectedItem.item);
 
   return (
     <div
@@ -200,6 +206,23 @@ function AssistantMessageMeta({
       ) : null}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
+      ) : null}
+      {omoEntryId !== null && onEditOmoReply !== undefined ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onEditOmoReply(omoEntryId)}
+              aria-label={t("Edit reply")}
+            />
+          }
+          side="top"
+          label={t("Edit reply")}
+        >
+          <PencilIcon className="size-3" />
+        </SharedTooltipTrigger>
       ) : null}
       {!message.streaming && (
         <SharedTooltipTrigger

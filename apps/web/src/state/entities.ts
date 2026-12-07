@@ -338,6 +338,10 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   );
 }
 
+export function readThreadStructure(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null;
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }

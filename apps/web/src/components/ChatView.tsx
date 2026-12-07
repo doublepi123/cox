@@ -66,6 +66,8 @@ import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import { openThreadProjectMoveDialog } from "./ThreadProjectMoveDialog";
+import { threadSupportsOmoHistory } from "./chat/omoHistory.logic";
+import { openOmoHistoryDialog } from "./chat/omoHistoryDialogStore";
 import { MobileConnectionBanner } from "./chat/MobileConnectionBanner";
 import * as Schema from "effect/Schema";
 import {
@@ -1828,6 +1830,11 @@ export default function ChatView(props: ChatViewProps) {
     userMessages: timelineMessages.filter((message) => message.role === "user"),
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
+  const canEditOmoReplies =
+    isServerThread && canOperateThread && threadSupportsOmoHistory(serverProjection);
+  const editOmoReplyStable = useStableCallback((entryId: string) =>
+    openOmoHistoryDialog(routeThreadRef, entryId),
+  );
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
   const draftHeroDockRequested =
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
@@ -3901,6 +3908,7 @@ export default function ChatView(props: ChatViewProps) {
                 onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                 // A fork would promote the side chat.
                 {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
+                {...(canEditOmoReplies ? { onEditOmoReply: editOmoReplyStable } : {})}
                 onOpenThread={onOpenRelatedThreadStable}
                 parentThreadLink={parentThreadLink}
                 workflowOpening={workflowOpening}

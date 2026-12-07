@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  structure: null as unknown,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -62,6 +63,7 @@ vi.mock("../state/entities", () => ({
     runtime: null,
     latestRun: state.latestRun,
   }),
+  readThreadStructure: () => state.structure,
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
@@ -148,6 +150,7 @@ vi.mock("./useThreadActions", () => ({
     ),
 }));
 
+import { useOmoHistoryDialogRequest } from "../components/chat/omoHistoryDialogStore";
 import { useThreadActionMenu } from "./useThreadActionMenu";
 
 const target = {
@@ -167,6 +170,7 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.structure = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -212,5 +216,40 @@ describe("thread menu mark unread", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+  });
+});
+
+describe("thread menu OMO history", () => {
+  it("opens history for a thread whose detached OMO session file persists", async () => {
+    state.granted.add("secondary");
+    state.structure = {
+      thread: { activeProviderThreadId: "provider-thread" },
+      providerThreads: [
+        {
+          id: "provider-thread",
+          driver: "omo",
+          providerSessionId: "released-session",
+          nativeThreadRef: { driver: "omo", nativeId: "/sessions/one.jsonl", strength: "strong" },
+        },
+      ],
+      providerSessions: [],
+    };
+    useOmoHistoryDialogRequest.setState({ request: null });
+    const opened = new Promise<unknown>((resolve) => {
+      const unsubscribe = useOmoHistoryDialogRequest.subscribe(({ request }) => {
+        if (request === null) return;
+        unsubscribe();
+        resolve(request);
+      });
+    });
+    state.show.mockResolvedValue("omo-history");
+    createMenu().openMenu(position);
+    expect(await opened).toEqual({ threadRef: target });
+    expect(
+      state.show.mock.calls[0]![0].filter((item) => item.id.startsWith("omo-history")),
+    ).toMatchObject([
+      { id: "omo-history", label: "OMO history…" },
+      { id: "omo-history-export", label: "Export HTML" },
+    ]);
   });
 });

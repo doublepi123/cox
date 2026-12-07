@@ -41,6 +41,8 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "omo-history"
+  | "omo-history-export"
   | "share-guest"
   | "copy"
   | "copy-path"
@@ -124,6 +126,7 @@ export interface ThreadActionMenuState {
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   readonly canMoveToProject?: boolean;
+  readonly canUseOmoHistory?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -276,6 +279,17 @@ export function buildThreadActionMenuItems(
               },
             ],
           },
+        ]
+      : []),
+    ...(state.canUseOmoHistory
+      ? [
+          {
+            id: "omo-history" as const,
+            label: "OMO history…",
+            icon: "history",
+            separatorBefore: true,
+          },
+          { id: "omo-history-export" as const, label: "Export HTML", icon: "download" },
         ]
       : []),
     {

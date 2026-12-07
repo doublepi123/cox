@@ -16,7 +16,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
-import { CustomSnoozeDialogHost } from "../components/LazyRootDialogs";
+import { CustomSnoozeDialogHost, OmoHistoryDialogHost } from "../components/LazyRootDialogs";
 import { ThreadProjectMoveDialogHost } from "../components/ThreadProjectMoveDialog";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -140,6 +140,7 @@ function RootRouteBranch() {
         <ConfirmDialogHost />
         <CustomSnoozeDialogHost />
         <ThreadProjectMoveDialogHost />
+        <OmoHistoryDialogHost />
         <WorktreeLayoutApprovalDialogHost />
         <ThemeEditorHost />
         <Outlet />
@@ -190,6 +191,7 @@ function RootRouteBranch() {
         <ConfirmDialogHost />
         <CustomSnoozeDialogHost />
         <ThreadProjectMoveDialogHost />
+        <OmoHistoryDialogHost />
         <WorktreeLayoutApprovalDialogHost />
 
         <ProjectCloneToastCoordinator />

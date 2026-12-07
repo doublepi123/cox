@@ -158,6 +158,32 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(items.find((item) => item.id === "move-to-project")?.disabled).toBe(true);
   });
+
+  it("offers localized OMO history and HTML export only to threads that support history", () => {
+    expect(
+      buildThreadActionMenuItems(baseState).some((item) => item.id.startsWith("omo-history")),
+    ).toBe(false);
+    const items = buildThreadActionMenuItems(
+      { ...baseState, isRunning: true, canUseOmoHistory: true },
+      "zh",
+    );
+    expect(
+      items
+        .filter((item) => item.id.startsWith("omo-history"))
+        .map(({ id, label, disabled }) => ({ id, label, disabled })),
+    ).toEqual([
+      { id: "omo-history", label: "OMO 历史…", disabled: undefined },
+      { id: "omo-history-export", label: "导出 HTML", disabled: undefined },
+    ]);
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canUseOmoHistory: true,
+    });
+    expect(
+      readOnly.filter((item) => item.id.startsWith("omo-history")).map((item) => item.disabled),
+    ).toEqual([true, true]);
+  });
 });
 
 describe("draft menu localization", () => {

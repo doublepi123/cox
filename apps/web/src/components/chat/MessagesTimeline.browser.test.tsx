@@ -3718,3 +3718,77 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row?.textContent).toContain("git status");
   });
 });
+
+it("offers Edit reply only on replies that carry an OMO session entry id", async () => {
+  setup();
+  const threadId = ThreadId.make("thread-omo-history");
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const row = (runId: string, id: string, ordinal: number, fields: Record<string, unknown>) =>
+    ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        id: TurnItemId.make(id),
+        threadId,
+        runId: RunId.make(runId),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        ...fields,
+      },
+    }) as never;
+  const prompt = (runId: string, id: string, ordinal: number, text: string) =>
+    row(runId, id, ordinal, {
+      type: "user_message",
+      messageId: MessageId.make(id),
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      text,
+      attachments: [],
+    });
+  const reply = (
+    runId: string,
+    id: string,
+    ordinal: number,
+    nativeItemRef: Record<string, unknown>,
+  ) =>
+    row(runId, id, ordinal, {
+      type: "assistant_message",
+      messageId: MessageId.make(id),
+      text: `Answer ${id}`,
+      streaming: false,
+      nativeItemRef,
+    });
+  const onEditOmoReply = vi.fn();
+  await using screen = await renderTimeline(
+    deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        prompt("run-1", "prompt-1", 0, "First question"),
+        reply("run-1", "reply-1", 1, { driver: "omo", nativeId: "entry-old", strength: "strong" }),
+        prompt("run-2", "prompt-2", 2, "Second question"),
+        reply("run-2", "reply-2", 3, {
+          driver: "pi",
+          nativeId: "entry-new",
+          strength: "strong",
+          fingerprint: "omo-session-entry",
+        }),
+      ],
+      optimisticMessages: [],
+    }),
+    { onEditOmoReply },
+  );
+  await vi.waitFor(() => expect(screen.buttons("Edit reply")).toHaveLength(1));
+  await click(screen.button("Edit reply"));
+  expect(onEditOmoReply).toHaveBeenCalledExactlyOnceWith("entry-new");
+});

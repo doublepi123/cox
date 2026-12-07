@@ -31,6 +31,43 @@ export const en = {
   "Select a memory file to inspect it.": "Select a memory file to inspect it.",
   "Redispatch subagent": "Redispatch subagent",
   "Redispatch requested for this subagent.": "Redispatch requested for this subagent.",
+  "OMO history": "OMO history",
+  "OMO history…": "OMO history…",
+  "Edit replies on the active branch, continue from the last reply, or switch between branch tips.":
+    "Edit replies on the active branch, continue from the last reply, or switch between branch tips.",
+  "Previous branch": "Previous branch",
+  "Next branch": "Next branch",
+  "Branch {position} of {count}": "Branch {position} of {count}",
+  "No branch selected": "No branch selected",
+  "Switching branches changes only the conversation context. Workspace files stay as they are; checkpoint rollback is the separate way to restore files.":
+    "Switching branches changes only the conversation context. Workspace files stay as they are; checkpoint rollback is the separate way to restore files.",
+  "Active branch": "Active branch",
+  "This branch has no messages yet.": "This branch has no messages yet.",
+  "Edit reply": "Edit reply",
+  "Reply text": "Reply text",
+  "Save reply": "Save reply",
+  "Loading OMO history…": "Loading OMO history…",
+  "Wait for the current turn to finish before changing history.":
+    "Wait for the current turn to finish before changing history.",
+  "That reply is no longer on the active branch.": "That reply is no longer on the active branch.",
+  "Export HTML": "Export HTML",
+  "Reply edited. The original reply stays on its own branch.":
+    "Reply edited. The original reply stays on its own branch.",
+  "Nothing changed: the reply already has this text.":
+    "Nothing changed: the reply already has this text.",
+  "An extension cancelled this change. Nothing was written.":
+    "An extension cancelled this change. Nothing was written.",
+  "Switched branch. Workspace files were not changed.":
+    "Switched branch. Workspace files were not changed.",
+  "Continuing from the last reply.": "Continuing from the last reply.",
+  "Could not load OMO history.": "Could not load OMO history.",
+  "The result is unknown. History was refreshed; check it before trying again.":
+    "The result is unknown. History was refreshed; check it before trying again.",
+  "The conversation changed before this change was applied. History was refreshed; review it and try again.":
+    "The conversation changed before this change was applied. History was refreshed; review it and try again.",
+  "History was not changed.": "History was not changed.",
+  "HTML export downloaded": "HTML export downloaded",
+  "Could not export HTML": "Could not export HTML",
   "Extension widget": "Extension widget",
   "Dismiss widget": "Dismiss widget",
   "OMO Browser Bridge · {engine} · {status}": "OMO Browser Bridge · {engine} · {status}",

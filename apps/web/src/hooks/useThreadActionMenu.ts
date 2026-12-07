@@ -35,6 +35,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentSupportsProjectMove,
   readThreadShell,
+  readThreadStructure,
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -51,6 +52,9 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 import { openThreadProjectMoveDialog } from "../components/ThreadProjectMoveDialog";
+import { threadSupportsOmoHistory } from "../components/chat/omoHistory.logic";
+import { openOmoHistoryDialog } from "../components/chat/omoHistoryDialogStore";
+import { useOmoHistoryExport } from "../components/chat/useOmoHistoryExport";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -94,6 +98,7 @@ export function useThreadActionMenu(input: {
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const exportOmoHistory = useOmoHistoryExport();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -159,6 +164,7 @@ export function useThreadActionMenu(input: {
               project.id !== thread.projectId &&
               !project.isScratch,
           ),
+        canUseOmoHistory: threadSupportsOmoHistory(readThreadStructure(threadRef)),
       },
       getLanguage(),
     );
@@ -275,6 +281,12 @@ export function useThreadActionMenu(input: {
           return;
         case "mark-unread":
           markThreadUnread(threadRef);
+          return;
+        case "omo-history":
+          openOmoHistoryDialog(threadRef);
+          return;
+        case "omo-history-export":
+          await exportOmoHistory(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);
