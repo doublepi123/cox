@@ -99,6 +99,8 @@ export const makeOmoHistory = Effect.gen(function* () {
           )
             return yield* fail("[stale_leaf] The active OMO session changed.");
           const mutates = action.type !== "export" && action.type !== "inspect";
+          if (mutates && thread.archivedAt !== null)
+            return yield* fail("Unarchive the thread before changing its OMO history.");
           const limit = yield* DispatchModeLimit;
           if (
             mutates &&

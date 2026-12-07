@@ -1394,15 +1394,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
-export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
-  omoHistoryFiles: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-  omoHistory: Schema.optional(
-    Schema.Struct({
-      throughRunOrdinal: NonNegativeInt,
-      leafId: Schema.NullOr(TrimmedNonEmptyString),
-      messages: Schema.Array(OrchestrationV2OmoHistoryMessage),
-    }),
-  ),
+const OrchestrationV2ImportedThreadMetadata = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   openCodeDefaultAgent: Schema.optional(TrimmedNonEmptyString),
   title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -1411,6 +1403,18 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   forkHeadMessageId: Schema.optional(TrimmedNonEmptyString),
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
+  ),
+});
+
+export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
+  ...OrchestrationV2ImportedThreadMetadata.fields,
+  omoHistoryFiles: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  omoHistory: Schema.optional(
+    Schema.Struct({
+      throughRunOrdinal: NonNegativeInt,
+      leafId: Schema.NullOr(TrimmedNonEmptyString),
+      messages: Schema.Array(OrchestrationV2OmoHistoryMessage),
+    }),
   ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
@@ -3620,7 +3624,7 @@ export const OrchestrationV2Command = Schema.Union([
           nativeId: TrimmedNonEmptyString,
           strength: Schema.Literal("strong"),
         }),
-        metadata: Schema.optional(OrchestrationV2ProviderThreadNativeMetadata),
+        metadata: Schema.optional(OrchestrationV2ImportedThreadMetadata),
       }),
     ),
   }),

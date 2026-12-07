@@ -50,6 +50,33 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("accepts import metadata without adopting a caller's branch archive or transcript", () => {
+    const command = Schema.decodeUnknownSync(OrchestrationV2RpcSchemas.dispatchCommand.input)({
+      type: "thread.create",
+      commandId: "import",
+      threadId: "thread",
+      projectId: "project",
+      title: "Imported",
+      createdBy: "user",
+      creationSource: "web",
+      modelSelection: { instanceId: "omo", model: "fixture" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      importedNativeThread: {
+        ref: { driver: "omo", nativeId: "session", strength: "strong" },
+        metadata: {
+          title: "Saved session",
+          omoHistoryFiles: ["foreign-session"],
+          omoHistory: { throughRunOrdinal: 0, leafId: null, messages: [] },
+        },
+      },
+    });
+    expect(command.type === "thread.create" && command.importedNativeThread?.metadata).toEqual({
+      title: "Saved session",
+    });
+  });
   it("decodes project move commands", () => {
     const decode = Schema.decodeUnknownSync(OrchestrationV2RpcSchemas.dispatchCommand.input);
     expect(

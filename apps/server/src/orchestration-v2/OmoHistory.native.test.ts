@@ -246,6 +246,17 @@ it.skipIf(!launcher)(
           yield* sessions.release({ providerSessionId: sessionId, reason: "idle_timeout" });
           const reopened = yield* api.omoHistory({ threadId, action: { type: "inspect" } });
           expect(reopened.type === "history" && reopened.messages.at(-1)?.text).toBe("ANSWER-1");
+          if (reopened.type !== "history" || reopened.leafId === null)
+            throw new Error("Expected resumed branch");
+          yield* api.dispatch({
+            type: "thread.archive",
+            threadId,
+            commandId: CommandId.make("archive-history"),
+          });
+          const archived = yield* api
+            .omoHistory({ threadId, action: { type: "continue", expectedLeafId: reopened.leafId } })
+            .pipe(Effect.flip);
+          expect(archived.message).toContain("Unarchive");
         }).pipe(
           Effect.provide(
             layerWithRegistry({ name: "native-omo-history" }, registry, {
