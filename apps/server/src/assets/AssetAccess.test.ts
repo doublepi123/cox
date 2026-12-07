@@ -115,10 +115,10 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
 )!.definition;
 
 const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-    {
-      driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
-      instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
+  Layer.succeed(
+    BuiltInDrivers.SourceControlDrivers,
+    BuiltInDrivers.fromInstances([
+      fakeSourceControlDriverInstance(gitHubMedia.kind, {
         pullRequests: null,
         fetchMedia: (request) =>
           TestClock.adjust(upstreamMillis()).pipe(
@@ -132,8 +132,8 @@ const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = 
             ),
           ),
       }),
-    },
-  ]);
+    ]),
+  );
 
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
@@ -2037,22 +2037,21 @@ describe("AssetAccess", () => {
     }> = [];
     const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
     const media = sourceControlDefinitions.mediaUrl(url)!;
-    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-      {
-        driver: { kind: media.definition.kind, definition: media.definition },
-        instance: fakeSourceControlDriverInstance(media.definition.kind, {
-          pullRequests: null,
-          fetchMedia: (request) =>
-            Effect.sync(() => {
-              fetched.push(request);
-              return HttpClientResponse.fromWeb(
-                HttpClientRequest.get(request.url),
-                new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
-              );
-            }),
+    const instance = fakeSourceControlDriverInstance(media.definition.kind, {
+      pullRequests: null,
+      fetchMedia: (request) =>
+        Effect.sync(() => {
+          fetched.push(request);
+          return HttpClientResponse.fromWeb(
+            HttpClientRequest.get(request.url),
+            new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
+          );
         }),
-      },
-    ]);
+    });
+    const layerDrivers = Layer.succeed(
+      BuiltInDrivers.SourceControlDrivers,
+      BuiltInDrivers.fromInstances([instance]),
+    );
     const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () =>
         Effect.succeed({
@@ -2131,7 +2130,7 @@ describe("AssetAccess", () => {
       }).pipe(Effect.result);
       expect(result._tag).toBe("Failure");
     }).pipe(
-      Effect.provideService(BuiltInDrivers.SourceControlDrivers, []),
+      Effect.provideService(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
       Effect.provide(layerTest),
     ),
   );

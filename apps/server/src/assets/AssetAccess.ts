@@ -936,8 +936,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
       if (media === null) return yield* new AssetSourceControlMediaUrlValidationError({});
       const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-      const entry = drivers.find(({ driver }) => driver.kind === media.definition.kind);
-      if (entry?.instance.fetchMedia === undefined) {
+      const instance = yield* drivers.get(media.definition.kind);
+      if (instance?.fetchMedia === undefined) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

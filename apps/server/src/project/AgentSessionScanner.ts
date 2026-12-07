@@ -409,6 +409,8 @@ function codexHistoryBase(records: ReadonlyArray<DecodedTranscriptRecord>) {
 
 // Agent-started sessions wrap the prompt in a `<wake reason=… current-time=…>`
 // envelope; title them after the prompt inside it.
+const CLAUDE_PROJECT_TITLE_PREAMBLE =
+  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
 // Where the run of sticky `block` matches at the start of `text` ends.
@@ -474,10 +476,13 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
 const importedTitleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
-  const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).replace(
-    WAKE_ENVELOPE,
-    "$1",
-  );
+  const request = (
+    source === "codex"
+      ? text.replace(CODEX_TITLE_PREAMBLE, "")
+      : source === "claudeAgent"
+        ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "")
+        : text
+  ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
   const boundary = importedTitleGraphemes.segment(line).containing(100)?.index ?? 100;
