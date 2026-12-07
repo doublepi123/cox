@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { afterEach, assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,6 +26,13 @@ const host = vi.hoisted(() => ({
   load: 0,
   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
   worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
+  disksByPath: {} as Record<string, { bavail: number; blocks: number; bsize: number }>,
+  hungStatfsPaths: new Set<string>(),
+  deferredStatfs: new Map<string, () => void>(),
+  onStatfsStart: null as ((path: string) => void) | null,
+  realPaths: {} as Record<string, string | null>,
+  hangRealPath: false,
+  realpathCalls: 0,
   hangStatfs: false,
   statfsCalls: 0,
 }));
@@ -60,13 +69,16 @@ const setup = (busy = 0) => {
   host.load = 0;
   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
   host.worktreesDisk = null;
+  host.disksByPath = {};
+  host.hungStatfsPaths = new Set();
+  host.deferredStatfs = new Map();
+  host.onStatfsStart = null;
+  host.realPaths = {};
+  host.hangRealPath = false;
+  host.realpathCalls = 0;
   host.hangStatfs = false;
   host.statfsCalls = 0;
 };
-
-afterEach(() => {
-  host.hangStatfs = false;
-});
 
 const layerConfig = Config.layerTest(process.cwd(), { prefix: "host-resources-" }).pipe(
   Layer.provide(NodeServices.layer),

@@ -442,8 +442,17 @@ function isClaudeShellOutput(text: string): boolean {
 
 const CLAUDE_COMMAND_BLOCK = /<command-(name|message|args)>[\s\S]*?<\/command-\1>\s*/y;
 
+// Claude Desktop injects this reminder into sessions without a chosen folder.
+const CLAUDE_DESKTOP_SCRATCH_REMINDER =
+  /^<system-reminder>\s*The user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it:[\s\S]*?<\/system-reminder>(?:\r?\n)?/;
+
 /** What a Claude user turn shows the user typed, and the part of it that may name the thread. */
 function claudeUserText(text: string): { readonly text: string; readonly titleText: string } {
+  const reminder = CLAUDE_DESKTOP_SCRATCH_REMINDER.exec(text);
+  if (reminder !== null) {
+    const request = text.slice(reminder[0].length);
+    return { text: request, titleText: request };
+  }
   const outputEnd = claudeUiOutputEnd(text);
   if (
     outputEnd === text.length ||
@@ -2118,26 +2127,37 @@ export const make = Effect.gen(function* () {
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
-    const codexRolloutPath = (providerInstanceId: ProviderInstanceId, rolloutId: string) => {
+    const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
+    const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
+      new Map(
+        filePaths.flatMap((filePath) => {
+          const match = CODEX_ROLLOUT_ID_PATTERN.exec(filePath);
+          const id = match?.[2] ?? match?.[1];
+          return id === undefined ? [] : [[id, filePath] as const];
+        }),
+      );
+    // A history base may have been archived; archived rollouts are only read as bases, never imported.
+    const codexRolloutPath = Effect.fnUntraced(function* (
+      providerInstanceId: ProviderInstanceId,
+      homePath: string,
+      rolloutId: string,
+    ) {
       let paths = codexRolloutPaths.get(providerInstanceId);
       if (paths === undefined) {
-        paths = new Map(
+        paths = indexCodexRollouts(
           candidates.flatMap((candidate) =>
             candidate.source === "codex" && candidate.providerInstanceId === providerInstanceId
-              ? candidate.transcripts.flatMap((transcript) => {
-                  const match = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath);
-                  const id = match?.[2] ?? match?.[1];
-                  return id === undefined ? [] : [[id, transcript.filePath] as const];
-                })
+              ? candidate.transcripts.map((transcript) => transcript.filePath)
               : [],
           ),
         );
         codexRolloutPaths.set(providerInstanceId, paths);
       }
       return paths.get(rolloutId);
-    };
+    });
     const readCodexHistoryBase = Effect.fn("AgentSessionScanner.readCodexHistoryBase")(function* (
       providerInstanceId: ProviderInstanceId,
+      homePath: string,
       records: ReadonlyArray<DecodedTranscriptRecord>,
       historyBytes: number,
     ) {
@@ -2146,7 +2166,7 @@ export const make = Effect.gen(function* () {
       for (let base = codexHistoryBase(records); base !== undefined;) {
         const filePath = visited.has(base.thread_id)
           ? undefined
-          : codexRolloutPath(providerInstanceId, base.thread_id);
+          : yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
         if (filePath === undefined) return null;
         const compressed = isCompressedTranscript(filePath);
         if (
@@ -2237,6 +2257,7 @@ export const make = Effect.gen(function* () {
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
                   candidate.providerInstanceId,
+                  candidate.homePath,
                   snapshot.records,
                   snapshot.historyBytes,
                 )

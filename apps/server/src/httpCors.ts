@@ -7,7 +7,10 @@ export const browserApiCorsAllowedHeaders = [
   "traceparent",
   "content-type",
   "dpop",
+  "if-none-match",
+  "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
+export const browserApiCorsExposedHeaders = ["etag"] as const;
 
 export const MCP_HTTP_PATH = "/mcp";

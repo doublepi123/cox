@@ -32,6 +32,7 @@ import {
   type ModelSelection,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ShellSnapshot,
   ProjectId,
   type PullRequestDetail,
   type PullRequestComment,
@@ -3311,6 +3312,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         orderKey: "a0",
       });
       assert.equal((yield* orchestrator.getThreadProjection(threadId)).thread.activeOrderKey, "a0");
+
+      const shellOf = (shell: Pick<OrchestrationV2ShellSnapshot, "threads">) =>
+        shell.threads.find((thread) => thread.id === threadId)!;
+      const orderedShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.deepEqual(orderedShell.activeOrderAt, yield* DateTime.now);
+      yield* TestClock.adjust("1 minute");
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
@@ -8691,17 +8698,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
+const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
+  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+  Layer.mock(ServerEnvironment.ServerEnvironment)({
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
+  }),
+  NodeCrypto.layer,
+  ServerSettings.layerTest(),
+);
+
 const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
-      }),
+      layerWorkflowAgentThreadsDependencies,
+
       Layer.succeed(WorkflowForge, unavailableForge),
-      NodeCrypto.layer,
-      ServerSettings.layerTest(),
     ),
   ),
 );

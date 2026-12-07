@@ -655,7 +655,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const cli = path.join(cliDirectory, "antigravity");
         const alias = path.join(cliDirectory, "agy");
         const other = path.join(cliDirectory, "custom-acp");
-        yield* fs.writeFileString(cli, "cli", { mode: 0o755 });
+        yield* fs.writeFileString(
+          cli,
+          "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.5.18\\n';;\nacp) exit 0;;\n*) exit 1;;\nesac\n",
+          { mode: 0o755 },
+        );
         yield* fs.symlink(cli, alias);
         yield* fs.writeFileString(other, "other", { mode: 0o755 });
         const { installation } = yield* makeHarness({ baseDir });
@@ -854,7 +858,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "blocks removal of custom managed paths and leaves external executables and profiles intact",
     () =>
       Effect.gen(function* () {
-        const { installation, fs, path, baseDir } = yield* makeHarness({ previous: true });
+        let externalSpawns = 0;
+        const trackingSpawner = ChildProcessSpawner.make(() => {
+          externalSpawns += 1;
+          return Effect.die("remove() must not spawn external CLIs while checking protected paths");
+        });
+        const { installation, fs, path, baseDir } = yield* makeHarness({
+          previous: true,
+          spawner: trackingSpawner,
+        });
         const managed = yield* installation.resolve();
         const externalDirectory = path.join(baseDir, "external");
         const profileDirectory = path.join(baseDir, "providers", "antigravity", "profile");
@@ -873,6 +885,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         yield* expectPreviousRelease(installation);
         yield* installation.remove([externalExecutable]);
+        expect(externalSpawns).toBe(0);
         expect(yield* installation.state).toMatchObject({
           phase: "idle",
           operationId: null,

@@ -142,6 +142,7 @@ function startWithMissingWorktree(
     attempts: [{ id: attemptId }],
     providerThreads: [{ id: providerThreadId, providerSessionId }],
     messages: [{ id: messageId, text: "Continue", attachments: [] }],
+    providerTurns: [],
     checkpointScopes: [{ id: checkpointScopeId }],
     contextHandoffs: [],
     contextTransfers: [],
@@ -225,6 +226,15 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              routableSubagents: (projection.subagents ?? [])
+                .filter(
+                  (subagent) =>
+                    subagent.origin === "provider_native" && subagent.status === "completed",
+                )
+                .map(({ childThreadId, providerThreadId }) => ({
+                  childThreadId,
+                  providerThreadId,
+                })),
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -232,7 +242,7 @@ function startWithMissingWorktree(
               ),
             });
           },
-          getRuntimeRecoveryProjection: () => {
+          getInheritedBackgroundTurnItems: () => {
             projectionReadCount += 1;
             return Effect.fail(
               new ProjectionStore.ProjectionStoreReadError({
@@ -241,6 +251,7 @@ function startWithMissingWorktree(
               }),
             );
           },
+          getThread: () => Effect.succeed(projection.thread),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -1359,6 +1370,14 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
+      routableSubagents: (projection.subagents ?? [])
+        .filter(
+          (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
+        )
+        .map(({ childThreadId, providerThreadId }) => ({
+          childThreadId,
+          providerThreadId,
+        })),
       hasConversation: projection.messages.some(
         (m) =>
           m.role === "user" &&
@@ -1366,6 +1385,50 @@ function makeLocalCommandHarness(input: {
       ),
     }),
   );
+  const getInheritedBackgroundTurnItems = vi.fn<
+    ProjectionStore.ProjectionStoreV2Shape["getInheritedBackgroundTurnItems"]
+  >((params) =>
+    input.recoveryReadFailure !== undefined
+      ? Effect.fail(
+          new ProjectionStore.ProjectionStoreReadError({
+            threadId,
+            cause: input.recoveryReadFailure,
+          }),
+        )
+      : Effect.as(
+          failReadIfRunning,
+          RunExecutionService.selectInheritedBackgroundTurnItems({
+            threadId: params.threadId,
+            currentProviderThreadId: params.currentProviderThreadId,
+            currentRunOrdinal: params.currentRunOrdinal,
+            runs: projection.runs,
+            turnItems: projection.turnItems,
+          }),
+        ),
+  );
+  const getThread = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
+    Effect.as(failReadIfRunning, projection.thread),
+  );
+  const getRuntimeRecoveryProjection = vi.fn<
+    ProjectionStore.ProjectionStoreV2Shape["getRuntimeRecoveryProjection"]
+  >(() =>
+    input.recoveryReadFailure !== undefined
+      ? Effect.fail(
+          new ProjectionStore.ProjectionStoreReadError({
+            threadId,
+            cause: input.recoveryReadFailure,
+          }),
+        )
+      : Effect.as(failReadIfRunning, {
+          ...projection,
+          hasConversation: projection.messages.some(
+            (m) =>
+              m.role === "user" &&
+              (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
+          ),
+        }),
+  );
+
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = vi.fn(() => Effect.void);
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
@@ -1398,6 +1461,7 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         layerWorktreeLocation(input.worktreesDir),
         layerNoTaskFolders,
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
@@ -1442,22 +1506,9 @@ function makeLocalCommandHarness(input: {
           getThreadRecords,
           getTurnItem: () => Effect.succeed(null),
           getTurnStartContext,
-          getRuntimeRecoveryProjection: () =>
-            input.recoveryReadFailure !== undefined
-              ? Effect.fail(
-                  new ProjectionStore.ProjectionStoreReadError({
-                    threadId,
-                    cause: input.recoveryReadFailure,
-                  }),
-                )
-              : Effect.as(failReadIfRunning, {
-                  ...projection,
-                  hasConversation: projection.messages.some(
-                    (m) =>
-                      m.role === "user" &&
-                      (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
-                  ),
-                }),
+          getInheritedBackgroundTurnItems,
+          getThread,
+          getRuntimeRecoveryProjection,
           getTurnStartHistory: () =>
             input.sideChat !== undefined || input.previousTurn !== undefined
               ? Effect.succeed([])
@@ -1492,6 +1543,10 @@ function makeLocalCommandHarness(input: {
   return {
     getThreadRecords,
     getTurnStartContext,
+    getInheritedBackgroundTurnItems,
+    getThread,
+    getRuntimeRecoveryProjection,
+
     setProjection: (next: OrchestrationV2ThreadProjection) => {
       projection = next;
     },

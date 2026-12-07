@@ -12,8 +12,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
@@ -54,6 +52,8 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
+
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -412,6 +412,17 @@ function providerThreadRuntimeKey(
     : `${nativeThreadRef.driver}:${nativeThreadRef.nativeId}`;
 }
 
+function isLoadKeyFor(
+  loadKey: string | undefined,
+  providerThread: Parameters<typeof providerThreadRuntimeKey>[0],
+): boolean {
+  return (
+    loadKey === undefined ||
+    (JSON.parse(loadKey) as { providerThread: string }).providerThread ===
+      providerThreadRuntimeKey(providerThread)
+  );
+}
+
 function providerThreadLoadKey(input: {
   readonly providerThread: Parameters<
     ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]
@@ -483,14 +494,24 @@ export const layerWithOptions = (
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
+      const promptSuggestionStore = yield* SubscriptionRef.make<
+        ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
+      >(new Map());
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const agentScope = yield* AgentScope;
-      const promptSuggestionStore = yield* SubscriptionRef.make<
-        ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
-      >(new Map());
+      const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
+      const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
+        Option.isNone(portDiscovery) || threadIds.size === 0
+          ? Effect.succeed(false)
+          : portDiscovery.value
+              .hasAgentServerForThreads(threadIds)
+              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
+      // Unreadable settings keep it off.
+
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
@@ -1812,13 +1833,31 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-          const hasPendingWork = waitsOnOmoBackgroundWork(probedRuntime) || hasPendingRuntimeWork;
+          const runtimeProcessBound =
+            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+          // Closing a session stops its agent scope and descendant tracker, which would kill a
+          // dev server the agent started while its thread is still active.
+          const hasListeningAgentServer = runtimeProcessBound
+            ? false
+            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasPendingWork =
+            waitsOnOmoBackgroundWork(probedRuntime) ||
+            hasPendingRuntimeWork ||
+            hasListeningAgentServer ||
+            // Closing now would skip the archive of a child whose parent has not taken its result.
+            Option.isSome(
+              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+                delegatedChildArchive(threadId).pipe(
+                  Effect.map((child) => child === "awaiting_delivery"),
+                ),
+              ),
+            );
+
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound =
-              hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+            const processBound = runtimeProcessBound || hasListeningAgentServer;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -1840,6 +1879,7 @@ export const layerWithOptions = (
               yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
+                ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
               yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
@@ -2387,47 +2427,78 @@ export const layerWithOptions = (
               ) {
                 return "skipped" as const;
               }
-              // Unloading kills background terminals; keep threads with pending work loaded.
+              // Unloading kills background terminals; keep threads with pending work or a dev server loaded.
               const hasPendingWork =
                 entry.runtime.hasPendingBackgroundWorkForThread === undefined
                   ? false
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
-              const unloading = yield* Ref.modify(sessions, (current) => {
-                const latest = current.get(key);
-                if (
-                  latest?.runtime !== entry.runtime ||
-                  latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
-                    input.generation
-                ) {
-                  return [false, current] as const;
-                }
-                const loadedProviderThreadKeyByThread = new Map(
-                  latest.loadedProviderThreadKeyByThread,
-                );
-                const loadKey = loadedProviderThreadKeyByThread.get(input.threadId);
-                if (
-                  loadKey !== undefined &&
-                  (JSON.parse(loadKey) as { providerThread: string }).providerThread ===
-                    providerThreadRuntimeKey(pending.providerThread)
-                ) {
-                  loadedProviderThreadKeyByThread.delete(input.threadId);
-                }
-                const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                idleThreadUnloads.delete(input.providerThreadId);
-                const updated = new Map(current);
-                updated.set(key, {
-                  ...latest,
-                  loadedProviderThreadKeyByThread,
-                  idleThreadUnloads,
-                });
-                return [true, updated] as const;
-              });
-              if (!unloading) return "skipped" as const;
-              yield* unloadThread({ providerThread: pending.providerThread }).pipe(
-                Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+              if (
+                hasPendingWork ||
+                (input.archiveOnly !== true &&
+                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+              ) {
+                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              }
+              const child = yield* delegatedChildArchive(input.threadId);
+              // Unloading now would miss the archive once the parent takes the result.
+              if (child === "awaiting_delivery") {
+                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              }
+              const archive = child === "ready";
+              if (input.archiveOnly === true && !archive) return "skipped" as const;
+              // null when skipped, otherwise whether this native thread is the app thread's loaded one.
+              const unloadsLoadedThread = yield* Ref.modify(
+                sessions,
+                (current): readonly [boolean | null, Map<string, LiveSessionEntry>] => {
+                  const latest = current.get(key);
+                  if (
+                    latest?.runtime !== entry.runtime ||
+                    latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
+                      input.generation
+                  ) {
+                    return [null, current];
+                  }
+                  const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                  idleThreadUnloads.delete(input.providerThreadId);
+                  // A native thread a fresh session replaced is not what the app thread has loaded.
+                  const isCurrent = isLoadKeyFor(
+                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
+                    pending.providerThread,
+                  );
+                  const loadedProviderThreadKeyByThread = new Map(
+                    latest.loadedProviderThreadKeyByThread,
+                  );
+                  if (isCurrent) loadedProviderThreadKeyByThread.delete(input.threadId);
+                  const updated = new Map(current);
+                  updated.set(key, {
+                    ...latest,
+                    loadedProviderThreadKeyByThread,
+                    idleThreadUnloads,
+                  });
+                  return [isCurrent, updated];
+                },
+              );
+              if (unloadsLoadedThread === null) return "skipped" as const;
+              const unload = (archiveThread: boolean) =>
+                unloadThread({
+                  providerThread: pending.providerThread,
+                  archive: archiveThread,
+                }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
+              yield* unload(archive).pipe(
+                // A failed or timed-out archive may have left the thread loaded.
+                Effect.catch((cause) =>
+                  archive
+                    ? Effect.logWarning("orchestration-v2.driver-session.idle-archive-failed", {
+                        providerSessionId: input.providerSessionId,
+                        threadId: input.threadId,
+                        providerThreadId: pending.providerThread.id,
+                        cause,
+                      }).pipe(Effect.andThen(unload(false)))
+                    : Effect.fail(cause),
+                ),
+
                 Effect.andThen(() =>
                   Ref.modify(sessions, (current) => {
                     const latest = current.get(key);
@@ -3555,6 +3626,11 @@ export const layerWithOptions = (
                 }
               });
               const sessionScope = yield* Scope.fork(sessionScopes);
+              // Keep port discovery scanning while any provider session is open, including ACP/Muse.
+              if (Option.isSome(portDiscovery)) {
+                const releaseAgent = portDiscovery.value.trackAgent();
+                yield* Scope.addFinalizer(sessionScope, Effect.sync(releaseAgent));
+              }
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));

@@ -122,6 +122,19 @@ const PNG_HEADER = (() => {
   return header.toString("base64");
 })();
 
+const makeJpeg = (width: number, height: number) => {
+  const bytes = Buffer.alloc(17);
+  bytes.writeUInt16BE(0xffd8, 0);
+  bytes.writeUInt16BE(0xffc0, 2);
+  bytes.writeUInt16BE(11, 4);
+  bytes[6] = 8;
+  bytes.writeUInt16BE(height, 7);
+  bytes.writeUInt16BE(width, 9);
+  bytes[11] = 1;
+  bytes.writeUInt16BE(0xffd9, 15);
+  return bytes.toString("base64");
+};
+
 function makeSession(
   frame: ReturnType<typeof makeFrame> | undefined,
   viewport: { width: number; height: number },

@@ -4,6 +4,7 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -53,6 +54,10 @@ import {
   type PullRequestProviderSummary,
   type PullRequestReactionInput,
   type PullRequestRef,
+  type PullRequestRefreshEvent,
+  type PullRequestRefreshReason,
+  type PullRequestRefreshRepository,
+  type PullRequestRefreshScope,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityInput,
   type PullRequestRoutingIdentityResult,
@@ -137,6 +142,7 @@ const detailTimeToLive = (state: PullRequestState | undefined) =>
 const CHECKS_CACHE_TTL = Duration.seconds(15);
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
+const EVERY_READ_SCOPE = "all";
 const COMMIT_DIFF_CACHE_TTL = Duration.minutes(10);
 const LIST_STATS_CACHE_TTL = Duration.seconds(60);
 const FILES_VIEWED_CACHE_TTL = Duration.seconds(15);
@@ -357,6 +363,13 @@ export interface SupportedProject {
   readonly repositoryKey: string | null;
 }
 
+interface IndexedProjectRepo {
+  readonly key: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly canonicalKey: string | null;
+}
+
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -403,6 +416,18 @@ function parseListCursor(raw: string): ListCursor | null {
 
 function listCursorKey(host: string, repository: string): string {
   return `${host} ${repository.toLowerCase()}`;
+}
+
+function splitRepositoryKey(key: string): PullRequestRefreshRepository | null {
+  const slash = key.indexOf("/");
+  if (slash <= 0 || slash === key.length - 1) return null;
+  return { host: key.slice(0, slash).toLowerCase(), repository: key.slice(slash + 1) };
+}
+
+function azureLegacyHost(canonicalRepo: PullRequestRefreshRepository): string | null {
+  if (canonicalRepo.host.toLowerCase() !== "dev.azure.com") return null;
+  const organization = /^([^./]+)\/[^/]+\/_git\/[^/]+$/u.exec(canonicalRepo.repository)?.[1];
+  return organization === undefined ? null : `${organization.toLowerCase()}.visualstudio.com`;
 }
 
 // Preserve exclusions across slices sharing a timestamp to avoid redelivery.
@@ -919,14 +944,83 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const readWorkspaceProjects = (
+  const WORKSPACE_REPO_INDEX_TTL_MS = 60_000;
+  let fullWorkspaceRepoIndexObservedAt: number | null = null;
+  let fullWorkspaceRepoIndexTopologyRevision: number | null = null;
+  let fullWorkspaceProjectSignatures = new Map<ProjectId, string>();
+  let lastObservedTopologyRevision: number | null = null;
+  let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
+
+  const projectTopologySignature = (project: OrchestrationProjectShell) =>
+    JSON.stringify([
+      project.id,
+      project.workspaceRoot,
+      (project.trackedFolders ?? []).map((folder) => folder.path).toSorted(),
+    ]);
+
+  const indexedRepoSignature = (repo: IndexedProjectRepo) =>
+    JSON.stringify([repo.key, repo.host, repo.repository, repo.canonicalKey]);
+
+  const sameIndexedRepos = (
+    left: ReadonlyArray<IndexedProjectRepo>,
+    right: ReadonlyArray<IndexedProjectRepo>,
+  ) => {
+    if (left.length !== right.length) return false;
+    if (left.length === 0) return true;
+    if (left.length === 1)
+      return indexedRepoSignature(left[0]!) === indexedRepoSignature(right[0]!);
+    const leftSorted = left.map(indexedRepoSignature).toSorted();
+    const rightSorted = right.map(indexedRepoSignature).toSorted();
+    return leftSorted.every((signature, index) => signature === rightSorted[index]);
+  };
+
+  const clearFullWorkspaceRepoIndex = () => {
+    fullWorkspaceRepoIndexObservedAt = null;
+    fullWorkspaceRepoIndexTopologyRevision = null;
+    fullWorkspaceProjectSignatures = new Map();
+    indexedReposByProjectId.clear();
+  };
+
+  const syncTopologyRevision = (currentRevision: number) => {
+    if (lastObservedTopologyRevision !== null && currentRevision !== lastObservedTopologyRevision) {
+      clearFullWorkspaceRepoIndex();
+    }
+    lastObservedTopologyRevision = currentRevision;
+  };
+
+  // Shares the enclosing refresh or mutation span.
+  const isWorkspaceRepoIndexFresh = Effect.fnUntraced(function* () {
+    const topologyRevision = yield* projects.topologyRevision;
+    syncTopologyRevision(topologyRevision);
+    if (
+      fullWorkspaceRepoIndexObservedAt === null ||
+      fullWorkspaceRepoIndexTopologyRevision === null
+    ) {
+      return false;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      topologyRevision !== fullWorkspaceRepoIndexTopologyRevision ||
+      now < fullWorkspaceRepoIndexObservedAt ||
+      now - fullWorkspaceRepoIndexObservedAt > WORKSPACE_REPO_INDEX_TTL_MS
+    ) {
+      clearFullWorkspaceRepoIndex();
+      return false;
+    }
+    return true;
+  });
+
+  const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
-  ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
-    (filter.projectId === undefined
-      ? projects.listShells(
-          filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
-        )
-      : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
+  ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
+    const topologyBefore = yield* projects.topologyRevision;
+    syncTopologyRevision(topologyBefore);
+    const rawShells = yield* (
+      filter.projectId === undefined
+        ? projects.listShells(
+            filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
+          )
+        : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
     ).pipe(
       Effect.mapError(
         (error) =>
@@ -936,46 +1030,40 @@ export const make = Effect.gen(function* () {
             cause: error,
           }),
       ),
-      Effect.flatMap((projects) =>
+    );
+    const withIdentities = yield* Effect.forEach(
+      rawShells,
+      (project) =>
+        project.repositoryIdentity != null
+          ? Effect.succeed(project)
+          : repositoryIdentities
+              .resolve(project.workspaceRoot)
+              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    // A multi-repository project's folder is usually not a repository itself: each tracked
+    // repository stands in as the project, checked out at its own folder.
+    const expanded = (yield* Effect.forEach(
+      withIdentities,
+      (project) =>
         Effect.forEach(
-          projects,
-          (project) =>
-            project.repositoryIdentity != null
-              ? Effect.succeed(project)
-              : repositoryIdentities
-                  .resolve(project.workspaceRoot)
-                  .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          project.trackedFolders ?? [],
+          (folder) =>
+            repositoryIdentities
+              .resolve(folder.path)
+              .pipe(
+                Effect.map((repositoryIdentity) =>
+                  repositoryIdentity === null
+                    ? []
+                    : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+                ),
+              ),
           { concurrency: REPOSITORY_CONCURRENCY },
-        ),
-      ),
-      // A multi-repository project's folder is usually not a repository itself: each tracked
-      // repository stands in as the project, checked out at its own folder.
-      Effect.flatMap((projects) =>
-        Effect.forEach(
-          projects,
-          (project) =>
-            Effect.forEach(
-              project.trackedFolders ?? [],
-              (folder) =>
-                repositoryIdentities
-                  .resolve(folder.path)
-                  .pipe(
-                    Effect.map((repositoryIdentity) =>
-                      repositoryIdentity === null
-                        ? []
-                        : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-                    ),
-                  ),
-              { concurrency: REPOSITORY_CONCURRENCY },
-            ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
-          { concurrency: REPOSITORY_CONCURRENCY },
-        ).pipe(Effect.map((expanded) => expanded.flat())),
-      ),
-      Effect.flatMap((projects) =>
-        resolveRemoteHosts(projects, filter).pipe(
-          Effect.map((remoteHosts) => ({ remoteHosts, projects })),
-        ),
-      ),
+        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    )).flat();
+    return yield* resolveRemoteHosts(expanded, filter).pipe(
+      Effect.map((remoteHosts) => ({ remoteHosts, projects: expanded })),
       Effect.map(({ remoteHosts, projects }) => {
         const supported: SupportedProject[] = [];
         const unimplemented = new Map<
@@ -1040,6 +1128,7 @@ export const make = Effect.gen(function* () {
         return { projects, supported, unimplemented, viewerRoots };
       }),
     );
+  });
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
@@ -1162,17 +1251,23 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const canonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
+  const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
     I extends PullRequestRef,
   >(input: I) {
     const project = yield* requireProject(input);
     return {
-      ...input,
-      projectId: project.project.id,
-      host: project.host,
-      repository: project.repository,
+      project,
+      ref: {
+        ...input,
+        projectId: project.project.id,
+        host: project.host,
+        repository: project.repository,
+      },
     };
   });
+
+  const canonicalRef = <I extends PullRequestRef>(input: I) =>
+    resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
 
   // Access can change after page load; recheck every write.
   const viewerPermissionsOf = (
@@ -2274,7 +2369,13 @@ export const make = Effect.gen(function* () {
                     Effect.ensuring(
                       input.stackNumber === undefined
                         ? Effect.void
-                        : refreshAfterTurn(project.project.id),
+                        : refreshProjectState(project.project.id, {
+                            knownRepository: {
+                              host: project.host,
+                              repository: project.repository,
+                              canonicalKey: project.repositoryKey,
+                            },
+                          }),
                     ),
                     Effect.mapError(toPullRequestError("runAction")),
                     observeRead,
@@ -3029,7 +3130,13 @@ export const make = Effect.gen(function* () {
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
   let listingsEpoch = 0;
+  let everyRefEpoch = 0;
   const refEpochs = new Map<string, number>();
+  let refEpochFloor = 0;
+  const repoRefEpochs = new Map<string, number>();
+  let repoRefEpochFloor = 0;
+  const repoEpochs = new Map<string, number>();
+  let repoEpochFloor = 0;
   const projectEpochs = new Map<ProjectId, number>();
   let projectEpochFloor = 0;
   const REF_EPOCH_CAPACITY = 2_048;
@@ -3040,12 +3147,40 @@ export const make = Effect.gen(function* () {
       ref.repository.toLowerCase(),
       ref.number,
     ]);
+  const repoScopeKey = (ref: Pick<PullRequestRef, "host" | "repository">): string | null => {
+    if (ref.host === undefined) return null;
+    const host = ref.host.toLowerCase();
+    const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
+      `${host}/${ref.repository.toLowerCase()}`,
+    );
+    return JSON.stringify(["repo", host, canonicalKey]);
+  };
+  const repoRefScope = (
+    ref: Pick<PullRequestRef, "host" | "repository" | "number">,
+  ): string | null => {
+    if (ref.host === undefined) return null;
+    const host = ref.host.toLowerCase();
+    const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
+      `${host}/${ref.repository.toLowerCase()}`,
+    );
+    return JSON.stringify(["repoRef", host, canonicalKey, ref.number]);
+  };
   const mergedEpochs = new Map<string, number>();
+  const currentProjectOrRepoEpoch = (ref: PullRequestRef) => {
+    const repo = repoScopeKey(ref);
+    return Math.max(
+      projectEpochs.get(ref.projectId) ?? projectEpochFloor,
+      repo === null ? 0 : (repoEpochs.get(repo) ?? repoEpochFloor),
+    );
+  };
   const refEpoch = (ref: PullRequestRef) => {
     const scope = refScope(ref);
+    const repoRef = repoRefScope(ref);
     return Math.max(
-      mergedEpochs.get(scope) ?? projectEpochs.get(ref.projectId) ?? projectEpochFloor,
-      refEpochs.get(scope) ?? 0,
+      everyRefEpoch,
+      mergedEpochs.get(scope) ?? currentProjectOrRepoEpoch(ref),
+      refEpochs.get(scope) ?? refEpochFloor,
+      repoRef === null ? 0 : (repoRefEpochs.get(repoRef) ?? repoRefEpochFloor),
     );
   };
   const noteMerged = (ref: PullRequestRef) => {
@@ -3055,7 +3190,7 @@ export const make = Effect.gen(function* () {
       const oldest = mergedEpochs.keys().next().value;
       if (oldest !== undefined) mergedEpochs.delete(oldest);
     }
-    mergedEpochs.set(scope, projectEpochs.get(ref.projectId) ?? projectEpochFloor);
+    mergedEpochs.set(scope, currentProjectOrRepoEpoch(ref));
   };
   const refCacheKey = (ref: CredentialRef) =>
     JSON.stringify([
@@ -3093,15 +3228,76 @@ export const make = Effect.gen(function* () {
       if (oldest !== undefined) recentStats.delete(oldest);
     }
   };
-  const bumpEpoch = (epochs: Map<string, number>, ref: PullRequestRef) => {
+  const bumpEpoch = (
+    epochs: Map<string, number>,
+    ref: PullRequestRef,
+    onEvict?: (evicted: number) => void,
+  ): number => {
     const scope = refScope(ref);
-    if (!epochs.has(scope) && epochs.size >= REF_EPOCH_CAPACITY) {
+    epochs.delete(scope);
+    if (epochs.size >= REF_EPOCH_CAPACITY) {
       const oldest = epochs.keys().next().value;
-      if (oldest !== undefined) epochs.delete(oldest);
+      if (oldest !== undefined) {
+        const evicted = epochs.get(oldest);
+        if (evicted !== undefined) onEvict?.(evicted);
+        epochs.delete(oldest);
+      }
     }
-    epochs.set(scope, ++epochCounter);
+    const next = ++epochCounter;
+    epochs.set(scope, next);
+    return next;
   };
-  const bumpRefEpoch = (ref: PullRequestRef) => bumpEpoch(refEpochs, ref);
+  const bumpSingleRefEpoch = (ref: PullRequestRef): number =>
+    bumpEpoch(refEpochs, ref, (evicted) => {
+      refEpochFloor = Math.max(refEpochFloor, evicted);
+    });
+  const setMonotonicBoundedEpoch = <K>(
+    epochs: Map<K, number>,
+    key: K,
+    epoch: number,
+    floor: number,
+    onEvict: (evicted: number) => number,
+  ) => {
+    const current = Math.max(epochs.get(key) ?? 0, floor);
+    if (epoch <= current) return;
+    epochs.delete(key);
+    let nextFloor = floor;
+    if (epochs.size >= REF_EPOCH_CAPACITY) {
+      const oldest = epochs.keys().next().value;
+      if (oldest !== undefined) {
+        const evicted = epochs.get(oldest);
+        if (evicted !== undefined) {
+          nextFloor = onEvict(evicted);
+        }
+        epochs.delete(oldest);
+      }
+    }
+    epochs.set(key, Math.max(nextFloor, epoch));
+  };
+  const bumpRepoRefEpoch = (
+    ref: Pick<PullRequestRef, "host" | "repository" | "number">,
+    epoch: number,
+  ) => {
+    const repoScope = repoRefScope(ref);
+    if (repoScope === null) return;
+    setMonotonicBoundedEpoch(repoRefEpochs, repoScope, epoch, repoRefEpochFloor, (evicted) => {
+      repoRefEpochFloor = Math.max(repoRefEpochFloor, evicted);
+      return repoRefEpochFloor;
+    });
+  };
+  const bumpRefEpoch = (ref: PullRequestRef): number => {
+    const next = bumpSingleRefEpoch(ref);
+    bumpRepoRefEpoch(ref, next);
+    return next;
+  };
+  const bumpRepoEpoch = (ref: Pick<PullRequestRef, "host" | "repository">, epoch: number) => {
+    const scope = repoScopeKey(ref);
+    if (scope === null) return;
+    setMonotonicBoundedEpoch(repoEpochs, scope, epoch, repoEpochFloor, (evicted) => {
+      repoEpochFloor = Math.max(repoEpochFloor, evicted);
+      return repoEpochFloor;
+    });
+  };
   const filesViewedEpochs = new Map<string, number>();
   const filesViewedEpoch = (ref: PullRequestRef) => filesViewedEpochs.get(refScope(ref)) ?? 0;
   const bumpFilesViewedEpoch = (ref: PullRequestRef) => bumpEpoch(filesViewedEpochs, ref);
@@ -3168,9 +3364,21 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+    const repoRef = repoRefScope({
+      host: project.host,
+      repository: project.repository,
+      number: input.number,
+    });
+    const repo = repoScopeKey({
+      host: project.host,
+      repository: project.repository,
+    });
     const payload = yield* readCache.get(key, encodedRead, [
+      EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
+      ...(repoRef === null ? [] : [repoRef]),
+      ...(repo === null ? [] : [repo]),
     ]);
     const decoded = yield* Schema.decodeEffect(codec)(payload).pipe(Effect.option);
     return Option.isSome(decoded) ? decoded.value : yield* lookup;
@@ -3807,6 +4015,206 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
+  const invalidateRefCache = (ref: PullRequestRef) => {
+    const repoScope = repoRefScope(ref);
+    return repoScope === null
+      ? readCache.invalidate(refScope(ref))
+      : readCache.invalidate(refScope(ref)).pipe(Effect.andThen(readCache.invalidate(repoScope)));
+  };
+
+  const matchingProjectsForRepo = (
+    reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>,
+    target: PullRequestRefreshRepository & {
+      readonly key?: string;
+      readonly canonicalKey?: string | null;
+    },
+    initialProjectIds: ReadonlyArray<ProjectId>,
+  ): {
+    readonly projectIds: ReadonlyArray<ProjectId>;
+    readonly entries: ReadonlyArray<{
+      readonly projectId: ProjectId;
+      readonly repo: IndexedProjectRepo;
+    }>;
+  } => {
+    const targetHost = target.host.toLowerCase();
+    const targetRepo = target.repository.toLowerCase();
+    const targetCanonicalKey =
+      target.canonicalKey ??
+      sourceControlDefinitions.canonicalRepositoryKey(`${targetHost}/${targetRepo}`);
+    const canonicalCursorKey = listCursorKey(targetHost, targetCanonicalKey);
+    const affected = new Set<ProjectId>(initialProjectIds);
+    const entries: Array<{ readonly projectId: ProjectId; readonly repo: IndexedProjectRepo }> = [];
+    for (const [projectId, repos] of reposByProjectId) {
+      let projectMatched = false;
+      for (const repo of repos) {
+        const matched =
+          (target.key !== undefined && repo.key === target.key) ||
+          (repo.canonicalKey !== null && repo.canonicalKey === targetCanonicalKey) ||
+          repo.key === canonicalCursorKey ||
+          (target.canonicalKey == null &&
+            repo.host === targetHost &&
+            repo.repository.toLowerCase() === targetRepo);
+        if (matched) {
+          projectMatched = true;
+          entries.push({ projectId, repo });
+        }
+      }
+      if (projectMatched) {
+        affected.add(projectId);
+      }
+    }
+    return { projectIds: [...affected], entries };
+  };
+
+  // Mutation completion stays off full workspace discovery: consult the passive repo index only
+  // while topology and TTL confirm completeness, otherwise omit `projectIds` for same-host fallback.
+  const lookupCachedSiblingProjectsForRef = Effect.fn(
+    "PullRequestService.lookupCachedSiblingProjectsForRef",
+  )(function* (ref: PullRequestRef, project?: SupportedProject) {
+    if (ref.host === undefined || !(yield* isWorkspaceRepoIndexFresh())) {
+      return undefined;
+    }
+    return matchingProjectsForRepo(
+      indexedReposByProjectId,
+      {
+        host: ref.host,
+        repository: ref.repository,
+        ...(project === undefined
+          ? {}
+          : { key: project.cursorKey, canonicalKey: project.repositoryKey }),
+      },
+      [ref.projectId],
+    );
+  });
+
+  const invalidateRefAndEmit = Effect.fn("PullRequestService.invalidateRefAndEmit")(function* (
+    ref: PullRequestRef,
+    _reason: PullRequestRefreshReason,
+    options?: {
+      readonly bumpListings?: boolean;
+      readonly emit?: boolean;
+      readonly project?: SupportedProject;
+      readonly inputRef?: PullRequestRef;
+    },
+  ) {
+    const project = options?.project;
+    const repositoryKey = project?.repositoryKey ?? null;
+    const canonicalRepo = repositoryKey === null ? null : splitRepositoryKey(repositoryKey);
+    const siblingMatch = yield* lookupCachedSiblingProjectsForRef(ref, project);
+    const repositories: Array<PullRequestRefreshRepository> = [];
+    const seenRepos = new Set<string>();
+    const addRepository = (host: string, repository: string) => {
+      const normalizedHost = host.trim().toLowerCase();
+      const trimmedRepo = repository.trim();
+      if (normalizedHost.length === 0 || trimmedRepo.length === 0) return;
+      const dedupeKey = listCursorKey(normalizedHost, trimmedRepo);
+      if (seenRepos.has(dedupeKey)) return;
+      seenRepos.add(dedupeKey);
+      repositories.push({ host: normalizedHost, repository: trimmedRepo });
+    };
+    if (repositoryKey !== null) {
+      if (canonicalRepo !== null) {
+        addRepository(canonicalRepo.host, canonicalRepo.repository);
+      }
+      const remoteRepo = project === undefined ? null : splitRepositoryKey(project.remote);
+      if (remoteRepo !== null) {
+        addRepository(remoteRepo.host, remoteRepo.repository);
+      }
+      if (ref.host !== undefined) {
+        addRepository(ref.host, ref.repository);
+      }
+      if (canonicalRepo !== null) {
+        addRepository(canonicalRepo.host, ref.repository);
+        // Legacy `.visualstudio.com` selector panels cannot resolve bare repo names to `dev.azure.com`
+        // without the sibling index; derive the deterministic org host alias up front.
+        const legacyHost = azureLegacyHost(canonicalRepo);
+        if (legacyHost !== null) {
+          addRepository(legacyHost, ref.repository);
+        }
+      }
+      if (options?.inputRef?.host !== undefined) {
+        addRepository(options.inputRef.host, options.inputRef.repository);
+      }
+      for (const entry of siblingMatch?.entries ?? []) {
+        addRepository(entry.repo.host, entry.repo.repository);
+      }
+    } else if (ref.host !== undefined) {
+      addRepository(ref.host, ref.repository);
+    }
+    yield* invalidateRefCache(ref);
+    const epoch = bumpRefEpoch(ref);
+    const invalidatedRepoRefScopes = new Set<string>();
+    const primaryRepoRefScope = repoRefScope(ref);
+    if (primaryRepoRefScope !== null) {
+      invalidatedRepoRefScopes.add(primaryRepoRefScope);
+    }
+    for (const repo of repositories) {
+      const aliasRef = { host: repo.host, repository: repo.repository, number: ref.number };
+      const aliasScope = repoRefScope(aliasRef);
+      if (aliasScope === null || invalidatedRepoRefScopes.has(aliasScope)) continue;
+      invalidatedRepoRefScopes.add(aliasScope);
+      yield* readCache.invalidate(aliasScope);
+      bumpRepoRefEpoch(aliasRef, epoch);
+    }
+    if (siblingMatch !== undefined) {
+      for (const entry of siblingMatch.entries) {
+        if (entry.projectId === ref.projectId) continue;
+        const affectedRef = {
+          ...ref,
+          projectId: entry.projectId,
+          host: entry.repo.host,
+          repository: entry.repo.repository,
+        };
+        yield* readCache.invalidate(refScope(affectedRef));
+        bumpSingleRefEpoch(affectedRef);
+      }
+    }
+    if (options?.bumpListings === true) {
+      listingsEpoch = ++epochCounter;
+    }
+    if (options?.emit !== false) {
+      yield* SubscriptionRef.set(pullRequestRefreshes, ++epochCounter);
+    }
+  });
+
+  const bumpProjectEpoch = (projectId: ProjectId, epoch: number) => {
+    setMonotonicBoundedEpoch(projectEpochs, projectId, epoch, projectEpochFloor, (evicted) => {
+      projectEpochFloor = Math.max(projectEpochFloor, evicted);
+      return projectEpochFloor;
+    });
+  };
+
+  const refreshProjectState = Effect.fn("PullRequestService.refreshProjectState")(function* (
+    projectId: ProjectId,
+    options?: {
+      readonly pushed?: boolean;
+      readonly knownRepository?: PullRequestRefreshRepository & {
+        readonly canonicalKey?: string | null;
+      };
+    },
+  ) {
+    yield* forgetProviderReads();
+    const epoch = ++epochCounter;
+    // A push can open or move a PR; a plain turn waits for the listing TTL to spare the API quota.
+    if (options?.pushed === true) listingsEpoch = Math.max(listingsEpoch, epoch);
+    bumpProjectEpoch(projectId, epoch);
+    yield* readCache.invalidate(`project:${projectId}`);
+    const known = options?.knownRepository;
+    if (known !== undefined) {
+      bumpRepoEpoch(known, epoch);
+      const scope = repoScopeKey(known);
+      if (scope !== null) yield* readCache.invalidate(scope);
+      const canonicalRepo =
+        known.canonicalKey == null ? null : splitRepositoryKey(known.canonicalKey);
+      if (canonicalRepo !== null) {
+        bumpRepoEpoch(canonicalRepo, epoch);
+        const canonicalScope = repoScopeKey(canonicalRepo);
+        if (canonicalScope !== null) yield* readCache.invalidate(canonicalScope);
+      }
+    }
+    yield* SubscriptionRef.set(pullRequestRefreshes, epoch);
+  });
+
   const invalidate: PullRequestService["Service"]["invalidate"] = Effect.fn(
     "PullRequestService.invalidate",
   )(function* (input, options) {
@@ -3820,22 +4228,34 @@ export const make = Effect.gen(function* () {
           );
     }
     if (reference !== undefined) {
-      yield* canonicalRef(reference).pipe(
-        Effect.flatMap((ref) =>
+      yield* resolveCanonicalRef(reference).pipe(
+        Effect.flatMap(({ project, ref }) =>
           forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
-            Effect.andThen(readCache.invalidate(refScope(ref))),
-            Effect.andThen(Effect.sync(() => bumpRefEpoch(ref))),
+            Effect.andThen(
+              invalidateRefAndEmit(ref, "invalidate", {
+                emit: options?.notifyReaders === true,
+                project,
+                inputRef: reference,
+              }),
+            ),
           ),
         ),
-        Effect.ignore,
+        Effect.catch(() =>
+          options?.notifyReaders === true
+            ? SubscriptionRef.set(pullRequestRefreshes, ++epochCounter)
+            : Effect.void,
+        ),
       );
-    } else {
-      yield* forgetProviderReads();
-      listingsEpoch = ++epochCounter;
-      everyFileRevisionEpoch = ++epochCounter;
-      viewersByHost.clear();
-      yield* Cache.invalidateAll(viewerFlights);
+      return;
     }
+    yield* forgetProviderReads();
+    yield* readCache.invalidate(EVERY_READ_SCOPE);
+    listingsEpoch = ++epochCounter;
+    everyRefEpoch = listingsEpoch;
+    everyFileRevisionEpoch = ++epochCounter;
+    clearFullWorkspaceRepoIndex();
+    viewersByHost.clear();
+    yield* Cache.invalidateAll(viewerFlights);
     if (options?.notifyReaders) {
       yield* SubscriptionRef.set(pullRequestRefreshes, ++epochCounter);
     }
@@ -3869,8 +4289,8 @@ export const make = Effect.gen(function* () {
     ): ((input: I) => Effect.Effect<void, PullRequestError>) =>
     (input) =>
       Effect.gen(function* () {
-        const ref = yield* canonicalRef(input);
-        yield* readCache.invalidate(refScope(ref)).pipe(
+        const { project, ref } = yield* resolveCanonicalRef(input);
+        yield* invalidateRefCache(ref).pipe(
           Effect.andThen(method(input)),
           Effect.onExit((exit) =>
             readCache.invalidate(refScope(ref)).pipe(
@@ -3896,22 +4316,24 @@ export const make = Effect.gen(function* () {
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",
   )(function* (input) {
-    const ref = yield* canonicalRef(input);
-    yield* readCache.invalidate(refScope(ref));
+    const { project, ref } = yield* resolveCanonicalRef(input);
+    yield* invalidateRefCache(ref);
     // A refusal (e.g. a merge conflict) means readers hold stale state, so refresh them too.
     const { repository, summary } = yield* runAction(input).pipe(
-      Effect.ensuring(readCache.invalidate(refScope(ref))),
+      Effect.ensuring(invalidateRefCache(ref)),
       Effect.tapError(() =>
-        Effect.suspend(() => {
-          bumpRefEpoch(ref);
-          listingsEpoch = ++epochCounter;
-          return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+        invalidateRefAndEmit(ref, "mutation", {
+          bumpListings: true,
+          project,
+          inputRef: input,
         }),
       ),
     );
-    bumpRefEpoch({ ...ref, repository });
-    listingsEpoch = ++epochCounter;
-    yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+    yield* invalidateRefAndEmit(ref, "mutation", {
+      bumpListings: true,
+      project,
+      inputRef: input,
+    });
     if (input.action === "merge") {
       // A successful merge action can merely enqueue the PR or enable auto-merge.
       const merged = summary?.state === "merged" ? summary : null;

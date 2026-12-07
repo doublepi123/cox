@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
 
@@ -82,6 +83,7 @@ describe("assertCheckoutIdle", () => {
       }>;
     }>;
     readonly failWorktreeLookup?: boolean;
+    readonly taskFolder?: { readonly root: string; readonly projectPath: string };
   }) =>
     Layer.mergeAll(
       NodeServices.layer,
@@ -121,6 +123,14 @@ describe("assertCheckoutIdle", () => {
             { id: otherProjectId, workspaceRoot: "/other" },
           ],
         } as never),
+      }),
+      Layer.mock(TaskFolders.TaskFolders)({
+        find: (target) =>
+          Effect.succeed(
+            (input.taskFolder && target.startsWith(input.taskFolder.root)
+              ? input.taskFolder
+              : null) as never,
+          ),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getShellSnapshot: (options) =>

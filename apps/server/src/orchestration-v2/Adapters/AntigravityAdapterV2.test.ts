@@ -27,6 +27,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -42,7 +43,9 @@ import { normalizeAntigravitySessionUpdate } from "../../provider/acp/Antigravit
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import {
+  type AntigravityAdapterV2Options,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
@@ -662,6 +665,156 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(fromA), "the previous workspace is no longer readable");
     }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("reads the folders the policy adds until they change or are removed", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("antigravity-added-folders-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              handleReadTextFile: (handler) =>
+                Effect.sync(() => {
+                  readTextFile = handler;
+                }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+            })),
+          ),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const folderWith = Effect.fn(function* (name: string) {
+        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` });
+        const file = path.join(folder, "note.txt");
+        yield* fileSystem.writeFileString(file, `from ${name}`);
+        return { folder, file };
+      });
+      const primary = yield* folderWith("primary");
+      const added = yield* folderWith("added");
+      const replacement = yield* folderWith("replacement");
+      const linkTarget = yield* folderWith("link-target");
+      const unrelated = yield* folderWith("unrelated");
+      // The user added this folder by a path that is a link to it.
+      const linkedFolder = path.join(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
+        "linked",
+      );
+      yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
+      const escapingLink = path.join(added.folder, "escape.txt");
+      yield* fileSystem.symlink(unrelated.file, escapingLink);
+
+      const policyFor = (extraRoots: ReadonlyArray<string>) =>
+        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: primary.folder,
+          ...(extraRoots.length === 0
+            ? {}
+            : {
+                workspace: {
+                  folders: extraRoots.map((folder) => ({
+                    name: path.basename(folder),
+                    path: folder,
+                    isGitRepository: false,
+                  })),
+                  extraRoots,
+                },
+              }),
+        });
+      const threadId = ThreadId.make("thread-antigravity-added-folders");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const openPolicy = policyFor([added.folder, linkedFolder]);
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-added-folders"),
+        modelSelection,
+        runtimePolicy: openPolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: openPolicy,
+      });
+      const handleRead = readTextFile;
+      if (handleRead === undefined) {
+        return yield* Effect.die("Antigravity sessions must serve client file requests");
+      }
+      const read = (filePath: string) =>
+        handleRead(
+          { sessionId: "mock-session-1", path: filePath },
+          { requestId: "test-read", method: "fs/read_text_file" },
+        ).pipe(
+          Effect.match({
+            onFailure: (error) => error.message,
+            onSuccess: (response) => response.content,
+          }),
+        );
+      const outside = (filePath: string) => `Path '${filePath}' is outside the session workspace.`;
+      const settleTurnWith = Effect.fn(function* (
+        ordinal: number,
+        extraRoots: ReadonlyArray<string>,
+      ) {
+        const terminal = yield* session.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* session
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              modelSelection,
+              runtimePolicy: policyFor(extraRoots),
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Fiber.join(terminal);
+      });
+
+      assert.equal(yield* read(added.file), "from added");
+      const viaLinkedFolder = path.join(linkedFolder, "note.txt");
+      assert.equal(yield* read(viaLinkedFolder), "from link-target");
+      assert.equal(yield* read(linkTarget.file), "from link-target");
+      assert.equal(yield* read(escapingLink), outside(escapingLink));
+      assert.equal(yield* read(unrelated.file), outside(unrelated.file));
+      assert.equal(yield* read(replacement.file), outside(replacement.file));
+
+      yield* settleTurnWith(1, [replacement.folder]);
+      assert.equal(yield* read(replacement.file), "from replacement");
+      assert.equal(yield* read(added.file), outside(added.file));
+      assert.equal(yield* read(viaLinkedFolder), outside(viaLinkedFolder));
+      assert.equal(yield* read(linkTarget.file), outside(linkTarget.file));
+
+      yield* settleTurnWith(2, []);
+      assert.equal(yield* read(replacement.file), outside(replacement.file));
+      assert.equal(yield* read(primary.file), "from primary");
+    }).pipe(Effect.provide(layerSession)),
   );
 });
 
@@ -1716,6 +1869,361 @@ describe("AntigravityAdapterV2 subagent reads", () => {
   it.effect(
     "projects Antigravity child thinking, typed tools, and replies on the child timeline",
     () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-reads-",
+        });
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "cox-antigravity-transcript-",
+        });
+        const childId = "a357bf2720914589dd1ec49f7a816115";
+        const transcriptDirectory = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "brain",
+          childId,
+          ".system_generated",
+          "logs",
+        );
+        yield* fileSystem.makeDirectory(transcriptDirectory, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(transcriptDirectory, "transcript.jsonl"),
+          [
+            { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Read README.md" },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: "Checking the README",
+              tool_calls: [{ name: "read_file", args: { Path: '"/project/README.md"' } }],
+            },
+            { step_index: 2, type: "GENERIC", status: "DONE", content: "Found the marker" },
+            {
+              step_index: 3,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              content: "The marker is present.",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+        const rootRecords = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "brain",
+          "mock-session-1",
+          ".system_generated",
+        );
+        for (const directory of ["subagents", "messages"])
+          yield* fileSystem.makeDirectory(path.join(rootRecords, directory), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(rootRecords, "subagents", childId + ".json"),
+          "{}",
+        );
+        const rootLogs = path.join(rootRecords, "logs");
+        yield* fileSystem.makeDirectory(rootLogs);
+        yield* fileSystem.writeFileString(
+          path.join(rootLogs, "transcript.jsonl"),
+          '{"step_index":0,"type":"USER_INPUT"}\n{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-test-high"}\n',
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const instanceId = ProviderInstanceId.make("antigravity-subagent-reads-test");
+        const threadId = ThreadId.make("thread-antigravity-subagent-reads");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          profileDirectory,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    if (sessionUpdate === undefined)
+                      return yield* Effect.die("missing ACP session update handler");
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: "call_spawn",
+                        title: "Running swarm",
+                        kind: "other",
+                        status: "completed",
+                        rawInput: { action: "add", name: "reader", brief: "Read README.md" },
+                        rawOutput: { conversation_id: childId },
+                      },
+                    });
+                    yield* fileSystem
+                      .writeFileString(
+                        path.join(rootRecords, "messages", "report.json"),
+                        '{"sender":"' + childId + '"}',
+                      )
+                      .pipe(Effect.orDie);
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: { sessionUpdate: "usage_update", used: 12, size: 100 },
+                    });
+                    yield* sessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "The child has reported." },
+                      },
+                    });
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
+          defaultModel: Effect.succeed(undefined),
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-subagent-reads"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session.startTurn({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project-antigravity-subagent-reads"),
+            title: "Antigravity subagent reads",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: workspace,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          threadId,
+          runId: RunId.make("run-antigravity-subagent-reads"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-antigravity-subagent-reads"),
+          rootNodeId: NodeId.make("node-antigravity-subagent-reads"),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-antigravity-subagent-reads"),
+            text: "review the codebase",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const completed = events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert.equal(
+          completed?.type === "provider_turn.updated" && completed.providerTurn.model,
+          "gemini-test-high",
+        );
+        const idle = events.findIndex(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
+        );
+        const reply = events.findIndex(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.text.includes("The child has reported."),
+        );
+        assert.isAtLeast(idle, 0);
+        assert.isAbove(reply, idle);
+        const child = events.find((event) => event.type === "app_thread.created");
+        assert.isDefined(child);
+        if (child === undefined) return;
+        const items = events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.threadId === child.appThread.id
+            ? [event.turnItem]
+            : [],
+        );
+        assert.includeMembers(
+          items.map((item) => item.type),
+          ["reasoning", "dynamic_tool", "assistant_message"],
+        );
+        assert.isTrue(
+          items.some(
+            (item) => item.type === "assistant_message" && item.text === "The marker is present.",
+          ),
+        );
+      }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+// regression: #39917 a runtime that replaced a dead agent loaded the session, lost the model list,
+// and every later send failed on the rejected model.
+describe("AntigravityAdapterV2 runtime restart", () => {
+  const threadAfterAgentExit = (env: Record<string, string>) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const activations: Array<"load" | "resume"> = [];
+      let terminate: Parameters<AntigravityAdapterV2Options["makeRuntime"]>[0]["onTermination"];
+      const instanceId = ProviderInstanceId.make("antigravity-restart-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) => {
+          terminate = input.onTermination;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1", ...env },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              loadSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("load")).pipe(
+                  Effect.andThen(runtime.loadSession(sessionId, options)),
+                ),
+              resumeSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("resume")).pipe(
+                  Effect.andThen(runtime.resumeSession(sessionId, options)),
+                ),
+            })),
+          );
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const threadId = ThreadId.make("thread-antigravity-restart");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-restart"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const send = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              modelSelection,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          const terminal = yield* Stream.fromQueue(events).pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+          return Option.map(terminal, (event) => event.status);
+        });
+      assert.deepEqual(yield* send(1), Option.some("completed"));
+      yield* terminate!(
+        new EffectAcpErrors.AcpTransportError({ detail: "agent exited", cause: "exit" }),
+      );
+      return { send, activations };
+    });
+
+  it.effect("resumes the session when loading it would drop the model list", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
+      assert.deepEqual(yield* thread.send(2), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("activates the session again on the send after its model was rejected", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const rejected = yield* Effect.flip(thread.send(2));
+      assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.deepEqual(yield* thread.send(3), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume", "resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+describe("AntigravityAdapterV2 session system prompt", () => {
+  it.effect.each(["1.5.1"])(
+    "carries PR linking once per turn on %s, which does not advertise a system prompt append",
+    (agentVersion) =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const fileSystem = yield* FileSystem.FileSystem;

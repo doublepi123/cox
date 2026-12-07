@@ -49,6 +49,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/096_WorkflowR
 import WorkflowPrunedRunReceiptsMigration from "../persistence/Migrations/103_WorkflowPrunedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/104_WorkflowRunTagIndex.ts";
 import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_WorkflowRunReferenceLookup.ts";
+import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/095_WorkflowPools.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -1110,6 +1111,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowPrunedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunReferenceLookupMigration),
+      Effect.andThen(WorkflowRunResultPreviewsMigration),
     ),
     database,
   );
@@ -2586,32 +2588,70 @@ it.effect("a watcher is sent the runs again when one changes", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a list sends a large run result as its first line; the run has all of it", () =>
-  Effect.gen(function* () {
-    const exposed = exposedStore();
-    const { boot } = yield* harness(exposed.layer);
-    yield* boot(
-      Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        const store = yield* exposed.store;
-        const report = { summary: "Shipped\nwith notes", log: "x".repeat(5_000) };
-        yield* store.runStarted({
-          runId: "big",
-          workflow: "inbound",
-          version: 1,
-          engineTag: "inbound@1",
-          idempotencyKey: "big",
-          input: {},
-        });
-        yield* store.runEnded("big", "completed", null, report);
-        const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
-        assert.deepStrictEqual(listed.runs.find((run) => run.runId === "big")?.result, {
-          summary: "Shipped",
-        });
-        assert.deepStrictEqual((yield* workflows.get("big")).run.result, report);
-      }),
-    );
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+it.effect.each(["live list", "parent detail"] as const)(
+  "the %s sends previews for new and older runs while their full results stay readable",
+  (view) =>
+    Effect.gen(function* () {
+      const exposed = exposedStore();
+      const { boot, database } = yield* harness(exposed.layer);
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const store = yield* exposed.store;
+          const sql = yield* SqlClient.SqlClient;
+          const report = { summary: "Shipped\nwith notes", log: "x".repeat(5_000) };
+          const preview = { summary: "Shipped" };
+          const parentId = view === "parent detail" ? "parent" : undefined;
+          for (const runId of parentId === undefined
+            ? ["new", "older"]
+            : [parentId, "new", "older"]) {
+            yield* store.runStarted({
+              runId,
+              workflow: "inbound",
+              version: 1,
+              engineTag: "inbound@1",
+              idempotencyKey: runId,
+              input: {},
+              parent:
+                parentId === undefined || runId === parentId
+                  ? undefined
+                  : { runId: parentId, wait: runId },
+            });
+          }
+          yield* store.runEnded("new", "completed", null, report);
+          yield* sql`
+          UPDATE workflow_runs
+          SET status = 'completed', ended_at = started_at, result_json = ${JSON.stringify(report)}
+          WHERE run_id = 'older'
+        `;
+          const stored = sql<{ run_id: string; preview_json: string }>`
+          SELECT run_id, preview_json FROM workflow_run_result_previews ORDER BY run_id
+        `;
+          assert.deepStrictEqual(yield* stored, [
+            { run_id: "new", preview_json: JSON.stringify(preview) },
+          ]);
+          const listed =
+            parentId === undefined
+              ? Option.getOrThrow(yield* Stream.runHead(workflows.watch)).runs
+              : (yield* workflows.get(parentId)).children;
+          assert.deepStrictEqual(
+            listed?.map((run) => run.result),
+            [preview, preview],
+          );
+          assert.deepStrictEqual(yield* stored, [
+            { run_id: "new", preview_json: JSON.stringify(preview) },
+            { run_id: "older", preview_json: JSON.stringify(preview) },
+          ]);
+          assert.deepStrictEqual(
+            (yield* workflows.list())
+              .filter((run) => run.runId !== parentId)
+              .map((run) => run.result),
+            [report, report],
+          );
+          assert.deepStrictEqual((yield* workflows.get("older")).run.result, report);
+        }).pipe(Effect.provide(database)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a watcher keeps a waiting run newer ones push out of the list, until it is done", () =>
@@ -4689,8 +4729,8 @@ it.effect("two paused runs with different limits in one pool both go on once res
         assert.deepStrictEqual(yield* places, ["away 3"]);
 
         yield* workflows.resume(wide.runId);
-        assert.deepStrictEqual(yield* places, ["away 1", "held 2"]);
         yield* workflows.waitFor(wide.runId, (run) => run.detail === "done x");
+        assert.deepStrictEqual(yield* places, ["away 1", "held 2"]);
         yield* workflows.resume(lock.runId);
         const queued = yield* workflows.waitFor(lock.runId, (run) => run.status === "waiting");
         assert.equal(queued.detail, "queue q");
@@ -4841,6 +4881,60 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 300`);
         }
       }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run cancelled while its start is in flight never executes a step", () =>
+  Effect.gen(function* () {
+    const executed = yield* Ref.make(0);
+    const written = yield* Deferred.make<string>();
+    const gate = yield* Deferred.make<void>();
+    let gated = false;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runStarted: (run) =>
+            Effect.tap(real.runStarted(run), () => {
+              if (gated) return Effect.void;
+              gated = true;
+              return Effect.andThen(Deferred.succeed(written, run.runId), Deferred.await(gate));
+            }),
+        }),
+      ),
+    );
+    const effects = workflow("effects", { version: 1, payload: Schema.Struct({}) }, () =>
+      step(
+        "act",
+        { returns: Schema.Void, ...once },
+        Ref.update(executed, (n) => n + 1),
+      ),
+    );
+    const { boot, database } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const starting = yield* Effect.forkChild(
+          workflows.start("effects", {}, { idempotencyKey: "e1" }),
+        );
+        const runId = yield* Deferred.await(written);
+        yield* workflows.cancel(runId, "not wanted");
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(starting);
+        // A start hands its run over before it returns, and the engine journals what it is handed.
+        const journal = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly n: number | bigint }>`
+            SELECT COUNT(*) AS n FROM cluster_messages WHERE entity_id = ${runId}
+          `,
+        ).pipe(Effect.provide(database));
+        assert.equal(Number(journal[0]?.n ?? 0), 0, "the cancelled run was handed to the engine");
+        assert.equal(yield* Ref.get(executed), 0);
+      }),
+      [effects],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

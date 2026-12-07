@@ -26,6 +26,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
+import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import { resolveProviderCompatibility } from "./providerCompatibility.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
@@ -290,6 +291,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const serviceScope = yield* Effect.scope;
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
@@ -567,9 +569,99 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               }
             }
 
-            yield* setRunningMessage(`Running ${describeCommand(command)}`);
-            const result = yield* runMaintenanceCommand(command, setRunningMessage);
+            yield* setRunningMessage("Waiting for running provider work to finish.");
+            const updateResult = yield* installationGate.update(
+              yield* Ref.get(stateRecipientsRef),
+              Effect.gen(function* () {
+                if (fresh.requireVerifiedLatestVersion !== true) {
+                  yield* setRunningMessage(`Running ${describeCommand(command)}`);
+                  return {
+                    result: yield* runMaintenanceCommand(command, setRunningMessage),
+                  } as const;
+                }
+
+                const afterDrain =
+                  yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                    instanceId,
+                    provider,
+                    { fresh: true },
+                  );
+                if (
+                  !afterDrain.update ||
+                  afterDrain.update.lockKey !== update.lockKey ||
+                  installationTargetKey(provider, afterDrain.update) !== freshTargetKey
+                ) {
+                  return {
+                    failure: "Provider installation changed. Refresh and try again.",
+                  } as const;
+                }
+
+                const afterDrainVersion =
+                  targetVersion ??
+                  (yield* invalidateLatestProviderVersion(afterDrain).pipe(
+                    Effect.andThen(resolveLatestProviderVersion(afterDrain)),
+                    Effect.provideService(HttpClient.HttpClient, httpClient),
+                    Effect.provideService(
+                      ProviderLatestVersions.ProviderLatestVersions,
+                      latestVersions,
+                    ),
+                  ));
+                if (targetVersion === undefined && afterDrainVersion === null) {
+                  return {
+                    failure: "Could not verify the latest provider version. Refresh and try again.",
+                  } as const;
+                }
+
+                const afterDrainManifest = yield* manifestService.current;
+                const afterDrainAdvisory =
+                  resolveProviderCompatibility(
+                    afterDrainManifest.compatibility,
+                    provider,
+                    afterDrainVersion,
+                  ) ??
+                  resolveProviderCompatibility(
+                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                    provider,
+                    afterDrainVersion,
+                  );
+                const afterDrainCommand =
+                  targetVersion !== undefined
+                    ? makeTargetedProviderUpdateAction(afterDrain, targetVersion)
+                    : resolveLatestProviderUpdateAction(afterDrain, afterDrainVersion);
+                const afterDrainRejected =
+                  targetVersion !== undefined
+                    ? !afterDrainCommand ||
+                      afterDrainAdvisory?.recommendedVersion !== targetVersion ||
+                      afterDrainAdvisory.status !== "supported"
+                    : afterDrainAdvisory?.status === "broken" ||
+                      afterDrainAdvisory?.status === "unsupported";
+                if (afterDrainRejected || !afterDrainCommand) {
+                  return {
+                    failure:
+                      targetVersion !== undefined
+                        ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
+                        : "The latest provider version is incompatible with this Cox release. Review provider settings.",
+                  } as const;
+                }
+
+                yield* setRunningMessage(`Running ${describeCommand(afterDrainCommand)}`);
+                return {
+                  result: yield* runMaintenanceCommand(afterDrainCommand, setRunningMessage),
+                } as const;
+              }),
+            );
             const finishedAt = yield* nowIso;
+            if ("failure" in updateResult) {
+              return yield* finish(
+                makeUpdateState({
+                  status: "failed",
+                  startedAt,
+                  finishedAt,
+                  message: updateResult.failure,
+                }),
+              );
+            }
+            const result = updateResult.result;
             if (result.exitCode !== 0) {
               yield* Effect.logWarning("Provider update command failed", {
                 provider,

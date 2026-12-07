@@ -14,14 +14,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
   OrchestrationProjectShell,
-  ProjectId,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { PullRequestOperationError } from "@t3tools/contracts";
+import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -326,11 +325,15 @@ function makeService(input: {
   readonly resolveHandle?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveHandle"];
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly onProjectRead?: () => void;
+  readonly onListShells?: () => void;
+  readonly topologyRevision?: () => number;
+  readonly onReadCacheInvalidate?: (scope: string) => Effect.Effect<void>;
 }) {
   // Build in the test scope; per-call Effect.provide would close the marks database on service acquisition.
   return Effect.flatMap(
     Layer.build(
       Layer.mergeAll(
+        NodeCrypto.layer,
         Layer.mock(ServerSettingsService.ServerSettingsService)({
           getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
         }),
@@ -351,6 +354,7 @@ function makeService(input: {
           listShells: (options) =>
             Effect.sync(() => {
               input.onProjectRead?.();
+              input.onListShells?.();
               return input.projects.filter(
                 (project) => options?.projectIds?.includes(project.id) ?? true,
               );
@@ -360,13 +364,29 @@ function makeService(input: {
               input.onProjectRead?.();
               return Option.fromNullishOr(input.projects.find((p) => p.id === projectId));
             }),
+          topologyRevision: Effect.sync(() => input.topologyRevision?.() ?? 0),
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
           resolve: input.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
         }),
         SourceControlRateLimit.layer,
         PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        Layer.effect(PullRequestReadCache.PullRequestReadCache, PullRequestReadCache.make).pipe(
+        Layer.effect(
+          PullRequestReadCache.PullRequestReadCache,
+          PullRequestReadCache.make.pipe(
+            Effect.map((cache) =>
+              input.onReadCacheInvalidate === undefined
+                ? cache
+                : {
+                    ...cache,
+                    invalidate: (scope) =>
+                      input.onReadCacheInvalidate!(scope).pipe(
+                        Effect.andThen(cache.invalidate(scope)),
+                      ),
+                  },
+            ),
+          ),
+        ).pipe(
           Layer.provide(KeyValueStore.layerMemory),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),

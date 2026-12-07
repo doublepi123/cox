@@ -439,10 +439,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               getThreadEventSequence: () => Effect.succeed(1),
               getThreadShell: () => Effect.sync(() => thread),
               // The thread changed api and web, and a folder the project no longer tracks.
-              getCheckpointContext: () =>
+              getThreadRecords: () =>
                 Effect.succeed({
-                  runs: [],
-                  checkpoints: [],
                   checkpointScopes: ["api", "web", "removed"].map((name) => ({
                     id: `scope-${name}`,
                     runId: null,

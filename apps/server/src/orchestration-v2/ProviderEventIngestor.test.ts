@@ -266,7 +266,7 @@ it.effect("refreshes the failing instance snapshot after a committed usage_limit
           generateReviewGuide: () => Effect.die("unused"),
         },
         snapshot: {
-          refreshUsage: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
+          refreshUsage: () => Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
           getSnapshot: Effect.succeed({
             instanceId: ProviderInstanceId.make("cursor-work"),
             driver: ProviderDriverKind.make("cursor"),

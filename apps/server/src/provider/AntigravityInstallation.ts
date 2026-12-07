@@ -844,8 +844,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             ({
               ...current,
               phase: "succeeded",
-              installedVersion: asset.version,
               source: "managed",
+              installedVersion: asset.version,
               message: null,
             }) satisfies ProviderInstallState,
         );
@@ -1369,6 +1369,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 operationId: null,
                 phase: "idle",
                 downloadedBytes: 0,
+                totalBytes: null,
                 installedVersion: null,
                 source: null,
                 canRemove: false,
