@@ -504,7 +504,10 @@ export function modelServiceAgentCapabilities(
                 ((driver === "opencode" &&
                   (option.id === "agent" || option.id === "variant") &&
                   option.type === "select") ||
-                  ((driver === "codex" || driver === "claudeAgent") &&
+                  ((driver === "codex" ||
+                    driver === "claudeAgent" ||
+                    driver === "pi" ||
+                    driver === "omo") &&
                     option.id === "serviceTier" &&
                     option.type === "select") ||
                   (driver === "claudeAgent" &&

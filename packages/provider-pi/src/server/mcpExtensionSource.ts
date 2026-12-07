@@ -359,6 +359,9 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
   });
 
   let serviceTier: string | undefined;
+  const gatewayServiceTiers: Record<string, readonly string[]> = JSON.parse(
+    process.env.COX_MODEL_SERVICE_TIERS || "{}",
+  );
   pi.registerCommand?.(SERVICE_TIER_COMMAND, {
     description: "Set the service tier Cox sends with provider requests",
     handler: async (args) => {
@@ -418,11 +421,14 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
         }
       }
     }
-    const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
+    const model = ctx.model as { provider: string; id: string; serviceTiers?: unknown } | undefined;
+    const tiers = model?.serviceTiers;
+    const gatewayTiers = model?.provider === "cox" ? gatewayServiceTiers["cox/" + model.id] : undefined;
     if (
       serviceTier !== undefined &&
-      Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
+      (Array.isArray(gatewayTiers)
+        ? gatewayTiers.includes(serviceTier)
+        : Array.isArray(tiers) && tiers.some((tier) => tier?.id === serviceTier))
     ) {
       replacement.service_tier = serviceTier;
       changed = true;

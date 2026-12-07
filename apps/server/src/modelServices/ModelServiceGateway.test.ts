@@ -5676,11 +5676,24 @@ it.layer(layer)("model service gateway", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["codex", "claudeAgent"])(
-    "preserves Fast routing for %s and native Codex catalog metadata",
+  it.effect.each(["codex", "claudeAgent", "pi", "omo"])(
+    "preserves Fast routing and catalog metadata for %s",
     (driver) =>
       Effect.gen(function* () {
-        const h = yield* harness({ driver });
+        const h = yield* harness({
+          driver,
+          protocol: driver === "claudeAgent" ? "anthropic-messages" : "openai-responses",
+          respond: () =>
+            Response.json(
+              driver === "claudeAgent"
+                ? {
+                    type: "message",
+                    content: [{ type: "text", text: "answer" }],
+                    stop_reason: "end_turn",
+                  }
+                : responsesAnswer,
+            ),
+        });
         const current = (yield* h.settings.getSettings).modelServices[serviceId]!;
         const tiers = [
           { id: "default", label: "Standard", isDefault: true },
@@ -5733,13 +5746,26 @@ it.layer(layer)("model service gateway", (it) => {
             service_tiers: [{ id: "priority", name: "Fast", description: "Low latency" }],
           });
         }
-        const response = yield* h.invoke(driver === "codex" ? "/v1/responses" : "/v1/messages", {
-          model: "Vendor/Exact",
-          input: "hi",
-          max_tokens: 100,
-          messages: [{ role: "user", content: "hi" }],
-          service_tier: "priority",
-        });
+        if (driver === "pi" || driver === "omo") {
+          const fs = yield* FileSystem.FileSystem;
+          const config = record(bound[instanceId]!.config);
+          const catalog = JSON.parse(
+            yield* fs.readFileString(String(config.agentDir) + "/models.json"),
+          );
+          expect(catalog.providers.cox.models[0].serviceTiers).toEqual([
+            { id: "priority", name: "Fast", description: "Low latency" },
+          ]);
+        }
+        const response = yield* h.invoke(
+          driver === "claudeAgent" ? "/v1/messages" : "/v1/responses",
+          {
+            model: "Vendor/Exact",
+            input: "hi",
+            max_tokens: 100,
+            messages: [{ role: "user", content: "hi" }],
+            service_tier: "priority",
+          },
+        );
         expect(response.status).toBe(200);
         const body = h.calls[0]!.body;
         if (body._tag !== "Uint8Array") throw new Error("Expected JSON bytes");

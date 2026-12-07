@@ -444,6 +444,7 @@ export const make = Effect.gen(function* () {
           const environment = [...(instance.environment ?? [])].filter(
             (variable) =>
               variable.name !== "COX_MODEL_SERVICE_KEY" &&
+              variable.name !== "COX_MODEL_SERVICE_TIERS" &&
               variable.name !== "COX_MODEL_SERVICE_WARNING" &&
               !(
                 instance.driver === "claudeAgent" &&
@@ -571,6 +572,35 @@ export const make = Effect.gen(function* () {
           }
           if (instance.driver === "pi" || instance.driver === "omo") {
             const agentDir = path.join(directory, instance.driver);
+            const gatewayTierOptions = new Map(
+              runtimeModels.flatMap((model) => {
+                const descriptor = model.capabilities?.optionDescriptors?.find(
+                  (option) => option.id === "serviceTier",
+                );
+                return descriptor?.type === "select"
+                  ? [
+                      [
+                        model.slug,
+                        descriptor.options.filter((tier) => tier.id !== "default"),
+                      ] as const,
+                    ]
+                  : [];
+              }),
+            );
+            if (gatewayTierOptions.size > 0) {
+              environment.push({
+                name: "COX_MODEL_SERVICE_TIERS",
+                value: yield* encode(
+                  Object.fromEntries(
+                    Array.from(gatewayTierOptions, ([slug, tiers]) => [
+                      slug,
+                      tiers.map((tier) => tier.id),
+                    ]),
+                  ),
+                ),
+                sensitive: false,
+              });
+            }
             {
               const settingsPath = path.join(agentDir, "settings.json");
               const runtimeSettingsText = (yield* fs.exists(settingsPath))
@@ -647,12 +677,22 @@ export const make = Effect.gen(function* () {
                     const thinking = modelServiceAgentCapabilities(
                       instance.driver,
                       model.capabilities,
-                    )?.optionDescriptors?.[0];
+                    )?.optionDescriptors?.find((option) => option.id === "thinking");
+                    const tiers = gatewayTierOptions.get("cox/" + model.id);
                     const levels = thinking?.type === "select" ? thinking.options : [];
                     return [
                       {
                         id: model.id,
                         name: model.name ?? model.id,
+                        ...(tiers?.length
+                          ? {
+                              serviceTiers: tiers.map(({ id, label, description }) => ({
+                                id,
+                                name: label,
+                                ...(description ? { description } : {}),
+                              })),
+                            }
+                          : {}),
                         ...(multiProtocol
                           ? {
                               api: API_NAMES[nativeProtocol],
