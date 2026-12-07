@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.74 — 2026-12-07
+
+- Port T3 upstream updates (`69cff07beb7f..9e6c4996610c`, 123 ported / 48 excluded across 171 reviewed commits): first-use lazy loading for all six built-in source-control drivers, deferred Web dialogs/panels/mini-player/review-comment chunks, PR Timeline and Code tab fold/scroll/tree restoration across thread switches, collapsible tool groups after settled failed turns, routine trace span sampling and throttled browser trace uploads, Korean CP949 legacy encoding detection, OpenCode WAL checkpoint usage retention, Muse Auto mode, Forgejo and GitCafe PR checkout command linking, Unicode decomposed-accent search across models/projects/ capabilities/file picker, and `vite-plus` 1.9.0 / `@vitest/browser` 5.1.2.
+- Preserve Cox desktop/mobile wrappers, local/password authentication boundaries, Effect 4.1.6 patch, `Node 26.12.1` / `pnpm@12.14.0` toolchain contract, bilingual Cox i18n, and raw non-UTF-8 workspace search handling; exclude WSL integration by policy.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-07-r2/README.md) for all 171 reviewed upstream commits and dispositions.
+
 ## 0.2.73 — 2026-12-07
 
 - Port T3 upstream updates (`0667e88b047a..69cff07beb7f`, 187 ported / 107 excluded across 294 reviewed commits): compact shell change-log deltas, folded turn replies and preview-compacted tool outputs, sparse `ServerConfig`/settings/keybinding overrides, incremental terminal attach and preview frame pause/dedupe, gated VCS diff fetches with per-file content fingerprints and split-index preservation, multi-host prompt links, `Cmd/Ctrl+Enter` send-and-next-thread, working-shelf running subagent badges, cross-client read dismissal for desktop notifications, OpenCode 2 cold-start usage limits, Antigravity runtime 1.3 family alias resolution and usage-access gating, Office/Word archive preview hardening, and SQLite migrations `115_WorkflowRunResultPreviews`, `116_DropCommandReceiptSequenceIndex`, and `117_StripStoredToolOutputImageBytes`.
