@@ -27,7 +27,7 @@ export function OmoHistoryDialogHost() {
   return (
     <Suspense fallback={null}>
       <LazyOmoHistoryDialog
-        key={`${request.threadRef.environmentId}:${request.threadRef.threadId}`}
+        key={`${request.threadRef.environmentId}:${request.threadRef.threadId}:${request.editEntryId ?? ""}`}
         request={request}
       />
     </Suspense>
