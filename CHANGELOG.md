@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.73 — 2026-12-07
+
+- Port T3 upstream updates (`0667e88b047a..69cff07beb7f`, 187 ported / 107 excluded across 294 reviewed commits): compact shell change-log deltas, folded turn replies and preview-compacted tool outputs, sparse `ServerConfig`/settings/keybinding overrides, incremental terminal attach and preview frame pause/dedupe, gated VCS diff fetches with per-file content fingerprints and split-index preservation, multi-host prompt links, `Cmd/Ctrl+Enter` send-and-next-thread, working-shelf running subagent badges, cross-client read dismissal for desktop notifications, OpenCode 2 cold-start usage limits, Antigravity runtime 1.3 family alias resolution and usage-access gating, Office/Word archive preview hardening, and SQLite migrations `115_WorkflowRunResultPreviews`, `116_DropCommandReceiptSequenceIndex`, and `117_StripStoredToolOutputImageBytes`.
+- Preserve Cox desktop/mobile wrappers, local/password authentication boundaries, Effect 4.1.6 patch, bilingual Cox i18n, OmO Native runtime/subagent/workflow/memory features, and `v0.2.66`–`v0.2.72` Cox-owned improvements; exclude WSL integration by policy.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-07/README.md) for all 294 reviewed upstream commits and dispositions.
+
 ## 0.2.72 — 2026-12-07
 
 - Restore Model Services name and pricing resolution in Usage breakdowns: `cox-ms-…` (Codex, Claude Code) and `cox/cox-ms-…` (OMO Native, Pi) usage again shows the configured model and service names and is priced at the configured rate in both plain and daily pre-aggregated summaries. Existing history picks this up without clearing caches, saved summaries and daily rollups recompute when Model Services names, prices or bindings change, token totals and per-provider rows are unchanged, and models without a valid rate stay unpriced.
