@@ -726,6 +726,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./routineSpan": {
+      "types": "./src/routineSpan.ts",
+      "import": "./src/routineSpan.ts"
     }
   },
   "scripts": {

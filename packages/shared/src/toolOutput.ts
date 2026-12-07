@@ -387,6 +387,20 @@ export function mcpToolResultOutput(result: {
   return result.structuredContent ?? result.content;
 }
 
+export function commandIndicatesFailure(command: {
+  readonly exitCode?: number | undefined;
+  readonly outputIndicatesFailure?: boolean | undefined;
+  readonly output?: string | undefined;
+}): boolean {
+  if (command.exitCode !== undefined) return command.exitCode !== 0;
+  const output = command.output ?? "";
+  return (
+    command.outputIndicatesFailure === true ||
+    toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
+    (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
+  );
+}
+
 export function omitToolOutputImageData(value: unknown): unknown {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);

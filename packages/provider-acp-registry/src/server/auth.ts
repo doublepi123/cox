@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -46,9 +47,25 @@ const appendDetail = (detail: string, reason: string): string => {
   return trimmed.endsWith(".") ? `${trimmed} ${message}` : `${trimmed}. ${message}`;
 };
 
-export const formatFailureDetail = (detail: string, cause?: unknown): string => {
+const requestError = (cause: unknown) => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
-  return isAcpRequestError(unwrapped) ? appendDetail(detail, unwrapped.errorMessage) : detail;
+  return isAcpRequestError(unwrapped) ? unwrapped : undefined;
+};
+
+export const formatFailureDetail = (detail: string, cause?: unknown): string => {
+  const error = requestError(cause);
+  return error ? appendDetail(detail, error.errorMessage) : detail;
+};
+
+const describeFailure = (error: ProviderSetupError): string => {
+  const data = requestError(error.cause)?.data;
+  const details =
+    typeof data === "string"
+      ? data
+      : Predicate.hasProperty(data, "details") && typeof data.details === "string"
+        ? data.details
+        : "";
+  return error.detail.includes(details.trim()) ? error.detail : appendDetail(error.detail, details);
 };
 
 const lastPrintedLines = (output: string): string => {
@@ -411,5 +428,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
     authenticate,
     logout: signOut,
+    describeFailure,
   });
 });

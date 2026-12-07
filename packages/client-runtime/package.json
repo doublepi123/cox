@@ -678,6 +678,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./state/thread-selection": {
+      "types": "./src/state/threadSelection.ts",
+      "default": "./src/state/threadSelection.ts"
     }
   },
   "scripts": {

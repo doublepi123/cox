@@ -9,6 +9,7 @@ import {
 } from "./markdownLinks.ts";
 
 import {
+  INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -550,5 +551,24 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file:///c%3A/Users/x/shot.png")).toBe(
       "c:/Users/x/shot.png",
     );
+  });
+});
+
+describe("INLINE_CODE_FILE_LINK_REGEX", () => {
+  // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
+  // rejects the pattern: no inline code path was a file link in either iOS app.
+  it("has no unescaped bracket inside a character class", () => {
+    const source = INLINE_CODE_FILE_LINK_REGEX.source;
+    let inClass = false;
+    const nested: number[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") index += 1;
+      else if (char === "[" && inClass) nested.push(index);
+      else if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+    }
+    expect(nested).toEqual([]);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
   });
 });

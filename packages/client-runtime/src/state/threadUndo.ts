@@ -1,3 +1,5 @@
+import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
+
 export function cancelledOnDevice(value: unknown): boolean {
   return typeof value === "object" && value !== null && "cancelledOnDevice" in value;
 }
@@ -39,7 +41,7 @@ export function invalidate(kind: string, threadKey: string) {
 }
 
 export type ThreadUndoStep =
-  | { readonly action: "unsettle" }
+  | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }
   /** `orderKey: null` restores a pin saved without a manual order; omitted pins at the top. */
   | { readonly action: "pin"; readonly orderKey?: string | null }
@@ -48,26 +50,64 @@ export type ThreadUndoStep =
 
 export type ThreadUndoPlan = readonly [ThreadUndoStep, ...ThreadUndoStep[]];
 
+export type ThreadUndoSource = {
+  readonly pinnedAt?: string | null;
+  readonly pinOrderKey?: string | null;
+  readonly activeOrderKey?: string | null;
+  readonly unsettledAt?: string | null;
+} & Partial<ThreadSnoozeShell>;
+
 export function planThreadUndo(
   action: "settle" | "snooze" | "unpin",
-  thread?: {
-    readonly pinnedAt?: string | null;
-    readonly pinOrderKey?: string | null;
-    readonly snoozedUntil?: string | null;
-  } | null,
+  thread?: ThreadUndoSource | null,
+  options?: { readonly now?: string },
 ): ThreadUndoPlan {
-  if (action === "snooze") return [{ action: "unsnooze" }];
+  // @effect-diagnostics-next-line globalDate:off
+  const now = options?.now ?? new Date().toISOString();
+  const snoozedUntil =
+    thread?.snoozedUntil != null &&
+    effectiveSnoozed(
+      {
+        ...thread,
+        hasPendingApprovals: thread.hasPendingApprovals ?? false,
+        hasPendingUserInput: thread.hasPendingUserInput ?? false,
+      },
+      { now },
+    )
+      ? thread.snoozedUntil
+      : null;
+  if (action === "snooze") {
+    return snoozedUntil != null ? [{ action: "snooze", snoozedUntil }] : [{ action: "unsnooze" }];
+  }
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread != null ? { orderKey: thread.pinOrderKey ?? null } : {}),
   };
-  // Pinning clears snooze on the server; restore it after restoring pin placement.
-  const snooze =
-    thread?.snoozedUntil != null
-      ? [{ action: "snooze" as const, snoozedUntil: thread.snoozedUntil }]
-      : [];
+  const snooze = snoozedUntil != null ? [{ action: "snooze" as const, snoozedUntil }] : [];
   if (action === "unpin") return [pin, ...snooze];
-  return [{ action: "unsettle" }, ...(thread?.pinnedAt != null ? [pin] : []), ...snooze];
+  const placement: ThreadUndoStep[] =
+    thread?.pinnedAt != null
+      ? [pin]
+      : thread?.activeOrderKey != null
+        ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
+        : [];
+  const unsettle: ThreadUndoStep =
+    thread == null
+      ? { action: "unsettle" }
+      : { action: "unsettle", restoreUnsettledAt: thread.unsettledAt ?? null };
+  return [unsettle, ...placement, ...snooze];
+}
+
+export function isExpiredSnoozeRestoreFailure(error: unknown, snoozedUntil: string): boolean {
+  // @effect-diagnostics-next-line globalDate:off
+  if (Date.parse(snoozedUntil) <= Date.now()) return true;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "cause" in error
+        ? String((error as { readonly cause?: unknown }).cause)
+        : String(error);
+  return /is not in the future/i.test(message);
 }
 
 export function restoresAfterDeviceCancel(
