@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect, it } from "vite-plus/test";
 import { CommandId, MessageId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -59,6 +60,10 @@ it.skipIf(!launcher)(
         yield* fs.makeDirectory(path.join(temporary, ".cache"), { recursive: true });
         yield* fs.makeDirectory(agent);
         yield* fs.makeDirectory(workspace);
+        const gitInit = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).exitCode(
+          ChildProcess.make("git", ["init", "-q"], { cwd: workspace }),
+        );
+        expect(Number(gitInit)).toBe(0);
         yield* fs.writeFileString(
           path.join(agent, "settings.json"),
           JSON.stringify({
@@ -244,8 +249,63 @@ it.skipIf(!launcher)(
           if (!sessionId) throw new Error("Missing OMO session");
           const sessions = yield* ProviderSessionManagerV2;
           yield* sessions.release({ providerSessionId: sessionId, reason: "idle_timeout" });
+          yield* api.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("message-after-branch"),
+            threadId,
+            messageId: MessageId.make("prompt-after-branch"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "AFTER-BRANCH-PROMPT",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForRun(3);
+          expect(yield* timeline()).toEqual(["ANSWER-1", "ANSWER-3"]);
+          expect(bodies.at(-1)).not.toContain("EDITED-ANSWER");
+          const branched = yield* api.getThreadProjection(threadId);
+          const boundary = branched.checkpoints.find(
+            (checkpoint) => checkpoint.appRunOrdinal === 2 && checkpoint.status === "ready",
+          );
+          if (!boundary) throw new Error("Expected the branch boundary checkpoint");
+          yield* api.dispatch({
+            type: "checkpoint.rollback",
+            restoreFiles: false,
+            commandId: CommandId.make("rollback-after-branch"),
+            threadId,
+            scopeId: boundary.scopeId,
+            checkpointId: boundary.id,
+          });
+          yield* api.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.threadId === threadId &&
+                event.type === "run.updated" &&
+                event.payload.ordinal === 3 &&
+                event.payload.status === "rolled_back",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          expect(yield* timeline()).toEqual(["ANSWER-1"]);
+          yield* api.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("message-after-rollback"),
+            threadId,
+            messageId: MessageId.make("prompt-after-rollback"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "AFTER-ROLLBACK-PROMPT",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForRun(4);
+          expect(yield* timeline()).toEqual(["ANSWER-1", "ANSWER-4"]);
+          expect(bodies.at(-1)).toContain("ANSWER-1");
+          expect(bodies.at(-1)).not.toContain("EDITED-ANSWER");
+          expect(bodies.at(-1)).not.toContain("AFTER-BRANCH-PROMPT");
           const reopened = yield* api.omoHistory({ threadId, action: { type: "inspect" } });
-          expect(reopened.type === "history" && reopened.messages.at(-1)?.text).toBe("ANSWER-1");
+          expect(reopened.type === "history" && reopened.messages.at(-1)?.text).toBe("ANSWER-4");
           if (reopened.type !== "history" || reopened.leafId === null)
             throw new Error("Expected resumed branch");
           yield* api.dispatch({

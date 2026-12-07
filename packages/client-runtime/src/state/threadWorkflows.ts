@@ -219,7 +219,12 @@ export function canForkProjectedAssistantItem(input: {
   readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;
 }): boolean {
   const item = input.projectedItem.item;
-  if (item.type !== "assistant_message" || item.runId === null || item.status !== "completed") {
+  if (
+    input.projectedItem.visibility === "synthetic" ||
+    item.type !== "assistant_message" ||
+    item.runId === null ||
+    item.status !== "completed"
+  ) {
     return false;
   }
   if (input.capabilities === undefined) {

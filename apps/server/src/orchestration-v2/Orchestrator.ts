@@ -14191,7 +14191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
       if (
         providerThread.nativeMetadata?.omoHistory !== undefined &&
-        targetOrdinal <= providerThread.nativeMetadata.omoHistory.throughRunOrdinal
+        targetOrdinal < providerThread.nativeMetadata.omoHistory.throughRunOrdinal
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

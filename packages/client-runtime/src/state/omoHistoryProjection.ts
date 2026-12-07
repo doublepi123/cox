@@ -12,13 +12,15 @@ export function projectOmoHistory(
   for (const provider of projection.providerThreads) {
     const history = provider.nativeMetadata?.omoHistory;
     if (history === undefined || provider.driver !== "omo") continue;
-    const coveredRuns = new Set(
-      projection.runs
-        .filter(
-          (run) => run.providerThreadId === provider.id && run.ordinal <= history.throughRunOrdinal,
-        )
-        .map((run) => run.id),
+    const coveredRunList = projection.runs.filter(
+      (run) => run.providerThreadId === provider.id && run.ordinal <= history.throughRunOrdinal,
     );
+    const coveredRuns = new Set(coveredRunList.map((run) => run.id));
+    const lastCoveredRunId =
+      coveredRunList.reduce<(typeof coveredRunList)[number] | undefined>(
+        (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+        undefined,
+      )?.id ?? null;
     const covered = (row: OrchestrationV2ProjectedTurnItem) =>
       row.sourceThreadId === projection.thread.id &&
       row.item.runId !== null &&
@@ -29,7 +31,10 @@ export function projectOmoHistory(
       const base = {
         id,
         threadId: projection.thread.id,
-        runId: null,
+        runId:
+          ordinal === history.messages.length - 1 && message.role === "assistant"
+            ? lastCoveredRunId
+            : null,
         nodeId: null,
         providerThreadId: provider.id,
         providerTurnId: null,

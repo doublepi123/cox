@@ -449,6 +449,15 @@ describe("thread workflows", () => {
         } as never,
       }),
     ).toBe(false);
+    expect(
+      canForkProjectedAssistantItem({
+        projectedItem: {
+          visibility: "synthetic",
+          item: { type: "assistant_message", runId: "run", status: "completed" },
+        } as never,
+        capabilities: capabilities({ nativeFork: true }),
+      }),
+    ).toBe(false);
   });
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {

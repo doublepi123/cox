@@ -3731,7 +3731,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               : undefined;
           if (resumeId != null && historyHead != null) {
             const current = yield* readHistory();
-            if (current.leafId !== historyHead) {
+            const conversationTip = (leafId: string | null) =>
+              projectOmoHistory(current.entries, leafId)?.messages.at(-1)?.id;
+            if (
+              current.leafId !== historyHead &&
+              conversationTip(current.leafId) !== conversationTip(historyHead)
+            ) {
               const navigation = yield* request({
                 type: "navigate_tree",
                 entryId: historyHead,
@@ -5232,10 +5237,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                         nativeConversationHeadRef: leafId === null ? null : providerRef(leafId),
                         ...(historyEnabled && currentFile != null && currentFile !== forkSessionFile
                           ? {
-                              nativeMetadata: {
-                                ...archiveHistoryFile(state.providerThread, currentFile),
-                                omoHistory: undefined,
-                              },
+                              nativeMetadata: archiveHistoryFile(state.providerThread, currentFile),
                             }
                           : {}),
                       });
