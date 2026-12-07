@@ -76,8 +76,12 @@ it.live.each(["linked", "plain"] as const)(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
             ...fs,
+            lstat: (file) =>
+              kind === "plain" && file === entry
+                ? Queue.offer(events, "probe").pipe(Effect.map(() => identity))
+                : fs.lstat(file),
             stat: (file) =>
-              file === entry
+              kind === "linked" && file === entry
                 ? Queue.offer(events, "probe").pipe(Effect.map(() => identity))
                 : fs.stat(file),
           }),

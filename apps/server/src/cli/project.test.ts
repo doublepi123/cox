@@ -700,20 +700,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Normalized");
         const aliasPath = `${workspaceRoot}-alias`;
         NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
-        const unknownAlias = yield* runCli([
-          "project",
-          "remove",
-          aliasPath,
-          "--base-dir",
-          baseDir,
-        ]).pipe(Effect.flip);
-        assert.include(unknownAlias.message, "No active project found");
+        // With one registered project pointing at the folder, symlink resolution finds it (#49889).
+        yield* runCli(["project", "rename", aliasPath, "ViaSymlink", "--base-dir", baseDir]);
+        assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "ViaSymlink");
         yield* runCli(["project", "add", aliasPath, "--base-dir", baseDir]);
         const added = (yield* readProjects(baseDir)).projects;
         assert.equal(added.length, 2);
         const aliasProject = added.find((entry) => entry.workspaceRoot === aliasPath);
         assert.isDefined(aliasProject);
         assert.notEqual(aliasProject?.id, project.id);
+        const thirdLink = `${workspaceRoot}-third`;
+        NodeFS.symlinkSync(workspaceRoot, thirdLink, "junction");
+        const ambiguous = yield* runCli([
+          "project",
+          "remove",
+          thirdLink,
+          "--base-dir",
+          baseDir,
+        ]).pipe(Effect.flip);
+        assert.include(ambiguous.message, "matches several projects");
         yield* runCli(["project", "remove", `${aliasPath}${NodePath.sep}.`, "--base-dir", baseDir]);
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),

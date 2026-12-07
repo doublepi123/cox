@@ -1811,6 +1811,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     do {
       const remainingTimeBudgetMs = Math.max(1, Math.ceil(deadline - performance.now()));
+      const pageCursor = nextCursor;
       const grepOpts: GrepOptions = {
         mode: regexMode ? "regex" : "plain",
         smartCase: !input.caseSensitive && !regexMode,
@@ -1832,30 +1833,78 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         continue;
       }
 
-      for (const match of result.items) {
-        if (isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows)) continue;
+      const visibleItems = result.items.filter(
+        (match) => !isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows),
+      );
+      const rawLineMatches = wholeWordPrefilter
+        ? []
+        : visibleItems.filter(
+            (match) => match.matchRanges.length > 0 && match.lineContent.includes("\uFFFD"),
+          );
+      const rawLines =
+        rawLineMatches.length > 0
+          ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
+          : undefined;
+
+      const itemRanges = visibleItems.map((match) => {
         const capped =
           Buffer.byteLength(match.lineContent) >= FFF_LINE_PREVIEW_BYTES - UTF8_MAX_TRAILING_BYTES;
-        const matchRanges = (
+        return (
           wholeWordPrefilter
             ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-            : mapContentMatchRanges(match.lineContent, match.matchRanges)
+            : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
         ).filter(
           (range) =>
             (!capped || range.end < match.lineContent.length) &&
             (!input.wholeWord || isWholeWordRange(match.lineContent, range)),
         );
+      });
+      // A hit past the preview has no range to check, so fff checks the whole line instead, over
+      // the same page. A line it does not return again is dropped, as before.
+      const confirmedLines = new Set<string>();
+      if (
+        input.wholeWord &&
+        regexMode &&
+        result.regexFallbackError === undefined &&
+        visibleItems.some(
+          (match, index) =>
+            itemRanges[index]!.length === 0 &&
+            Buffer.byteLength(match.lineContent) > FFF_LINE_PREVIEW_BYTES - 4,
+        )
+      ) {
+        const confirmationQuery = wholeWordPrefilter?.exact ?? buildWholeWordRegex(searchQuery);
+        const confirmOpts: GrepOptions = {
+          mode: "regex",
+          smartCase: false,
+          maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
+          pageSize: rawPageSize,
+          cursor: pageCursor,
+          timeBudgetMs: Math.max(1, Math.ceil(deadline - performance.now())),
+        };
+        const confirmation =
+          confirmationQuery === searchQuery
+            ? result
+            : yield* runSearch(input.query, input.limit, "grep", () =>
+                typeof finder.grepAsync === "function"
+                  ? finder.grepAsync(confirmationQuery, confirmOpts)
+                  : Promise.resolve(finder.grep(confirmationQuery, confirmOpts)),
+              );
+        if (confirmation.regexFallbackError === undefined) {
+          for (const match of confirmation.items) {
+            confirmedLines.add(`${match.relativePath}\0${match.lineNumber}`);
+          }
+        }
+      }
+
+      for (const [index, match] of visibleItems.entries()) {
+        const matchRanges = itemRanges[index]!;
         if (
           input.wholeWord &&
           matchRanges.length === 0 &&
-          !(
-            capped &&
-            match.matchRanges.length === 0 &&
-            !retryLiterally &&
-            (wholeWordPrefilter || nativeWholeWordRegex)
-          )
-        )
+          !confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`)
+        ) {
           continue;
+        }
         const matchPath = toPosixPath(match.relativePath, hostIsWindows);
         const fileMatches = matchesPerFile.get(matchPath) ?? 0;
         if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
