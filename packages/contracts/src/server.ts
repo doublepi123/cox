@@ -240,6 +240,15 @@ export const ServerProviderUpdateState = Schema.Struct({
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
+export const OmoModelRoutingRow = Schema.Struct({
+  kind: Schema.Literals(["category", "agent"]),
+  name: TrimmedNonEmptyString,
+  effective: Schema.NullOr(TrimmedNonEmptyString),
+  source: Schema.Literals(["override", "provider-fallback", "unresolved"]),
+  variant: Schema.optional(TrimmedNonEmptyString),
+});
+export type OmoModelRoutingRow = typeof OmoModelRoutingRow.Type;
+
 export const ServerProvider = Schema.Struct({
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
@@ -300,6 +309,7 @@ export const ServerProvider = Schema.Struct({
   ),
   skills: Schema.Array(ServerProviderSkill).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   workspaceSnapshots: Schema.optionalKey(Schema.Array(ServerProviderWorkspaceSnapshot)),
+  omoModelRouting: Schema.optionalKey(ForwardCompatibleArray(OmoModelRoutingRow)),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),

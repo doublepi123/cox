@@ -1,6 +1,29 @@
 import { describe, expect, it } from "vite-plus/test";
 import { PiRpcError, PiRpcTimeoutError } from "@t3tools/provider-pi/server";
-import { omoProbeFailureMessage } from "./status.ts";
+import { omoModelRoutingRows, omoProbeFailureMessage } from "./status.ts";
+
+it("reads versioned OMO routing rows without turning RPC errors into assignments", () => {
+  const rows = [
+    {
+      kind: "agent",
+      name: "explore",
+      effective: "cox/local-fixture",
+      source: "override",
+      variant: "low",
+    },
+    {
+      kind: "category",
+      name: "quick",
+      effective: "openai/gpt-5-mini",
+      source: "provider-fallback",
+    },
+    { kind: "category", name: "deep", effective: null, source: "unresolved" },
+  ];
+  expect(omoModelRoutingRows({ schemaVersion: 1, rows })).toEqual(rows);
+  expect(
+    omoModelRoutingRows({ kind: "error", code: "config_invalid", message: "invalid" }),
+  ).toBeUndefined();
+});
 
 describe("OMO status probe failures", () => {
   it("keeps the startup detail reported by OMO Native", () => {

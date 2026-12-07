@@ -1435,6 +1435,7 @@ function ProviderInstanceRow({
               environmentId={environmentId}
               instanceId={instanceId}
               instance={instance}
+              omoModelRouting={liveProvider?.omoModelRouting}
               readOnly={readOnly}
               onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
             />

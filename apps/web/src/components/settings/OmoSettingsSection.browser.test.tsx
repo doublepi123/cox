@@ -99,6 +99,42 @@ function expectSeparatedRoleCards(group: Element) {
 }
 
 describe("OMO native roles", () => {
+  it("renders the saved routing result for each agent or category", async () => {
+    setLanguagePreference("en");
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={instance}
+        models={models}
+        modelRouting={[
+          { kind: "agent", name: "explore", effective: "cox/Vendor/Exact", source: "override" },
+          { kind: "category", name: "quick", effective: "cox/other", source: "provider-fallback" },
+          { kind: "category", name: "artistry", effective: null, source: "unresolved" },
+        ]}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await screen.getByRole("button", { name: /Categories/ }).click();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: /explore/ })
+          .getByText("Effective model: cox/Vendor/Exact (Override)"),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: /quick/ })
+          .getByText("Effective model: cox/other (Provider fallback)"),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("group", { name: /artistry$/ }).getByText("Effective model: Unresolved"),
+      )
+      .toBeVisible();
+  });
   it.each([640, 900])(
     "separates agent and category cards with aligned model and strength controls at %spx",
     async (width) => {

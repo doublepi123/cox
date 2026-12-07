@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   type ModelServiceBinding,
+  type OmoModelRoutingRow,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -25,12 +26,14 @@ export function ModelServiceBindingSection({
   environmentId,
   instanceId,
   instance,
+  omoModelRouting,
   readOnly,
   onUpdate,
 }: {
   readonly environmentId: EnvironmentId;
   readonly instanceId?: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
+  readonly omoModelRouting?: ReadonlyArray<OmoModelRoutingRow> | undefined;
   readonly readOnly: boolean;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean> | void;
 }) {
@@ -111,6 +114,7 @@ export function ModelServiceBindingSection({
           environmentId={environmentId}
           {...(instanceId === undefined ? {} : { instanceId })}
           savedInstance={instance}
+          modelRouting={omoModelRouting}
           onSavingChange={setSaving}
           onReset={() => setBinding(instance.modelService)}
           instance={candidate}

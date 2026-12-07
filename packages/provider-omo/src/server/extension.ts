@@ -171,7 +171,7 @@ export default async function coxOmo(pi) {
   if (!memoryWarning && Array.isArray(memory.diagnostics) && memory.diagnostics.length)
     memoryWarning = memory.diagnostics.join(" ");
   const components = entry.omoSenpiComponents.filter(c => !excluded.has(c.name) &&
-    (c.name !== "task" || process.env.COX_OMO_TOOLS_REQUIRED !== "0")).map(c =>
+    (c.name !== "task" || process.env.COX_OMO_TOOLS_REQUIRED !== "0" || process.env.COX_OMO_ROUTING_PROBE === "1")).map(c =>
     c.name === "task" ? tasks.createTaskComponent({ loadConfig: () => ({ config, diagnostics: [], layers: [], sources: [] }) }) :
     c.name === "memory" ? memory : c);
   let bridge;

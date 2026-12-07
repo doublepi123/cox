@@ -1,4 +1,8 @@
-import { OMO_REASONING_LEVELS, type OmoReasoningLevel } from "@t3tools/contracts";
+import {
+  OMO_REASONING_LEVELS,
+  type OmoReasoningLevel,
+  type OmoModelRoutingRow,
+} from "@t3tools/contracts";
 import {
   omoFallbackModelSlug,
   omoFallbackReasoning,
@@ -30,10 +34,17 @@ export type OmoLegacyRole = {
 const selectClassName =
   "min-h-11 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-2";
 
+const routingSourceLabels = {
+  override: "Override",
+  "provider-fallback": "Provider fallback",
+  unresolved: "Unresolved",
+} as const satisfies Record<OmoModelRoutingRow["source"], string>;
+
 export function OmoRoleCard({
   id,
   role,
   info,
+  routing,
   slug,
   fallbacks,
   onFallbackChange,
@@ -52,6 +63,7 @@ export function OmoRoleCard({
   readonly id: string;
   readonly role: string;
   readonly info: OmoRoleInfo | undefined;
+  readonly routing: OmoModelRoutingRow | undefined;
   readonly slug: string;
   readonly fallbacks: ReadonlyArray<OmoRoleFallbackEntry>;
   readonly onFallbackChange: (selected: ReadonlyArray<OmoRoleFallbackEntry>) => void;
@@ -108,6 +120,16 @@ export function OmoRoleCard({
           {info?.usage === "frequent" ? <Badge variant="secondary">{t("Runs often")}</Badge> : null}
         </div>
         {info ? <p className="text-xs text-muted-foreground">{t(info.summary)}</p> : null}
+        {routing ? (
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {routing.effective === null
+              ? t("Effective model: {source}", { source: t(routingSourceLabels[routing.source]) })
+              : t("Effective model: {model} ({source})", {
+                  model: routing.effective,
+                  source: t(routingSourceLabels[routing.source]),
+                })}
+          </p>
+        ) : null}
         {info ? (
           <Collapsible open={adviceOpen} onOpenChange={setAdviceOpen}>
             <CollapsibleTrigger variant="omo-roles">

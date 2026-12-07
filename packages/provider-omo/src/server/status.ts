@@ -1,4 +1,4 @@
-import type { ServerProviderModel } from "@t3tools/contracts";
+import { OmoModelRoutingRow, type ServerProviderModel } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -36,6 +36,15 @@ const presentation = {
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
   reportsContextWindow: true,
 } as const;
+
+const isRoutingSnapshot = Schema.is(
+  Schema.Struct({ schemaVersion: Schema.Literal(1), rows: Schema.Array(Schema.Unknown) }),
+);
+const isRoutingRow = Schema.is(OmoModelRoutingRow);
+
+export function omoModelRoutingRows(payload: unknown): readonly OmoModelRoutingRow[] | undefined {
+  return isRoutingSnapshot(payload) ? payload.rows.filter(isRoutingRow) : undefined;
+}
 
 const isPiRpcError = Schema.is(PiRpcError);
 const isPiRpcTimeoutError = Schema.is(PiRpcTimeoutError);
@@ -155,7 +164,12 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
       shortLived: true,
       disableTools: true,
     });
-    const connection = yield* makeOmoRpcConnection({ command: binary, ...launch, cwd });
+    const connection = yield* makeOmoRpcConnection({
+      command: binary,
+      ...launch,
+      env: { ...launch.env, COX_OMO_ROUTING_PROBE: "1" },
+      cwd,
+    });
     yield* Stream.fromQueue(connection.events).pipe(
       Stream.runDrain,
       Effect.ignore,
@@ -178,12 +192,23 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
     const commands = parsePiDiscoveredCommands(
       yield* connection.request({ type: "get_commands" }).pipe(Effect.orElseSucceed(() => ({}))),
     );
+    const omoModelRouting =
+      extensionPath === undefined
+        ? undefined
+        : omoModelRoutingRows(
+            yield* connection
+              .request(
+                { type: "extension_request", name: "omo.modelRouting.resolve", data: {} },
+                2_000,
+              )
+              .pipe(Effect.orElseSucceed(() => undefined)),
+          );
     const usageLimits = omoSubscriptionLimits(
       yield* connection
         .request({ type: "get_subscription_limits" }, 2_000)
         .pipe(Effect.orElseSucceed(() => undefined)),
     );
-    return buildServerProvider({
+    const draft = buildServerProvider({
       presentation,
       enabled: true,
       checkedAt,
@@ -206,6 +231,7 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
         ...(settings.modelServiceWarning ? { status: "warning" as const } : {}),
       },
     });
+    return omoModelRouting === undefined ? draft : { ...draft, omoModelRouting };
   }).pipe(
     Effect.scoped,
     Effect.timeoutOrElse({

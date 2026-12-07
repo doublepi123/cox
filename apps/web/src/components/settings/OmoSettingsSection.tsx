@@ -2,6 +2,7 @@ import {
   OMO_REASONING_LEVELS,
   OmoReasoningLevel,
   type EnvironmentId,
+  type OmoModelRoutingRow,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -220,6 +221,7 @@ function RoleModelFields({
   inheritedSlug,
   inheritedReasoning,
   expandVersion,
+  routing,
 }: {
   readonly title: string;
   readonly kind: OmoRoleKind;
@@ -236,6 +238,7 @@ function RoleModelFields({
   readonly inheritedSlug: string | undefined;
   readonly inheritedReasoning: string | undefined;
   readonly expandVersion: number;
+  readonly routing: ReadonlyArray<OmoModelRoutingRow> | undefined;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -339,6 +342,12 @@ function RoleModelFields({
                     id={`${id}-${role}`}
                     role={role}
                     info={info}
+                    routing={routing?.find(
+                      (row) =>
+                        row.kind === kind &&
+                        (row.name === role ||
+                          (kind === "category" && role === "deep-low" && row.name === "deep")),
+                    )}
                     slug={slug}
                     fallbacks={effectiveFallbacks[role] ?? []}
                     level={effectiveReasoning[role] ?? ""}
@@ -415,6 +424,7 @@ export function OmoSettingsSection({
   environmentId,
   instanceId,
   savedInstance = instance,
+  modelRouting,
   onReset,
   onSavingChange,
   models,
@@ -426,6 +436,7 @@ export function OmoSettingsSection({
   readonly environmentId?: EnvironmentId;
   readonly instanceId?: ProviderInstanceId;
   readonly savedInstance?: ProviderInstanceConfig;
+  readonly modelRouting?: ReadonlyArray<OmoModelRoutingRow> | undefined;
   readonly onReset?: () => void;
   readonly onSavingChange?: (saving: boolean) => void;
   readonly models: readonly RoleModel[];
@@ -710,6 +721,7 @@ export function OmoSettingsSection({
         <RoleModelFields
           title={t("Agents")}
           kind="agent"
+          routing={modelRouting}
           value={agentModels}
           reasoning={agentReasoning}
           fallbacks={agentFallbacks}
@@ -736,6 +748,7 @@ export function OmoSettingsSection({
         <RoleModelFields
           title={t("Categories")}
           kind="category"
+          routing={modelRouting}
           value={categoryModels}
           reasoning={categoryReasoning}
           fallbacks={categoryFallbacks}
