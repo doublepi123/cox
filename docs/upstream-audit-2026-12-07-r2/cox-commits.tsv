@@ -1,0 +1,5 @@
+sha	subject
+69b7bf641bb820c21d1504c361460267f3d9c7ba	chore(deps): upgrade vite-plus to 1.9.0 and update patches
+a98255b20b18a7c44240094b2094880be6afd3c3	feat(packages): port T3 2026-12-07 R2 contracts, shared, providers, and client-runtime updates
+f9ec3b7e1b505cc2b11245e02c24b202dbcd5148	feat(server): port T3 2026-12-07 R2 server, lazy forge drivers, search, and orchestration updates
+7cbee834915c78aa5522722e6288f8ecc44d0f62	feat(web): port T3 2026-12-07 R2 web UI, lazy dialogs/panels, PR state restore, and bilingual updates
