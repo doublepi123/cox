@@ -41,6 +41,13 @@ import * as Stream from "effect/Stream";
 
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { PiProviderCapabilitiesV2 } from "@t3tools/provider-pi/server";
+import * as Option from "effect/Option";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
@@ -235,6 +242,210 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
+
+layer("private provider input", (it) => {
+  it.effect("delivers the value in memory while SQLite records only card status", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const sink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const thread = yield* threadCreatedEvent(now);
+      const { threadId } = thread;
+      const driver = ProviderDriverKind.make("omo");
+      const providerInstanceId = modelSelection.instanceId;
+      const providerSessionId = yield* ids.allocate.providerSession({
+        providerInstanceId,
+        threadId,
+      });
+      const providerThreadId = ids.derive.providerThread({
+        driver,
+        nativeThreadId: "private-native",
+      });
+      const runId = RunId.make("run:private-native");
+      const card = {
+        id: TurnItemId.make("item:private-native"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node:private-native"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "waiting",
+        startedAt: now,
+        updatedAt: now,
+        completedAt: null,
+        title: "Fixture credential",
+        label: "Fixture credential",
+        reason: "",
+        type: "secret_request",
+        delivery: "provider",
+        secretStatus: "pending",
+      } satisfies OrchestrationV2TurnItem;
+      const ingest = (turnItem: OrchestrationV2TurnItem) =>
+        ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId,
+          threadId,
+          runId,
+          event: { type: "turn_item.updated", driver, turnItem },
+        });
+
+      const unavailable = () => Effect.die(new Error("Unused fixture operation"));
+      const received: Array<string | undefined> = [];
+      const session = {
+        driver,
+        instanceId: providerInstanceId,
+        providerSessionId,
+        providerSession: {
+          id: providerSessionId,
+          driver,
+          providerInstanceId,
+          status: "ready",
+          cwd: process.cwd(),
+          model: "default",
+          capabilities: PiProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.empty,
+        answerSecretRequest: (input) =>
+          Effect.sync(() => {
+            received.push(input.value);
+          }).pipe(
+            Effect.andThen(
+              ingest({ ...card, status: "completed", secretStatus: "saved", completedAt: now }),
+            ),
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        ensureThread: unavailable,
+        resumeThread: unavailable,
+        startTurn: unavailable,
+        steerTurn: unavailable,
+        interruptTurn: unavailable,
+        respondToRuntimeRequest: unavailable,
+        readThreadSnapshot: unavailable,
+        rollbackThread: unavailable,
+        forkThread: unavailable,
+      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      const providerThread = {
+        id: providerThreadId,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        contextUsage: null,
+        nativeMetadata: null,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies OrchestrationV2ProviderThread;
+      yield* sink.write({
+        events: [
+          thread,
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: providerThread,
+          },
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("message:private-native"),
+              rootNodeId: card.nodeId,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      yield* ingest(card);
+      const layerServices = SecretRequests.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSecretStore.layer,
+            Layer.mock(SecretResolver.SecretResolver)({}),
+            Layer.mock(ProviderSessionManagerV2)({
+              get: () => Effect.succeedSome(session),
+            }),
+            Layer.mock(ThreadManagementService)({
+              getThreadRecords: (id, fields, filter) =>
+                projections.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
+            }),
+          ),
+        ),
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            ServerConfig.layerTest(process.cwd(), { prefix: "private-input-store-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
+        ),
+      );
+      const secret = "  private-in-memory-fixture-秘密  ";
+      yield* Effect.gen(function* () {
+        const service = yield* SecretRequests.SecretRequests;
+        yield* service.answer({
+          threadId,
+          turnItemId: card.id,
+          answer: { type: "submit", secret },
+        });
+        assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId: card.id })));
+      }).pipe(Effect.provide(layerServices));
+      assert.deepEqual(received, [secret]);
+      const persisted = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(
+        persisted.flatMap(({ event }) =>
+          event.type === "turn-item.updated" && event.payload.type === "secret_request"
+            ? [event.payload.secretStatus]
+            : [],
+        ),
+        ["pending", "saved"],
+      );
+      const projectedCard = projection.turnItems.find((item) => item.id === card.id);
+      assert.equal(projectedCard?.runId, runId);
+      assert.equal(projectedCard?.status, "completed");
+      assert.equal(
+        projectedCard?.type === "secret_request" ? projectedCard.secretStatus : null,
+        "saved",
+      );
+      assert.notInclude(JSON.stringify({ persisted, projection }), secret.trim());
+    }),
+  );
+});
 
 it.effect("refreshes the failing instance snapshot after a committed usage_limit terminal", () =>
   Effect.scoped(

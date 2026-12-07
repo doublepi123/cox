@@ -83,6 +83,7 @@ import {
   type PiRpcError,
   type PiRpcTimeoutError,
 } from "./rpc.ts";
+import { makePiSecretInputs } from "./secretInput.ts";
 import { buildPiRpcLaunch, materializePiT3McpExtension } from "./mcpInjection.ts";
 import { configuredPiLaunchArgs, piEnvironment } from "./configuration.ts";
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
@@ -2006,10 +2007,59 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
       });
 
+      const secretInputs = makePiSecretInputs({
+        connection,
+        publish: (turnItem) => emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem }),
+      });
+
+      const handleSecretInput = Effect.fnUntraced(function* (event: PiRpcRecord, id: string) {
+        const turn = threadState?.activeTurn;
+        const now = yield* DateTime.now;
+        const deadline = recordNumber(event, "deadlineAtMs");
+        if (
+          PI_PROVIDER !== "omo" ||
+          turn == null ||
+          turn.interrupted ||
+          stopRequested ||
+          deadline === undefined ||
+          !Number.isSafeInteger(deadline) ||
+          deadline <= DateTime.toEpochMillis(now)
+        ) {
+          yield* secretInputs.cancel(id);
+          return;
+        }
+        const title = recordString(event, "title")?.trim() || "Private input";
+        const item = {
+          ...baseItemFields(turn, `secret-input:${turn.providerTurn.id}:${id}`, now, now),
+          nodeId: turn.turnInput.rootNodeId,
+          type: "secret_request",
+          status: "waiting",
+          completedAt: null,
+          title,
+          label: title,
+          reason: "",
+          delivery: "provider",
+          secretStatus: "pending",
+        } as const;
+        if (yield* secretInputs.open(id, item, deadline)) {
+          yield* sessionEventPermit
+            .withPermits(1)(secretInputs.settle(id, "timed_out"))
+            .pipe(
+              Effect.delay(Duration.millis(deadline - DateTime.toEpochMillis(now))),
+              Effect.forkIn(scope),
+            );
+        }
+      });
+
       const handleExtensionUiRequest = Effect.fnUntraced(function* (event: PiRpcRecord) {
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
         if (method === undefined) return;
+        if (event.secret === true) {
+          if (method === "input" && nativeRequestId !== undefined)
+            yield* handleSecretInput(event, nativeRequestId);
+          return;
+        }
         if (method === "notify") {
           const state = threadState;
           const turn = state?.activeTurn ?? null;
@@ -2354,6 +2404,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             turn.activeProviderRetry = null;
           }
         }
+        yield* secretInputs.closeAll();
         yield* cancelPendingPrompts(completedAt);
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
@@ -2636,6 +2687,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
           yield* updateExtensionStatus(event);
+          return;
+        }
+        if (event.type === "secret_input_settled") {
+          const id = recordString(event, "id");
+          if (id !== undefined) yield* secretInputs.settle(id, event.outcome);
           return;
         }
         // Model hooks can show dialogs before turn ownership; keep requests session-scoped and buffer output.
@@ -4148,6 +4204,29 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ),
             ),
         ),
+        ...(PI_PROVIDER === "omo"
+          ? ({
+              answerSecretRequest: (answer) =>
+                sessionEventPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (
+                      closed ||
+                      runtimeRetired ||
+                      stopRequested ||
+                      threadState?.activeTurn?.interrupted === true ||
+                      !(yield* secretInputs.answer(answer))
+                    ) {
+                      return yield* protocolError(
+                        "The private input request is no longer available",
+                      );
+                    }
+                  }),
+                ),
+            } satisfies Pick<
+              ProviderAdapter.ProviderAdapterV2SessionRuntime,
+              "answerSecretRequest"
+            >)
+          : {}),
         respondToRuntimeRequest: Effect.fn("PiAdapter.respondToRuntimeRequest")(
           function* (requestInput) {
             const pending = pendingPrompts.get(String(requestInput.requestId));

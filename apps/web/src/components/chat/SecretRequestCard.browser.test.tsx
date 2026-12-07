@@ -1,15 +1,28 @@
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentCatalog } from "../../connection/catalog";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { SecretRequestCard } from "./SecretRequestCard";
 
 import "~/index.css";
 
 const haptics = vi.hoisted(() => ({ selection: vi.fn(() => true) }));
 const sourceFixture = vi.hoisted(() => ({ enabled: false, canManage: true }));
+const answerFixture = vi.hoisted(() => ({ send: vi.fn().mockResolvedValue({ _tag: "Success" }) }));
+
+vi.mock("../../connection/catalog", async (original) => {
+  const { environmentCatalog } = await original<typeof import("../../connection/catalog")>();
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const { AVAILABLE_CONNECTION_STATE } = await import("@t3tools/client-runtime/connection");
+  const state = Atom.make(AsyncResult.success(AVAILABLE_CONNECTION_STATE));
+  return { environmentCatalog: { ...environmentCatalog, stateAtom: () => state } };
+});
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -18,7 +31,7 @@ vi.mock(import("../../state/session"), async (original) => ({
 }));
 
 vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
+  useAtomCommand: () => answerFixture.send,
 }));
 
 vi.mock(import("../../mobile/mobileShellBridge"), async (importOriginal) => ({
@@ -94,6 +107,69 @@ it("uses a native password input so masking also applies to assistive technologi
   expect(input?.autocomplete).toBe("off");
   expect(input?.className).not.toContain("text-security");
   expect(input?.hasAttribute("data-1p-ignore")).toBe(true);
+});
+
+it("masks private input, discards the draft on disconnect, and submits the exact value", async () => {
+  await using _viewport = await mobileViewportScope();
+  const environmentId = EnvironmentId.make("local");
+  const item = {
+    id: TurnItemId.make("private-card"),
+    threadId: ThreadId.make("private-thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "waiting",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-11-22T00:00:00Z"),
+    type: "secret_request",
+    secretStatus: "pending",
+    label: "Extension credential",
+    reason: "",
+    delivery: "provider",
+  } satisfies SecretRequestItem;
+  const state = environmentCatalog.stateAtom(environmentId);
+  if (!Atom.isWritable(state)) throw new Error("Expected test connection atom");
+  using _reset = {
+    [Symbol.dispose]: () => {
+      appAtomRegistry.set(state, AsyncResult.success(AVAILABLE_CONNECTION_STATE));
+      answerFixture.send.mockClear();
+      sourceFixture.enabled = false;
+    },
+  };
+  sourceFixture.enabled = true;
+  const connected = { ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const };
+  appAtomRegistry.set(state, AsyncResult.success(connected));
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <SecretRequestCard environmentId={environmentId} item={item} visibility="local" />
+    </AppAtomRegistryProvider>,
+  );
+  const field = screen.getByLabelText("Extension credential");
+  await expect.element(field).toHaveAttribute("type", "password");
+  await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+  await userEvent.fill(field, "discard-on-disconnect");
+  await act(() => appAtomRegistry.set(state, AsyncResult.success(AVAILABLE_CONNECTION_STATE)));
+  await expect.element(field).not.toBeInTheDocument();
+  await act(() => appAtomRegistry.set(state, AsyncResult.success(connected)));
+  await expect.element(field).toHaveValue("");
+  const secret = "  rendered-fixture-秘密  ";
+  await userEvent.fill(field, secret);
+  await userEvent.click(screen.getByRole("button", { name: "Send privately" }));
+  expect(answerFixture.send).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: item.threadId,
+      turnItemId: item.id,
+      answer: { type: "submit", secret },
+    },
+  });
+  await expect.element(field).toHaveValue("");
 });
 
 it("keeps secret inputs and actions touchable inside the shrunken visual viewport", async () => {

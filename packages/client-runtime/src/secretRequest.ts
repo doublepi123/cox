@@ -1,5 +1,6 @@
 import {
   SecretReference,
+  isSingleLineSecret,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
   type SecretProviderId,
@@ -18,11 +19,13 @@ export type SecretRequestItem = Extract<
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (item: Pick<SecretRequestItem, "delivery" | "fields">) =>
-  item.delivery !== "file"
-    ? "Stored securely, never shown to the agent"
-    : item.fields === undefined
-      ? "Kept out of chat, in a private file this agent's commands can read for 24 hours"
-      : "Kept out of chat, in private files this agent's commands can read for 24 hours";
+  item.delivery === "provider"
+    ? "Sent privately to the requesting extension and kept out of chat"
+    : item.delivery !== "file"
+      ? "Stored securely, never shown to the agent"
+      : item.fields === undefined
+        ? "Kept out of chat, in a private file this agent's commands can read for 24 hours"
+        : "Kept out of chat, in private files this agent's commands can read for 24 hours";
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = "Paste the secret";
 
 export interface SecretRequestInput {
@@ -109,11 +112,11 @@ export type SecretRequestDisplay =
       readonly label: string;
     };
 
-const SAVED_DISPLAY: SecretRequestDisplay = {
+const SAVED_DISPLAY = {
   kind: "answered",
   outcome: "saved",
   label: "Saved securely and kept private",
-};
+} as const satisfies SecretRequestDisplay;
 const DECLINED_DISPLAY: SecretRequestDisplay = {
   kind: "answered",
   outcome: "declined",
@@ -135,14 +138,16 @@ const PENDING_ELSEWHERE_DISPLAY: SecretRequestDisplay = {
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
       return visibility === "local" ? PENDING_DISPLAY : PENDING_ELSEWHERE_DISPLAY;
     case "saved":
-      return SAVED_DISPLAY;
+      return item.delivery === "provider"
+        ? { ...SAVED_DISPLAY, label: "Sent privately" }
+        : SAVED_DISPLAY;
     case "declined":
       return DECLINED_DISPLAY;
     case "cancelled":
@@ -219,11 +224,19 @@ export type SecretRequestReply =
 
 /** Null until every input has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
-  item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
+  item: Pick<
+    SecretRequestItem,
+    "id" | "threadId" | "label" | "placeholder" | "fields" | "delivery"
+  >,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  if (item.delivery === "provider") {
+    if (answer.type !== "save") return null;
+    const secret = secretRequestValue(answer.values, "");
+    return isSingleLineSecret(secret) ? { ...base, answer: { type: "submit", secret } } : null;
+  }
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined

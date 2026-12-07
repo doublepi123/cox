@@ -1,5 +1,6 @@
 import { useTranslation } from "../../i18n";
 import { pipe } from "effect/Function";
+import { AsyncResult } from "effect/reactivity";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -39,6 +40,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { environmentCatalog } from "../../connection/catalog";
 import { triggerMobileHapticSelection } from "../../mobile/mobileShellBridge";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -75,7 +77,34 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return item.delivery === "provider" ? (
+    <LiveSecretRequestForm environmentId={props.environmentId} item={item} />
+  ) : (
+    <PendingSecretRequestForm environmentId={props.environmentId} item={item} />
+  );
+}
+
+function LiveSecretRequestForm(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+}) {
+  const { t } = useTranslation();
+  const connection = useAtomValue(environmentCatalog.stateAtom(props.environmentId));
+  const generation = useAtomValue(environmentCatalog.sessionGenerationAtom(props.environmentId));
+  if (AsyncResult.getOrElse(connection, () => null)?.phase !== "connected") {
+    return (
+      <WorkLogRow
+        data-v2-item-type={props.item.type}
+        icon={<LockIcon className="size-3.5 text-icon-muted" aria-hidden />}
+        label={
+          <>
+            {props.item.label} · {t("Reconnect to answer")}
+          </>
+        }
+      />
+    );
+  }
+  return <PendingSecretRequestForm key={generation} {...props} />;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -104,9 +133,10 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const multiple = item.fields !== undefined;
+  const liveProvider = item.delivery === "provider";
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
-  const sources = multiple ? NO_SOURCES : configuredSources;
+  const sources = multiple || liveProvider ? NO_SOURCES : configuredSources;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
@@ -131,7 +161,7 @@ function PendingSecretRequestForm(props: {
     setError(null);
     // A password field that leaves the page with text in it can prompt to save a login,
     // so the card is emptied before it closes; a failed answer puts the values back.
-    const typed = values;
+    const typed = liveProvider ? undefined : values;
     setValues({});
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
@@ -141,7 +171,7 @@ function PendingSecretRequestForm(props: {
       setReference("");
       return;
     }
-    setValues(typed);
+    if (typed !== undefined) setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
       pipe(squashAtomCommandFailure(result), secretRequestFailureMessage, setError);
     }
@@ -176,7 +206,7 @@ function PendingSecretRequestForm(props: {
   );
   const saveButton = (
     <Button type="submit" disabled={submitting || !canSave}>
-      {translateUi("Save securely")}
+      {liveProvider ? translateUi("Send privately") : translateUi("Save securely")}
     </Button>
   );
 

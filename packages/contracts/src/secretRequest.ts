@@ -12,7 +12,6 @@ export function secretRequestPageUrl(value: string): URL | null {
   }
 }
 
-/** Server stores the value under a one-use SecretRef; the thread learns only status. */
 export const SecretRequestAnswerInput = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,
@@ -24,17 +23,21 @@ export const SecretRequestAnswerInput = Schema.Struct({
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
+    Schema.Struct({ type: Schema.Literal("submit"), secret: Schema.String }),
 
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
+export const isSingleLineSecret = (value: string): boolean => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+
 const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",
   not_found: "This secret request no longer exists.",
   already_answered: "This secret request was already answered.",
   fields_mismatch: "This request asks for different values. Update the app and try again.",
+  invalid_private_input: "Enter a single line without control characters.",
   agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
   store_failed: "Could not store the secret.",
   reference_unreadable: "Could not read the secret from the secret provider.",

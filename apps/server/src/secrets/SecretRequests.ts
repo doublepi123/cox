@@ -4,6 +4,7 @@
 
 import {
   CommandId,
+  isSingleLineSecret,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -30,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
@@ -111,6 +113,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const providerSessions = yield* ProviderSessionManagerV2;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -161,6 +164,31 @@ const make = Effect.gen(function* () {
       if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       }
+      if (item.delivery === "provider") {
+        if (input.answer.type !== "submit" && input.answer.type !== "decline")
+          return yield* new SecretRequestError({ reason: "fields_mismatch" });
+        const value = input.answer.type === "submit" ? input.answer.secret : undefined;
+        if (value !== undefined && !isSingleLineSecret(value))
+          return yield* new SecretRequestError({ reason: "invalid_private_input" });
+        const unavailable = new SecretRequestError({ reason: "agent_stopped" });
+        const { providerThreads } = yield* threadManagement
+          .getThreadRecords(input.threadId, ["providerThreads"])
+          .pipe(Effect.mapError(() => unavailable));
+        const providerSessionId = providerThreads.find(
+          (thread) => thread.id === item.providerThreadId,
+        )?.providerSessionId;
+        if (providerSessionId == null) return yield* unavailable;
+        const session = yield* providerSessions
+          .get(providerSessionId)
+          .pipe(Effect.mapError(() => unavailable));
+        const answer = Option.getOrUndefined(session)?.answerSecretRequest;
+        if (answer === undefined) return yield* unavailable;
+        return yield* answer({ threadId: input.threadId, turnItemId: item.id, value }).pipe(
+          Effect.mapError(() => unavailable),
+        );
+      }
+      if (input.answer.type === "submit")
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
       // Create before recording so racing answers cannot overwrite values or show saved before storage.
       // Existing values on pending cards finish earlier saves whose recording failed.
       const values =

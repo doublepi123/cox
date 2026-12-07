@@ -108,6 +108,7 @@ const TERMINATION_GRACE = Duration.seconds(1);
 
 interface PendingPiRequest {
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
+  readonly secret: boolean;
 }
 
 // MCP duplicates images in model content and CallToolResult; budget both plus bounded overhead.
@@ -285,7 +286,17 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         const pending = pendingRequests.get(record["id"]);
         if (pending !== undefined) {
           pendingRequests.delete(record["id"]);
-          if (record["success"] === true) {
+          if (pending.secret) {
+            if (record["success"] === true) yield* Deferred.succeed(pending.deferred, undefined);
+            else
+              yield* Deferred.fail(
+                pending.deferred,
+                new PiRpcError({
+                  operation: "extension_ui_response",
+                  detail: "The provider refused the private input response",
+                }),
+              );
+          } else if (record["success"] === true) {
             yield* Deferred.succeed(pending.deferred, record["data"]);
           } else {
             yield* Deferred.fail(
@@ -430,7 +441,10 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    pendingRequests.set(id, { deferred });
+    pendingRequests.set(id, {
+      deferred,
+      secret: record.type === "extension_ui_response" && record.secret === true,
+    });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
     );

@@ -704,7 +704,7 @@ export const makeOmoRpcConnection = Effect.fn("makeOmoRpcConnection")(
     yield* connection.request(
       {
         type: "set_client_info",
-        capabilities: ["interactive_user", "extension_events", "question"],
+        capabilities: ["interactive_user", "extension_events", "question", "secret_input_v1"],
       },
       OMO_STARTUP_TIMEOUT_MS,
     );

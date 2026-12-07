@@ -45,6 +45,7 @@ import {
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -264,6 +265,7 @@ describe("orchestrator MCP toolkit", () => {
             SecretRequests.layer.pipe(
               Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
               Layer.provide(layerMemorySecretStore),
+              Layer.provide(Layer.mock(ProviderSessionManagerV2)({})),
               Layer.provide(layerOrchestration),
             ),
           ),

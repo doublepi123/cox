@@ -6256,6 +6256,94 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("sends private OMO replies and closes cards when the host settles them", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent, observed } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          driver: ProviderDriverKind.make("omo"),
+          label: "OMO",
+          connect: makePiRpcConnection,
+          buildLaunch: buildPiRpcLaunch,
+          materializeExtension: materializePiT3McpExtension,
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      const answer = runtime.answerSecretRequest;
+      if (answer === undefined) return assert.fail("expected a private input responder");
+      const frames = new Set<unknown>();
+      const deadlineAtMs = DateTime.toEpochMillis(yield* DateTime.now) + 1_000;
+      const cases = [
+        { id: "private-a", value: "  synthetic-秘密  ", outcome: "answered", status: "saved" },
+        { id: "private-b", value: undefined, outcome: "cancelled", status: "declined" },
+      ] as const;
+      for (const entry of cases) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "input",
+          secret: true,
+          id: entry.id,
+          title: "Private fixture",
+          timeout: 1_000,
+          deadlineAtMs,
+        });
+        const card = yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "secret_request" &&
+            event.turnItem.secretStatus === "pending",
+        );
+        if (card.type !== "turn_item.updated" || card.turnItem.type !== "secret_request")
+          return assert.fail("expected a private card");
+        const input = { threadId: THREAD_ID, turnItemId: card.turnItem.id, value: entry.value };
+        yield* answer(input);
+        const frame = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(frame.secret, true);
+        assert.equal(frame.uiRequestId, entry.id);
+        assert.isString(frame.id);
+        assert.isString(frame.answerId);
+        assert.isTrue(String(frame.answerId).length > 0);
+        assert.notEqual(frame.id, entry.id);
+        frames.add(frame.id);
+        frames.add(frame.answerId);
+        if (entry.value === undefined) {
+          assert.equal(frame.cancelled, true);
+          assert.notProperty(frame, "value");
+        } else {
+          assert.equal(frame.value, entry.value);
+          assert.notProperty(frame, "cancelled");
+        }
+        yield* fake.emit({ type: "secret_input_settled", id: entry.id, outcome: entry.outcome });
+        const settled = yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "secret_request" &&
+            event.turnItem.secretStatus !== "pending",
+        );
+        if (settled.type !== "turn_item.updated" || settled.turnItem.type !== "secret_request")
+          return assert.fail("expected a settled private card");
+        assert.equal(settled.turnItem.id, card.turnItem.id);
+        assert.equal(settled.turnItem.secretStatus, entry.status);
+        const stale = yield* answer(input).pipe(Effect.result);
+        assert.equal(stale._tag, "Failure");
+      }
+      assert.equal(frames.size, 4);
+      assert.notInclude(JSON.stringify(observed), "synthetic-秘密");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("emits a valid empty select option and returns its original value", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
