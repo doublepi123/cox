@@ -201,6 +201,11 @@ export const layer: Layer.Layer<
         return yield* invalidTarget();
       }
       const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+      if (
+        providerThread.nativeMetadata?.omoHistory !== undefined &&
+        targetOrdinal <= providerThread.nativeMetadata.omoHistory.throughRunOrdinal
+      )
+        return yield* invalidTarget();
       const rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget =
         targetOrdinal === 0 || intermediateBaseline
           ? {

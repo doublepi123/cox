@@ -87,6 +87,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.omoHistory]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
 } as const;

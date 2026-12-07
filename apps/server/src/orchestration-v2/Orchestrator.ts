@@ -187,6 +187,12 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import { makeOmoHistory } from "./OmoHistory.ts";
+import type {
+  OrchestrationV2OmoHistoryInput,
+  OrchestrationV2OmoHistoryResult,
+  OrchestrationV2OmoHistoryError,
+} from "@t3tools/contracts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -413,6 +419,9 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
+  readonly omoHistory: (
+    input: OrchestrationV2OmoHistoryInput,
+  ) => Effect.Effect<OrchestrationV2OmoHistoryResult, OrchestrationV2OmoHistoryError>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -14180,6 +14189,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
+      if (
+        providerThread.nativeMetadata?.omoHistory !== undefined &&
+        targetOrdinal <= providerThread.nativeMetadata.omoHistory.throughRunOrdinal
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This checkpoint predates the selected OMO branch.",
+        });
+      }
       if (intermediateBaseline) {
         if (command.restoreFiles !== false) {
           return yield* new OrchestratorDispatchError({
@@ -16604,6 +16623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
   return OrchestratorV2.of({
+    omoHistory: yield* makeOmoHistory,
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,

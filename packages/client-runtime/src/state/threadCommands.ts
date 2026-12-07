@@ -369,6 +369,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    omoHistory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:omo-history",
+      tag: ORCHESTRATION_V2_WS_METHODS.omoHistory,
+    }),
     omoSubagentConsole: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:omo-subagent-console",
       tag: ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole,

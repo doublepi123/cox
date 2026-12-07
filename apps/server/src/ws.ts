@@ -2419,6 +2419,7 @@ export const layerWsRpc = (
                 ),
             ),
           ),
+        [ORCHESTRATION_V2_WS_METHODS.omoHistory]: (input) => orchestrationEngine.omoHistory(input),
         [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: (input) =>
           threadManagement.omoSubagentConsole(input),
         [ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]: (input) =>

@@ -1,5 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { OrchestrationV2OmoHistoryMessage } from "./omoHistory.ts";
+import { OrchestrationV2OmoHistoryInput, OrchestrationV2OmoHistoryResult } from "./omoHistory.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -4238,6 +4239,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   omoSubagentConsole: "orchestration.omoSubagentConsole",
+  omoHistory: "orchestration.omoHistory",
   stopOmoBrowser: "orchestration.stopOmoBrowser",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
@@ -5050,6 +5052,10 @@ export const OrchestrationV2RpcSchemas = {
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,
     output: Schema.Void,
+  },
+  omoHistory: {
+    input: OrchestrationV2OmoHistoryInput,
+    output: OrchestrationV2OmoHistoryResult,
   },
   omoSubagentConsole: {
     input: OrchestrationV2OmoSubagentConsoleInput,

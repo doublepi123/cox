@@ -43,6 +43,7 @@ import {
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import { projectOmoHistory } from "./omoHistoryProjection.ts";
 
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
@@ -280,7 +281,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === previousProjection) return previousValue;
       previousProjection = projection;
-      previousValue = projection === null ? null : { environmentId: ref.environmentId, projection };
+      previousValue =
+        projection === null
+          ? null
+          : { environmentId: ref.environmentId, projection: projectOmoHistory(projection) };
       return previousValue;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread:${key}`));
   });
@@ -330,8 +334,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     let previousNotice: UsageLimitNoticeRows | null = null;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
     return Atom.make((get): OrchestrationV2ThreadProjection["visibleTurnItems"] => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) return EMPTY_VISIBLE_TURN_ITEMS;
+      const projection = get(threadAtomFamily(key))?.projection;
+      if (projection === undefined) return EMPTY_VISIBLE_TURN_ITEMS;
       const rows = projectQuestionHistory(projection);
       const notice = get(usageLimitNoticeRowsAtomFamily(key));
       if (rows !== previousRows || notice !== previousNotice) {

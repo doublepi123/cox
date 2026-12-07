@@ -5,6 +5,7 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import { OrchestrationV2OmoHistoryError } from "./omoHistory.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -1903,6 +1904,12 @@ const WsOrchestrationV2StopWorkflowRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.st
   error: Schema.Union([OrchestrationV2StopWorkflowError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2OmoHistoryRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.omoHistory, {
+  payload: OrchestrationV2RpcSchemas.omoHistory.input,
+  success: OrchestrationV2RpcSchemas.omoHistory.output,
+  error: Schema.Union([OrchestrationV2OmoHistoryError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2OmoSubagentConsoleRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole,
   {
@@ -2405,6 +2412,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2OmoSubagentConsoleRpc,
+  WsOrchestrationV2OmoHistoryRpc,
   WsOrchestrationV2StopOmoBrowserRpc,
   WsOmoMemoryListRpc,
   WsOmoMemoryReadRpc,
