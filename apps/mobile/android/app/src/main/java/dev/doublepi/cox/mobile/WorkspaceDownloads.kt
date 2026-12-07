@@ -50,14 +50,19 @@ internal class WorkspaceDownloads(private val context: Context) {
                         require(status in 200..299) { "Download returned HTTP $status" }
                         val name = URLUtil.guessFileName(hop.url, connection.getHeaderField("Content-Disposition"), connection.contentType)
                         connection.inputStream.use { stream ->
-                            save(binding.identity, stream, if (suggestedName.isBlank()) name else suggestedName)
+                            return@execute save(
+                                binding.identity,
+                                stream,
+                                if (suggestedName.isBlank()) name else suggestedName,
+                                connection.contentType,
+                            )
                         }
-                        return@execute
                     }
                 } finally {
                     connection.disconnect()
                 }
             }
+            throw IOException("Too many download redirects")
         }
     }
 
@@ -80,12 +85,12 @@ internal class WorkspaceDownloads(private val context: Context) {
                 java.net.URLDecoder.decode(payload.replace("+", "%2B"), "UTF-8").toByteArray(Charsets.UTF_8)
             }
             require(bytes.size <= MAX_BYTES) { "Download exceeds 16 MiB" }
-            ByteArrayInputStream(bytes).use { save(identity, it, filename) }
+            ByteArrayInputStream(bytes).use { save(identity, it, filename, header.removePrefix("data:").substringBefore(';')) }
         }
     }
 
-    private fun save(identity: WorkspaceIdentity, stream: InputStream, filename: String) {
-        DownloadDestination(context, filename).use { destination ->
+    private fun save(identity: WorkspaceIdentity, stream: InputStream, filename: String, mimeType: String?): DownloadCollection {
+        DownloadDestination(context, filename, mimeType).use { destination ->
             val buffer = ByteArray(32 * 1024)
             var total = 0
             while (true) {
@@ -98,6 +103,7 @@ internal class WorkspaceDownloads(private val context: Context) {
             }
             checkActive(identity)
             destination.publish()
+            return destination.collection
         }
     }
 
@@ -105,13 +111,16 @@ internal class WorkspaceDownloads(private val context: Context) {
         check(identity.profileName !in retired) { "Server was forgotten" }
     }
 
-    private fun execute(identity: WorkspaceIdentity, operation: () -> Unit) {
+    private fun execute(identity: WorkspaceIdentity, operation: () -> DownloadCollection) {
         if (identity.profileName in retired) return
         worker.execute {
             val message = try {
                 checkActive(identity)
-                operation()
-                "Download saved"
+                when (operation()) {
+                    DownloadCollection.Images -> "Image saved to Pictures/Cox"
+                    DownloadCollection.Videos -> "Video saved to Movies/Cox"
+                    DownloadCollection.Downloads -> "Download saved"
+                }
             } catch (error: Exception) {
                 android.util.Log.w("CoxMobile", "Workspace download failed: ${error.javaClass.simpleName}")
                 "Download could not be saved"

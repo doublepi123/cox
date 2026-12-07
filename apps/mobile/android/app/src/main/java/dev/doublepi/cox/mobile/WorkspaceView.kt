@@ -93,11 +93,13 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
                 if (!destroyed && webView.parent != null && message.type == WebMessageCompat.TYPE_STRING)
                     receive(message.data, canonicalOrigin(sourceOrigin.toString()) ?: "", mainFrame)
             }
-            webView.setDownloadListener { url, _, _, _, _ ->
+            webView.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                 if (!destroyed && identity.permits(url)) host.downloads.download(
                     DownloadBinding(identity, profile.cookieManager), url, "",
                 )
-                else if (!destroyed && token != null && url.startsWith("blob:")) saveBlobUrl(url)
+                else if (!destroyed && token != null && url.startsWith("blob:")) {
+                    saveBlobUrl(url, blobDownloadName(contentDisposition, mimeType))
+                }
             }
         } catch (error: Exception) {
             webView.destroy()
@@ -273,7 +275,7 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
         host.remember(identity, path)
     }
 
-    private fun saveBlobUrl(url: String) {
+    private fun saveBlobUrl(url: String, filename: String) {
         webView.evaluateJavascript("""
             (async () => {
               try {
@@ -288,7 +290,7 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
                 });
                 const shell = window.__coxMobileShell__;
                 shell.postMessage({ type: "saveBlobDownload", bridgeToken: shell.bridgeToken,
-                  dataUrl, filename: "download", mimeType: blob.type });
+                  dataUrl, filename: ${JSONObject.quote(filename)}, mimeType: blob.type });
               } catch (error) { console.warn("Cox blob download could not be saved"); }
             })();
         """.trimIndent(), null)
