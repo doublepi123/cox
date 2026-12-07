@@ -1,4 +1,5 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
+import { OrchestrationV2OmoHistoryMessage } from "./omoHistory.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -289,6 +290,7 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canCreateEmptyThread: Schema.Boolean,
   canReadThreadSnapshot: Schema.Boolean,
   canRollbackThread: Schema.Boolean,
+  canUseOmoHistory: Schema.optional(Schema.Boolean),
   canForkThread: Schema.Boolean,
   canForkFromTurn: Schema.Boolean,
   canForkFromSubagentThread: Schema.Boolean,
@@ -1392,6 +1394,14 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
+  omoHistoryFiles: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  omoHistory: Schema.optional(
+    Schema.Struct({
+      throughRunOrdinal: NonNegativeInt,
+      leafId: Schema.NullOr(TrimmedNonEmptyString),
+      messages: Schema.Array(OrchestrationV2OmoHistoryMessage),
+    }),
+  ),
   modelSelection: Schema.optional(ModelSelection),
   openCodeDefaultAgent: Schema.optional(TrimmedNonEmptyString),
   title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

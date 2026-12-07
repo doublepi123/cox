@@ -71,6 +71,7 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./modelService.ts";
 export * from "./omoMemory.ts";
+export * from "./omoHistory.ts";
 export * from "./notifications.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./browserUi.ts";
