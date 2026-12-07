@@ -31,6 +31,7 @@ import {
   OrchestrationV2TurnItemJson,
 } from "./orchestrationV2.ts";
 
+const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2RpcSchemas.dispatchCommand.input);
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
@@ -51,7 +52,7 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 
 describe("orchestration V2 contracts", () => {
   it("accepts import metadata without adopting a caller's branch archive or transcript", () => {
-    const command = Schema.decodeUnknownSync(OrchestrationV2RpcSchemas.dispatchCommand.input)({
+    const command = decodeCommand({
       type: "thread.create",
       commandId: "import",
       threadId: "thread",
