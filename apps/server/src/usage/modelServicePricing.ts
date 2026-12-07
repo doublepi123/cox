@@ -9,7 +9,6 @@ import {
   modelServiceQualifiedId,
   modelServiceTargets,
 } from "@t3tools/shared/modelServices";
-import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import { modelTokenRates, type ModelServiceUsageRate } from "./usagePricing.ts";
 
 export interface ModelServiceUsagePrice {
@@ -21,7 +20,7 @@ export interface ModelServiceUsagePrice {
 export function createModelServiceUsagePricing(
   settings: Pick<ServerSettings, "modelServices" | "providerInstances">,
   instanceForSource: (sourcePath: string) => string | undefined,
-): (record: UsageRecord, sourcePath?: string) => ModelServiceUsagePrice | undefined {
+): (model: string, sourcePath?: string) => ModelServiceUsagePrice | undefined {
   const qualified = new Map<string, ModelServiceUsagePrice>();
   const legacyByInstance = new Map<string, Map<string, ModelServiceUsagePrice>>();
   const entry = (service: ModelServiceConfig, model: ModelServiceModel, name: string) => {
@@ -55,9 +54,9 @@ export function createModelServiceUsagePricing(
     }
     if (legacy.size) legacyByInstance.set(instanceId, legacy);
   }
-  return (record, sourcePath) => {
-    const isCox = record.model.startsWith("cox/");
-    const id = isCox ? record.model.slice(4) : record.model;
+  return (model, sourcePath) => {
+    const isCox = model.startsWith("cox/");
+    const id = isCox ? model.slice(4) : model;
     const managed = qualified.get(id);
     if (managed || !isCox || !sourcePath) return managed;
     const instanceId = instanceForSource(sourcePath);

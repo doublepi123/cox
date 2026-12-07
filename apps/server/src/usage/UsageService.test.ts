@@ -13,6 +13,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
+import { modelServiceQualifiedId } from "@t3tools/shared/modelServices";
 import {
   EnvironmentId,
   ModelServiceId,
@@ -1437,6 +1438,153 @@ describe("UsageService", () => {
         NodePath.join(agentDir, "sessions"),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "names and prices Model Services usage in daily rollups, hourly reads, and saved summaries",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        const serviceId = ModelServiceId.make("gateway");
+        const pricedId = modelServiceQualifiedId({ serviceId, modelId: "priced-model" });
+        const unpricedId = modelServiceQualifiedId({ serviceId, modelId: "unpriced-model" });
+        const agentDir = NodePath.join(home, "model-services", "runtime", "pi", "pi");
+        const piDir = NodePath.join(agentDir, "sessions", "project");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, pricedId) + claudeLine(2, 7, unpricedId),
+          );
+          await NodeFSP.mkdir(piDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(piDir, "session.jsonl"),
+            [
+              { type: "session", id: "pi-gateway" },
+              {
+                type: "message",
+                id: "assistant",
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "cox",
+                  model: pricedId,
+                  usage: { input: 100, output: 20 },
+                },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+        const withServiceName = (name: string) => ({
+          ...settings,
+          modelServices: {
+            [serviceId]: {
+              name: "Gateway",
+              baseUrl: "https://models.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: "priced-model",
+                  name,
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 2_000_000,
+                    outputCostPerMillionTokens: 4_000_000,
+                  },
+                },
+                { id: "unpriced-model", name: "Unpriced Model", capabilities: null },
+              ],
+            },
+          },
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("pi")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: {
+                modelIds: [],
+                sources: [{ serviceId, modelIds: ["priced-model"] }],
+              },
+              config: { agentDir, sessionDir: NodePath.join(agentDir, "sessions") },
+            },
+          },
+        });
+        const view = (summary: UsageSummary) =>
+          summary.buckets
+            .map((bucket) => ({
+              provider: bucket.provider,
+              model: bucket.model,
+              tokens: totalTokens(bucket.totals),
+              costUsd: bucket.costUsd,
+              costSource: bucket.costSource,
+            }))
+            .sort((a, b) => `${a.provider}\0${a.model}`.localeCompare(`${b.provider}\0${b.model}`));
+        const expected = (name: string) => [
+          {
+            provider: "claude",
+            model: `${name} · Gateway`,
+            tokens: 15,
+            costUsd: 10 * 2 + 5 * 4,
+            costSource: "modelPriced",
+          },
+          {
+            provider: "claude",
+            model: "Unpriced Model · Gateway",
+            tokens: 17,
+            costUsd: 0,
+            costSource: "unpriced",
+          },
+          {
+            provider: "pi",
+            model: `${name} · Gateway`,
+            tokens: 120,
+            costUsd: 100 * 2 + 20 * 4,
+            costSource: "modelPriced",
+          },
+        ];
+        const hourly = {
+          ...WINDOW,
+          resolution: "hour" as const,
+          sinceTime: "2026-08-01T00:00:00.000Z",
+          untilTime: "2026-08-02T00:00:00.000Z",
+        };
+        const prefix = "usage-model-service-names";
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* service.readSummary(WINDOW)), expected("Sol"));
+          assert.deepStrictEqual(view(yield* service.readSummary(WINDOW)), expected("Sol"));
+          assert.deepStrictEqual(view(yield* service.readSummary(hourly)), expected("Sol"));
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const gateway = (yield* settingsService.getSettings).modelServices[serviceId]!;
+          yield* settingsService.updateSettings({
+            modelServices: {
+              [serviceId]: {
+                ...gateway,
+                models: gateway.models.map((model) =>
+                  model.id === "priced-model" ? { ...model, name: "Astra" } : model,
+                ),
+              },
+            },
+          });
+          assert.deepStrictEqual(view(yield* service.readSummary(WINDOW)), expected("Astra"));
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: withServiceName("Sol") })),
+        );
+
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          assert.deepStrictEqual(
+            view(yield* restarted.readSummary({ ...WINDOW, provisional: true })),
+            expected("Carbon"),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: withServiceName("Carbon") })),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.live(

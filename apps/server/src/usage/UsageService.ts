@@ -47,6 +47,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { createModelServiceUsagePricing } from "./modelServicePricing.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -940,10 +941,34 @@ export const make = Effect.gen(function* () {
     "MUSE_HOME",
   ]);
 
+  const modelServiceUsageSettings = (settings: ServerSettingsValue) => ({
+    services: Object.entries(settings.modelServices)
+      .map(
+        ([id, service]) =>
+          [
+            id,
+            service.name,
+            service.models.map((model) => [
+              model.id,
+              model.name ?? null,
+              model.price ?? null,
+              model.modelsDevPrice ?? null,
+            ]),
+          ] as const,
+      )
+      .sort(([a], [b]) => a.localeCompare(b)),
+    bindings: Object.entries(settings.providerInstances)
+      .flatMap(([id, instance]) =>
+        instance.modelService === undefined ? [] : [[id, instance.modelService] as const],
+      )
+      .sort(([a], [b]) => a.localeCompare(b)),
+  });
+
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
     usageModelAliases: settings.usageModelAliases,
+    modelServices: modelServiceUsageSettings(settings),
     providerInstances: Object.entries(settings.providerInstances)
       .map(([id, instance]) => {
         const instanceConfig =
@@ -1787,6 +1812,12 @@ export const make = Effect.gen(function* () {
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
+    const modelServiceRuntimeDir = path.join(config.baseDir, "model-services", "runtime");
+    const modelServicePrice = createModelServiceUsagePricing(settings, (dir) =>
+      isWithinDirectory(dir, modelServiceRuntimeDir)
+        ? path.relative(modelServiceRuntimeDir, dir).split(path.sep)[0]
+        : undefined,
+    );
     const sources: UsageSource[] = [];
     const isDaily = input.resolution !== "hour";
 
@@ -1901,13 +1932,15 @@ export const make = Effect.gen(function* () {
 
     // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
     const rateModels = new Set<string>();
-    const addRateModel = (rawModel: string, rateModel: string | undefined) => {
+    const addRateModel = (rawModel: string, rateModel: string | undefined, dir: string) => {
       const alias = modelAliases.get(rawModel);
       const model = alias ?? rawModel;
-      if (priceOverrides.has(model.trim())) return;
-      rateModels.add(alias === undefined ? (rateModel ?? model) : model);
+      const service = alias === undefined ? modelServicePrice(rawModel, dir) : undefined;
+      if (priceOverrides.has(model.trim()) || service?.pricing !== undefined) return;
+      rateModels.add(service?.rateModel ?? (alias === undefined ? (rateModel ?? model) : model));
     };
-    for (const files of filesByDir) {
+    for (const [index, files] of filesByDir.entries()) {
+      const { dir } = scannedDirs[index]!;
       for (const file of files) {
         if (
           file.cached !== undefined &&
@@ -1919,17 +1952,17 @@ export const make = Effect.gen(function* () {
             meta.allHaveDedupeKey ||
             (meta.minTimestampMs >= strictWindowMinMs && meta.maxTimestampMs <= strictWindowMaxMs)
           ) {
-            for (const item of meta.models) addRateModel(item.model, item.rateModel);
+            for (const item of meta.models) addRateModel(item.model, item.rateModel, dir);
             continue;
           }
           for (const record of file.records) {
             if (record.dedupeKey !== null || inWindow(record.timestampMs)) {
-              addRateModel(record.model, record.rateModel);
+              addRateModel(record.model, record.rateModel, dir);
             }
           }
           continue;
         }
-        for (const record of file.records) addRateModel(record.model, record.rateModel);
+        for (const record of file.records) addRateModel(record.model, record.rateModel, dir);
       }
     }
     // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield
@@ -1955,6 +1988,7 @@ export const make = Effect.gen(function* () {
       priceOverrides,
       modelAliases,
       rateModel: rateModelResolver,
+      modelServicePrice,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     });
 
@@ -2055,11 +2089,12 @@ export const make = Effect.gen(function* () {
           scanRatesVersion,
           settings.usagePriceOverrides,
           settings.usageModelAliases,
+          modelServiceUsageSettings(settings),
           input.modelFilter ?? null,
         ])
       : "";
     const rollupDayFormatter = isDaily ? makeUsageDayFormatter(input.timeZone) : undefined;
-    const getOrBuildRollup = (entry: CachedFile): PreAggregatedFileRollup => {
+    const getOrBuildRollup = (entry: CachedFile, dir: string): PreAggregatedFileRollup => {
       let byContext = fileRollupCache.get(entry);
       const existing = byContext?.get(rollupContextKey);
       if (existing !== undefined) return existing;
@@ -2071,9 +2106,11 @@ export const make = Effect.gen(function* () {
           priceOverrides,
           modelAliases,
           rateModel: rateModelResolver,
+          modelServicePrice,
           ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
         },
         rollupDayFormatter,
+        dir,
       );
       if (byContext === undefined) {
         byContext = new Map();
@@ -2113,7 +2150,7 @@ export const make = Effect.gen(function* () {
           );
 
         if (canUseRollup) {
-          const rollup = getOrBuildRollup(cached);
+          const rollup = getOrBuildRollup(cached, dir);
           const malformedInWindow = file.preFiltered
             ? file.malformedRecords.length
             : file.malformedRecords.length === 0

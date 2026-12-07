@@ -78,7 +78,7 @@ export interface AggregateOptions {
   readonly modelFilter?: UsageModelFilter;
   readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
   readonly modelServicePrice?: (
-    record: UsageRecord,
+    model: string,
     sourcePath?: string,
   ) => ModelServiceUsagePrice | undefined;
   readonly resolution?: UsageResolution;
@@ -212,7 +212,7 @@ export function preAggregateFileRecords(
     if (!keepsUsageRecord(options.modelFilter, input)) continue;
     const aliasedModel = options.modelAliases?.get(input.model);
     const modelService =
-      aliasedModel === undefined ? options.modelServicePrice?.(input, sourcePath) : undefined;
+      aliasedModel === undefined ? options.modelServicePrice?.(input.model, sourcePath) : undefined;
     const rateModel =
       modelService?.rateModel ??
       (aliasedModel !== undefined && lookupRate(options.rates, aliasedModel) === null
@@ -446,7 +446,7 @@ export class UsageAggregator {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const mapped = this.#mapModel(input);
     const modelService =
-      mapped === input ? this.#options.modelServicePrice?.(input, sourcePath) : undefined;
+      mapped === input ? this.#options.modelServicePrice?.(input.model, sourcePath) : undefined;
     const record = modelService ? { ...mapped, rateModel: modelService.rateModel } : mapped;
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
