@@ -5080,4 +5080,26 @@ export const zh = {
   "Composer: Send And Next Thread": "编写器：发送并转到下一个对话",
   "1 subagent running": "1 个子代理运行中",
   "{count} subagents running": "{count} 个子代理运行中",
+  "Sandbox network access": "沙箱联网",
+  "Let sandboxed commands reach the network in Auto-accept edits and Auto modes.":
+    "在 Auto-accept edits 和 Auto 模式下允许沙箱内的命令访问网络。",
+  "Compact after this many tokens, at most 90% of the model's context window. Leave empty to use Codex's default.":
+    "达到此 token 数后压缩，最多为模型上下文窗口的 90%。留空则使用 Codex 默认值。",
+  "Small model": "小模型",
+  "provider/model for OpenCode agents and commands that do not choose one. Leave empty to use OpenCode's configuration.":
+    "OpenCode 的 agent 和命令未指定模型时使用的 provider/model。留空则使用 OpenCode 自身配置。",
+  "provider/model for lightweight work such as titles and summaries. Leave empty to use OpenCode's configuration.":
+    "用于标题、摘要等轻量任务的 provider/model。留空则使用 OpenCode 自身配置。",
+  "Agent proxy": "Agent 网络代理",
+  "Agent proxy URL": "Agent 网络代理地址",
+  "agent proxy": "Agent 网络代理",
+  "Proxy URL must use http, https, socks5 or socks5h with a host and optional port, without credentials or a path.":
+    "网络代理地址须使用 http、https、socks5 或 socks5h，包含主机和可选端口，不能包含凭据或路径。",
+  "Sets HTTP_PROXY, HTTPS_PROXY and ALL_PROXY for every agent this environment starts. A proxy variable set on a provider instance takes precedence.":
+    "为此环境启动的所有 Agent 进程设置 HTTP_PROXY、HTTPS_PROXY 和 ALL_PROXY。供应商实例中设置的同名变量优先。",
+  "Bypass proxy for": "不走网络代理的地址",
+  "Comma-separated hosts or domains sent as NO_PROXY. localhost, 127.0.0.1 and ::1 are always included.":
+    "以逗号分隔的主机或域名，作为 NO_PROXY 传入。始终包含 localhost、127.0.0.1 和 ::1。",
+  "proxy bypass list": "网络代理例外列表",
+  "Proxy bypass list": "网络代理例外列表",
 } as const;

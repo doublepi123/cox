@@ -102,6 +102,8 @@ const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
   binaryPath: "codex",
   homePath: "",
   shadowHomePath: "",
+  sandboxNetworkAccess: true,
+  autoCompactTokenLimit: "",
   launchArgs: "",
   customModels: [],
   ...overrides,

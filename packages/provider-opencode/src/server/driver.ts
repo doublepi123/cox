@@ -21,6 +21,7 @@ import { makeOpenCodeTextGeneration } from "./textGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OpenCodeAdapterV2 from "./adapter.ts";
 import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -32,6 +33,7 @@ import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import { loadOpenCode2Catalog } from "./openCode2Catalog.ts";
 import { loadOpenCode2Agents, withOpenCode2Agents } from "./openCode2Agents.ts";
 import { makeOpenCodeInstallation } from "./installation.ts";
+import { withOpenCodeModelDefaults } from "./modelDefaults.ts";
 import {
   checkOpenCodeProviderStatus,
   followOpenCode2Scans,
@@ -219,11 +221,16 @@ export const OpenCodeDriver: ProviderDriver<
     instanceId,
     displayName,
     accentColor,
-    environment,
+    environment: instanceEnvironment,
+    modelService,
     enabled,
     usageAccess = Effect.succeed(false),
     config,
   }) {
+    const environment =
+      modelService === undefined
+        ? withOpenCodeModelDefaults(config, instanceEnvironment, yield* HostProcess.Environment)
+        : instanceEnvironment;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;

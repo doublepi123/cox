@@ -870,6 +870,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "agent-proxy",
+    title: "Agent proxy",
+    to: "/settings/providers",
+    searchTerms: [
+      "network proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY socks5 codex claude opencode 代理 网络代理",
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "mcp-servers",
     title: "MCP servers",
     to: "/settings/tools",

@@ -5268,4 +5268,26 @@ export const en = {
   "Composer: Send And Next Thread": "Composer: Send And Next Thread",
   "1 subagent running": "1 subagent running",
   "{count} subagents running": "{count} subagents running",
+  "Sandbox network access": "Sandbox network access",
+  "Let sandboxed commands reach the network in Auto-accept edits and Auto modes.":
+    "Let sandboxed commands reach the network in Auto-accept edits and Auto modes.",
+  "Compact after this many tokens, at most 90% of the model's context window. Leave empty to use Codex's default.":
+    "Compact after this many tokens, at most 90% of the model's context window. Leave empty to use Codex's default.",
+  "Small model": "Small model",
+  "provider/model for OpenCode agents and commands that do not choose one. Leave empty to use OpenCode's configuration.":
+    "provider/model for OpenCode agents and commands that do not choose one. Leave empty to use OpenCode's configuration.",
+  "provider/model for lightweight work such as titles and summaries. Leave empty to use OpenCode's configuration.":
+    "provider/model for lightweight work such as titles and summaries. Leave empty to use OpenCode's configuration.",
+  "Agent proxy": "Agent proxy",
+  "Agent proxy URL": "Agent proxy URL",
+  "agent proxy": "agent proxy",
+  "Proxy URL must use http, https, socks5 or socks5h with a host and optional port, without credentials or a path.":
+    "Proxy URL must use http, https, socks5 or socks5h with a host and optional port, without credentials or a path.",
+  "Sets HTTP_PROXY, HTTPS_PROXY and ALL_PROXY for every agent this environment starts. A proxy variable set on a provider instance takes precedence.":
+    "Sets HTTP_PROXY, HTTPS_PROXY and ALL_PROXY for every agent this environment starts. A proxy variable set on a provider instance takes precedence.",
+  "Bypass proxy for": "Bypass proxy for",
+  "Comma-separated hosts or domains sent as NO_PROXY. localhost, 127.0.0.1 and ::1 are always included.":
+    "Comma-separated hosts or domains sent as NO_PROXY. localhost, 127.0.0.1 and ::1 are always included.",
+  "proxy bypass list": "proxy bypass list",
+  "Proxy bypass list": "Proxy bypass list",
 } as const;

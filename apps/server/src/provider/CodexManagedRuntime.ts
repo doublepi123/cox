@@ -131,6 +131,8 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
+        sandboxNetworkAccess: options.config.sandboxNetworkAccess,
+        autoCompactTokenLimit: options.config.autoCompactTokenLimit,
         launchArgs: managedCodexLaunchArgs(invocation.command, authArgs),
       }),
       environment,

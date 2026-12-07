@@ -1371,7 +1371,9 @@ export function ProviderInstanceCard({
         instance.modelService
           ? driverKind === "omo"
             ? ["binaryPath", "launchArgs", "modelProfile"]
-            : ["binaryPath", "launchArgs"]
+            : driverKind === "codex"
+              ? ["binaryPath", "sandboxNetworkAccess", "autoCompactTokenLimit", "launchArgs"]
+              : ["binaryPath", "launchArgs"]
           : driverKind === "codex" || driverKind === "claudeAgent"
             ? Object.keys(driverOption.settingsSchema.fields).filter(
                 (key) => key !== "baseUrl" && key !== "apiKey",

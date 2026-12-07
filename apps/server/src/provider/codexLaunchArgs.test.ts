@@ -7,6 +7,7 @@ import { describe, it } from "vite-plus/test";
 import {
   codexAppServerArgs,
   codexExecLaunchArgs,
+  codexSettingsLaunchArgs,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
 
@@ -69,6 +70,35 @@ describe("codexAppServerArgs", () => {
       ]);
     },
   );
+});
+
+describe("codexSettingsLaunchArgs", () => {
+  it("puts the auto-compact limit before launch arguments so they can override it", () => {
+    NodeAssert.deepStrictEqual(
+      codexAppServerArgs(
+        codexSettingsLaunchArgs(
+          decodeCodexSettings({ autoCompactTokenLimit: "200000" }),
+          "-c model_auto_compact_token_limit=150000",
+        ),
+      ),
+      [
+        "app-server",
+        "-c",
+        "thread_unload_delay_secs=0",
+        "-c",
+        "model_auto_compact_token_limit=200000",
+        "-c",
+        "model_auto_compact_token_limit=150000",
+      ],
+    );
+    NodeAssert.equal(codexSettingsLaunchArgs(decodeCodexSettings({}), "--foo"), "--foo");
+  });
+
+  it("rejects limits that are not whole token counts of at least 10,000", () => {
+    for (const autoCompactTokenLimit of ["9999", "0", "200k", "1e6", "-200000"]) {
+      NodeAssert.throws(() => decodeCodexSettings({ autoCompactTokenLimit }));
+    }
+  });
 });
 
 describe("codexExecLaunchArgs", () => {

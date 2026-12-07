@@ -92,6 +92,34 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("gives every agent the global proxy, bypassing loopback, before its own variables", () => {
+    const own = { name: "HTTPS_PROXY", value: "http://instance:9000", sensitive: false };
+    const settings = settingsWith({
+      agentProxyUrl: "http://proxy.lan:7890",
+      agentNoProxy: "example.internal, .corp",
+      providerInstances: {
+        [instanceId]: { driver: ProviderDriverKind.make("codex"), environment: [own] },
+      },
+    });
+
+    const environment = deriveProviderInstanceConfigMap(settings)[instanceId]?.environment ?? [];
+    const values = new Map(
+      environment.slice(0, -1).map((variable) => [variable.name, variable.value]),
+    );
+
+    expect(environment.at(-1)).toEqual(own);
+    for (const name of ["HTTP_PROXY", "https_proxy", "ALL_PROXY"]) {
+      expect(values.get(name)).toBe("http://proxy.lan:7890");
+    }
+    expect(values.get("NO_PROXY")).toBe("localhost,127.0.0.1,::1,example.internal,.corp");
+    expect(values.get("no_proxy")).toBe(values.get("NO_PROXY"));
+    expect(
+      deriveProviderInstanceConfigMap(
+        settingsWith({ providerInstances: settings.providerInstances }),
+      )[instanceId]?.environment,
+    ).toEqual([own]);
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

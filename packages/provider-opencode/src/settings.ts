@@ -10,6 +10,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+const OpenCodeModelReference = TrimmedString.check(
+  Schema.isPattern(/^(?:|[^/#\s]+\/[^#\s]+)$/, {
+    message: "Use the provider/model format, such as anthropic/claude-sonnet-5-5.",
+  }),
+).pipe(Schema.withDecodingDefault(Effect.succeed("")));
+
 export const OpenCodeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -50,13 +56,29 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    model: OpenCodeModelReference.pipe(
+      Schema.annotateKey({
+        title: "Default model",
+        description:
+          "provider/model for OpenCode agents and commands that do not choose one. Leave empty to use OpenCode's configuration.",
+        providerSettingsForm: { placeholder: "provider/model", clearWhenEmpty: "omit" },
+      }),
+    ),
+    smallModel: OpenCodeModelReference.pipe(
+      Schema.annotateKey({
+        title: "Small model",
+        description:
+          "provider/model for lightweight work such as titles and summaries. Leave empty to use OpenCode's configuration.",
+        providerSettingsForm: { placeholder: "provider/model", clearWhenEmpty: "omit" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["model", "smallModel", "binaryPath", "serverUrl", "serverPassword"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

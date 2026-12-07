@@ -339,6 +339,48 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("applies the instance's sandbox network access only to a writable sandbox", () =>
+    Effect.gen(function* () {
+      const build = (
+        runtimeMode: "approval-required" | "auto-accept-edits" | "full-access",
+        sandboxNetworkAccess: boolean,
+        sandboxPolicy?: { readonly type: "workspaceWrite"; readonly networkAccess: boolean },
+      ) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: `native-network-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: null,
+            ...(sandboxPolicy === undefined ? {} : { sandboxPolicy }),
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          sandboxNetworkAccess,
+        });
+
+      assert.deepEqual((yield* build("auto-accept-edits", true)).sandboxPolicy, {
+        type: "workspaceWrite",
+        networkAccess: true,
+      });
+      assert.deepEqual((yield* build("auto-accept-edits", false)).sandboxPolicy, {
+        type: "workspaceWrite",
+        networkAccess: false,
+      });
+      assert.deepEqual(
+        (yield* build("auto-accept-edits", true, { type: "workspaceWrite", networkAccess: false }))
+          .sandboxPolicy,
+        { type: "workspaceWrite", networkAccess: false },
+      );
+      assert.deepEqual((yield* build("approval-required", true)).sandboxPolicy, {
+        type: "readOnly",
+      });
+      assert.deepEqual((yield* build("full-access", true)).sandboxPolicy, {
+        type: "dangerFullAccess",
+      });
+    }),
+  );
+
   it.effect("sends MCP app model context as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;

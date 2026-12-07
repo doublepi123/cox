@@ -98,6 +98,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { AgentProxySettingsRows } from "./AgentProxySettingsRows";
 import { ExpandableText } from "./ExpandableText";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
@@ -1218,6 +1219,11 @@ export function EnvironmentProviderSettings({
               <span className="text-xs text-muted-foreground">{t("seconds")}</span>
             </div>
           }
+        />
+        <AgentProxySettingsRows
+          settings={settings}
+          canWriteSettings={canWriteSettings}
+          updateSettings={updateSettings}
         />
         <CompactIdleThreadsRow />
       </SettingsSection>

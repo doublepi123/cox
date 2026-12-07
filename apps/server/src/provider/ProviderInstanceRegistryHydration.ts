@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
+import { agentProxyEnvironment } from "./agentProxyEnvironment.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import { makeSettingsSynchronizer } from "./providerSettingsSynchronizer.ts";
@@ -95,6 +96,16 @@ export const deriveProviderInstanceConfigMap = (
         ...(providerInstanceConfigEnabledFlag(existing.config) === false
           ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
           : {}),
+      };
+    }
+  }
+
+  const proxyEnvironment = agentProxyEnvironment(settings);
+  if (proxyEnvironment.length > 0) {
+    for (const [instanceId, instance] of Object.entries(merged)) {
+      merged[instanceId] = {
+        ...instance,
+        environment: [...proxyEnvironment, ...(instance.environment ?? [])],
       };
     }
   }

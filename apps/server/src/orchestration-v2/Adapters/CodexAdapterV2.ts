@@ -141,6 +141,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  codexSettingsLaunchArgs,
   codexUsesStrictConfig,
   codexSessionAppServerArgs,
   resolveCodexLaunchArgs,
@@ -904,6 +905,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly hasT3Mcp?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
+    readonly sandboxNetworkAccess?: boolean;
     readonly configuredReasoningSummary?: CodexSchema.V2ConfigReadResponse__ReasoningSummary;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   }) {
@@ -918,12 +920,20 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
     const sandboxPolicy =
-      baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
+      baseSandboxPolicy?.type === "workspaceWrite"
         ? {
             ...baseSandboxPolicy,
-            writableRoots: [
-              ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
-            ],
+            ...(baseSandboxPolicy.networkAccess === undefined &&
+            input.sandboxNetworkAccess !== undefined
+              ? { networkAccess: input.sandboxNetworkAccess }
+              : {}),
+            ...(extraRoots.length > 0
+              ? {
+                  writableRoots: [
+                    ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
+                  ],
+                }
+              : {}),
           }
         : baseSandboxPolicy;
     const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
@@ -1936,7 +1946,10 @@ export const layerAppServerClientFactory: Layer.Layer<
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
         };
         const binaryPath = input.settings.binaryPath || "codex";
-        const launchArgs = resolveCodexLaunchArgs(input.settings.launchArgs, input.environment);
+        const launchArgs = codexSettingsLaunchArgs(
+          input.settings,
+          resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+        );
         const strictConfigVersion = codexUsesStrictConfig(launchArgs)
           ? yield* probeCodexCliVersion({
               binaryPath,
@@ -8034,6 +8047,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasT3Mcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
+              sandboxNetworkAccess: adapterOptions.settings.sandboxNetworkAccess,
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
             });

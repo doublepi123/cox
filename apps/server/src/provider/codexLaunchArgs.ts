@@ -1,3 +1,4 @@
+import type { CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,6 +18,14 @@ export const resolveCodexLaunchArgs = (
 };
 
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
+
+export const codexSettingsLaunchArgs = (
+  settings: Pick<CodexSettings, "autoCompactTokenLimit">,
+  launchArgs: string,
+) =>
+  settings.autoCompactTokenLimit
+    ? `-c model_auto_compact_token_limit=${settings.autoCompactTokenLimit} ${launchArgs}`.trim()
+    : launchArgs;
 
 export const codexUsesStrictConfig = (launchArgs?: string) =>
   codexLaunchArgv(launchArgs).includes("--strict-config");

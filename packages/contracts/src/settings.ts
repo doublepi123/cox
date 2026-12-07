@@ -700,6 +700,8 @@ const gatewaySettingsFields = {
   ),
 };
 
+const CODEX_AUTO_COMPACT_TOKEN_LIMIT_PATTERN = /^(?:|[1-9]\d{4,8})$/;
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
     ...gatewaySettingsFields,
@@ -740,6 +742,29 @@ export const CodexSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    sandboxNetworkAccess: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Sandbox network access",
+        description:
+          "Let sandboxed commands reach the network in Auto-accept edits and Auto modes.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
+    autoCompactTokenLimit: TrimmedString.check(
+      Schema.isPattern(CODEX_AUTO_COMPACT_TOKEN_LIMIT_PATTERN),
+    ).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Auto-compact after",
+        description:
+          "Compact after this many tokens, at most 90% of the model's context window. Leave empty to use Codex's default.",
+        providerSettingsForm: {
+          placeholder: "e.g. 200000",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     launchArgs: CliArgsString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -753,7 +778,16 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["baseUrl", "apiKey", "binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: [
+      "baseUrl",
+      "apiKey",
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "sandboxNetworkAccess",
+      "autoCompactTokenLimit",
+      "launchArgs",
+    ],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
@@ -1289,6 +1323,31 @@ const UsageHistoryRetentionDays = Schema.Union([
   Schema.Literal("unlimited"),
 ]);
 
+const AGENT_PROXY_PROTOCOLS = ["http:", "https:", "socks5:", "socks5h:"];
+const AGENT_PROXY_URL_MESSAGE =
+  "Proxy URL must use http, https, socks5 or socks5h with a host and optional port, without credentials or a path.";
+
+export const AgentProxyUrl = TrimmedString.check(
+  Schema.makeFilter((value) => {
+    if (!value) return true;
+    try {
+      const url = new URL(value);
+      return (
+        (AGENT_PROXY_PROTOCOLS.includes(url.protocol) &&
+          url.hostname !== "" &&
+          !url.username &&
+          !url.password &&
+          (url.pathname === "" || url.pathname === "/") &&
+          !url.search &&
+          !url.hash) ||
+        AGENT_PROXY_URL_MESSAGE
+      );
+    } catch {
+      return AGENT_PROXY_URL_MESSAGE;
+    }
+  }),
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1415,6 +1474,8 @@ export const ServerSettings = Schema.Struct({
   ),
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  agentProxyUrl: AgentProxyUrl.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  agentNoProxy: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({
@@ -2010,6 +2071,8 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
+  agentProxyUrl: Schema.optionalKey(AgentProxyUrl),
+  agentNoProxy: Schema.optionalKey(TrimmedString),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

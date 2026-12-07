@@ -109,13 +109,20 @@ it.live.each(
         const runtime = yield* makeCodexManagedRuntime({
           instanceId,
           enabled: true,
-          config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
+          config: decodeSettings({
+            setupMode: "managed",
+            homePath: sharedHome,
+            sandboxNetworkAccess: false,
+            autoCompactTokenLimit: "250000",
+          }),
           environment: ambient,
         });
         yield* Effect.gen(function* () {
           const effective = yield* runtime.resolve;
           assert.strictEqual(leases, 1);
           assert.strictEqual(effective.config.binaryPath, executable.executablePath);
+          assert.isFalse(effective.config.sandboxNetworkAccess);
+          assert.equal(effective.config.autoCompactTokenLimit, "250000");
           assert.notStrictEqual(effective.config.homePath, ambient.CODEX_HOME);
           assert.equal(runtime.homeLayout.sharedHomePath, sharedHome);
           if (account === "primary") {
