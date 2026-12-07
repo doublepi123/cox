@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.72 — 2026-12-07
+
+- Restore Model Services name and pricing resolution in Usage breakdowns: `cox-ms-…` (Codex, Claude Code) and `cox/cox-ms-…` (OMO Native, Pi) usage again shows the configured model and service names and is priced at the configured rate in both plain and daily pre-aggregated summaries. Existing history picks this up without clearing caches, saved summaries and daily rollups recompute when Model Services names, prices or bindings change, token totals and per-provider rows are unchanged, and models without a valid rate stay unpriced.
+
 ## 0.2.71 — 2026-12-06
 
 - When resuming from mobile suspension, `EnvironmentSupervisor` starts a concurrent single-route replacement socket if the live probe stays unanswered past `500ms`, adopting whichever answers first and closing the loser cleanly without waiting out the full probe timeout.
