@@ -113,6 +113,7 @@ export const OmoAdapterDriver = {
           },
           capabilities: {
             ...PiProviderCapabilitiesV2,
+            threads: { ...PiProviderCapabilitiesV2.threads, canUseOmoHistory: true },
             runtimePolicy: { enforcement: "native" },
             planning: {
               ...PiProviderCapabilitiesV2.planning,

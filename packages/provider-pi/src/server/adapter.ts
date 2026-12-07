@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
+  type OrchestrationV2OmoHistoryResult,
   type OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
@@ -88,6 +89,12 @@ import { buildPiRpcLaunch, materializePiT3McpExtension } from "./mcpInjection.ts
 import { configuredPiLaunchArgs, piEnvironment } from "./configuration.ts";
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./thinkingCapabilities.ts";
+import {
+  archivedOmoBranchId,
+  projectOmoHistory,
+  readOmoHistoryEntry,
+  type OmoHistoryEntry,
+} from "./omoHistory.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -429,6 +436,7 @@ interface ActivePiTurn {
   readonly itemOrdinals: Map<string, number>;
   nextItemOrdinal: number;
   messageOrdinal: number;
+  awaitingAssistantEntry?: boolean;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
@@ -540,6 +548,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
+  const historyEnabled = options.runtime?.capabilities?.threads.canUseOmoHistory === true;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -663,6 +672,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       let threadState: PiThreadState | null = null;
       let registrationAttempted = false;
       let registrationInProgress = false;
+      let historyInProgress: symbol | null = null;
       let lastNativeThreadId: string | null = null;
       let stopRequested = false;
       let unsolicitedActivityDetected = false;
@@ -897,6 +907,45 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const request = (record: PiRpcRecord, timeoutMs = PI_REQUEST_TIMEOUT_MS) =>
         connection.request(record, timeoutMs);
+
+      const historyError = (code: string, detail: string) =>
+        protocolError("[" + code + "] " + detail, { errorCode: code });
+
+      const readHistory = Effect.fnUntraced(function* () {
+        const entries: OmoHistoryEntry[] = [];
+        let since: string | undefined;
+        let leafId: string | null = null;
+        const seen = new Set<string>();
+        while (true) {
+          const page = yield* request({
+            type: "get_entries",
+            limit: 500,
+            ...(since === undefined ? {} : { since }),
+          });
+          const leaf = recordField(page, "leafId");
+          const rows = recordField(page, "entries");
+          if ((typeof leaf !== "string" && leaf !== null) || !Array.isArray(rows))
+            return yield* protocolError("Invalid OMO history page");
+          if (since !== undefined && leaf !== leafId)
+            return yield* historyError(
+              "stale_leaf",
+              "The OMO session changed while reading its history",
+            );
+          leafId = leaf;
+          for (const row of rows) {
+            const entry = readOmoHistoryEntry(row);
+            if (entry === null || seen.has(entry[0]))
+              return yield* protocolError("Invalid OMO history entry");
+            seen.add(entry[0]);
+            entries.push(entry);
+          }
+          if (recordField(page, "hasMore") !== true) return { entries, leafId };
+          const next = recordString(page, "nextSince");
+          if (next === undefined || next === since || next !== entries.at(-1)?.[0])
+            return yield* protocolError("Invalid OMO history cursor");
+          since = next;
+        }
+      });
 
       const nativeSubagentConsole = Effect.fn("PiAdapter.nativeSubagentConsole")(
         function* (control: {
@@ -1396,18 +1445,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turn: ActivePiTurn,
           item: PiStreamItemState,
           streaming: boolean,
+          omoEntryId?: string,
         ) {
           item.published = true;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
-          yield* emitItemNode(
-            turn,
-            item.nativeItemId,
-            item.kind,
-            streaming ? "running" : "completed",
-            item.startedAt,
-            streaming ? null : emittedAt,
-          );
+          if (omoEntryId === undefined)
+            yield* emitItemNode(
+              turn,
+              item.nativeItemId,
+              item.kind,
+              streaming ? "running" : "completed",
+              item.startedAt,
+              streaming ? null : emittedAt,
+            );
           if (item.kind === "assistant_message") {
             const messageId = idAllocator.derive.messageFromProviderItem({
               driver: PI_PROVIDER,
@@ -1418,6 +1469,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               driver: PI_PROVIDER,
               turnItem: {
                 ...base,
+                ...(omoEntryId === undefined
+                  ? {}
+                  : {
+                      nativeItemRef: {
+                        ...providerRef(omoEntryId),
+                        fingerprint: "omo-session-entry",
+                      },
+                    }),
                 status: streaming ? "running" : "completed",
                 title: null,
                 completedAt: streaming ? null : emittedAt,
@@ -1427,6 +1486,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 streaming,
               },
             });
+            if (omoEntryId !== undefined) return;
             yield* emit({
               type: "message.updated",
               driver: PI_PROVIDER,
@@ -2760,7 +2820,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ) {
               const wake: PiWake = { state, events: [event] };
               pendingWake = wake;
-              if (rollbackBarrier !== null) {
+              if (rollbackBarrier !== null || historyInProgress) {
                 yield* stopPendingWake(wake);
                 return;
               }
@@ -2801,6 +2861,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           case "message_start": {
             const role = recordString(event["message"], "role");
+            if (historyEnabled && turn !== null) turn.awaitingAssistantEntry = false;
             if (turn !== null && role === "assistant") {
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
@@ -2862,6 +2923,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const message = event["message"];
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
+            if (historyEnabled) turn.awaitingAssistantEntry = true;
             const stopReason = recordString(message, "stopReason");
             if (stopReason === "error") {
               if (turn.failure === null) {
@@ -2872,6 +2934,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }
             } else if (stopReason !== "aborted" && turn.activeProviderRetry === null) {
               turn.failure = null;
+            }
+            return;
+          }
+          case "entry_appended": {
+            if (turn?.awaitingAssistantEntry !== true) return;
+            const entry = event["entry"];
+            if (recordField(entry, "type") !== "message") return;
+            turn.awaitingAssistantEntry = false;
+            const id = recordString(entry, "id");
+            const message = recordField(entry, "message");
+            if (id === undefined || recordString(message, "role") !== "assistant") return;
+            const content = recordField(message, "content");
+            if (!Array.isArray(content)) return;
+            for (const [index, block] of content.entries()) {
+              if (recordField(block, "type") !== "text") continue;
+              const item = turn.streamItems.get(
+                `${turn.providerTurn.id}:m${turn.messageOrdinal}:c${index}`,
+              );
+              if (item?.kind === "assistant_message" && item.completed && item.published)
+                yield* emitStreamItem(turn, item, false, id);
             }
             return;
           }
@@ -3421,6 +3503,41 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const decodeSessionHeader = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+      const archivedHistoryChoices = Effect.fnUntraced(function* (
+        thread: OrchestrationV2ProviderThread,
+      ) {
+        const choices = new Map<string, { file: string; entryId: string; label: string }>();
+        for (const file of new Set(thread.nativeMetadata?.omoHistoryFiles ?? [])) {
+          if (file === thread.nativeThreadRef?.nativeId) continue;
+          const entries: OmoHistoryEntry[] = [];
+          const readable = yield* fileSystem.stream(file).pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.runForEach((line) =>
+              Effect.sync(() => {
+                const entry = readOmoHistoryEntry(Option.getOrUndefined(decodeSessionHeader(line)));
+                if (entry !== null) entries.push(entry);
+              }),
+            ),
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!readable) continue;
+          for (const { entryId, label } of projectOmoHistory(entries, null)?.branches ?? []) {
+            const branchId = yield* Effect.promise(() =>
+              archivedOmoBranchId(thread.id, file, entryId),
+            );
+            choices.set(branchId, { file, entryId, label });
+          }
+        }
+        return choices;
+      });
+
+      const archiveHistoryFile = (thread: OrchestrationV2ProviderThread, file: string) => ({
+        ...thread.nativeMetadata,
+        omoHistoryFiles: [...new Set([...(thread.nativeMetadata?.omoHistoryFiles ?? []), file])],
+      });
+
       const readSessionFile = Effect.fnUntraced(function* (file: string) {
         const entries = new Map<string, PiSessionEntry>();
         let leafId: string | null = null;
@@ -3555,6 +3672,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
+          if (historyInProgress)
+            return yield* historyError("streaming", "OMO history is changing the session");
           if (threadState !== null && threadState.activeTurn !== null) {
             return yield* protocolError("Cannot register a Pi thread while a turn is active");
           }
@@ -3606,6 +3725,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             resumeId == null && options.runtime?.prepareFreshThread !== undefined
               ? yield* options.runtime.prepareFreshThread(connection, threadInput)
               : false;
+          const historyHead =
+            historyEnabled && existing?.nativeMetadata?.omoHistory !== undefined
+              ? existing.nativeConversationHeadRef?.nativeId
+              : undefined;
+          if (resumeId != null && historyHead != null) {
+            const current = yield* readHistory();
+            if (current.leafId !== historyHead) {
+              const navigation = yield* request({
+                type: "navigate_tree",
+                entryId: historyHead,
+                intent: "resume",
+                ...(current.leafId === null ? {} : { expectedLeafId: current.leafId }),
+              });
+              if (
+                recordString(navigation, "outcome") !== "navigated" ||
+                recordString(navigation, "leafId") !== historyHead
+              )
+                return yield* protocolError("OMO did not restore the saved conversation leaf");
+            }
+          }
           const stateData = yield* request({ type: "get_state" });
           yield* applyRuntimePolicy(threadInput.runtimePolicy);
           if (discoveredModels === null) yield* discoverModels();
@@ -3685,9 +3824,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (options.runtime?.todo !== undefined) yield* refreshTodoSnapshot(threadState);
           if (options.runtime?.nativeSubagents !== undefined)
             yield* refreshNativeSubagents(threadState);
-          const baselineEntries = yield* request({ type: "get_entries" }).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
+          const baselineEntries = historyEnabled
+            ? yield* readHistory().pipe(Effect.orElseSucceed(() => undefined))
+            : yield* request({ type: "get_entries" }).pipe(Effect.orElseSucceed(() => undefined));
           lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
           leafCursorStale = baselineEntries === undefined;
           if (publish)
@@ -3828,6 +3967,291 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const stopBrowserRequestName = options.runtime?.stopBrowserRequestName;
+      const omoHistory: NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["omoHistory"]> =
+        Effect.fn("PiAdapter.omoHistory")(function* ({
+          providerThread,
+          action,
+          throughRunOrdinal,
+        }) {
+          const state = threadState;
+          const owner = Symbol();
+          const currentFile = state?.providerThread.nativeThreadRef?.nativeId;
+          if (
+            state === null ||
+            currentFile == null ||
+            state.providerThread.id !== providerThread.id
+          )
+            return yield* historyError("not_found", "This session does not own the OMO thread");
+          return yield* Effect.acquireUseRelease(
+            sessionEventPermit.withPermits(1)(
+              Effect.gen(function* () {
+                if (
+                  threadState !== state ||
+                  state.providerThread.nativeThreadRef?.nativeId !== currentFile
+                )
+                  return yield* historyError("stale_leaf", "The OMO session binding changed");
+                if (
+                  historyInProgress ||
+                  registrationInProgress ||
+                  rollbackBarrier !== null ||
+                  state.activeTurn !== null ||
+                  pendingWake !== null ||
+                  closed ||
+                  stopRequested
+                )
+                  return yield* historyError(
+                    "streaming",
+                    "OMO history is only available while the session is idle",
+                  );
+                historyInProgress = owner;
+              }),
+            ),
+            () =>
+              Effect.gen(function* () {
+                const nativeState = yield* request({ type: "get_state" });
+                if (!settleProbeIsClean(nativeState))
+                  return yield* historyError("streaming", "The native OMO session is busy");
+                if (recordString(nativeState, "sessionFile") !== currentFile)
+                  return yield* historyError(
+                    "stale_leaf",
+                    "The native OMO session binding changed",
+                  );
+
+                const result = (result: OrchestrationV2OmoHistoryResult) => ({
+                  result,
+                  providerThread: state.providerThread,
+                });
+                if (action.type === "export") {
+                  return yield* Effect.scoped(
+                    Effect.gen(function* () {
+                      const directory = yield* fileSystem.makeTempDirectoryScoped({
+                        prefix: "cox-omo-history-",
+                      });
+                      const outputPath = path.join(directory, "session.html");
+                      const exported = yield* request({ type: "export_html", outputPath });
+                      if (recordString(exported, "path") !== outputPath)
+                        return yield* protocolError("OMO did not export to the scoped output path");
+                      return result({
+                        type: "export",
+                        html: yield* fileSystem.readFileString(outputPath),
+                      });
+                    }),
+                  );
+                }
+
+                const before = yield* readHistory();
+                if ("expectedLeafId" in action && action.expectedLeafId !== before.leafId)
+                  return yield* historyError(
+                    "stale_leaf",
+                    "The OMO conversation has moved since it was opened",
+                  );
+                const observed = projectOmoHistory(before.entries, before.leafId);
+                if (observed === null)
+                  return yield* protocolError("Invalid OMO conversation ancestry");
+                const archive = yield* archivedHistoryChoices(state.providerThread);
+                const snapshot = (
+                  outcome: Extract<OrchestrationV2OmoHistoryResult, { type: "history" }>["outcome"],
+                  leafId: string | null,
+                  current: NonNullable<typeof observed>,
+                  archived: typeof archive,
+                ) =>
+                  result({
+                    type: "history",
+                    outcome,
+                    leafId,
+                    messages: current.messages,
+                    branches: [
+                      ...current.branches,
+                      ...Array.from(archived, ([entryId, branch]) => ({
+                        entryId,
+                        label: "Prior session · " + branch.label,
+                      })),
+                    ],
+                    canContinue: connection.canContinueOmoHistory === true && current.canContinue,
+                  });
+                if (action.type === "inspect")
+                  return snapshot("inspected", before.leafId, observed, archive);
+                if (action.type === "continue") {
+                  if (
+                    connection.canContinueOmoHistory !== true ||
+                    continuationRequests === undefined ||
+                    state.providerThread.appThreadId === null
+                  )
+                    return yield* historyError(
+                      "unsupported",
+                      "This OMO session cannot continue from its current leaf",
+                    );
+                  return yield* sessionEventPermit.withPermits(1)(
+                    Effect.gen(function* () {
+                      yield* request({ type: "continue_from_leaf" });
+                      historyInProgress = null;
+                      return snapshot("continued", before.leafId, observed, archive);
+                    }),
+                  );
+                }
+
+                const archived = action.type === "resume" ? archive.get(action.entryId) : undefined;
+                if (
+                  action.type === "resume" &&
+                  archived === undefined &&
+                  !observed.branches.some((branch) => branch.entryId === action.entryId)
+                )
+                  return yield* historyError(
+                    "not_found",
+                    "This OMO branch was not offered for the thread",
+                  );
+                if (
+                  action.type === "edit" &&
+                  !observed.messages.some(
+                    (message) => message.id === action.entryId && message.role === "assistant",
+                  )
+                )
+                  return yield* historyError(
+                    "not_assistant",
+                    "The entry is not an assistant reply on the active OMO branch",
+                  );
+
+                let needsRecovery = false;
+                return yield* Effect.gen(function* () {
+                  let expectedLeafId: string | null = action.expectedLeafId;
+                  if (archived !== undefined) {
+                    const switched = yield* lifecycleRequest({
+                      type: "switch_session",
+                      sessionPath: archived.file,
+                    });
+                    if (recordField(switched, "cancelled") === true)
+                      return snapshot("cancelled", before.leafId, observed, archive);
+                    needsRecovery = true;
+                    const switchedState = yield* request({ type: "get_state" });
+                    if (recordString(switchedState, "sessionFile") !== archived.file)
+                      return yield* protocolError("OMO did not attach the archived session");
+                    expectedLeafId = (yield* readHistory()).leafId;
+                  }
+                  needsRecovery = true;
+                  const reply = yield* request(
+                    action.type === "edit"
+                      ? {
+                          type: "edit_assistant_message",
+                          entryId: action.entryId,
+                          text: action.text,
+                          expectedLeafId,
+                        }
+                      : {
+                          type: "navigate_tree",
+                          entryId: archived?.entryId ?? action.entryId,
+                          intent: "resume",
+                          ...(expectedLeafId === null ? {} : { expectedLeafId }),
+                        },
+                  ).pipe(
+                    Effect.tapError((error) =>
+                      Effect.sync(() => {
+                        if (
+                          archived === undefined &&
+                          error._tag === "PiRpcError" &&
+                          error.errorCode !== undefined
+                        )
+                          needsRecovery = false;
+                      }),
+                    ),
+                  );
+                  const outcome = recordField(reply, "outcome");
+                  if (outcome === "cancelled" || outcome === "unchanged") {
+                    if (archived === undefined) {
+                      if (recordField(reply, "leafId") !== before.leafId)
+                        return yield* protocolError(
+                          "OMO changed the conversation leaf without acknowledging a mutation",
+                        );
+                      needsRecovery = false;
+                    }
+                    return snapshot(outcome, before.leafId, observed, archive);
+                  }
+                  if (
+                    outcome !== (action.type === "edit" ? "edited" : "navigated") ||
+                    (outcome !== "edited" && outcome !== "navigated")
+                  )
+                    return yield* protocolError("Invalid OMO history mutation response");
+                  const after = yield* readHistory();
+                  const projection = projectOmoHistory(after.entries, after.leafId);
+                  if (projection === null || after.leafId !== recordField(reply, "leafId"))
+                    return yield* protocolError(
+                      "OMO did not acknowledge the new conversation leaf",
+                    );
+                  const activeFile = archived?.file ?? currentFile;
+                  lastNativeThreadId = activeFile;
+                  lastKnownLeaf = after.leafId;
+                  leafCursorStale = false;
+                  if (archived !== undefined) {
+                    appliedModel = null;
+                    appliedThinking = null;
+                    appliedSessionName = null;
+                  }
+                  state.providerThread = {
+                    ...state.providerThread,
+                    nativeThreadRef: providerRef(activeFile),
+                    nativeConversationHeadRef:
+                      after.leafId === null ? null : providerRef(after.leafId),
+                    nativeMetadata: {
+                      ...(archived === undefined
+                        ? state.providerThread.nativeMetadata
+                        : archiveHistoryFile(state.providerThread, currentFile)),
+                      omoHistory: {
+                        throughRunOrdinal,
+                        leafId: after.leafId,
+                        messages: projection.messages,
+                      },
+                    },
+                    updatedAt: yield* DateTime.now,
+                  };
+                  needsRecovery = false;
+                  return snapshot(
+                    outcome,
+                    after.leafId,
+                    projection,
+                    archived === undefined
+                      ? archive
+                      : yield* archivedHistoryChoices(state.providerThread),
+                  );
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.suspend(() => {
+                      if (!needsRecovery) return Effect.void;
+                      if (archived === undefined) return connection.terminate;
+                      return Effect.gen(function* () {
+                        const restored = yield* lifecycleRequest({
+                          type: "switch_session",
+                          sessionPath: currentFile,
+                        });
+                        if (recordField(restored, "cancelled") === true)
+                          return yield* connection.terminate;
+                        const current = yield* readHistory();
+                        if (current.leafId === before.leafId) return;
+                        if (before.leafId === null) return yield* connection.terminate;
+                        const resumed = yield* request({
+                          type: "navigate_tree",
+                          entryId: before.leafId,
+                          intent: "resume",
+                        });
+                        if (recordField(resumed, "leafId") !== before.leafId)
+                          yield* connection.terminate;
+                      }).pipe(Effect.catch(() => connection.terminate));
+                    }),
+                  ),
+                );
+              }),
+            () =>
+              Effect.sync(() => {
+                if (historyInProgress === owner) historyInProgress = null;
+              }),
+          ).pipe(
+            Effect.mapError((error) => {
+              if (error._tag === "ProviderAdapterProtocolError") return error;
+              if (error._tag === "PiRpcError" && error.errorCode !== undefined)
+                return historyError(error.errorCode, error.detail ?? error.message);
+              return protocolError(error.message);
+            }),
+          );
+        });
+
       const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
         instanceId: options.instanceId,
         driver: PI_PROVIDER,
@@ -3838,6 +4262,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         canResumeAfterRestart: true,
         backgroundTasksEndWithProcess: true,
         events: Stream.fromQueue(events),
+        ...(historyEnabled ? { omoHistory } : {}),
         hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null),
         hasPendingBackgroundWorkForThread: (providerThread) =>
           Effect.sync(
@@ -3895,6 +4320,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
               return yield* protocolError("Cannot start a Pi turn during rollback");
+            if (historyInProgress)
+              return yield* historyError("streaming", "OMO history is changing the session");
             const state = threadState;
             if (state === null) {
               return yield* protocolError("Pi session has no registered thread");
@@ -3993,6 +4420,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 closed ||
                 stopRequested ||
                 rollbackBarrier !== null ||
+                historyInProgress ||
                 !isLiveSessionOf(state, turnInput.providerThread.nativeThreadRef?.nativeId)
               ) {
                 return yield* protocolError("Pi turn ownership changed before it could start");
@@ -4471,6 +4899,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 Effect.gen(function* () {
                   if (
                     rollbackBarrier !== null ||
+                    historyInProgress ||
                     threadState !== state ||
                     state.activeTurn !== null ||
                     pendingWake !== null ||
@@ -4801,6 +5230,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       yield* updateProviderThread(state, {
                         nativeThreadRef: providerRef(forkSessionFile),
                         nativeConversationHeadRef: leafId === null ? null : providerRef(leafId),
+                        ...(historyEnabled && currentFile != null && currentFile !== forkSessionFile
+                          ? {
+                              nativeMetadata: {
+                                ...archiveHistoryFile(state.providerThread, currentFile),
+                                omoHistory: undefined,
+                              },
+                            }
+                          : {}),
                       });
                       rollbackBarrier = null;
                       return piThreadSnapshot(state.providerThread);

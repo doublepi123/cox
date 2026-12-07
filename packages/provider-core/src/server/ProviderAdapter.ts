@@ -1,5 +1,7 @@
 import type {
   OrchestrationV2HistoricalMessage,
+  OrchestrationV2OmoHistoryAction,
+  OrchestrationV2OmoHistoryResult,
   OrchestrationV2OmoSubagentConsoleResult,
 } from "@t3tools/contracts";
 import {
@@ -773,6 +775,17 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly action: "inspect" | "send" | "redispatch";
     readonly message?: string;
   }) => Effect.Effect<OrchestrationV2OmoSubagentConsoleResult, ProviderAdapterV2Error>;
+  readonly omoHistory?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly action: OrchestrationV2OmoHistoryAction;
+    readonly throughRunOrdinal: number;
+  }) => Effect.Effect<
+    {
+      readonly result: OrchestrationV2OmoHistoryResult;
+      readonly providerThread: OrchestrationV2ProviderThread;
+    },
+    ProviderAdapterV2Error
+  >;
   readonly stopOmoBrowser?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
   }) => Effect.Effect<{ readonly stopped: boolean }, ProviderAdapterV2Error>;

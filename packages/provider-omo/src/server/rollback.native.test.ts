@@ -19,10 +19,12 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2OmoHistoryAction,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "vite-plus/test";
@@ -69,6 +71,15 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
           yield* fs.makeDirectory(path.join(temporary, ".cache"), { recursive: true });
           yield* fs.makeDirectory(agent);
           yield* fs.makeDirectory(workspace);
+          const extension = path.join(temporary, "history-probe.ts");
+          yield* fs.writeFileString(
+            extension,
+            `
+import { existsSync } from "node:fs";
+export default function (pi) {
+  pi.on("session_before_tree", () => existsSync(${JSON.stringify(path.join(workspace, "cancel-history"))}) ? { cancel: true } : undefined);
+}`,
+          );
           yield* fs.writeFileString(
             path.join(agent, "settings.json"),
             JSON.stringify({
@@ -115,7 +126,9 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
               binaryPath: process.env.COX_OMO_NPM_TEST_LAUNCHER!,
               agentDir: agent,
               automaticMemory: false,
-              launchArgs: "--no-extensions --no-skills --no-prompt-templates --no-themes",
+              launchArgs:
+                "--no-extensions --no-skills --no-prompt-templates --no-themes --extension " +
+                JSON.stringify(extension),
             },
           }).pipe(Effect.provideService(HostProcess.Environment, environment));
           const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -125,18 +138,23 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
           });
           const threadId = ThreadId.make("thread-omo-rollback");
           const modelSelection = { instanceId: INSTANCE_ID, model: "cox/fixture" };
-          const runtime = yield* adapter.openSession({
+          const sessionInput = {
             threadId,
             providerSessionId: ProviderSessionId.make("session-omo-rollback"),
             modelSelection,
             runtimePolicy,
-          });
+          };
+          const runtime = yield* adapter.openSession(sessionInput);
+          const continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
           yield* runtime.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
           );
           const turns = new Map<string, OrchestrationV2ProviderTurn>();
+          const ordinaryAssistantRows = new Map<string, string>();
+          const acknowledgedAssistantRows = new Map<string, string>();
+          const publishedHistory = new Array<OrchestrationV2ProviderThread>();
           let providerThread: OrchestrationV2ProviderThread = yield* runtime.ensureThread({
             threadId,
             modelSelection,
@@ -166,7 +184,7 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
             lastVisitedAt: null,
             deletedAt: null,
           } satisfies OrchestrationV2AppThread;
-          const turn = (runOrdinal: number, text: string) =>
+          const turn = (runOrdinal: number, text: string, continuation = false) =>
             Effect.gen(function* () {
               const runId = RunId.make(`run-${runOrdinal}`);
               yield* runtime.startTurn({
@@ -182,8 +200,8 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
                   messageId: `message-${runOrdinal}` as never,
                   text,
                   attachments: [],
-                  createdBy: "user",
-                  creationSource: "web",
+                  createdBy: continuation ? "agent" : "user",
+                  creationSource: continuation ? "provider" : "web",
                 },
                 modelSelection,
                 runtimePolicy,
@@ -192,7 +210,25 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
                 const event = yield* Queue.take(events);
                 if (event.type === "provider_turn.updated")
                   turns.set(event.providerTurn.id, event.providerTurn);
-                if (event.type === "provider_thread.updated") providerThread = event.providerThread;
+                if (event.type === "provider_thread.updated") {
+                  providerThread = event.providerThread;
+                  if (providerThread.nativeMetadata?.omoHistory !== undefined)
+                    publishedHistory.push(providerThread);
+                }
+                if (
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "assistant_message"
+                ) {
+                  const { id, nativeItemRef, status, text } = event.turnItem;
+                  if (
+                    status === "completed" &&
+                    nativeItemRef?.fingerprint === "omo-session-entry"
+                  ) {
+                    expect(ordinaryAssistantRows.get(id)).toBe(text);
+                    if (nativeItemRef.nativeId !== null)
+                      acknowledgedAssistantRows.set(text, nativeItemRef.nativeId);
+                  } else if (status === "completed") ordinaryAssistantRows.set(id, text);
+                }
                 if (event.type === "turn.terminal" && event.runOrdinal === runOrdinal) {
                   expect(event.status).toBe("completed");
                   return;
@@ -245,6 +281,168 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
           expect(forkTranscript).toContain("ALPHA-TURN-ONE");
           expect(forkTranscript).not.toContain("BRAVO-TURN-TWO");
           expect(forkTranscript).not.toContain("CHARLIE-TURN-THREE");
+
+          yield* runtime.resumeThread({ providerThread, modelSelection, runtimePolicy });
+          const history = (action: OrchestrationV2OmoHistoryAction) =>
+            runtime.omoHistory!({ providerThread, action, throughRunOrdinal: 3 });
+          const inspect = (action: OrchestrationV2OmoHistoryAction = { type: "inspect" }) =>
+            Effect.gen(function* () {
+              const operation = yield* history(action);
+              providerThread = operation.providerThread;
+              if (operation.result.type !== "history") return yield* Effect.die("Expected history");
+              return operation.result;
+            });
+          const currentHistory = yield* inspect();
+          const answer = currentHistory.messages.at(-1)!;
+          expect(answer.role).toBe("assistant");
+          expect(acknowledgedAssistantRows.get(answer.text)).toBe(answer.id);
+          const currentLeaf = currentHistory.leafId!;
+          const edit = {
+            type: "edit",
+            entryId: answer.id,
+            text: "REWRITTEN-REPLY",
+            expectedLeafId: currentLeaf,
+          } as const;
+          const stale = yield* history({ ...edit, expectedLeafId: "prior-leaf" }).pipe(Effect.flip);
+          expect(stale.message).toContain("stale_leaf");
+          const empty = yield* history({ ...edit, text: "  " }).pipe(Effect.flip);
+          expect(empty.message).toContain("[empty]");
+          const cancelPath = path.join(workspace, "cancel-history");
+          yield* fs.writeFileString(cancelPath, "");
+          expect((yield* inspect(edit)).outcome).toBe("cancelled");
+          expect(providerThread.nativeMetadata?.omoHistory).toBeUndefined();
+          yield* fs.remove(cancelPath);
+
+          const edited = yield* inspect(edit);
+          expect(edited.outcome).toBe("edited");
+          expect(edited.messages.at(-1)).toMatchObject({
+            id: edited.leafId,
+            text: "REWRITTEN-REPLY",
+          });
+          expect(providerThread.nativeMetadata?.omoHistory).toEqual({
+            throughRunOrdinal: 3,
+            leafId: edited.leafId,
+            messages: edited.messages,
+          });
+          const editedThread = providerThread;
+          expect((yield* history({ type: "inspect" })).providerThread).toEqual(editedThread);
+          expect(edited.branches.some((branch) => branch.entryId === currentLeaf)).toBe(true);
+          expect(
+            (yield* inspect({ ...edit, entryId: edited.leafId!, expectedLeafId: edited.leafId! }))
+              .outcome,
+          ).toBe("unchanged");
+
+          const archive = edited.branches.find((branch) => branch.entryId.startsWith("archive-"));
+          expect(archive).toBeDefined();
+          const rejected = yield* history({
+            type: "resume",
+            entryId: sourceFile!,
+            expectedLeafId: edited.leafId!,
+          }).pipe(Effect.flip);
+          expect(rejected.message).toContain("not_found");
+          const archived = yield* inspect({
+            type: "resume",
+            entryId: archive!.entryId,
+            expectedLeafId: edited.leafId!,
+          });
+          expect(archived.outcome).toBe("navigated");
+          expect(providerThread.nativeThreadRef?.nativeId).toBe(sourceFile);
+          expect(archived.messages.map((message) => message.text)).toContain("BRAVO-TURN-TWO");
+          const returnBranch = archived.branches.find(
+            (branch) =>
+              branch.entryId.startsWith("archive-") && branch.label.includes("REWRITTEN-REPLY"),
+          );
+          expect(returnBranch).toBeDefined();
+          const resumed = yield* inspect({
+            type: "resume",
+            entryId: returnBranch!.entryId,
+            expectedLeafId: archived.leafId!,
+          });
+          expect(resumed.leafId).toBe(edited.leafId);
+          expect(
+            resumed.branches.map((branch) => branch.entryId),
+            JSON.stringify(resumed.branches),
+          ).toContain(currentLeaf);
+
+          const selected = yield* inspect({
+            type: "resume",
+            entryId: currentLeaf,
+            expectedLeafId: resumed.leafId!,
+          });
+          expect(selected.leafId).toBe(currentLeaf);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const reopened = yield* adapter.openSession({
+                ...sessionInput,
+                providerSessionId: ProviderSessionId.make("session-omo-history-reopened"),
+              });
+              const thread = yield* reopened.resumeThread({
+                providerThread,
+                modelSelection,
+                runtimePolicy,
+              });
+              const response = yield* reopened.omoHistory!({
+                providerThread: thread,
+                action: { type: "inspect" },
+                throughRunOrdinal: 3,
+              });
+              expect(response.result).toMatchObject({
+                outcome: "inspected",
+                leafId: currentLeaf,
+                messages: selected.messages,
+              });
+            }),
+          );
+
+          const editedBranch = selected.branches.find(
+            (branch) => branch.label === "REWRITTEN-REPLY",
+          );
+          expect(editedBranch).toBeDefined();
+          const returnToEdit = yield* inspect({
+            type: "resume",
+            entryId: editedBranch!.entryId,
+            expectedLeafId: currentLeaf,
+          });
+          expect(returnToEdit.canContinue).toBe(true);
+          const exportsBefore = yield* fs.readDirectory(process.env.TMPDIR!);
+          const exported = (yield* history({ type: "export" })).result;
+          if (exported.type !== "export") return yield* Effect.die("Expected native HTML export");
+          expect(exported.html.startsWith("<!DOCTYPE html>")).toBe(true);
+          const payload =
+            /<script id="session-data" type="application\/json">([^<]+)<\/script>/.exec(
+              exported.html,
+            )?.[1];
+          expect(payload).toBeDefined();
+          expect(Buffer.from(payload!, "base64").toString("utf8").includes("REWRITTEN-REPLY")).toBe(
+            true,
+          );
+          const exportsAfter = yield* fs.readDirectory(process.env.TMPDIR!);
+          expect(exportsAfter.filter((file) => file.startsWith("cox-omo-history-")).sort()).toEqual(
+            exportsBefore.filter((file) => file.startsWith("cox-omo-history-")).sort(),
+          );
+
+          expect(
+            (yield* inspect({ type: "continue", expectedLeafId: returnToEdit.leafId! })).outcome,
+          ).toBe("continued");
+          const wake = yield* continuations.take;
+          expect(wake).toMatchObject({
+            threadId,
+            providerThreadId: providerThread.id,
+            delivery: "adapter_buffered",
+          });
+          const busy = yield* history({ type: "inspect" }).pipe(Effect.flip);
+          expect(busy.message).toContain("[streaming]");
+          yield* turn(4, "", true);
+          expect(publishedHistory).not.toContainEqual(editedThread);
+          expect(bodies.at(-1)).toContain("REWRITTEN-REPLY");
+          const continued = yield* inspect();
+          expect(continued.messages.map((message) => message.role)).toEqual([
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "assistant",
+          ]);
         }).pipe(
           Effect.scoped,
           Effect.provide(
@@ -252,6 +450,7 @@ it.skipIf(!process.env.COX_OMO_NPM_TEST_LAUNCHER)(
               NodeServices.layer,
               IdAllocator.layer,
               McpProviderSessions.layer,
+              ProviderContinuationRequests.layer,
               TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
             ),
           ),

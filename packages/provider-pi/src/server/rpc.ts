@@ -24,6 +24,7 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
   detail: Schema.optional(Schema.String),
+  errorCode: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -101,6 +102,7 @@ export interface PiRpcConnection {
   readonly events: Queue.Queue<PiRpcRecord, PiRpcError>;
   readonly exited: Effect.Effect<number, PiRpcError>;
   readonly terminate: Effect.Effect<void>;
+  readonly canContinueOmoHistory?: boolean;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -304,6 +306,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               new PiRpcError({
                 operation: String(record["command"] ?? "request"),
                 detail: summarizePiError(record["error"]),
+                ...(typeof record["errorCode"] === "string"
+                  ? { errorCode: record["errorCode"] }
+                  : {}),
                 ...(record["error"] === undefined ? {} : { cause: record["error"] }),
               }),
             );

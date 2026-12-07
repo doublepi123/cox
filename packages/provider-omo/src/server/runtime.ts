@@ -751,6 +751,7 @@ export const makeOmoRpcConnection = Effect.fn("makeOmoRpcConnection")(
     }
     return {
       ...connection,
+      canContinueOmoHistory: info.capabilities.includes("continue_from_leaf"),
       events,
       send: (input: PiRpcRecord): ReturnType<(typeof connection)["send"]> => {
         const cleared = observeBtwInput(input);
