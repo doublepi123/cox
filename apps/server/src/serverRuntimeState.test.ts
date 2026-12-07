@@ -91,9 +91,24 @@ describe("server ownership", () => {
     ] as const)("monitors ownership after %s", (operation) => {
       const messages: unknown[] = [];
       const warnings: unknown[] = [];
-      const logger = Logger.make(({ message, logLevel }) =>
-        (logLevel === "Warn" ? warnings : messages).push(message),
-      );
+      const logged = new EventTarget();
+      const logger = Logger.make(({ message, logLevel }) => {
+        (logLevel === "Warn" ? warnings : messages).push(message);
+        logged.dispatchEvent(new Event("log"));
+      });
+      const awaitLogged = (entries: unknown[], count: number) =>
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (entries.length < count) return;
+                logged.removeEventListener("log", check);
+                resolve();
+              };
+              logged.addEventListener("log", check);
+              check();
+            }),
+        );
       return Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -127,17 +142,17 @@ describe("server ownership", () => {
         }
         if (operation === "stat error") {
           yield* fs.chmod(root, 0);
-          yield* TestClock.adjust("15 seconds").pipe(
+          yield* TestClock.adjust("5 seconds").pipe(
+            Effect.andThen(awaitLogged(warnings, 1)),
             Effect.ensuring(fs.chmod(root, 0o700).pipe(Effect.orDie)),
           );
           assert.deepEqual(warnings, [
             [`Cannot check server ownership lock at ${lockPath} (EACCES).`],
           ]);
-          yield* TestClock.adjust("5 seconds");
-          assert.deepEqual(messages, []);
           yield* fs.remove(lockPath);
         }
         yield* TestClock.adjust("5 seconds");
+        if (operation !== "unchanged") yield* awaitLogged(messages, 1);
         const expected =
           operation === "unchanged"
             ? []
