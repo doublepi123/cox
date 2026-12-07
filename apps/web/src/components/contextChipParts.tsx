@@ -15,6 +15,7 @@ import { ContextChip, ContextChipLabel, type ContextChipKind } from "./ContextCh
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
 
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
+import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 
 export const PULL_REQUEST_CHIP_KINDS = {
@@ -56,6 +57,7 @@ export function ContextChipPopover(props: {
   copyMarkdown?: string | undefined;
   accessibleLabel: string;
   children: ReactNode;
+  onPreload?: (() => void) | undefined;
 }) {
   return (
     <Popover>
@@ -66,6 +68,8 @@ export function ContextChipPopover(props: {
             render={<button type="button" />}
             aria-label={`${props.accessibleLabel}. Show details`}
             data-markdown-copy={props.copyMarkdown}
+            onPointerEnter={props.onPreload}
+            onFocus={props.onPreload}
           />
         }
       >
@@ -99,6 +103,8 @@ export function PullRequestChip(props: {
       render={<button type="button" />}
       aria-label={`Open ${props.kindLabel} ${props.label}: ${props.metadata.title}`}
       data-markdown-copy={props.copyMarkdown}
+      onPointerEnter={preloadPullRequestDetailPanel}
+      onFocus={preloadPullRequestDetailPanel}
       onClick={(event) => props.onOpen(event, props.metadata.url)}
       onAuxClick={(event) => props.onOpen(event, props.metadata.url)}
     >

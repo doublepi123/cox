@@ -69,6 +69,7 @@ export function startThreadNotifications(
     }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  let notificationSequence = 0;
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -77,8 +78,9 @@ export function startThreadNotifications(
     thread: EnvironmentThreadShell,
     notification: Notification,
   ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, {
+    const tag = threadNotificationTag(environmentId, thread.id);
+    pending.get(tag)?.notification.close();
+    pending.set(tag, {
       environmentId,
       threadId: thread.id,
       notification,
@@ -174,13 +176,17 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const windows = isWindowsPlatform(navigator.platform);
+    const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
         body: thread.title,
-        tag: threadNotificationTag(environmentId, thread.id),
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // trackNotification closes the thread's previous one instead.
+        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+        requireInteraction: kind === "completion" && windows,
       });
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
@@ -230,14 +236,18 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      const attention =
+      const needsAttention =
         status === "input" ||
         status === "request" ||
         status === "approval" ||
         status === "failed" ||
-        status === "limited"
-          ? `${thread.latestRun?.runId ?? ""}:${status}`
-          : null;
+        status === "limited";
+      const requestId = needsAttention ? (rawThread.pendingRuntimeRequest?.id ?? null) : null;
+      const attention = !needsAttention
+        ? null
+        : requestId !== null
+          ? `${status}:${requestId}`
+          : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const settled = status === "ready" && thread.latestRun?.status === "completed";
       const state = {

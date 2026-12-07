@@ -15,6 +15,7 @@ import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 
 import { cn } from "~/lib/utils";
+import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
   url: string;
@@ -193,6 +194,10 @@ export function PreviewChromeRow({
               <Button
                 variant={pictureInPicture ? "secondary" : "ghost"}
                 size="icon-xs"
+                onPointerEnter={
+                  pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer
+                }
+                onFocus={pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer}
                 onClick={onPictureInPicture}
                 aria-label={
                   pictureInPicture ? t("Close floating preview") : t("Float preview over chat")

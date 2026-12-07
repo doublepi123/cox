@@ -13,6 +13,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { preloadThreadPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
 import { useAtomValue } from "@effect/atom-react";
 import { threadEnvironment } from "../../state/threads";
 import { useTranslation } from "../../i18n";
@@ -22,7 +23,7 @@ import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
@@ -1177,7 +1178,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
       <ThreadPullRequestBadgeControl
-        render={<InlineButton />}
+        render={
+          <InlineButton
+            onPointerEnter={preloadThreadPullRequestsPanel}
+            onFocus={preloadThreadPullRequestsPanel}
+          />
+        }
         badge={prBadgeShape}
         environmentId={thread.environmentId}
         projectId={thread.projectId}

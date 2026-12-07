@@ -58,6 +58,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "colspan",
       "rowspan",
       "start",
+      "reversed",
       "value",
       "data-odf-whitespace",
       "data-odf-normal-weight",

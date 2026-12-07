@@ -1,3 +1,4 @@
+import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 import { useTranslation } from "../../i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon } from "lucide-react";
@@ -102,6 +103,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             pressed={terminalOpen}
+            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onPressedChange={onToggleTerminal}
             aria-label="Toggle terminal drawer"
             variant="ghost"

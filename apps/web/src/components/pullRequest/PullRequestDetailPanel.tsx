@@ -293,6 +293,7 @@ function pullRequestStackReference(
 }
 
 const summaryCondensedByScopeKey = new Map<string, boolean>();
+const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
 function pullRequestLinkTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | null {
   switch (anchor?.kind) {
@@ -521,7 +522,7 @@ export function PullRequestDetailPanel({
   // Each tab restores the condensed state its own scrolling left behind.
   const [condensedByTab, setCondensedByTab] = useState<
     Partial<Record<PullRequestDetailTab, boolean>>
-  >(() => ({ summary: summaryCondensedByScopeKey.get(tabScopeKey) ?? false }));
+  >(() => condensedByScopeKey.get(tabScopeKey) ?? {});
   const condensed = condensedByTab[tab] ?? false;
   const scrollerByTab = useRef<Partial<Record<PullRequestDetailTab, HTMLElement | null>>>({});
   // Fresh ref callbacks would detach and reattach every scroller on each render.
@@ -2019,6 +2020,7 @@ export function PullRequestDetailPanel({
             }
             if (next === previous) return;
             if (tab === "summary") summaryCondensedByScopeKey.set(tabScopeKey, next);
+            condensedByScopeKey.set(tabScopeKey, { ...condensedByTab, [tab]: next });
             setCondensedByTab({ ...condensedByTab, [tab]: next });
           }}
         >

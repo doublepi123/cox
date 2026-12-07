@@ -1,4 +1,9 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -19,6 +24,7 @@ import { startThreadNotifications } from "./components/ThreadNotificationCoordin
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName } from "./branding.logic";
+import { translateCurrent } from "./i18n";
 
 import {
   subscribeComposerDraftModelReconciliation,
@@ -40,6 +46,7 @@ import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { startNotificationDeepLinkNavigation } from "./pwa/notificationDeepLinks";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { environmentProjects } from "./state/projects";
 import { primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
@@ -47,7 +54,7 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells } from "./state/threads";
-import { resolveThreadRouteTarget } from "./threadRoutes";
+import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 import {
   isDesktopPageWindow,
   startDesktopSettingsNavigation,
@@ -116,19 +123,72 @@ function startClientAppearance(): void {
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
   apply();
 }
-function startDocumentTitle(): void {
-  appAtomRegistry.subscribe(
-    primaryServerConfigAtom,
-    (config) => {
-      document.title = resolveServerBackedAppDisplayName({
-        baseName: APP_BASE_NAME,
-        fallbackDisplayName: APP_DISPLAY_NAME,
-        fallbackStageLabel: APP_STAGE_LABEL,
-        primaryServerVersion: config?.environment.serverVersion ?? null,
-      });
-    },
-    { immediate: true },
-  );
+function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const draft =
+    target?.kind === "draft"
+      ? useComposerDraftStore.getState().getDraftSession(target.draftId)
+      : null;
+  return resolveActiveThreadRouteRef(target, draft);
+}
+
+function startDocumentTitle(router: AppRouter): void {
+  let openThreadRef = readOpenThreadRef(router);
+  const write = () => {
+    const thread =
+      openThreadRef === null
+        ? null
+        : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
+    const project =
+      thread === null
+        ? null
+        : appAtomRegistry.get(
+            environmentProjects.projectAtom(
+              scopeProjectRef(thread.environmentId, thread.projectId),
+            ),
+          );
+    const appTitle = resolveServerBackedAppDisplayName({
+      baseName: APP_BASE_NAME,
+      fallbackDisplayName: APP_DISPLAY_NAME,
+      fallbackStageLabel: APP_STAGE_LABEL,
+      primaryServerVersion:
+        appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+    });
+    const projectTitle = project?.isScratch
+      ? translateCurrent("No project")
+      : (project?.title ?? null);
+    const parts = [thread?.title, projectTitle, appTitle].filter(
+      (part): part is string => part !== null && part !== undefined && part.length > 0,
+    );
+    const title = parts.join(" — ");
+    if (document.title !== title) document.title = title;
+  };
+  let unsubscribeOpenThread = () => {};
+  const watchOpenThread = () => {
+    unsubscribeOpenThread();
+    unsubscribeOpenThread =
+      openThreadRef === null
+        ? () => {}
+        : appAtomRegistry.subscribe(
+            environmentThreadShells.quietThreadShellAtom(openThreadRef),
+            write,
+          );
+  };
+  const updateOpenThread = () => {
+    const next = readOpenThreadRef(router);
+    if ((next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))) {
+      return;
+    }
+    openThreadRef = next;
+    watchOpenThread();
+    write();
+  };
+  watchOpenThread();
+  appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
+  appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
+  subscribeClientSettings(write);
+  router.subscribe("onResolved", updateOpenThread);
+  useComposerDraftStore.subscribe(updateOpenThread);
 }
 /**
  * Each route paints its own surface, which the browser chrome samples once it is on screen.
@@ -168,7 +228,7 @@ export function startAppServices(): AppRouter {
   const router = getRouter(createBrowserHistory());
   guardDomAgainstPageTranslation();
   startClientAppearance();
-  startDocumentTitle();
+  startDocumentTitle(router);
   startEnvironmentThemeRepaint();
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();

@@ -14,6 +14,8 @@ export interface ThreadPreviewState {
   sessions: Record<string, PreviewSessionSnapshot>;
   /** Tabs intentionally closed by this client. Stale list snapshots must not resurrect them. */
   suppressedTabIds: ReadonlySet<string>;
+  /** Tabs this client is closing whose page stays mounted until the server confirms. */
+  closingTabIds: ReadonlySet<string>;
   activeTabId: string | null;
   recentlySeenUrls: string[];
   listLoaded: boolean;
@@ -24,6 +26,7 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   snapshot: null,
   sessions: {},
   suppressedTabIds: new Set<string>(),
+  closingTabIds: new Set<string>(),
   activeTabId: null,
   recentlySeenUrls: [] as string[],
   listLoaded: false,
@@ -311,6 +314,12 @@ function haveSameValues<T>(left: Record<string, T>, right: Record<string, T>): b
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }
+function withoutTabId(tabIds: ReadonlySet<string>, tabId: string): ReadonlySet<string> {
+  if (!tabIds.has(tabId)) return tabIds;
+  const next = new Set(tabIds);
+  next.delete(tabId);
+  return next;
+}
 export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): void {
   updateThreadPreviewState(ref, (current) => {
     const suppressedTabIds = new Set(current.suppressedTabIds);
@@ -318,6 +327,7 @@ export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): v
     return {
       ...removeSession(current, tabId),
       suppressedTabIds,
+      closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
 }
@@ -327,6 +337,9 @@ export function cancelPreviewSessionClose(
   tabId: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) {
+      return { ...current, closingTabIds: withoutTabId(current.closingTabIds, tabId) };
+    }
     if (!current.suppressedTabIds.has(tabId)) return current;
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.delete(tabId);

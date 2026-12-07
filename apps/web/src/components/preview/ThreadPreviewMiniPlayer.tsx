@@ -1,6 +1,6 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
-import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts";
+import { type ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -11,14 +11,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { create } from "zustand";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useChatCanvas } from "../chat/ChatCanvasContext";
-import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
-import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
 import {
   closeServerPictureInPicture,
@@ -27,12 +22,10 @@ import {
   supportsServerPictureInPicture,
   useServerPictureInPictureKey,
 } from "~/browser/serverPictureInPicture";
-import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 
 import { cn } from "~/lib/utils";
-import { useThreadPreviewState } from "~/previewStateStore";
 import {
   type PreviewMiniPlayerSize,
   type PreviewMiniPlayerState,
@@ -41,8 +34,11 @@ import {
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-
-import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
+import {
+  streamedSourceKey,
+  useBrowserMiniPlayerSource,
+  useStreamedSourceSize,
+} from "./threadPreviewMiniPlayerState";
 import { PreviewUnreachable } from "./PreviewUnreachable";
 import { showPreviewPopup } from "./showPreviewPopup";
 import {
@@ -81,68 +77,6 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { direction: "southwest", className: "-bottom-2 -left-2 size-4 cursor-nesw-resize" },
   { direction: "southeast", className: "-bottom-2 -right-2 size-4 cursor-nwse-resize" },
 ];
-// What the stream reports about its source. It lives outside the player so the
-// chat canvas lays out the frame from the same source size the player uses. One
-// slot is enough, since only the shown thread renders a player, and it keeps the
-// store from collecting an entry for every tab a session ever streamed.
-const useStreamedSourceSize = create<{
-  readonly key: string;
-  readonly viewport: PreviewStreamViewport;
-} | null>(() => null);
-const streamedSourceKey = (threadRef: ScopedThreadRef, sourceKey: string) =>
-  `${scopedThreadKey(threadRef)}\u0000${sourceKey}`;
-// The mini player's device stream view, named so the canvas can read the
-// screen size that view reports.
-function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: string | null) {
-  const previewState = useThreadPreviewState(threadRef);
-  const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
-  const runtimeTabId =
-    threadRef && tabId !== null
-      ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
-      : null;
-  const layoutZoomFactor = useBrowserLayoutZoomFactor(snapshot?.zoomFactor ?? 1);
-  const fittedSourceContent = useBrowserSurfaceStore((state) =>
-    runtimeTabId === null ? null : (state.byTabId[runtimeTabId]?.fittedSourceContent ?? null),
-  );
-  const serverTab = threadRef !== null && snapshot?.runtime === "server";
-  const streamViewport = useStreamedSourceSize((state) =>
-    threadRef &&
-    tabId !== null &&
-    state?.key ===
-      streamedSourceKey(threadRef, previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)))
-      ? state.viewport
-      : null,
-  );
-  const sourceSize: PreviewMiniPlayerSize =
-    serverTab && streamViewport
-      ? streamViewport
-      : resolvePreviewMiniPlayerSourceSize(
-          snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT,
-          fittedSourceContent,
-          layoutZoomFactor,
-        );
-  return { serverEpoch: previewState.serverEpoch, snapshot, serverTab, sourceSize };
-}
-/** The mini player as the chat canvas lays it out; null when no player renders. */
-export function useThreadPreviewCanvasSource(
-  threadRef: ScopedThreadRef | null,
-  miniPlayer: PreviewMiniPlayerState | null,
-): ChatCanvasPreview | null {
-  const source = miniPlayer?.source ?? null;
-  const browser = useBrowserMiniPlayerSource(
-    threadRef,
-    source?.kind === "browser" ? source.tabId : null,
-  );
-  const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
-  if (!miniPlayer || !source || sourceKey === null) return null;
-  if (source.kind === "browser" && !browser.snapshot) return null;
-  return {
-    key: sourceKey,
-    width: miniPlayer.width,
-    position: miniPlayer.position,
-    source: browser.sourceSize,
-  };
-}
 export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   const { source } = miniPlayer;
   return <BrowserMiniPlayer threadRef={threadRef} tabId={source.tabId} miniPlayer={miniPlayer} />;

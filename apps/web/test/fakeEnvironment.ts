@@ -786,23 +786,13 @@ export function installFakeEnvironment(
   settingsOverride = options?.settings ?? {};
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
-  if (configGate === null) {
-    for (const subscriber of configSubscribers) {
-      Effect.runSync(Queue.offer(subscriber, configSnapshot()));
-    }
-  }
   threads = fixtures;
   additionalProjects = projects;
-  if (shellSubscriber) {
-    for (const extra of projects) {
-      Effect.runSync(
-        Queue.offer(shellSubscriber, {
-          kind: "project.updated",
-          sequence: ++sequence,
-          project: { ...project, ...extra },
-        }),
-      );
-    }
+  if (configGate === null) {
+    publishSnapshots();
+  } else if (shellSubscriber !== undefined) {
+    sequence += 1;
+    Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
   commands.length = 0;
   globalThis.fetch = async (input, init) => {

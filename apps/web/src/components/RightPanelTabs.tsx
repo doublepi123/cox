@@ -273,6 +273,7 @@ function SurfaceMenuItem(props: {
   available: boolean;
   disabledReason?: string;
   shortcut: string;
+  onPreload?: (() => void) | undefined;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -379,7 +380,9 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
-  type SurfaceAction = (typeof actions)[number];
+  type SurfaceAction = (typeof actions)[number] & {
+    readonly onPreload?: (() => void) | undefined;
+  };
   const availableActions = actions.filter((action) => action.available);
   const highlightIndex =
     availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
@@ -455,7 +458,7 @@ function RightPanelEmptyState(props: {
           {t("Open a surface")}
         </h3>
         <div className="flex flex-col gap-0.5">
-          {actions.map((action) =>
+          {actions.map((action: SurfaceAction) =>
             action.available ? (
               <div
                 key={action.label}
@@ -469,6 +472,8 @@ function RightPanelEmptyState(props: {
               >
                 <button
                   type="button"
+                  onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
+                  onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
                     "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
@@ -1412,56 +1417,63 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     sideOffset={6}
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
-                    {addSurfaceActions.map((action) => {
-                      const Icon = action.icon;
-                      if (action.label === "Browser" && action.available) {
+                    {addSurfaceActions.map(
+                      (
+                        action: (typeof addSurfaceActions)[number] & {
+                          readonly onPreload?: (() => void) | undefined;
+                        },
+                      ) => {
+                        const Icon = action.icon;
+                        if (action.label === "Browser" && action.available) {
+                          return (
+                            <MenuSub key={action.label}>
+                              <MenuSubTrigger
+                                compactArrow
+                                aria-keyshortcuts={action.shortcut}
+                                onClick={(event) => {
+                                  const pointerType =
+                                    "pointerType" in event.nativeEvent &&
+                                    typeof event.nativeEvent.pointerType === "string"
+                                      ? event.nativeEvent.pointerType
+                                      : undefined;
+                                  if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
+                                    return;
+                                  setAddSurfaceMenuOpen(false);
+                                  action.onClick();
+                                }}
+                              >
+                                <Icon />
+                                {action.label}
+                                <MenuShortcut>{action.shortcut}</MenuShortcut>
+                              </MenuSubTrigger>
+                              <MenuSubPopup width="compact">
+                                {browserProfiles.map((profile) => (
+                                  <MenuItem
+                                    key={profile.id}
+                                    onClick={() => props.onAddBrowserInProfile(profile.id)}
+                                  >
+                                    <span className="min-w-0 truncate">{profile.name}</span>
+                                  </MenuItem>
+                                ))}
+                              </MenuSubPopup>
+                            </MenuSub>
+                          );
+                        }
                         return (
-                          <MenuSub key={action.label}>
-                            <MenuSubTrigger
-                              compactArrow
-                              aria-keyshortcuts={action.shortcut}
-                              onClick={(event) => {
-                                const pointerType =
-                                  "pointerType" in event.nativeEvent &&
-                                  typeof event.nativeEvent.pointerType === "string"
-                                    ? event.nativeEvent.pointerType
-                                    : undefined;
-                                if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
-                                  return;
-                                setAddSurfaceMenuOpen(false);
-                                action.onClick();
-                              }}
-                            >
-                              <Icon />
-                              {action.label}
-                              <MenuShortcut>{action.shortcut}</MenuShortcut>
-                            </MenuSubTrigger>
-                            <MenuSubPopup width="compact">
-                              {browserProfiles.map((profile) => (
-                                <MenuItem
-                                  key={profile.id}
-                                  onClick={() => props.onAddBrowserInProfile(profile.id)}
-                                >
-                                  <span className="min-w-0 truncate">{profile.name}</span>
-                                </MenuItem>
-                              ))}
-                            </MenuSubPopup>
-                          </MenuSub>
+                          <SurfaceMenuItem
+                            key={action.label}
+                            available={action.available}
+                            disabledReason={action.disabledReason}
+                            shortcut={action.shortcut}
+                            {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
+                            onClick={action.onClick}
+                          >
+                            <Icon />
+                            {action.label}
+                          </SurfaceMenuItem>
                         );
-                      }
-                      return (
-                        <SurfaceMenuItem
-                          key={action.label}
-                          available={action.available}
-                          disabledReason={action.disabledReason}
-                          shortcut={action.shortcut}
-                          onClick={action.onClick}
-                        >
-                          <Icon />
-                          {action.label}
-                        </SurfaceMenuItem>
-                      );
-                    })}
+                      },
+                    )}
                   </MenuPopup>
                 </Menu>
               ) : null}

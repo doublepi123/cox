@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -197,10 +198,8 @@ import {
 } from "../rightPanelStore";
 import { useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
-import {
-  ThreadPreviewMiniPlayer,
-  useThreadPreviewCanvasSource,
-} from "./preview/ThreadPreviewMiniPlayer";
+import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
+import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
 import {
   createChatCanvasStore,
   resolveChatCanvasModel,
@@ -641,6 +640,15 @@ export default function ChatView(props: ChatViewProps) {
     status: threadStatus,
     hasError: threadStreamError !== null,
   });
+  const syncingPrimaryThread =
+    environmentId === primaryEnvironment?.environmentId &&
+    threadStreamError === null &&
+    (threadSyncPhase === "loading" || threadSyncPhase === "syncing");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep telemetry off the link while this view catches up.
+  useEffect(
+    () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
+    [syncingPrimaryThread],
+  );
   const threadDetailLoading = threadSyncPhase === "loading";
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
@@ -3877,12 +3885,6 @@ export default function ChatView(props: ChatViewProps) {
                 listRef={legendListRef}
                 runs={serverProjection?.runs ?? []}
                 latestRun={activeActivityRun}
-                usageLimitRunId={
-                  serverRuntime?.status === "failed" &&
-                  serverRuntime.lastErrorClass === "usage_limit"
-                    ? (serverLatestRun?.runId ?? null)
-                    : null
-                }
                 announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                 detailBehindShell={isDetailBehindShell(
                   activeLatestRun,
@@ -4280,7 +4282,7 @@ export default function ChatView(props: ChatViewProps) {
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
-              <ThreadPreviewMiniPlayer
+              <ThreadPreviewMiniPlayerHost
                 key={`${activeThreadKey}:${previewMiniPlayerSourceKey(shownPreviewMiniPlayer.source)}`}
                 threadRef={activeThreadRef}
                 miniPlayer={shownPreviewMiniPlayer}

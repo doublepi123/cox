@@ -6,7 +6,8 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { CustomSnoozeDialogHost, requestCustomSnooze } from "../CustomSnoozeDialog";
+import { CustomSnoozeDialogHost } from "../LazyRootDialogs";
+import { openCustomSnoozeDialog } from "../customSnoozeDialogStore";
 import { CommandOutputPanel } from "./CommandOutputPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 
@@ -81,7 +82,7 @@ it.each([390, 1024])("uses equal date and time label spacing at %s px", async (w
     await page.viewport(width, 800);
     await using screen = await render(<CustomSnoozeDialogHost />);
     await act(() => {
-      void requestCustomSnooze();
+      void openCustomSnoozeDialog();
     });
     const dialog = page.getByRole("dialog", { name: "Custom snooze" });
     await expect.element(dialog).toBeVisible();

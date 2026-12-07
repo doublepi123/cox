@@ -16,7 +16,7 @@ import type {
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
-import type { CodeViewAnnotationArgs, CodeViewDiffItem } from "@pierre/diffs/react";
+import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
   PullRequestDetailView,
@@ -60,6 +60,7 @@ import {
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
@@ -106,6 +107,7 @@ import { DiffFileTree } from "../diffs/DiffFileTree";
 import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
+import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries, orderDiffFilesLikeTree } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -398,6 +400,19 @@ function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
   );
 }
 
+// Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
+interface SavedCodeTabFolds {
+  readonly toggledFiles: ReadonlySet<string>;
+  readonly foldOverride: DiffFoldOverride;
+  readonly keptViewedPaths: ReadonlySet<string>;
+}
+const EMPTY_SAVED_FOLDS: SavedCodeTabFolds = {
+  toggledFiles: new Set(),
+  foldOverride: null,
+  keptViewedPaths: new Set(),
+};
+const foldsByScopeKey = new Map<string, SavedCodeTabFolds>();
+
 function PullRequestCodeTab({
   scrollerRef,
   environmentId,
@@ -453,10 +468,22 @@ function PullRequestCodeTab({
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
-  const [toggledFiles, setToggledFiles] = useState<ReadonlySet<string>>(() => new Set());
+  const referenceKey = pullRequestReviewKey(reference);
+  // A commit opened from the timeline or left selected across a force-push may no longer be
+  // part of the pull request; read it as "All commits" instead of requesting its diff.
+  const commit =
+    selectedCommitOid !== null && detail.commits.some((entry) => entry.oid === selectedCommitOid)
+      ? selectedCommitOid
+      : null;
+  const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
+  const [toggledFiles, setToggledFilesState] = useState<ReadonlySet<string>>(
+    () => (foldsByScopeKey.get(scopeKey) ?? EMPTY_SAVED_FOLDS).toggledFiles,
+  );
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
-  const [foldOverride, setFoldOverride] = useState<DiffFoldOverride>(null);
+  const [foldOverride, setFoldOverrideState] = useState<DiffFoldOverride>(
+    () => (foldsByScopeKey.get(scopeKey) ?? EMPTY_SAVED_FOLDS).foldOverride,
+  );
   const effectiveFoldOverride =
     foldOverride ?? (settings.diffFilesCollapsed ? "folded" : "expanded");
   const diffLayout = settings.diffLayout;
@@ -474,7 +501,33 @@ function PullRequestCodeTab({
     false,
     Schema.Boolean,
   );
-  const [keptViewedPaths, setKeptViewedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [keptViewedPaths, setKeptViewedPathsState] = useState<ReadonlySet<string>>(
+    () => (foldsByScopeKey.get(scopeKey) ?? EMPTY_SAVED_FOLDS).keptViewedPaths,
+  );
+  const updateSavedFolds = (patch: Partial<SavedCodeTabFolds>) => {
+    const prev = foldsByScopeKey.get(scopeKey) ?? EMPTY_SAVED_FOLDS;
+    foldsByScopeKey.set(scopeKey, { ...prev, ...patch });
+  };
+  const setToggledFiles = (
+    update: ReadonlySet<string> | ((current: ReadonlySet<string>) => ReadonlySet<string>),
+  ) =>
+    setToggledFilesState((current) => {
+      const next = typeof update === "function" ? update(current) : update;
+      updateSavedFolds({ toggledFiles: next });
+      return next;
+    });
+  const setFoldOverride = (next: DiffFoldOverride) => {
+    setFoldOverrideState(next);
+    updateSavedFolds({ foldOverride: next });
+  };
+  const setKeptViewedPaths = (
+    update: ReadonlySet<string> | ((current: ReadonlySet<string>) => ReadonlySet<string>),
+  ) =>
+    setKeptViewedPathsState((current) => {
+      const next = typeof update === "function" ? update(current) : update;
+      updateSavedFolds({ keptViewedPaths: next });
+      return next;
+    });
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
@@ -489,25 +542,18 @@ function PullRequestCodeTab({
     readonly slices: ReadonlyArray<DiffSlice>;
   }>({ key: "", cursor: null, slices: NO_SLICES });
 
-  const referenceKey = pullRequestReviewKey(reference);
-  // A commit opened from the timeline or left selected across a force-push may no longer be
-  // part of the pull request; read it as "All commits" instead of requesting its diff.
-  const commit =
-    selectedCommitOid !== null && detail.commits.some((entry) => entry.oid === selectedCommitOid)
-      ? selectedCommitOid
-      : null;
-  const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
   if (stateScopeKey !== scopeKey) {
+    const saved = foldsByScopeKey.get(scopeKey) ?? EMPTY_SAVED_FOLDS;
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
-    setKeptViewedPaths(new Set());
+    setKeptViewedPathsState(saved.keptViewedPaths);
     setDraft(null);
     setSelectedLines(null);
-    setToggledFiles(new Set());
-    setFoldOverride(null);
+    setToggledFilesState(saved.toggledFiles);
+    setFoldOverrideState(saved.foldOverride);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
@@ -877,6 +923,17 @@ function PullRequestCodeTab({
     if (nextCursor === null) return;
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
+  const codeViewScroll = useCodeViewScrollRestore(
+    scopeKey,
+    loadedSlices.length > 0 && nextCursor === null,
+    canLoadNextSlice ? loadNextSlice : null,
+  );
+  const attachCodeView = useStableCallback(
+    (handle: CodeViewHandle<ReviewAnnotationGroup, undefined> | null) => {
+      codeViewScroll.attach(handle);
+      codeViewReveal.attach(handle);
+    },
+  );
   const sentinelRef = (node: HTMLDivElement | null) => {
     if (node === null || !canLoadNextSlice) return;
     return observeIntersection(
@@ -938,6 +995,7 @@ function PullRequestCodeTab({
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
     if (item === undefined) return;
+    codeViewScroll.discard();
     // Unfold only: a second reveal before the unfold renders must not fold the file again.
     if (item.collapsed === true) {
       setToggledFiles((current) =>
@@ -953,6 +1011,7 @@ function PullRequestCodeTab({
   };
 
   const toggleAllFiles = () => {
+    codeViewScroll.discard();
     setFoldOverride(areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys) ? "expanded" : "folded");
     setToggledFiles(new Set());
   };
@@ -1088,7 +1147,10 @@ function PullRequestCodeTab({
     enableLineSelection: canSelectLines && draft === null,
     onGutterUtilityClick: beginComment,
     onLineSelectionEnd: beginComment,
-    onPostRender: codeViewReveal.flush,
+    onPostRender: () => {
+      codeViewScroll.flush();
+      codeViewReveal.flush();
+    },
   };
 
   const runThreadCommand = async (
@@ -1856,7 +1918,8 @@ function PullRequestCodeTab({
                   node?.setAttribute("data-workspace-focus-default", "");
                   scrollerRef(node);
                 }}
-                viewerRef={codeViewReveal.attach}
+                viewerRef={attachCodeView}
+                onScroll={codeViewScroll.onScroll}
                 items={items}
                 selectedLines={selectedLines}
                 onSelectedLinesChange={setSelectedLines}
@@ -1890,6 +1953,7 @@ function PullRequestCodeTab({
             <DiffFileTree
               ariaLabel={`${capitalizeTerm(term)} #${detail.number} files`}
               entries={fileTreeEntries}
+              expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={
                 nextCursor === null ? null : (

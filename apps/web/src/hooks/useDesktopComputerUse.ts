@@ -51,7 +51,7 @@ export function useDesktopComputerUse() {
     const result = await execute(() => action());
     setChecking(false);
     return result;
-  }, []);
+  }, [execute]);
   useEffect(() => {
     if (!state?.supported) return;
     const onFocus = () => void recheck();

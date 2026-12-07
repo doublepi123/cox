@@ -34,6 +34,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 import { translate } from "../../i18n/language";
+import { formatRelativeTime } from "../../timestampFormat";
 
 export function matchesScheduledTaskScope(
   scope: ResolvedSettingsScope,
@@ -324,6 +325,12 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
+export function matchesDestinationQuery(title: string, query: string): boolean {
+  const search = query.trim().toLocaleLowerCase();
+  const lower = title.toLocaleLowerCase();
+  return lower.includes(search) || lower.normalize("NFC").includes(search.normalize("NFC"));
+}
+
 export function scheduledTaskDestinationThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   target: {
@@ -333,14 +340,13 @@ export function scheduledTaskDestinationThreads(
     readonly query: string;
   },
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const search = target.query.trim().toLocaleLowerCase();
   return filterSearchableThreads(threads)
     .filter(
       (thread) =>
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        thread.title.toLocaleLowerCase().includes(search),
+        matchesDestinationQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
@@ -399,4 +405,28 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+type MessageResolver = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+export function scheduledRelativeLabel(
+  value: string | null,
+  nowMs: number,
+  resolve: MessageResolver = (key, values) => translate("en", key, values),
+): string {
+  if (!value) return resolve("Not scheduled");
+  const diffMs = new Date(value).getTime() - nowMs;
+  if (diffMs <= 0) {
+    const relative = formatRelativeTime(value, nowMs);
+    if (!relative) return resolve("Not scheduled");
+    return relative.suffix
+      ? resolve("{time} ago", { time: relative.value })
+      : resolve(relative.value);
+  }
+  const minutes = Math.ceil(diffMs / 60_000);
+  if (minutes < 2) return resolve("in under a minute");
+  if (minutes < 60) return resolve("in {minutes}m", { minutes });
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return resolve("in {hours}h", { hours });
+  return resolve("in {days}d", { days: Math.round(hours / 24) });
 }

@@ -152,6 +152,9 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 import { act, render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
+let setupCounter = 0;
+let environmentId = EnvironmentId.make("environment");
+
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
   projectId: ProjectId.make("project"),
@@ -205,9 +208,11 @@ const detail: PullRequestDetailView = {
 };
 
 function setup({ paged }: { paged: boolean }) {
+  environmentId = EnvironmentId.make(`environment-${(setupCounter += 1)}`);
   mocks.paged = paged;
   mocks.withLeadingSpaceFile = false;
   mocks.diffCommits = [];
+  return { environmentId, tab };
 }
 
 const tab = (
@@ -218,7 +223,7 @@ const tab = (
 ) => (
   <PullRequestCodeTab
     scrollerRef={() => {}}
-    environmentId={EnvironmentId.make("environment")}
+    environmentId={environmentId}
     reference={detail}
     detail={
       withViewed
@@ -381,7 +386,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -423,7 +428,7 @@ it("keeps a source file expanded when a background refresh changes another file"
     <RegistryProvider>
       <PullRequestCodeTab
         scrollerRef={() => {}}
-        environmentId={EnvironmentId.make("environment")}
+        environmentId={environmentId}
         reference={detail}
         detail={detail}
         selectedCommitOid={null}
@@ -529,7 +534,7 @@ it("never requests the diff of a selected commit the pull request no longer has"
   await using screen = await render(
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={detail}
       detail={{
         ...detail,
@@ -596,7 +601,7 @@ it("hands panel focus from the loading diff to the diff once the diff workers st
     <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="flex flex-1">
       <PullRequestCodeTab
         scrollerRef={() => {}}
-        environmentId={EnvironmentId.make("environment")}
+        environmentId={environmentId}
         reference={detail}
         detail={withOrphan}
         selectedCommitOid={null}
@@ -669,7 +674,7 @@ it("keeps an unsent reply to a review conversation through a background diff ref
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -696,4 +701,41 @@ it("keeps an unsent reply to a review conversation through a background diff ref
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
   await expect.element(input()).not.toBeInTheDocument();
+});
+
+it("keeps an expanded file expanded when remounted, as after a thread switch", async () => {
+  const { tab } = setup({ paged: false });
+  {
+    const container = document.createElement("div");
+    container.className = "flex h-[700px] w-[900px]";
+    await using screen = await render(tab(0), { container });
+    const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+    await expand.click();
+    await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  }
+
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+});
+
+it("comes back at the diff scroll position it left when remounted", async () => {
+  const { tab } = setup({ paged: true });
+  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  {
+    await using screen = await render(tab(0), { container: pagedContainer() });
+    await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+    surface().scrollTop = 600;
+    surface().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+  }
+
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
 });
