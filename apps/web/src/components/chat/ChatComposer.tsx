@@ -3768,7 +3768,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               !isEditingQueuedMessage &&
               !isComposerApprovalState &&
               !activePendingProgress ? (
-                <div className="px-2 pb-1">
+                <div className="pb-1.5">
                   <OmoWorkflowStarter onEditDraft={editPromptFromTraitsStable} />
                 </div>
               ) : null}
