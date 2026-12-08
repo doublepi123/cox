@@ -14,6 +14,7 @@ import type {
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
+  SessionCronSummary,
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -4923,7 +4924,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("reports launch and connecting only while a process starts", () =>
+  it.effect("clears the launch or resume phase when the process sends its request", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         freshQueueOnReopen: true,
@@ -4977,12 +4978,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.offerAndWait(status("00000000-0000-4000-8000-000000000903"));
       yield* harness.offerAndWait(turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
-      const turnOne = [
-        "session:launch",
-        "session:connecting",
-        "session:null",
-        "terminal:completed",
-      ];
+      const turnOne = ["session:launch", "session:null", "terminal:completed"];
       assert.deepEqual(trace(), turnOne);
       // The next turn reuses the running process, so neither its start nor its request is startup.
       assert.isUndefined(harness.runtime.providerSession.startupPhase);
@@ -5000,7 +4996,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerTurnId: lastProviderTurn(harness.events).id,
         requestRuntimeRestart: true,
       });
-      yield* harness.until(() => trace().length >= 5);
+      yield* harness.until(() => trace().length > turnOne.length);
       assert.deepEqual(trace(), [...turnOne, "session:launch"]);
       yield* harness.runtime.startTurn(turn(3));
       assert.equal(harness.processQueues.length, 2);
@@ -5021,7 +5017,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(trace(), [
         ...turnOne,
         "session:launch",
-        "session:connecting",
+        "session:resume",
         "session:null",
         "terminal:completed",
       ]);
@@ -10829,6 +10825,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
+      userSettings: '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400k"}}',
+      threshold: 367_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":400000,"autoCompactEnabled":false}',
       threshold: undefined,
     },
@@ -13183,131 +13185,299 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        const now = yield* DateTime.now;
-        const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
-        if (awaitBackgroundTasks === undefined) {
-          throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
-        }
-        const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
-          claudeSdkFrame({
-            type: "system",
-            subtype: "background_tasks_changed",
-            tasks: tasks.map((taskId) => ({
-              task_id: taskId,
-              task_type: "local_bash",
-              description: taskId,
-            })),
-            uuid,
-            session_id: WAKE_NATIVE_SESSION,
-          });
-        const nextRoster = Effect.fn("nextRoster")(function* (
-          matches: (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => boolean,
-        ) {
-          while (true) {
-            const { providerThread } = yield* Queue.take(harness.providerThreadReceipts);
-            const tasks = providerThread.pendingBackgroundTasks ?? [];
-            if (matches(tasks)) return tasks;
-          }
-        });
-        const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
-          tasks.map((task) => [task.taskId, task.awaited === true]);
+  it.effect("a pending session cron keeps the idle Claude session from being released", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-session-cron-1"),
+          text: "Run this at 00:13.",
+          attachments: [],
+        }),
+      );
+      const cron: SessionCronSummary = {
+        id: "35f28405",
+        schedule: "13 0 * * *",
+        recurring: false,
+        prompt: "Start the overnight task.",
+      };
+      yield* Effect.promise(() =>
+        Promise.all(
+          (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
+            matcher.hooks.map((hook) =>
+              hook(
+                {
+                  hook_event_name: "Stop",
+                  session_id: WAKE_NATIVE_SESSION,
+                  transcript_path: "/tmp/transcript.jsonl",
+                  cwd: "/tmp",
+                  stop_hook_active: false,
+                  session_crons: [cron],
+                },
+                undefined,
+                { signal: new AbortController().signal },
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000013439", result: "Scheduled." }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.isTrue(
+        yield* harness.hasPendingBackgroundWork,
+        "a session cron that has not fired must keep the session from being released",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
-        yield* harness.runtime.startTurn(
+  it.effect.each(["running", "finished before notification"] as const)(
+    "keeps background shell work when the project's repositories change (%s)",
+    (taskState) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          freshQueueOnReopen: true,
+        });
+        const now = yield* DateTime.now;
+        const turn = (
+          ordinal: number,
+          workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+        ) =>
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
             now,
-            attemptId: RunAttemptId.make("attempt-claude-awaited-roster"),
-            text: "Run the tests in the background and the dev server.",
+            attemptId: RunAttemptId.make(`attempt-workspace-background:${ordinal}`),
+            text: `Request ${ordinal}`,
             attachments: [],
+            providerTurnOrdinal: ordinal,
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ...CLAUDE_TEST_RUNTIME_POLICY,
+              ...(workspace === undefined ? {} : { workspace }),
+            }),
+          });
+        yield* harness.runtime.startTurn(
+          turn(1, {
+            folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
+            extraRoots: [],
           }),
         );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          roster([WAKE_TASK_ID, "dev-server"], "00000000-0000-4000-8000-000000000301"),
-        );
-        yield* nextRoster((tasks) => tasks.length === 2);
-
-        const marked = yield* awaitBackgroundTasks({
-          providerThread: harness.providerThread,
-          taskIds: [WAKE_TASK_ID, "already-finished"],
-          awaited: true,
-        });
-        assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
-        assert.deepStrictEqual(
-          marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
-          [
-            [WAKE_TASK_ID, true],
-            ["dev-server", false],
-          ],
-        );
-        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        const originalOptions = harness.getOpenedOptions();
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
+        if (taskState === "finished before notification") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "background_tasks_changed",
+              tasks: [],
+              uuid: "00000000-0000-4000-8000-000000002021",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        assert.deepEqual(
+          (
+            providerThreadRosterEvents(harness.events).at(-1)?.providerThread
+              .pendingBackgroundTasks ?? []
+          ).map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
 
-        // A replacing level rebuilds every entry; the mark must survive it.
-        yield* Queue.offer(
-          harness.sdkMessages,
-          roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000302"),
+        // t3.json now ignores vendor/foo, so discovery returns no folders.
+        const sent = yield* harness.runtime.startTurn(turn(2)).pipe(Effect.result);
+        assert.notInstanceOf(
+          sent._tag === "Failure" ? sent.failure.cause : undefined,
+          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
-        assert.deepStrictEqual(
-          marks(yield* nextRoster((tasks) => tasks[0]?.taskId === "dev-server")),
-          [
-            ["dev-server", false],
-            [WAKE_TASK_ID, true],
-          ],
+        assert.equal(sent._tag, "Success");
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000002022", result: "Understood." }),
         );
-
-        // Once the task leaves the roster, a reused id starts unmarked.
-        yield* Queue.offer(
-          harness.sdkMessages,
-          roster(["dev-server"], "00000000-0000-4000-8000-000000000303"),
+        yield* harness.awaitTerminal(2);
+        assert.deepEqual(
+          (
+            providerThreadRosterEvents(harness.events).at(-1)?.providerThread
+              .pendingBackgroundTasks ?? []
+          ).map((task) => task.taskId),
+          [WAKE_TASK_ID],
         );
-        yield* nextRoster((tasks) => tasks.length === 1);
-        yield* Queue.offer(
-          harness.sdkMessages,
-          roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000304"),
-        );
-        assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
-          ["dev-server", false],
-          [WAKE_TASK_ID, false],
-        ]);
-
-        yield* awaitBackgroundTasks({
-          providerThread: harness.providerThread,
-          taskIds: ["dev-server"],
-          awaited: true,
-        });
-        assert.deepStrictEqual(
-          marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
-          [
-            ["dev-server", true],
-            [WAKE_TASK_ID, false],
-          ],
-        );
-        const released = yield* awaitBackgroundTasks({
-          providerThread: harness.providerThread,
-          taskIds: ["dev-server"],
-          awaited: false,
-        });
-        assert.deepStrictEqual(released.matched, ["dev-server"]);
-        assert.deepStrictEqual(
-          marks(yield* nextRoster((tasks) => !tasks.some((task) => task.awaited === true))),
-          [
-            ["dev-server", false],
-            [WAKE_TASK_ID, false],
-          ],
-        );
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+        assert.lengthOf(harness.offeredMessages, 2);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer,
             McpProviderSessions.layer,
-            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+            NodeServices.layer,
+            NodeCrypto.layer,
           ),
+        ),
+      ),
+  );
+
+  it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+      if (awaitBackgroundTasks === undefined) {
+        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+      }
+      const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: tasks.map((taskId) => ({
+            task_id: taskId,
+            task_type: "local_bash",
+            description: taskId,
+          })),
+          uuid,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const nextRoster = Effect.fn("nextRoster")(function* (
+        matches: (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => boolean,
+      ) {
+        while (true) {
+          const { providerThread } = yield* Queue.take(harness.providerThreadReceipts);
+          const tasks = providerThread.pendingBackgroundTasks ?? [];
+          if (matches(tasks)) return tasks;
+        }
+      });
+      const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
+        tasks.map((task) => [task.taskId, task.awaited === true, task.needsUserAction === true]);
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-awaited-roster"),
+          text: "Run the tests in the background and the dev server.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster([WAKE_TASK_ID, "dev-server"], "00000000-0000-4000-8000-000000000301"),
+      );
+      yield* nextRoster((tasks) => tasks.length === 2);
+
+      const marked = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: [WAKE_TASK_ID, "already-finished"],
+        awaited: true,
+        needsUserAction: true,
+      });
+      assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
+      assert.deepStrictEqual(
+        marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
+        [
+          [WAKE_TASK_ID, true, true],
+          ["dev-server", false, false],
+        ],
+      );
+      // A replacing level rebuilds every entry; the mark must survive it.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000302"),
+      );
+      assert.deepStrictEqual(
+        marks(yield* nextRoster((tasks) => tasks[0]?.taskId === "dev-server")),
+        [
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, true, true],
+        ],
+      );
+      // Off the live roster, it still holds for its wake but no longer asks the user to act.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster(["dev-server"], "00000000-0000-4000-8000-000000000305"),
+      );
+      assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, true, false],
+      ]);
+
+      // Once the task ends, a reused id starts unmarked.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000303" }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000304"),
+      );
+      assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, false, false],
+      ]);
+
+      yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["dev-server"],
+        awaited: true,
+        needsUserAction: true,
+      });
+      yield* nextRoster((tasks) => tasks.some((task) => task.needsUserAction === true));
+      // A plain mark replaces the last one, so the task keeps waiting without asking the user.
+      yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["dev-server"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(
+        marks(
+          yield* nextRoster(
+            (tasks) =>
+              tasks.some((task) => task.awaited === true) &&
+              !tasks.some((task) => task.needsUserAction === true),
+          ),
+        ),
+        [
+          ["dev-server", true, false],
+          [WAKE_TASK_ID, false, false],
+        ],
+      );
+      const released = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["dev-server"],
+        awaited: false,
+      });
+      assert.deepStrictEqual(released.matched, ["dev-server"]);
+      assert.deepStrictEqual(
+        marks(yield* nextRoster((tasks) => !tasks.some((task) => task.awaited === true))),
+        [
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, false, false],
+        ],
+      );
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
     ),

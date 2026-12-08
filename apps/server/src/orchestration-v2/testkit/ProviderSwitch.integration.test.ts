@@ -3933,7 +3933,7 @@ describe("orchestration v2 provider switching", () => {
             }
             yield* worker.drain();
             yield* waitForIdle(freshThreadId);
-            assert.deepEqual(yield* Ref.get(closedSessions), queued ? [] : [firstSession.id]);
+            assert.deepEqual(yield* Ref.get(closedSessions), [firstSession.id]);
             yield* Ref.set(backgroundWork, false);
             yield* send("delta", CODEX_MODEL_SELECTION);
             yield* worker.drain();

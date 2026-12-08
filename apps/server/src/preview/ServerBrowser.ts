@@ -976,6 +976,7 @@ const make = Effect.gen(function* () {
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
       void recordFrameCopies(tab, frame);
     });
+    if (adopted) void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // An adopted popup's frames may have loaded before the tab listened.
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
     page.on("requestfailed", (request) => {
@@ -1424,6 +1425,7 @@ const make = Effect.gen(function* () {
     await runPromise(
       openTab({
         threadId: opener.threadId,
+        openerTabId: opener.tabId,
         ...(/^https?:/i.test(url) ? { url } : {}),
         runtime: "server",
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
@@ -1788,6 +1790,9 @@ const make = Effect.gen(function* () {
     return run;
   };
 
+  const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) =>
+    Math.max(1, Math.round((tab.page.viewportSize()?.width ?? fallback) / tab.zoomFactor));
+
   const startRecording = (tab: ServerTab, viewerId: string | null = null): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
       if (tab.recording) {
@@ -1807,7 +1812,7 @@ const make = Effect.gen(function* () {
         await encoder.evaluate(
           ([data, width]) =>
             (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-          [firstFrame, tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width] as const,
+          [firstFrame, recordingCssWidth(tab)] as const,
         );
         const opened = await tab.page.context().newCDPSession(tab.page);
         session = opened;
@@ -1836,7 +1841,7 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
-          const cssWidth = tab.page.viewportSize()?.width ?? frame.metadata.deviceWidth;
+          const cssWidth = recordingCssWidth(tab, frame.metadata.deviceWidth);
           const delivering = framesInFlight.size > 0;
           pendingFrame = [frame.data, cssWidth];
           if (delivering) return;
@@ -1946,10 +1951,7 @@ const make = Effect.gen(function* () {
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                [
-                  finalFrame,
-                  tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width,
-                ] as const,
+                [finalFrame, recordingCssWidth(tab)] as const,
               )
               .catch(constVoid);
           }
@@ -2295,11 +2297,7 @@ const make = Effect.gen(function* () {
     }
     const agentSessionId = request.agentSessionId!;
 
-    if (
-      READ_OPERATIONS.has(request.operation) &&
-      tab.control.agentId !== agentSessionId &&
-      !tab.control.agentCanActNow(agentSessionId)
-    ) {
+    if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
       return tab.control.observe(async () => {
         if (tab.dialog)
           throw new BrowserControlInterrupted(

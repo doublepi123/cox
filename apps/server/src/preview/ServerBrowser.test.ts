@@ -1205,11 +1205,32 @@ it.live(
         finish.resolve({ result: { value: "finished" } });
         expect(yield* Fiber.join(running)).toBe("finished");
         yield* Fiber.join(takeover);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
+        const observed = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const observedRef = /\[ref=([^\]]+)\]/.exec(String(observed.accessibilityTree))![1]!;
         yield* viewer.input({ type: "releaseControl" });
-        const stale = yield* broker
-          .invoke<void>({ scope, tabId, operation: "click", input: { locator: `aria-ref=${ref}` } })
-          .pipe(Effect.flip);
-        expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
+        for (const staleRef of [ref, observedRef]) {
+          const stale = yield* broker
+            .invoke<void>({
+              scope,
+              tabId,
+              operation: "click",
+              input: { locator: `aria-ref=${staleRef}` },
+            })
+            .pipe(Effect.flip);
+          expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
+        }
         expect(contexts[0]!.page.locator).not.toHaveBeenCalled();
         expect(
           yield* broker.invoke({
@@ -2960,6 +2981,27 @@ it.live("failed session and browser launches release capacity, as does closing a
         input: {},
       });
       expect(status.tabs).toHaveLength(8);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a popup that loaded before it was adopted reports success", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* browser.attachViewer(viewerInput(opened.tabId, true));
+      const events = yield* manager.subscribeEvents;
+      const popup = makeContext().page;
+      yield* Effect.promise(() => popup.goto("http://localhost:5173/popup"));
+      contexts[0]!.page.emit("popup", popup);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || event.snapshot.navStatus._tag !== "Success")
+        event = yield* PubSub.take(events);
+      expect(event.snapshot.openerTabId).toBe(opened.tabId);
+      expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
     }),
   ).pipe(Effect.provide(layer)),
 );

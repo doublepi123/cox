@@ -377,7 +377,7 @@ const make = Effect.gen(function* () {
   );
 
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
-    function* (worktreePath: string) {
+    function* (worktreePath: string, nestedCheckouts: ReadonlySet<string> = new Set()) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
       const pending = [root];
@@ -422,7 +422,8 @@ const make = Effect.gen(function* () {
           for (const name of result.names) {
             const child = path.join(result.target, name);
             if (!inside(root, child)) return null;
-            pending.push(child);
+            if (!nestedCheckouts.has(path.relative(root, child).split(path.sep).join("/")))
+              pending.push(child);
           }
         }
       }
@@ -1144,20 +1145,18 @@ const make = Effect.gen(function* () {
         const taskFolder = yield* taskFolders.find(worktreePath);
         const guardedPath = taskFolder?.root ?? worktreePath;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        // A thread bound to the folder root shares every checkout in it; a nested thread only
-        // shares with other bindings of the same checkout or the root.
         const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
-          taskFolder === null
-            ? Effect.succeed(0)
-            : Effect.succeed(
-                keys.filter(
-                  (key) =>
-                    key !== worktreePath &&
-                    (inside(taskFolder.root, key) ||
-                      key === taskFolder.root ||
-                      (worktreePath !== taskFolder.root && key === taskFolder.root)),
-                ).length,
-              );
+          Effect.filter(keys, (key) => {
+            if (pathKey(key) === pathKey(worktreePath)) return Effect.succeed(false);
+            const occupies = (candidate: string) =>
+              pathKey(candidate) === pathKey(guardedPath) || inside(guardedPath, candidate);
+            return occupies(key)
+              ? Effect.succeed(true)
+              : fs.realPath(key).pipe(
+                  Effect.map(occupies),
+                  Effect.orElseSucceed(() => false),
+                );
+          }).pipe(Effect.map((nested) => nested.length));
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
 
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
@@ -1225,9 +1224,16 @@ const make = Effect.gen(function* () {
           const latestProjects = yield* projectStore.listShells();
           if (yield* containsProjectRoot(guardedPath, [project, ...latestProjects]))
             return "contains a project checkout";
-          const latest = (yield* projections.getThreadWorktreePaths({
-            includeArchived: true,
-          })).filter((entry) => path.resolve(entry.worktreePath) === worktreePath);
+          const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+          if (
+            (yield* threadsElsewhereInFolder(
+              bindings.map((entry) => path.resolve(entry.worktreePath)),
+            )) > 0
+          )
+            return "shared worktree changed since check";
+          const latest = bindings.filter(
+            (entry) => path.resolve(entry.worktreePath) === worktreePath,
+          );
           if (hasTerminal(guardedPath)) return waitForStop("open terminal");
           if (latest.some((binding) => pendingSettleScripts.has(binding.threadId)))
             return waitForStop("settle script is queued");
@@ -1332,10 +1338,24 @@ const make = Effect.gen(function* () {
             forget: deleted,
             projectCommands: "permitted",
             inspect: Effect.fnUntraced(
-              function* (checkout) {
+              function* (checkout, phase) {
+                const nested = new Set(
+                  taskFolder.repositories
+                    .filter((other) => inside(checkout.worktreePath, other.worktreePath))
+                    .map((other) =>
+                      path
+                        .relative(checkout.worktreePath, other.worktreePath)
+                        .split(path.sep)
+                        .join("/"),
+                    ),
+                );
                 const changed = yield* branchChanged(checkout.worktreePath, undefined);
                 if (changed) return { keep: "repository or branch changed", force: false };
-                const keepReason = yield* localChangesReason(checkout.worktreePath, settings);
+                const keepReason = yield* localChangesReason(
+                  checkout.worktreePath,
+                  settings,
+                  nested,
+                );
                 if (keepReason !== null) return { keep: keepReason, force: false };
                 if (projectHead !== null) {
                   const unshipped = yield* unshippedReason(taskFolder, checkout, projectHead);
@@ -1351,7 +1371,10 @@ const make = Effect.gen(function* () {
                 );
                 checkoutBytes.set(
                   checkout.worktreePath,
-                  yield* measureWorktree(checkout.worktreePath),
+                  yield* measureWorktree(
+                    checkout.worktreePath,
+                    phase === "teardown" ? nested : undefined,
+                  ),
                 );
                 const afterMeasure = yield* settingsService.getSettings;
                 if (
@@ -1361,7 +1384,20 @@ const make = Effect.gen(function* () {
                   !Equal.equals(resolveWorktreeCleanup(afterMeasure, thread.projectId), settings)
                 )
                   return { keep: "settings changed since check", force: false };
-                return { keep: yield* blockedSinceCheck(), force: false };
+                const blocked = yield* blockedSinceCheck();
+                if (blocked !== null) return { keep: blocked, force: false };
+                const submodules = yield* submoduleRemoval(checkout.worktreePath, settings);
+                if (submodules.reason !== null) return { keep: submodules.reason, force: false };
+                const force =
+                  submodules.force || (yield* nestedGitlinksOnly(checkout.worktreePath, nested));
+                if (phase === "remove" && settings.worktreeKeepWhen === "tracked-changes" && !force)
+                  yield* cleanupGit(checkout.worktreePath, ["clean", "-fdx"], "git clean");
+                return {
+                  keep: force
+                    ? yield* localChangesReason(checkout.worktreePath, settings, nested)
+                    : null,
+                  force,
+                };
               },
               Effect.orElseSucceed(() => ({ keep: "could not inspect repository", force: false })),
             ),

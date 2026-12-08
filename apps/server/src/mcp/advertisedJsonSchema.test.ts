@@ -88,3 +88,12 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("items");
   }
 });
+
+it("advertises null for cox_queue beforeRunId, which moves a queued message to the end", () => {
+  const schema = advertisedJsonSchema(ThreadToolkit.tools.cox_queue) as {
+    properties: Record<string, unknown>;
+  };
+  expect(schema.properties.beforeRunId).toEqual({
+    anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});

@@ -742,9 +742,7 @@ const make = Effect.gen(function* () {
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
           if (
-            (!replaceTarget ||
-              (replaceTarget.command === rule.command &&
-                DEFAULT_KEYBINDINGS.some((entry) => isSameKeybindingRule(entry, replaceTarget)))) &&
+            (!replaceTarget || replaceTarget.command === rule.command) &&
             !customConfig.some((entry) => entry.command === rule.command) &&
             decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
           ) {

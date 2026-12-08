@@ -56,6 +56,7 @@ import {
   makeAntigravityAcpRuntime,
   antigravityServesCox,
   OPEN_MODEL_ACCESS_RELEASE,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -269,7 +270,9 @@ export const AntigravityDriver: ProviderDriver<
     let rejectedRuntime: { readonly identity: string; readonly version: string } | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner">,
+      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner"> & {
+        readonly profileMcpLogFile?: string;
+      },
       observeExternalVersion = false,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -315,8 +318,24 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      const { profileMcpLogFile, ...runtimeInput } = input;
+      const logFile =
+        profileMcpLogFile === undefined
+          ? undefined
+          : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((names) =>
+                names.length === 0
+                  ? Effect.undefined
+                  : fileSystem
+                      .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+                      .pipe(Effect.as(profileMcpLogFile)),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
       const runtime = yield* makeAntigravityAcpRuntime({
-        ...input,
+        ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn: buildAntigravityAcpSpawnInput({
@@ -325,6 +344,7 @@ export const AntigravityDriver: ProviderDriver<
           cwd: input.cwd,
           baseEnv: processEnvironment,
           auth,
+          logFile,
         }),
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {

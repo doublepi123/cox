@@ -614,6 +614,7 @@ export const layerWithOptions = (
         Math.max(
           1,
           options.idleTimeoutMs ??
+            runtime.idleTimeoutMs ??
             ((runtime.canResumeAfterRestart ??
             runtime.providerSession.capabilities.threads.exposesNativeThreadId)
               ? DEFAULT_IDLE_TIMEOUT_MS

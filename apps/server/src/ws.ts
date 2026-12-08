@@ -368,7 +368,10 @@ export const withLateEditorConfig = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly settledScratchRoot?: Effect.Effect<Option.Option<string>>;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
@@ -389,7 +392,15 @@ export const withLateEditorConfig = <E, R>(
     Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
 
-  return Stream.merge(liveUpdates, lateEditorConfig).pipe(
+  const lateScratch =
+    config.scratchWorkspaceRoot === undefined && options?.settledScratchRoot
+      ? Stream.fromEffect(options.settledScratchRoot).pipe(
+          Stream.catchCause(() => Stream.empty),
+          Stream.filter(Option.isSome),
+          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+        )
+      : Stream.empty;
+  return Stream.merge(liveUpdates, Stream.merge(lateEditorConfig, lateScratch)).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
@@ -410,6 +421,10 @@ export const withLateEditorConfig = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
+          }
+          case "scratchRootResolved": {
+            const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
@@ -4109,7 +4124,10 @@ export const layerWsRpc = (
                     resolveFileManagerRevealKind: () =>
                       externalLauncher.resolveSettledFileManagerRevealKind(),
                   },
-                  { discoveryDeltas: input.discoveryDeltas === true },
+                  {
+                    discoveryDeltas: input.discoveryDeltas === true,
+                    settledScratchRoot: managedFolders.settledScratchRoot,
+                  },
                 ),
               );
               return keybindingsOverridesOnly || modelCapabilityProfiles || sparseSettings

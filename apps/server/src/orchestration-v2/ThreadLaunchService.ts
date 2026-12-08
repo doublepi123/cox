@@ -570,6 +570,7 @@ const make = Effect.gen(function* () {
               ...(message.context ? { context: message.context } : {}),
               modelSelection,
               projectId: input.projectId,
+              responseTimeout: "15 seconds",
             })
             .pipe(
               Effect.map((result) => ({
@@ -588,7 +589,6 @@ const make = Effect.gen(function* () {
           initialMessage === undefined
             ? null
             : yield* generateBranchNameFor(project.workspaceRoot, initialMessage).pipe(
-                Effect.timeout("15 seconds"),
                 Effect.tapError((cause) =>
                   Effect.logWarning("Worktree name recommendation failed", { threadId, cause }),
                 ),
@@ -1063,6 +1063,7 @@ const make = Effect.gen(function* () {
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
+    reservation: CommandId = input.commandId,
   ) {
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const releaseWorkspace =
@@ -1105,7 +1106,7 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.ignoreCause,
-      Effect.ensuring(Effect.andThen(releaseWorkspace, releasePreparation(input.commandId))),
+      Effect.ensuring(Effect.andThen(releaseWorkspace, releasePreparation(reservation))),
       Effect.forkIn(preparationScope),
     );
   });
@@ -1326,7 +1327,13 @@ const make = Effect.gen(function* () {
         const runIsPreparing =
           runId !== null &&
           projection.runs.some((run) => run.id === runId && run.status === "preparing");
-        const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : runIsPreparing;
+        const resumesEmptyWorktree =
+          runId === null &&
+          Option.isSome(launchReceipt) &&
+          workspaceStrategy.type === "worktree" &&
+          projection.thread.worktreePath === null;
+        const shouldSchedule =
+          runId !== null ? runIsPreparing : Option.isNone(launchReceipt) || resumesEmptyWorktree;
         const boundWorktreePath = projection.thread.worktreePath;
         const acceptedPreparation = projection.runs.find(
           (run) => run.id === runId,
@@ -1349,6 +1356,14 @@ const make = Effect.gen(function* () {
           const ownsPreparation = yield* reservePreparation(input.commandId);
           if (ownsPreparation) {
             yield* Effect.gen(function* () {
+              if (resumesEmptyWorktree) {
+                const latest = yield* threads
+                  .getThreadShell(threadId)
+                  .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+                if (latest?.worktreePath !== null) {
+                  return yield* releasePreparation(input.commandId);
+                }
+              }
               const preparationStillRequired =
                 runId === null
                   ? true
@@ -1376,10 +1391,19 @@ const make = Effect.gen(function* () {
                         projection.thread,
                         messages.find((message) => message.id === accepted?.userMessageId),
                       );
+                const preparationCommandId = resumesEmptyWorktree
+                  ? CommandId.make(input.commandId + ":resume:" + (yield* randomUuidV4))
+                  : input.commandId;
                 yield* schedulePreparation(
-                  { ...input, ...askedBy, workspaceStrategy: preparationStrategy },
+                  {
+                    ...input,
+                    commandId: preparationCommandId,
+                    ...askedBy,
+                    workspaceStrategy: preparationStrategy,
+                  },
                   threadId,
                   runId,
+                  input.commandId,
                 );
               } else {
                 yield* releasePreparation(input.commandId);

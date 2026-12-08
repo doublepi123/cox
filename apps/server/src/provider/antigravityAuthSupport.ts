@@ -571,13 +571,18 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
     args:
       input.installation.harnessPath === null
-        ? ["acp"]
-        : [...(input.profile.platform === "linux" ? ["--uid="] : []), "--alsologtostderr"],
+        ? ["acp", ...(input.logFile === undefined ? [] : ["--log-file", input.logFile])]
+        : [
+            ...(input.profile.platform === "linux" ? ["--uid="] : []),
+            "--alsologtostderr",
+            ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
+          ],
     cwd: input.cwd,
     env: {
       ...antigravityEnvironment(

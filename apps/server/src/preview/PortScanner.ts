@@ -27,6 +27,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
+import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 
@@ -530,7 +531,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
-  const listenerDiscovery = (yield* HostProcess.Environment)[PORT_DISCOVERY_ENV] !== "0";
+  const hostEnvironment = yield* HostProcess.Environment;
+  const listenerDiscovery = hostEnvironment[PORT_DISCOVERY_ENV] !== "0";
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const stateRef = yield* Ref.make<ScannerState>({
     listeners: new Map(),
@@ -607,49 +609,74 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 { concurrency: 16 },
               ),
             )
-          : yield* Effect.gen(function* () {
-              const readCommandLines = (withEnvironment: boolean) =>
-                processRunner.run({
-                  command: "ps",
-                  args: [
-                    ...(withEnvironment ? ["-E"] : []),
-                    "-ww",
-                    "-o",
-                    "pid=,command=",
-                    "-p",
-                    unread.join(","),
-                  ],
-                  timeout: Duration.millis(PS_TIMEOUT_MS),
-                  maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-                });
-              const [withEnvironment, argumentsOnly] = yield* Effect.all(
-                [readCommandLines(true), readCommandLines(false)],
-                { concurrency: 2 },
-              );
-              if (exitedWithError(withEnvironment) || exitedWithError(argumentsOnly)) {
-                agentScanPending = true;
-                return new Map();
-              }
-              const combined = parsePsCommandLines(withEnvironment.stdout);
-              const threads = new Map<number, ThreadId | null>();
-              // macOS prints the launch environment after the arguments. Only the suffix counts.
-              for (const [pid, command] of parsePsCommandLines(argumentsOnly.stdout)) {
-                const line = combined.get(pid);
-                if (line === undefined || (line !== command && !line.startsWith(command + " ")))
-                  continue;
-                const value = AGENT_THREAD_ASSIGNMENT.exec(line.slice(command.length))?.[1];
-                threads.set(
-                  pid,
-                  value && !DEVTOOLS_PORT_ARGUMENT.test(command) ? ThreadId.make(value) : null,
+          : hostPlatform === "win32"
+            ? yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
+                processRunner,
+                hostEnvironment,
+                unread,
+                AGENT_THREAD_ENV,
+              ).pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.map((processes) => {
+                  if (processes === null) {
+                    agentScanPending = true;
+                    return new Map<number, ThreadId | null>();
+                  }
+                  return new Map(
+                    [...processes].map(([pid, { parentPid, value, commandLine }]) => [
+                      pid,
+                      value &&
+                      parentPid !== process.pid &&
+                      !DEVTOOLS_PORT_ARGUMENT.test(commandLine)
+                        ? ThreadId.make(value)
+                        : null,
+                    ]),
+                  );
+                }),
+              )
+            : yield* Effect.gen(function* () {
+                const readCommandLines = (withEnvironment: boolean) =>
+                  processRunner.run({
+                    command: "ps",
+                    args: [
+                      ...(withEnvironment ? ["-E"] : []),
+                      "-ww",
+                      "-o",
+                      "pid=,command=",
+                      "-p",
+                      unread.join(","),
+                    ],
+                    timeout: Duration.millis(PS_TIMEOUT_MS),
+                    maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+                  });
+                const [withEnvironment, argumentsOnly] = yield* Effect.all(
+                  [readCommandLines(true), readCommandLines(false)],
+                  { concurrency: 2 },
                 );
-              }
-              return threads;
-            }).pipe(
-              Effect.orElseSucceed(() => {
-                agentScanPending = true;
-                return new Map();
-              }),
-            );
+                if (exitedWithError(withEnvironment) || exitedWithError(argumentsOnly)) {
+                  agentScanPending = true;
+                  return new Map();
+                }
+                const combined = parsePsCommandLines(withEnvironment.stdout);
+                const threads = new Map<number, ThreadId | null>();
+                // macOS prints the launch environment after the arguments. Only the suffix counts.
+                for (const [pid, command] of parsePsCommandLines(argumentsOnly.stdout)) {
+                  const line = combined.get(pid);
+                  if (line === undefined || (line !== command && !line.startsWith(command + " ")))
+                    continue;
+                  const value = AGENT_THREAD_ASSIGNMENT.exec(line.slice(command.length))?.[1];
+                  threads.set(
+                    pid,
+                    value && !DEVTOOLS_PORT_ARGUMENT.test(command) ? ThreadId.make(value) : null,
+                  );
+                }
+                return threads;
+              }).pipe(
+                Effect.orElseSucceed(() => {
+                  agentScanPending = true;
+                  return new Map();
+                }),
+              );
     const next = new Map<number, ThreadId | null>();
     for (const pid of pids) {
       const threadId = cached.has(pid) ? cached.get(pid) : read.get(pid);
@@ -991,6 +1018,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return withoutLsof ?? emptyUnixScanResult();
   });
 
+  const readWindowsListeners = Effect.gen(function* () {
+    const netstat = windowsSystem32Path(hostEnvironment, "netstat.exe");
+    const runNetstat = (protocol: "tcp" | "tcpv6") =>
+      processRunner.run({
+        command: netstat,
+        args: ["-ano", "-p", protocol],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: WINDOWS_NETSTAT_MAX_OUTPUT_BYTES,
+      });
+    return yield* Effect.all([runNetstat("tcp"), runNetstat("tcpv6")], {
+      concurrency: 2,
+    }).pipe(
+      // Failed queries can hide other IPv4/IPv6 listeners on the port; fall back to configured URLs.
+      Effect.map(([tcp4, tcp6]) =>
+        exitedWithError(tcp4) || exitedWithError(tcp6) ? null : `${tcp4.stdout}\n${tcp6.stdout}`,
+      ),
+    );
+  });
+
   // Routine polling helpers share operation/probe spans instead of tracing every tick.
   const scanUnlocked = Effect.fnUntraced(function* (configuredUrls: ReadonlyArray<string>) {
     if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
@@ -1010,22 +1056,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       agentsPossible ? withAgentOwners(terminalOwners, pids) : Effect.succeed(terminalOwners);
     if (hostPlatform === "win32") {
       const recoverWindowsProbeFailure = recoverProcessProbeFailure("windows-listeners");
-      const netstat = windowsSystem32Path(yield* HostProcess.Environment, "netstat.exe");
-      const runNetstat = (protocol: "tcp" | "tcpv6") =>
-        processRunner.run({
-          command: netstat,
-          args: ["-ano", "-p", protocol],
-          timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
-          maxOutputBytes: WINDOWS_NETSTAT_MAX_OUTPUT_BYTES,
-        });
-      const listeners = yield* Effect.all([runNetstat("tcp"), runNetstat("tcpv6")], {
-        concurrency: 2,
-      }).pipe(
-        // Failed queries can hide other IPv4/IPv6 listeners on the port; fall back to configured URLs.
-        Effect.map(([tcp4, tcp6]) =>
-          exitedWithError(tcp4) || exitedWithError(tcp6)
-            ? null
-            : parseWindowsListenerOutput(`${tcp4.stdout}\n${tcp6.stdout}`, terminalOwners),
+      const listeners = yield* readWindowsListeners.pipe(
+        Effect.map((output) =>
+          output === null ? null : parseWindowsListenerOutput(output, terminalOwners),
         ),
         Effect.catchTags({
           ProcessSpawnError: recoverWindowsProbeFailure,
@@ -1053,7 +1086,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
   )(function* (threadIds) {
-    if (threadIds.size === 0 || !listenerDiscovery || hostPlatform === "win32") return false;
+    if (threadIds.size === 0 || !listenerDiscovery) return false;
     return yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const state = yield* Ref.get(stateRef);
@@ -1062,9 +1095,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         yield* clearOwnerCaches;
         // Inspect per-PID owners before presentation port deduplication so two listeners sharing
         // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
-        const { owners } = yield* scanUnixListeners((pids) =>
-          withAgentOwners(terminalOwners, pids),
-        );
+        const resolveOwners = (pids: ReadonlyArray<number>) =>
+          withAgentOwners(terminalOwners, pids);
+        const owners =
+          hostPlatform === "win32"
+            ? yield* readWindowsListeners.pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.flatMap((output) =>
+                  resolveOwners([
+                    ...new Set(
+                      (output ?? "").split(/\r?\n/).flatMap((line) => {
+                        const pid = parseWindowsListenerLine(line)?.pid;
+                        return pid == null ? [] : [pid];
+                      }),
+                    ),
+                  ]),
+                ),
+              )
+            : (yield* scanUnixListeners(resolveOwners)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),

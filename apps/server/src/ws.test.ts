@@ -4610,3 +4610,22 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
     ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
+
+it.effect("sends the recovered scratch workspace to the client", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({}),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { settledScratchRoot: Effect.succeedSome("/cox/scratch") },
+    ).pipe(Stream.runCollect);
+    assert.lengthOf(events, 1);
+    assert.deepInclude(events[0], {
+      type: "snapshot",
+      config: snapshotConfig({ scratchWorkspaceRoot: "/cox/scratch" }),
+    });
+  }),
+);

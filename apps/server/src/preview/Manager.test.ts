@@ -232,6 +232,34 @@ it.layer(layer)("PreviewManager", (it) => {
       }),
   );
 
+  it.effect("failed events carry the current Back/Forward availability", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
+      const collector = yield* collectEvents;
+
+      yield* manager.reportStatus({
+        threadId,
+        tabId: opened.tabId,
+        serverControlled: true,
+        navStatus: {
+          _tag: "LoadFailed",
+          url: "http://localhost:5173/",
+          title: "",
+          code: -2,
+          description: "Page crashed",
+        },
+        canGoBack: false,
+        canGoForward: true,
+      });
+
+      const events = yield* collector.drain;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "failed", canGoBack: false, canGoForward: true });
+    }),
+  );
+
   it.effect("gives every tab in a batch close its own monotonic revision", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();

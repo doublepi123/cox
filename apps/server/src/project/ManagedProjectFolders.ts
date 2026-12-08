@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -97,6 +98,8 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
+    /** Like scratchRoot, but waits out failed Git checks until Git answers. */
+    readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -203,6 +206,12 @@ function describeCommitFailure(stderr: string): string {
   return lines.at(-1) ?? "Git could not make the first commit.";
 }
 
+const settledProbeRetry = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+  ),
+);
+
 const isVcsProcessSpawnError = Schema.is(VcsProcessSpawnError);
 
 const isGitMissing = (error: GitManagerServiceError) =>
@@ -255,16 +264,23 @@ const make = Effect.gen(function* () {
       Effect.map((isRepository) =>
         isRepository ? Option.none<string>() : Option.some(path.resolve(config.baseDir, "scratch")),
       ),
-      Effect.catchCause((cause) =>
-        Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(Option.none<string>()),
-      ),
     ),
     Exit.match({
       onSuccess: (root) => (Option.isSome(root) ? Duration.infinity : Duration.zero),
       onFailure: () => Duration.zero,
     }),
   );
-  const scratchRoot = probe.pipe(Effect.onInterrupt(() => invalidate));
+  const handleProbeFailure = (cause: Cause.Cause<unknown>) =>
+    Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(Option.none<string>());
+  const scratchRoot = probe.pipe(
+    Effect.catchCause(handleProbeFailure),
+    Effect.onInterrupt(() => invalidate),
+  );
+  const settledScratchRoot = probe.pipe(
+    Effect.retry({ schedule: settledProbeRetry }),
+    Effect.catchCause(handleProbeFailure),
+    Effect.onInterrupt(() => invalidate),
+  );
 
   const makeScratchFolder = (folder: string) =>
     fileSystem
@@ -488,6 +504,7 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
+    settledScratchRoot,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

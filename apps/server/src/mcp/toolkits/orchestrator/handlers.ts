@@ -75,6 +75,7 @@ const handlers = {
           threadId: caller.thread.threadId,
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
+          needsUserAction: input.needsUserAction === true,
         })
         .pipe(
           Effect.mapError(
@@ -83,7 +84,7 @@ const handlers = {
                 code:
                   cause.reason === "unmatched"
                     ? "task_not_found"
-                    : cause.reason === "unsupported"
+                    : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,
@@ -200,6 +201,15 @@ const handlers = {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.interruptThread(scope, input);
+      }),
+  ),
+  cox_thread_force_stop: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.forceStopThread(scope, input);
       }),
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;

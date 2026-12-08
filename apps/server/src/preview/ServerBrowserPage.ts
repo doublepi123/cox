@@ -1104,7 +1104,7 @@ export const select = async (
       element.tagName === "SELECT"
         ? (({ multiple, options }) => ({
             multiple,
-            options: Array.from(options, ({ value, label }) => ({ value, label: label.trim() })),
+            options: Array.from(options, ({ value, label }) => ({ value, label })),
           }))(
             element as unknown as {
               multiple: boolean;
@@ -1127,15 +1127,19 @@ export const select = async (
     );
   }
   const values = input.values.map((entry) => {
-    if (selection.options.some((option) => option.value === entry)) return entry;
-    const matches = selection.options.filter((option) => option.label === entry.trim());
+    if (selection.options.some((option) => option.value === entry)) return { value: entry };
+    const exact = selection.options.filter((option) => option.label === entry);
+    const matches =
+      exact.length > 0
+        ? exact
+        : selection.options.filter((option) => option.label.trim() === entry.trim());
     if (matches.length > 1) {
       throw new ServerBrowserOperationError(
         "PreviewAutomationExecutionError",
         "The label matches more than one option. Use its exact value; no option was changed.",
       );
     }
-    return matches[0]?.value ?? entry;
+    return matches[0] ?? { value: entry };
   });
   const remaining = deadline - Date.now();
   if (remaining <= 0) {

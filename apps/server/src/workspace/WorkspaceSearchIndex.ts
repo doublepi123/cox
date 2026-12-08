@@ -312,6 +312,19 @@ function foldAsciiAndCapitals(query: string): string {
 
 const ASCII_WORD = /^\w+$/;
 const BARE_WORD = /^[\p{Letter}\p{Mark}\p{Number}_]+$/u;
+const REGEX_ASSERTIONS_ONLY = /^(?:[$^]|\\[AbBz])*$/;
+const REGEX_WORD_BRANCH = /^(?:[\p{Letter}\p{Mark}\p{Number}_]\+?)+$/u;
+
+function simplifyWholeWordRegex(query: string): string | undefined {
+  const branches = query.split("|").filter((branch) => !REGEX_ASSERTIONS_ONLY.test(branch));
+  if (branches.length > 1 && branches.every((branch) => BARE_WORD.test(branch))) {
+    // fff picks the first alternative before the whole-word filter can reject a prefix.
+    return branches.sort((left, right) => right.length - left.length).join("|");
+  }
+  return branches.every((branch) => REGEX_WORD_BRANCH.test(branch))
+    ? branches.join("|")
+    : undefined;
+}
 
 // fff's regexes search bytes and have no lookaround, so the edges of a non-ASCII word are spelled
 // out: the line's edge, a character that is not a word character, or bytes that are not UTF-8.
@@ -385,17 +398,45 @@ function buildWholeWordPrefilter(
   return { pattern, word: new RegExp(word, "gu"), exact: pattern };
 }
 
-// A regex hit is a whole word when each edge is the line's edge, a word boundary, or a
-// non-word character on both sides, as `isWholeWordRange` takes it.
-function buildWholeWordRegex(searchQuery: string): string {
+// Patterns that only match word characters need the exact outer boundaries. Other patterns can
+// match punctuation at either edge, so include the native boundary assertion for those matches.
+function buildWholeWordRegex(searchQuery: string, wordOnly: boolean): string {
+  if (wordOnly) return `${WORD_START}(?:${searchQuery})${WORD_END}`;
   return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
+}
+
+// Edges for the search itself, so lines that hold the regex only inside longer words do not use up
+// a file's 100 matches. They are zero-width, so the ranges fff reports stay the regex's own, and
+// they fail only between two ASCII word characters: every edge the JS word check takes passes, and
+// that check still decides on a neighbour that is not ASCII.
+const REGEX_WORD_START = String.raw`(?-u:\b{start-half}|\b)`;
+const REGEX_WORD_END = String.raw`(?-u:\b{end-half}|\b)`;
+
+// fff takes filter words (`*.ts`, `!dist`, `src/`, `{a,b}.ts`, `type:rust`) out of a query word by
+// word before it compiles the rest. Wrapping changes the first and last word, so a query is wrapped
+// only when both are search text either way. A word that starts with a backslash is never a filter
+// to fff, hence the leading `\x00{0}`, which matches nothing.
+function buildWholeWordRegexPrefilter(searchQuery: string): string | undefined {
+  // Rust and JS disagree on whether U+0085 and U+FEFF are whitespace. With the `x` flag, a `#`
+  // comment would take in the closing edge.
+  if (/[\u0085\uFEFF]|\(\?[A-Za-z-]*x/.test(searchQuery)) return undefined;
+  const words = searchQuery.trim().split(/\s+/);
+  const isFilterWord = (word: string) => {
+    const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+    return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
+  };
+  const last = words.at(-1)!;
+  if (isFilterWord(words[0]!) || isFilterWord(last)) return undefined;
+  // The wrapped last word ends in the edge's braces, which would make a glob of `{2,`.
+  if (words.length > 1 && /\{.*,/s.test(last)) return undefined;
+  return String.raw`\x00{0}${REGEX_WORD_START}(?:${words.join(" ")})${REGEX_WORD_END}`;
 }
 
 // fff cuts `lineContent` at this many bytes, at a character boundary, and reports no ranges past it.
 const FFF_LINE_PREVIEW_BYTES = 512;
 
 function mayHaveMoreLineContent(line: string): boolean {
-  return Buffer.byteLength(line) > FFF_LINE_PREVIEW_BYTES - 4;
+  return Buffer.byteLength(line) >= FFF_LINE_PREVIEW_BYTES - UTF8_MAX_TRAILING_BYTES;
 }
 
 // The JS word check decides, on every hit in the line.
@@ -1789,6 +1830,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(
     "WorkspaceSearchIndex.searchContents",
   )(function* (input) {
+    const wordRegex =
+      input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
+    if (wordRegex === "") return { matches: [], truncated: false };
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
@@ -1813,7 +1857,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wholeWordPrefilter = buildWholeWordPrefilter(input);
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? { searchQuery: wholeWordPrefilter.pattern, regexMode: true }
-      : buildContentSearchQuery(input);
+      : buildContentSearchQuery(wordRegex === undefined ? input : { ...input, query: wordRegex });
     const nativeWholeWordRegex =
       input.wholeWord &&
       input.useRegex &&
@@ -1824,6 +1868,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       searchQuery = `${input.caseSensitive ? "" : "(?i)"}\\b(?:${input.query})\\b`;
     }
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
+    // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
+    // It reports an invalid one whenever it returns lines for it.
+    let wordQuery =
+      regexMode && input.wholeWord && !wholeWordPrefilter
+        ? buildWholeWordRegexPrefilter(searchQuery)
+        : undefined;
+    if (wordQuery !== undefined) {
+      const typedOpts: GrepOptions = {
+        mode: "regex",
+        smartCase: false,
+        maxMatchesPerFile: 1,
+        pageSize: 1,
+        timeBudgetMs: CONTENT_SEARCH_TIME_BUDGET_MS,
+      };
+      const typed = yield* runSearch(input.query, input.limit, "grep", () =>
+        typeof finder.grepAsync === "function"
+          ? finder.grepAsync(searchQuery, typedOpts)
+          : Promise.resolve(finder.grep(searchQuery, typedOpts)),
+      );
+      if (typed.regexFallbackError !== undefined) wordQuery = undefined;
+      else if (typed.items.length === 0 && typed.nextCursor === null) {
+        return { matches: [], truncated: false };
+      }
+    }
     // Grep cursors advance per file; whole-word filtering needs enough raw candidates before advancing.
     const rawPageSize = input.wholeWord
       ? Math.max(input.limit, CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
@@ -1848,8 +1916,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       };
       const result = yield* runSearch(input.query, input.limit, "grep", () =>
         typeof finder.grepAsync === "function"
-          ? finder.grepAsync(searchQuery, grepOpts)
-          : Promise.resolve(finder.grep(searchQuery, grepOpts)),
+          ? finder.grepAsync(wordQuery ?? searchQuery, grepOpts)
+          : Promise.resolve(finder.grep(wordQuery ?? searchQuery, grepOpts)),
       );
       // fff searches an invalid pattern as a literal, which would keep the `(?i)` prefix.
       retryLiterally = regexMode && !input.caseSensitive && result.regexFallbackError !== undefined;
@@ -1872,19 +1940,44 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
           : undefined;
 
-      const itemRanges = visibleItems.map((match) => {
-        const capped =
-          Buffer.byteLength(match.lineContent) >= FFF_LINE_PREVIEW_BYTES - UTF8_MAX_TRAILING_BYTES;
-        return (
-          wholeWordPrefilter
-            ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-            : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
-        ).filter(
-          (range) =>
-            (!capped || range.end < match.lineContent.length) &&
-            (!input.wholeWord || isWholeWordRange(match.lineContent, range)),
-        );
-      });
+      const itemRanges = visibleItems.map((match) =>
+        (wholeWordPrefilter
+          ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
+          : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
+        ).filter((range) =>
+          input.wholeWord
+            ? isWholeWordRange(match.lineContent, range)
+            : !mayHaveMoreLineContent(match.lineContent) || range.end < match.lineContent.length,
+        ),
+      );
+      if (input.wholeWord) {
+        const edgeMatches = new Map<GrepMatch, number>();
+        for (const [index, match] of visibleItems.entries()) {
+          if (
+            itemRanges[index]!.some((range) => range.end === match.lineContent.length) &&
+            mayHaveMoreLineContent(match.lineContent)
+          ) {
+            edgeMatches.set(match, index);
+          }
+        }
+        if (edgeMatches.size > 0) {
+          // A UTF-8 character can straddle the cut. Read enough bytes to check it in full.
+          const extendedLines = yield* readRawLinesForMatches(
+            cwd,
+            path,
+            [...edgeMatches.keys()],
+            FFF_LINE_PREVIEW_BYTES + 4,
+          );
+          for (const [match, index] of edgeMatches) {
+            const line = extendedLines.get(match)?.toString("utf8");
+            itemRanges[index] = itemRanges[index]!.filter(
+              (range) =>
+                range.end < match.lineContent.length ||
+                (line !== undefined && isWholeWordRange(line, range)),
+            );
+          }
+        }
+      }
       // A hit past the preview has no range to check, so fff checks the whole line instead, over
       // the same page. A line it does not return again is dropped, as before.
       const confirmedLines = new Set<string>();
@@ -1902,6 +1995,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             regexMode
               ? searchQuery
               : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
+            wordRegex !== undefined,
           );
         const confirmOpts: GrepOptions = {
           mode: "regex",
@@ -1931,7 +2025,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         if (
           input.wholeWord &&
           matchRanges.length === 0 &&
-          !confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`)
+          (!confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`) ||
+            (wordRegex === undefined && !mayHaveMoreLineContent(match.lineContent)))
         ) {
           continue;
         }

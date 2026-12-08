@@ -5,6 +5,7 @@ import { it as effectIt } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
+  ThreadId,
   PREVIEW_URL_MAX_LENGTH,
   type DiscoveredLocalServer,
 } from "@t3tools/contracts";
@@ -1253,3 +1254,42 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       ),
     ),
 );
+
+effectIt.effect("refreshes Windows agent ownership for listeners sharing a port", () => {
+  const thread = ThreadId.make("thread-agent-b");
+  let reused = false;
+  const layer = testPortScannerLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            input.command.endsWith("netstat.exe")
+              ? Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? "TCP [::1]:43130 [::]:0 LISTENING 4243"
+                      : "TCP 127.0.0.1:43130 0.0.0.0:0 LISTENING 4242",
+                  ),
+                )
+              : input.command.endsWith("powershell.exe")
+                ? Effect.succeed(
+                    processOutput(
+                      `4242\t${process.pid}\t1\t${thread}\tagent\r\n4243\t1\t${reused ? "0\t" : `1\t${thread}`}\tnode`,
+                    ),
+                  )
+                : processProbeFailure(input),
+        }),
+        Layer.succeed(HostProcess.Platform, "win32"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    reused = true;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+  }).pipe(Effect.provide(layer));
+});
