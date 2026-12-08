@@ -231,28 +231,24 @@ export function getAppModelOptionsForInstance(
     .filter((model) => !model.isCustom || bound)
     .map((model) => {
       const target = targets?.get(model.slug);
-      const option = toAppModelOption(
-        bound ? { ...model, isCustom: false } : model,
-        entry.driverKind,
-      );
       const profileTarget =
         sourceLabels && !target && targets
           ? [...targets.values()].find((candidate) =>
-              option.name.endsWith(` → ${modelServiceTargetName(candidate, true)}`),
+              model.name.endsWith(` → ${modelServiceTargetName(candidate, true)}`),
             )
           : undefined;
+      const name = profileTarget
+        ? `${model.name.slice(0, -modelServiceTargetName(profileTarget, true).length)}${modelServiceTargetName(profileTarget, false)}`
+        : sourceLabels && target
+          ? modelServiceTargetName(target, false)
+          : model.name;
       return {
-        ...option,
-        ...(profileTarget
-          ? {
-              name: `${option.name.slice(0, -modelServiceTargetName(profileTarget, true).length)}${modelServiceTargetName(profileTarget, false)}`,
-            }
-          : {}),
+        ...toAppModelOption(
+          { ...model, name, ...(bound ? { isCustom: false } : {}) },
+          entry.driverKind,
+        ),
         ...(sourceLabels && target
-          ? {
-              name: modelServiceTargetName(target, false),
-              subProvider: sourceLabels.get(target.ref.serviceId) ?? target.service.name,
-            }
+          ? { subProvider: sourceLabels.get(target.ref.serviceId) ?? target.service.name }
           : {}),
         ...(target && !isModelServiceTargetAvailable(target) ? { isUnavailable: true } : {}),
       };

@@ -188,7 +188,12 @@ describe("instance-scoped model selection", () => {
             isCustom: false,
             capabilities: {},
           },
-          ...snapshot.models,
+          {
+            slug: opus,
+            name: "Claude Opus 5.5 · Anthropic",
+            isCustom: false,
+            capabilities: {},
+          },
         ],
       },
     ])[0]!;
@@ -198,6 +203,7 @@ describe("instance-scoped model selection", () => {
     );
     expect(options.find((option) => option.slug === opus)).toMatchObject({
       name: "Claude Opus 5.5",
+      shortName: "Opus 5.5",
       subProvider: "Anthropic",
     });
   });
