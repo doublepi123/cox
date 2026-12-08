@@ -342,6 +342,10 @@ html[data-cox-desktop="macos"][data-desktop-fullscreen="true"] {
   --workspace-controls-left: 0.75rem;
 }
 
+html[data-cox-desktop="macos"] [data-mobile="true"] [data-workspace-titlebar] {
+  padding-inline-start: var(--workspace-controls-left);
+}
+
 html[data-cox-desktop] :is([data-workspace-titlebar], [data-chat-header]) {
   -webkit-app-region: drag;
 }

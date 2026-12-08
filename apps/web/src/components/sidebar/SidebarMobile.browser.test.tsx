@@ -115,4 +115,24 @@ describe("mobile sidebar", () => {
       await expect.element(dialog).not.toBeInTheDocument();
     },
   );
+
+  it("keeps the brand clear of the macOS traffic lights in a narrow desktop window", async () => {
+    const root = document.documentElement;
+    root.dataset.coxDesktop = "macos";
+    try {
+      await page.viewport(600, 700);
+      await using screen = await render(<MobileSidebar />);
+      await screen.getByRole("button", { name: "Open navigation", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Main sidebar", exact: true });
+      await expect.element(dialog).toBeVisible();
+      const brand = dialog.getByRole("link", { name: "Cox home" }).element();
+      expect(brand.getBoundingClientRect().left).toBeGreaterThanOrEqual(92);
+      const toggle = dialog.getByRole("button", { name: "Toggle main sidebar", exact: true });
+      expect(toggle.element().getBoundingClientRect().left).toBeGreaterThan(
+        brand.getBoundingClientRect().right,
+      );
+    } finally {
+      delete root.dataset.coxDesktop;
+    }
+  });
 });
