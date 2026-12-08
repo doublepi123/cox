@@ -757,11 +757,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    return sortProviderModelItems(result, {
+    const sorted = sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
       groupFavorites: !favoritesOnly,
       instanceOrder: providerFilter === null ? instanceOrder : [],
     });
+    if (providerFilter === null || favoritesOnly) return sorted;
+    const sources = [...new Set(sorted.flatMap((model) => model.subProvider ?? []))];
+    if (sources.length < 2) return sorted;
+    const sourceRank = (model: ModelPickerItem) =>
+      model.subProvider === undefined ? -1 : sources.indexOf(model.subProvider);
+    return sorted.toSorted((left, right) => sourceRank(left) - sourceRank(right));
   })();
 
   const legacySection = (() => {
@@ -847,6 +853,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     // The toggle trails the list, so expanding it reveals older models above it.
     return legacySection ? [...modelKeys, legacySection.key] : modelKeys;
   })();
+  const sourceHeaderByKey = ((): ReadonlyMap<string, string> => {
+    const headers = new Map<string, string>();
+    if (isSearching || favoritesOnly || providerFilter === null) return headers;
+    const counts = new Map<string, number>();
+    for (const model of visibleModels) {
+      if (model.subProvider !== undefined)
+        counts.set(model.subProvider, (counts.get(model.subProvider) ?? 0) + 1);
+    }
+    if (counts.size < 2) return headers;
+    const seen = new Set<string>();
+    for (const model of visibleModels) {
+      if (model.subProvider === undefined || seen.has(model.subProvider)) continue;
+      seen.add(model.subProvider);
+      headers.set(
+        modelPickerModelKey(model.instanceId, model.slug),
+        `${model.subProvider} · ${counts.get(model.subProvider)}`,
+      );
+    }
+    return headers;
+  })();
   const filteredModelByKey = ((): ReadonlyMap<string, ModelPickerItem> =>
     new Map(
       visibleModels.map(
@@ -866,6 +892,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const modelListExtraData = {
     badgedInstanceIds,
+    sourceHeaderByKey,
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey,
@@ -1163,7 +1190,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
-                return (
+                const sourceHeader = sourceHeaderByKey.get(modelKey);
+                const row = (
                   <ModelListRow
                     key={modelKey}
                     index={index}
@@ -1190,7 +1218,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
                     comfortable={sheet}
+                    hideSubProvider={sourceHeaderByKey.size > 0}
                   />
+                );
+                return sourceHeader === undefined ? (
+                  row
+                ) : (
+                  <div>
+                    <div
+                      data-model-picker-source-header=""
+                      className="truncate px-2 pt-2.5 pb-1 font-medium text-muted-foreground text-xs"
+                    >
+                      {sourceHeader}
+                    </div>
+                    {row}
+                  </div>
                 );
               }}
             />

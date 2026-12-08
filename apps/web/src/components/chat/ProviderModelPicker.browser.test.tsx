@@ -81,6 +81,75 @@ it("keeps the selected connection visible when two conversation models share a n
   await expect.element(screen.getByRole("button", { name: "Shared model" })).toBeVisible();
 });
 
+it("groups a bound instance's models under one header per model service", async () => {
+  const instanceId = ProviderInstanceId.make("omo");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("omo"),
+      modelCatalogSource: "model-service",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const options = new Map([
+    [
+      instanceId,
+      [
+        { slug: "cox/a-glm", name: "GLM-5.3", subProvider: "Anthropic" },
+        { slug: "cox/b-sol", name: "GPT-6.2 Sol", subProvider: "Responses" },
+        { slug: "cox/a-qwen", name: "Qwen3.8 Flash", subProvider: "Anthropic" },
+        { slug: "default", name: "OMO profile: Daily · Normal → GPT-6.2 Sol · medium" },
+      ],
+    ],
+  ]);
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="cox/b-sol"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      onInstanceModelChange={vi.fn()}
+    />,
+  );
+  await screen.getByRole("button", { name: "GPT-6.2 Sol" }).click();
+  await expect.element(page.getByRole("option", { name: /^GLM-5\.3/ })).toBeVisible();
+  const rows = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="option"], [data-model-picker-source-header]'),
+  ).map((element) =>
+    element.hasAttribute("data-model-picker-source-header")
+      ? `# ${element.textContent}`
+      : element.textContent
+          ?.replace(element.querySelector("desc")?.textContent ?? "", "")
+          .split(",")[0],
+  );
+  expect(rows).toEqual([
+    "OMO profile: Daily · Normal → GPT-6.2 Sol · medium",
+    "# Anthropic · 2",
+    "GLM-5.3",
+    "Qwen3.8 Flash",
+    "# Responses · 1",
+    "GPT-6.2 Sol",
+  ]);
+  await expect.element(page.getByRole("option", { name: /GLM-5\.3.*Anthropic/ })).toBeVisible();
+  for (const option of document.querySelectorAll('[role="option"]'))
+    expect(option.querySelector(".text-muted-foreground\\/70")).toBeNull();
+  await page.getByPlaceholder("Search models...").fill("glm");
+  await expect
+    .element(page.getByRole("option", { name: /GLM-5\.3/ }).getByText("Anthropic", { exact: true }))
+    .toBeVisible();
+  expect(document.querySelector("[data-model-picker-source-header]")).toBeNull();
+});
+
 it.each([
   { kind: "codex", width: 320 },
   { kind: "claudeAgent", width: 320 },

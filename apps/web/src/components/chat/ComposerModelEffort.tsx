@@ -570,7 +570,10 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       <div className="shrink-0 px-3 pt-2.5 max-sm:pt-1.5">
         <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm max-sm:h-7 max-sm:pb-1">
           <span className="text-muted-foreground">{effort?.descriptor.label ?? "Effort"}</span>
-          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+          <span
+            className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+            title={picker.modelLabel}
+          >
             {picker.modelLabel}
           </span>
         </div>

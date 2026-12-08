@@ -38,6 +38,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
   /** Phone sheet rows: 48px tall, larger text, logo and star. */
   comfortable?: boolean;
+  hideSubProvider?: boolean;
 }) {
   const { t } = useTranslation();
   const model = {
@@ -83,7 +84,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
         {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+          <span
+            className={
+              props.hideSubProvider
+                ? "sr-only"
+                : "min-w-0 shrink truncate text-xs text-muted-foreground/70"
+            }
+          >
             {props.subProvider}
           </span>
         ) : null}
