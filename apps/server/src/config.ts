@@ -96,6 +96,7 @@ export class ServerConfig extends Context.Service<
     readonly startupPresentation: StartupPresentation;
     readonly shellEnvironmentPrepared?: boolean | undefined;
     readonly resourceMonitorPath?: string | undefined;
+    readonly cocodeAndroidBridgeAddressFile?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
   }

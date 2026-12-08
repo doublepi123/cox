@@ -26,7 +26,7 @@ interface Candidate {
   readonly identity: string;
 }
 
-const humanRequest = (request: OrchestrationV2RuntimeRequest): boolean => {
+export const humanRequest = (request: OrchestrationV2RuntimeRequest): boolean => {
   switch (request.kind) {
     case "command":
     case "file-read":

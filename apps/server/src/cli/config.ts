@@ -109,6 +109,10 @@ const EnvServerConfig = Config.all({
   port: Config.Port("T3CODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
   host: Config.String("T3CODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   t3Home: Config.String("COX_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  cocodeAndroidBridgeAddressFile: Config.String("COCODE_ANDROID_BRIDGE_ADDRESS_FILE").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devAllowedOrigins: Config.String("T3CODE_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
@@ -411,6 +415,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     startupPresentation,
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),
     resourceMonitorPath,
+    cocodeAndroidBridgeAddressFile: env.cocodeAndroidBridgeAddressFile,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
   };

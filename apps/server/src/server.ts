@@ -97,6 +97,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as AgentAttentionNotifier from "./notifications/AgentAttentionNotifier.ts";
+import * as CoCodeAndroidActivityRelay from "./cocode/CoCodeAndroidActivityRelay.ts";
 import * as ComputerRunRelay from "./computer/ComputerRunRelay.ts";
 import * as DesktopComputerLink from "./computer/DesktopComputerLink.ts";
 import * as WebPushService from "./notifications/WebPushService.ts";
@@ -808,9 +809,11 @@ const layerMakeServer = Layer.unwrap(
       Effect.gen(function* () {
         const notifier = yield* AgentAttentionNotifier.AgentAttentionNotifier;
         const computerRelay = yield* ComputerRunRelay.ComputerRunRelay;
+        const cocodeRelay = yield* CoCodeAndroidActivityRelay.CoCodeAndroidActivityRelay;
         return ServerRuntimeStartup.layerWithOptions({
           activate: notifier.start.pipe(
             Effect.andThen(computerRelay.start),
+            Effect.andThen(cocodeRelay.start),
             Effect.andThen(Effect.sync(enableAndroidWakeIdle)),
             Effect.andThen(Deferred.succeed(activation, undefined)),
             Effect.asVoid,
@@ -826,6 +829,11 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(
         ComputerRunRelay.layer.pipe(
           Layer.provide(Layer.mergeAll(DesktopComputerLink.layer, RuntimeLayer.layerEventSink)),
+        ),
+      ),
+      Layer.provide(
+        CoCodeAndroidActivityRelay.layer.pipe(
+          Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
         ),
       ),
       Layer.provide(
