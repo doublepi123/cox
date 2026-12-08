@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.80 — 2026-12-08
+
+- Port T3 upstream updates (`9e6c4996610c..d01bf6e2ae7e`, 101 ported / 74 excluded across 175 reviewed commits): Cmd/Ctrl+F search inside rendered Markdown file and attachment previews, adding providers directly from the composer model picker, external MCP `cox_thread_force_stop` for stuck runs, `Input` status surfacing when background waits need user action, grouped pull-request watch status banners, selection-toolbar side-chat launch and stable placement, Alt+digit option shortcuts from the pending question answer box, single-file ripgrep output filename attribution, Korean CP949 review diffs, workflow run pagination past 500 runs, CUDA (`.cu`, `.cuh`) syntax highlighting, and context-usage reset after chat rewinds.
+- Preserve Cox v0.2.75–v0.2.79 OMO session history/branching/auto-routing/picker grouping, CoCode phone-control thread state relay, Codex/OpenCode/global agent proxy settings, desktop/mobile wrappers, local/password authentication boundaries, Effect 4.1.6 patch, and bilingual Cox i18n; exclude WSL, T3 Connect, Relay, and cross-machine peer aggregation by policy.
+- See the [commit-by-commit audit](docs/upstream-audit-2026-12-08/README.md) for all 175 reviewed upstream commits and dispositions.
+
 ## 0.2.79 — 2026-12-08
 
 - New thread: the timeline's "Send a message to start the conversation." hint no longer shows through the centered composer while the "What should we build?" hero is on screen.
