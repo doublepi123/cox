@@ -106,6 +106,8 @@ const PI_INHERIT_MODEL_SLUG = "default";
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SESSION_TIMEOUT_MS = 60_000;
+/** pi refreshes an idle prompt cache only while it runs: first after 270 s, then for up to 30 minutes. */
+const PI_IDLE_CACHE_WARMING_MS = 30 * 60_000;
 const MAX_EXTENSION_STATUSES = 32;
 const MAX_EXTENSION_STATUS_KEY_LENGTH = 256;
 const MAX_EXTENSION_STATUS_TEXT_LENGTH = 4096;
@@ -757,6 +759,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         turn: ActivePiTurn,
         messageId: MessageId,
         status: "pending" | "completed" | "cancelled",
+        atPromptStart = false,
       ) =>
         emit({
           type: "steer.updated",
@@ -765,6 +768,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           runId: turn.turnInput.runId,
           messageId,
           status,
+          ...(atPromptStart ? { atPromptStart: true } : {}),
         });
 
       const updateProviderSession =
@@ -2868,7 +2872,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
-              yield* emitSteerStatus(turn, readSteer, "completed");
+              yield* emitSteerStatus(turn, readSteer, "completed", true);
             }
             return;
           }
@@ -4265,8 +4269,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return sessionEntity;
         },
         canResumeAfterRestart: true,
-        backgroundTasksEndWithProcess: true,
+        idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
         events: Stream.fromQueue(events),
+        backgroundTasksEndWithProcess: true,
         ...(historyEnabled ? { omoHistory } : {}),
         hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null),
         hasPendingBackgroundWorkForThread: (providerThread) =>

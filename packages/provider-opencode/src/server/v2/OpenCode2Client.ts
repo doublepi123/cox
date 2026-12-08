@@ -77,10 +77,17 @@ const NativeImageJob = Schema.Struct({
   path: Schema.String,
   model: Schema.String,
 });
+const NativeShellJob = Schema.Struct({
+  kind: Schema.Literal("shell"),
+  shellID: Schema.String,
+  sessionID: Schema.String,
+  command: Schema.String,
+});
 const decodeJobs = Schema.decodeUnknownEffect(
   Schema.Struct({ data: Schema.Array(Schema.Unknown) }),
 );
 const decodeImageJob = Schema.decodeUnknownOption(NativeImageJob);
+const decodeShellJob = Schema.decodeUnknownOption(NativeShellJob);
 
 /** events resolves on subscription acceptance; subscribe before work because the stream is volatile. */
 export interface OpenCode2Api {
@@ -91,6 +98,12 @@ export interface OpenCode2Api {
   readonly imageJobs: (
     sessionID: string,
   ) => Effect.Effect<ReadonlyArray<typeof NativeImageJob.Type>, OpenCode2ImageError>;
+  readonly shellJobs: (
+    sessionID: string,
+  ) => Effect.Effect<
+    { readonly data: ReadonlyArray<typeof NativeShellJob.Type> },
+    OpenCode2ImageError
+  >;
   readonly readImage: (
     path: string,
     directory: string,
@@ -305,6 +318,25 @@ export const make = Effect.gen(function* () {
                       : [];
                   }),
                 ),
+                Effect.mapError((cause) => new OpenCode2ImageError({ cause })),
+              ),
+          shellJobs: (sessionID: string) =>
+            authenticated
+              .get(`${baseUrl}/api/experimental/job`, {
+                urlParams: { sessionID, kind: "shell" },
+              })
+              .pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.flatMap((response) => response.json),
+                Effect.flatMap(decodeJobs),
+                Effect.map((page) => ({
+                  data: page.data.flatMap((item) => {
+                    const job = decodeShellJob(item);
+                    return Option.isSome(job) && job.value.sessionID === sessionID
+                      ? [job.value]
+                      : [];
+                  }),
+                })),
                 Effect.mapError((cause) => new OpenCode2ImageError({ cause })),
               ),
           readImage: Effect.fn("OpenCode2Client.readImage")(

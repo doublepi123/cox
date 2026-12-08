@@ -251,6 +251,15 @@ describe("commandProgramName", () => {
   });
 
   it.each([
+    // bash decodes an ANSI-C quoted delimiter, so the body ends at `EOF`
+    ["cd repo <<$'E\\x4fF'\nbody\nEOF\ngit status", "git"],
+    // `$$` is literal, so the quote after it is an ordinary one: the delimiter is `$$x`
+    ["cd repo <<$$'x'\nbody\n$$x\ngit status", "git"],
+  ])("labels the command after a heredoc: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
     ["echo ${a:- #1}", "echo"],
     ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
     ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],

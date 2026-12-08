@@ -1147,6 +1147,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly command: string;
             readonly stop: () => void;
             awaited: boolean;
+            needsUserAction: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1175,6 +1176,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       ? {}
                       : { description: shell.command.trim() }),
                     ...(shell.awaited ? { awaited: true as const } : {}),
+                    ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
                   },
                 ]
               : [],
@@ -1251,6 +1253,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               command: shell.command,
               stop: shell.stop,
               awaited: false,
+              needsUserAction: false,
             });
             return yield* publishBackgroundShells(providerThreadId);
           }
@@ -3473,6 +3476,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             providerThread,
             taskIds,
             awaited,
+            needsUserAction,
           }) {
             // Cursor shows the agent a shell's id and its pid; either names it.
             const matched = [...new Set(taskIds)].filter((taskId) => {
@@ -3483,6 +3487,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 );
               if (shell?.providerThreadId !== providerThread.id) return false;
               shell.awaited = awaited;
+              shell.needsUserAction = awaited && needsUserAction === true;
               return true;
             });
             if (matched.length > 0) yield* publishBackgroundShells(providerThread.id);

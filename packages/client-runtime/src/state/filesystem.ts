@@ -6,6 +6,7 @@ import {
   type SessionGrantInput,
 } from "@t3tools/contracts";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { Atom } from "effect/reactivity";
 
 import type {
@@ -139,19 +140,34 @@ function sharedNamePrefix(
 ): string | null {
   const [first, ...rest] = entries;
   if (first === undefined) return null;
-  let prefix = Array.from(spell(first.name));
+  const firstCharacters = Array.from(spell(first.name));
+  const allCharacters = [firstCharacters];
+  let length = firstCharacters.length;
   for (const entry of rest) {
     const characters = Array.from(spell(entry.name));
-    let length = 0;
+    allCharacters.push(characters);
+    let common = 0;
     while (
-      length < prefix.length &&
-      prefix[length]?.toLowerCase() === characters[length]?.toLowerCase()
+      common < length &&
+      firstCharacters[common]?.toLowerCase() === characters[common]?.toLowerCase()
     )
-      length += 1;
-    prefix = prefix.slice(0, length);
-    if (prefix.length === 0) return null;
+      common += 1;
+    length = common;
+    if (length === 0) return null;
   }
-  const name = prefix.join("");
+  let settled = false;
+  while (!settled && length > 0) {
+    settled = true;
+    for (const characters of allCharacters) {
+      const cut = graphemeCutIndex(characters, length);
+      if (cut < length) {
+        length = cut;
+        if (length === 0) return null;
+        settled = false;
+      }
+    }
+  }
+  const name = firstCharacters.slice(0, length).join("");
   const lowerName = name.toLowerCase();
   return lowerName.length > lowerQuery.length &&
     entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))

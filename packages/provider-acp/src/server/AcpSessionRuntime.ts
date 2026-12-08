@@ -1137,6 +1137,12 @@ export class AcpSessionRuntime extends Context.Service<
     readonly drainEvents: Effect.Effect<void>;
     readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
     readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    /** The current configuration options, then each later change. */
+    readonly configOptionChanges: Stream.Stream<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    /** Opens another session on the running connection; the agent process stays up. */
+    readonly newSession: (
+      options?: AcpSessionActivationOptions,
+    ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -1264,6 +1270,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const hostPlatform = yield* HostProcess.Platform;
   const runtimeScope = yield* Scope.fork(yield* Scope.Scope);
   const eventQueue = yield* Queue.unbounded<AcpSessionRuntimeEvent>();
+  const configOptionChangesQueue =
+    yield* Queue.unbounded<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>();
   const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
   const toolCallsRef = yield* Ref.make(new Map<string, AcpToolCallTrackedState>());
   const shownToolCallIds = new Set<string>();
@@ -1278,6 +1286,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   );
   const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
   const configOptionsRef = yield* Ref.make(sessionConfigOptionsFromSetup(undefined));
+  const setConfigOptions = (configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>) =>
+    Ref.set(configOptionsRef, configOptions).pipe(
+      Effect.andThen(Queue.offer(configOptionChangesQueue, configOptions)),
+    );
   const initializeStateRef = yield* Ref.make<AcpInitializeState>({ _tag: "NotStarted" });
   const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
   const startupMetadataRef = yield* Ref.make<ReadonlyArray<EffectAcpSchema.SessionNotification>>(
@@ -1743,6 +1755,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       queue: eventQueue,
       modeStateRef,
       configOptionsRef,
+      setConfigOptions,
       toolCallsRef,
       shownToolCallIds,
       assistantSegmentRef,
@@ -1924,7 +1937,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       | EffectAcpSchema.ResumeSessionResponse,
   ) {
     const configOptions = sessionConfigOptionsFromSetup(response);
-    yield* Ref.set(configOptionsRef, configOptions);
+    yield* setConfigOptions(configOptions);
     yield* Queue.offer(eventQueue, {
       _tag: "ConfigOptionsUpdated",
       configOptions,
@@ -1967,9 +1980,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       sessionSetupResult.configOptions !== undefined &&
       sessionSetupResult.configOptions !== null
     ) {
-      yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
+      yield* setConfigOptions(sessionConfigOptionsFromSetup(sessionSetupResult));
     } else if (!syntheticReplayIdle) {
-      yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
+      yield* setConfigOptions(sessionConfigOptionsFromSetup(sessionSetupResult));
     }
     const nextState = {
       sessionId,
@@ -2317,7 +2330,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
 
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
-    yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
+    yield* setConfigOptions(sessionConfigOptionsFromSetup(sessionSetupResult));
 
     const nextState = {
       sessionId,
@@ -2493,6 +2506,32 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     drainEvents,
     getModeState: Ref.get(modeStateRef),
     getConfigOptions: Ref.get(configOptionsRef),
+    configOptionChanges: Stream.fromQueue(configOptionChangesQueue),
+    newSession: (activationOptions) =>
+      start.pipe(
+        Effect.flatMap((started) => {
+          const roots = [
+            ...(options.additionalDirectories ?? []),
+            ...(started.initializeResult.agentCapabilities?.sessionCapabilities
+              ?.additionalDirectories == null
+              ? []
+              : (options.extraRoots ?? [])),
+          ];
+          const additionalDirectories = roots.length > 0 ? { additionalDirectories: roots } : {};
+          const requestPayload = {
+            cwd: options.cwd,
+            ...additionalDirectories,
+            ...metadata,
+            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+          } satisfies EffectAcpSchema.NewSessionRequest;
+          return runLoggedRequest(
+            "session/new",
+            requestPayload,
+            withStartupTimeout("session/new", acp.agent.createSession(requestPayload)),
+          );
+        }),
+        Effect.flatMap((response) => adoptSession(response.sessionId, response)),
+      ),
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
         Effect.flatMap((started) => {
@@ -2841,6 +2880,7 @@ const handleSessionUpdate =
     queue,
     modeStateRef,
     configOptionsRef,
+    setConfigOptions,
     toolCallsRef,
     shownToolCallIds,
     assistantSegmentRef,
@@ -2850,6 +2890,9 @@ const handleSessionUpdate =
     readonly queue: Queue.Queue<AcpSessionRuntimeEvent>;
     readonly modeStateRef: Ref.Ref<AcpSessionModeState | undefined>;
     readonly configOptionsRef: Ref.Ref<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    readonly setConfigOptions: (
+      options: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+    ) => Effect.Effect<void>;
     readonly toolCallsRef: Ref.Ref<Map<string, AcpToolCallTrackedState>>;
     readonly shownToolCallIds: Set<string>;
     readonly assistantSegmentRef: Ref.Ref<AcpAssistantSegmentState>;
@@ -2858,7 +2901,7 @@ const handleSessionUpdate =
   }): Effect.fn.Return<void> {
     if (params.update.sessionUpdate === "config_option_update") {
       const configOptions = params.update.configOptions;
-      yield* Ref.set(configOptionsRef, configOptions);
+      yield* setConfigOptions(configOptions);
       yield* Ref.update(
         modeStateRef,
         (current) => parseSessionModeState({ configOptions }) ?? current,
@@ -2878,8 +2921,7 @@ const handleSessionUpdate =
         option.currentValue !== modeId &&
         (modeId !== "" || collectSessionConfigOptionValues(option).includes(""));
       if (configOptions.some(isStaleMode)) {
-        yield* Ref.set(
-          configOptionsRef,
+        yield* setConfigOptions(
           configOptions.map((option) =>
             option.type === "select" && isStaleMode(option)
               ? { ...option, currentValue: modeId }

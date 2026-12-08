@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 
@@ -121,24 +122,32 @@ export function subagentDetailPreview(input: {
   const fallback = terminal ? input.progress : input.result;
   const detail = preferred?.trimStart() || fallback?.trimStart() || "";
   const whitespace = /\s+/uy;
-  let compact = "";
-  for (let index = 0; index < detail.length; index += 1) {
+  const characters: string[] = [];
+  let units = 0;
+  for (let index = 0; index < detail.length;) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
     if (gap) {
       index += gap[0].length;
       if (index === detail.length) break;
-      compact += " ";
+      if (characters.length > 0) {
+        if (units + 1 > 280) {
+          return `${trimCutPrefix(characters.join(""), " ")}…`;
+        }
+        characters.push(" ");
+        units += 1;
+      }
     }
-    compact += detail[index];
-    if (compact.length > 280) break;
+    const character = String.fromCodePoint(detail.codePointAt(index) ?? 0);
+    index += character.length;
+    if (units + character.length > 280) {
+      const end = characters.length;
+      characters.push(character);
+      const cut = graphemeCutIndex(characters, end);
+      return `${trimCutPrefix(characters.slice(0, cut).join(""), characters[cut] ?? "")}…`;
+    }
+    characters.push(character);
+    units += character.length;
   }
-  if (compact.length <= 280) return compact || null;
-  let end = 280;
-  const previous = compact.charCodeAt(end - 1);
-  const next = compact.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${compact.slice(0, end).trimEnd()}…`;
+  return characters.join("") || null;
 }
