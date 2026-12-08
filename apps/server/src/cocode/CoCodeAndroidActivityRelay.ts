@@ -42,6 +42,11 @@ export class CoCodeAndroidActivityRelay extends Context.Service<
   { readonly start: Effect.Effect<void> }
 >()("cox/cocode/CoCodeAndroidActivityRelay") {}
 
+interface PendingRefresh {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+}
+
 const make = Effect.gen(function* () {
   const { cocodeAndroidBridgeAddressFile: addressFile } = yield* ServerConfig;
   if (!addressFile) return CoCodeAndroidActivityRelay.of({ start: Effect.void });
@@ -57,6 +62,8 @@ const make = Effect.gen(function* () {
     const environmentId = yield* environment.getEnvironmentId;
     const clock = yield* Clock.Clock;
     const tracked = new Map<ThreadId, TrackedRun>();
+    const dirty = new Map<ThreadId, PendingRefresh>();
+    const refreshes = yield* Queue.unbounded<PendingRefresh>();
     const stops = yield* Queue.dropping<{ readonly threadId: ThreadId; readonly runId: RunId }>(64);
     const link = yield* makeCoCodeAndroidLink({
       addressFile,
@@ -212,23 +219,51 @@ const make = Effect.gen(function* () {
       ),
     );
     yield* Effect.forkScoped(
-      events.stream({ afterSequence: snapshotSequence }).pipe(
-        Stream.runForEach(({ event }) =>
+      Stream.merge(
+        events.stream({ afterSequence: snapshotSequence }),
+        Stream.fromQueue(refreshes),
+      ).pipe(
+        Stream.runForEach((input) =>
           Effect.gen(function* () {
+            if (!("event" in input)) {
+              if (dirty.get(input.threadId) !== input) return;
+              dirty.delete(input.threadId);
+              yield* update(input.threadId, input.runId);
+              return;
+            }
+            const { event } = input;
             const { threadId } = event;
             if (event.type === "thread.deleted") {
+              dirty.delete(threadId);
               tracked.delete(threadId);
               return;
             }
             const previous = tracked.get(threadId);
-            if (previous) yield* update(threadId, previous.runId);
-            if (
+            const startingRun =
               event.type === "turn-item.updated" &&
-              event.payload.runId !== null &&
-              previous?.runId !== event.payload.runId &&
+              event.payload.runId !== previous?.runId &&
               isPhoneTool(event.payload)
-            )
-              yield* update(threadId, event.payload.runId);
+                ? event.payload.runId
+                : null;
+            if (
+              startingRun !== null ||
+              event.type === "run.created" ||
+              event.type === "run.updated" ||
+              event.type === "runtime-request.updated" ||
+              (event.type === "turn-item.updated" && event.payload.type === "secret_request")
+            ) {
+              dirty.delete(threadId);
+              if (previous) yield* update(threadId, previous.runId);
+              if (startingRun !== null) yield* update(threadId, startingRun);
+              return;
+            }
+            if (!previous || dirty.has(threadId)) return;
+            const refresh = { threadId, runId: previous.runId };
+            dirty.set(threadId, refresh);
+            yield* Effect.sleep(250).pipe(
+              Effect.andThen(Queue.offer(refreshes, refresh)),
+              Effect.forkScoped,
+            );
           }).pipe(
             Effect.catch(() => Effect.logDebug("CoCode Android activity projection read failed")),
           ),

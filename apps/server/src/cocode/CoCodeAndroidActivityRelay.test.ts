@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { describe } from "vite-plus/test";
+import { describe, vi } from "vite-plus/test";
 import { TurnItemId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -96,9 +96,35 @@ describe.skipIf(process.platform !== "linux")("CoCode Android activity socket", 
             status: "running",
           },
         });
+        yield* TestClock.adjust(250);
         assert.deepEqual(yield* fake.take, { ...activity, tool: "Shell task" });
         yield* phone("android_tap", { status: "running" });
+        yield* TestClock.adjust(250);
         assert.deepEqual(yield* fake.take, activity);
+      }).pipe(Effect.provide(layers(fake.path)));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("recomputes once on the trailing edge of a burst of message deltas", () =>
+    Effect.gen(function* () {
+      const fake = yield* listener();
+      yield* Effect.gen(function* () {
+        const projections = yield* ProjectionStoreV2;
+        using shellReads = vi.spyOn(projections, "getThreadShell");
+        yield* seed;
+        yield* phone();
+        yield* start;
+        assert.deepEqual(yield* fake.take, hello);
+        assert.deepEqual(yield* fake.take, activity);
+        shellReads.mockClear();
+
+        for (let index = 1; index <= 20; index++) yield* message("delta " + index);
+        yield* TestClock.adjust(249);
+        assert.equal(shellReads.mock.calls.length, 0);
+        yield* TestClock.adjust(1);
+        assert.equal(shellReads.mock.calls.length, 1);
+        yield* TestClock.adjust(750);
+        assert.deepEqual(yield* fake.take, { ...activity, message: "delta 20" });
       }).pipe(Effect.provide(layers(fake.path)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
