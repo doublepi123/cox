@@ -235,8 +235,19 @@ export function getAppModelOptionsForInstance(
         bound ? { ...model, isCustom: false } : model,
         entry.driverKind,
       );
+      const profileTarget =
+        sourceLabels && !target && targets
+          ? [...targets.values()].find((candidate) =>
+              option.name.endsWith(` → ${modelServiceTargetName(candidate, true)}`),
+            )
+          : undefined;
       return {
         ...option,
+        ...(profileTarget
+          ? {
+              name: `${option.name.slice(0, -modelServiceTargetName(profileTarget, true).length)}${modelServiceTargetName(profileTarget, false)}`,
+            }
+          : {}),
         ...(sourceLabels && target
           ? {
               name: modelServiceTargetName(target, false),

@@ -79,8 +79,8 @@ export function omoProfileModelName(
   inventory: ReadonlyArray<OmoInventoryModel> | undefined,
 ): string {
   if (settings.modelProfile === "manual") return "OMO default";
-  const label = `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`;
-  if (inventory === undefined) return label;
+  const label = OMO_MODEL_PROFILE_LABELS[settings.modelProfile];
+  if (inventory === undefined) return `OMO profile: ${label}`;
   const selected = resolveOmoModelProfile(
     OMO_MODEL_PROFILE_CANDIDATES[settings.modelProfile],
     inventory,
@@ -91,9 +91,16 @@ export function omoProfileModelName(
       : undefined,
     settings.modelServiceUpstreamIds,
   );
-  return selected
-    ? `${label} → ${selected.model.name ?? selected.model.id} · ${selected.thinking}`
-    : `${label} → no matching model`;
+  if (!selected) return `${label} → no matching model`;
+  const slug = `${selected.model.provider}/${selected.model.id}`;
+  const configured = settings.customModels.find(
+    (model) => typeof model !== "string" && model.slug === slug,
+  );
+  const name =
+    (typeof configured === "object" ? configured.name : undefined) ??
+    selected.model.name ??
+    selected.model.id;
+  return `${label} → ${name}`;
 }
 
 function modelsFromSettings(

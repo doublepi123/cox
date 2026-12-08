@@ -542,10 +542,18 @@ function OptionMenuRow({
 
 function NoEffortRow() {
   const { t: translateUi } = useTranslation();
+  const picker = use(DockedPickerContext);
   return (
-    <div className="flex h-8 items-center px-2 text-muted-foreground text-sm">
-      {translateUi("No effort levels")}
-    </div>
+    <>
+      {picker.modelName && picker.modelName !== picker.modelLabel ? (
+        <p className="px-2 py-1.5 text-foreground text-sm [overflow-wrap:anywhere]">
+          {picker.modelName}
+        </p>
+      ) : null}
+      <div className="flex h-8 items-center px-2 text-muted-foreground text-sm">
+        {translateUi("No effort levels")}
+      </div>
+    </>
   );
 }
 

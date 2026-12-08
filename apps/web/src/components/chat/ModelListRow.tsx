@@ -73,6 +73,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <div
+          title={getDisplayModelName(model)}
           className={cn(
             "min-w-0 truncate font-normal leading-snug",
             props.comfortable ? "text-[0.9375rem]" : "text-sm",

@@ -140,6 +140,68 @@ describe("instance-scoped model selection", () => {
     ).toBe(secondaryModel);
   });
 
+  it("names an OMO profile's target without repeating its model service", () => {
+    const instanceId = ProviderInstanceId.make("omo");
+    const responses = ModelServiceId.make("responses");
+    const anthropic = ModelServiceId.make("anthropic");
+    const opus = `cox/${modelServiceQualifiedId({ serviceId: anthropic, modelId: "claude-opus-5-5" })}`;
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      modelServices: {
+        [responses]: decodeModelService({
+          name: "Responses",
+          baseUrl: "https://responses.test/v1",
+          protocol: "openai-responses",
+          models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
+        }),
+        [anthropic]: decodeModelService({
+          name: "Anthropic",
+          baseUrl: "https://anthropic.test",
+          protocol: "anthropic-messages",
+          models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+        }),
+      },
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("omo"),
+          modelService: {
+            modelIds: [],
+            sources: [
+              { serviceId: responses, modelIds: [] },
+              { serviceId: anthropic, modelIds: [] },
+            ],
+          },
+        },
+      },
+    };
+    const snapshot: ServerProvider = {
+      ...provider({ instanceId, provider: ProviderDriverKind.make("omo"), models: [opus] }),
+      modelCatalogSource: "model-service",
+    };
+    const entry = deriveProviderInstanceEntries([
+      {
+        ...snapshot,
+        models: [
+          {
+            slug: "default",
+            name: "Daily · Normal → Claude Opus 5.5 · Anthropic",
+            isCustom: false,
+            capabilities: {},
+          },
+          ...snapshot.models,
+        ],
+      },
+    ])[0]!;
+    const options = getAppModelOptionsForInstance(settings, entry);
+    expect(options.find((option) => option.slug === "default")?.name).toBe(
+      "Daily · Normal → Claude Opus 5.5",
+    );
+    expect(options.find((option) => option.slug === opus)).toMatchObject({
+      name: "Claude Opus 5.5",
+      subProvider: "Anthropic",
+    });
+  });
+
   it.each([false, true])(
     "keeps service-bound custom snapshot rows visible before and after source refresh (%s)",
     (refreshed) => {

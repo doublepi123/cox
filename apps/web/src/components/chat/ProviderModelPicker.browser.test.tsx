@@ -106,7 +106,7 @@ it("groups a bound instance's models under one header per model service", async 
         { slug: "cox/a-glm", name: "GLM-5.3", subProvider: "Anthropic" },
         { slug: "cox/b-sol", name: "GPT-6.2 Sol", subProvider: "Responses" },
         { slug: "cox/a-qwen", name: "Qwen3.8 Flash", subProvider: "Anthropic" },
-        { slug: "default", name: "OMO profile: Daily · Normal → GPT-6.2 Sol · medium" },
+        { slug: "default", name: "Daily · Normal → GPT-6.2 Sol" },
       ],
     ],
   ]);
@@ -133,7 +133,7 @@ it("groups a bound instance's models under one header per model service", async 
           .split(",")[0],
   );
   expect(rows).toEqual([
-    "OMO profile: Daily · Normal → GPT-6.2 Sol · medium",
+    "Daily · Normal → GPT-6.2 Sol",
     "# Anthropic · 2",
     "GLM-5.3",
     "Qwen3.8 Flash",

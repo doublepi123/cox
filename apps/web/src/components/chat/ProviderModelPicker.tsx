@@ -95,6 +95,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
  */
 export const DockedPickerContext = createContext<{
   modelLabel: string;
+  modelName?: string | undefined;
   layout: "popover" | "sheet";
 }>({ modelLabel: "", layout: "popover" });
 
@@ -185,6 +186,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
       ? "Choose model"
       : props.model || "Choose model";
+  const modelName = selectedModel ? getDisplayModelName(selectedModel) : undefined;
   const triggerLabel = selectedModel
     ? `${getDisplayModelName(selectedModel)}${selectedModel.isUnavailable ? " (Unavailable)" : ""}`
     : triggerTitle;
@@ -467,7 +469,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </>
           }
         >
-          <DockedPickerContext value={{ modelLabel: triggerTitle, layout: "sheet" }}>
+          <DockedPickerContext value={{ modelLabel: triggerTitle, modelName, layout: "sheet" }}>
             <div className="flex min-h-0 shrink flex-col">{picker}</div>
             <div
               data-model-picker-effort
@@ -534,7 +536,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.effortColumn ? (
-          <DockedPickerContext value={{ modelLabel: triggerTitle, layout: "popover" }}>
+          <DockedPickerContext value={{ modelLabel: triggerTitle, modelName, layout: "popover" }}>
             <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
               {/* Phones stack the list over the levels. A short popup keeps every level and
                   shrinks the list down to its search row; while searching the results win. */}
