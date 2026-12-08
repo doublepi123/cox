@@ -7,8 +7,8 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { render, act } from "../../../test/render";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render, act, type Screen } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { OmoSettingsSection } from "./OmoSettingsSection";
 import { ModelServiceBindingSection } from "./ModelServiceBindingSection";
@@ -57,6 +57,20 @@ const models = [
   },
   { slug: "cox/other", name: "Other model", reasoningLevels: ["off", "low"] as const },
 ];
+const officialModels = [
+  {
+    slug: "cox/astra",
+    name: "GPT-6 Astra",
+    modelId: "gpt-6-astra",
+    reasoningLevels: ["low", "medium", "high", "xhigh"] as const,
+  },
+  {
+    slug: "cox/haiku",
+    name: "Claude Haiku 5.5",
+    modelId: "claude-haiku-5-5",
+    reasoningLevels: ["off", "low", "medium", "high"] as const,
+  },
+];
 
 async function sizedViewport(width: number) {
   const originalWidth = window.innerWidth;
@@ -69,178 +83,186 @@ async function sizedViewport(width: number) {
   };
 }
 
-function cardHeader(card: Element) {
-  return document.getElementById(card.getAttribute("aria-labelledby")!.split(" ")[0]!)!;
+function escapeRole(role: string) {
+  return role.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function expectSeparatedRoleCards(group: Element) {
-  const cards = Array.from(group.querySelectorAll<HTMLElement>('[role="group"]'));
-  for (const [index, card] of cards.entries()) {
-    const style = getComputedStyle(card);
-    const box = card.getBoundingClientRect();
-    const header = cardHeader(card);
-    expect(header.textContent).not.toBe("");
-    expect(Number.parseFloat(getComputedStyle(header).fontWeight)).toBeGreaterThanOrEqual(500);
-    expect(Number.parseFloat(style.borderTopWidth)).toBe(1);
-    expect(Number.parseFloat(style.borderRightWidth)).toBe(1);
-    expect(Number.parseFloat(style.borderBottomWidth)).toBe(1);
-    expect(Number.parseFloat(style.borderLeftWidth)).toBe(1);
-    expect(style.borderTopStyle).toBe("solid");
-    expect(style.borderTopColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(Number.parseFloat(style.borderTopLeftRadius)).toBeGreaterThanOrEqual(8);
-    expect(Number.parseFloat(style.paddingLeft)).toBeGreaterThanOrEqual(12);
-    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
-    if (index > 0) {
-      expect(box.top - cards[index - 1]!.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(12);
-    }
-  }
-  return cards;
+function roleTrigger(screen: Screen, role: string) {
+  return screen.getByRole("button", { name: new RegExp(`^Model for ${escapeRole(role)}: `) });
+}
+
+async function expand(screen: Screen) {
+  await screen.getByRole("button", { name: "Customize specialized tasks" }).click();
+}
+
+async function openRole(screen: Screen, role: string) {
+  await roleTrigger(screen, role).click();
+  await expect.element(page.getByRole("combobox", { name: role, exact: true })).toBeVisible();
+}
+
+async function closeRole() {
+  await userEvent.keyboard("{Escape}");
 }
 
 describe("OMO native roles", () => {
-  it("renders the saved routing result for each agent or category", async () => {
+  it("starts collapsed with an automatic summary and lists categories before agents", async () => {
+    setLanguagePreference("en");
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{ ...instance, config: { ...instanceConfig, agentModels: {} } }}
+        models={models}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await expect
+      .element(screen.getByText("All roles choose their model automatically."))
+      .toBeVisible();
+    await expect.element(roleTrigger(screen, "explore")).not.toBeInTheDocument();
+    await expand(screen);
+    await expect
+      .element(screen.getByRole("button", { name: "Hide specialized tasks" }))
+      .toHaveAttribute("aria-expanded", "true");
+    const categories = screen.getByRole("region", { name: "Categories" }).element();
+    const agents = screen.getByRole("region", { name: "Agents" }).element();
+    expect(categories.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(categories.querySelectorAll('[role="group"]')).toHaveLength(10);
+    expect(agents.querySelectorAll('[role="group"]')).toHaveLength(4);
+    await screen.getByRole("button", { name: "Hide specialized tasks" }).click();
+    await expect.element(roleTrigger(screen, "explore")).not.toBeInTheDocument();
+  });
+
+  it("labels automatic roles with their official model and resets an override to Automatic", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            agentModels: { explore: "cox/astra" },
+            agentReasoning: { explore: "high" },
+          },
+        }}
+        models={officialModels}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expect
+      .element(screen.getByText("Customized roles: 1. The rest choose their model automatically."))
+      .toBeVisible();
+    await expand(screen);
+    await expect
+      .element(roleTrigger(screen, "plan-reviewer"))
+      .toHaveTextContent("GPT-6 Astra (Auto)");
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Plan review", exact: true })
+          .getByText("plan-reviewer · gpt-6-astra · xhigh", { exact: true }),
+      )
+      .toBeVisible();
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("GPT-6 Astra");
+    await expect
+      .element(roleTrigger(screen, "explore"))
+      .toHaveAttribute("data-omo-routing-value", "custom");
+    await expect
+      .element(screen.getByRole("button", { name: "Use Automatic for plan-reviewer" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
+    await expect
+      .element(roleTrigger(screen, "explore"))
+      .toHaveTextContent("Claude Haiku 5.5 (Auto)");
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Codebase search", exact: true })
+          .getByText("explore · claude-haiku-5-5 · medium", { exact: true }),
+      )
+      .toBeVisible();
+    await openRole(screen, "librarian");
+    const librarian = page.getByRole("combobox", { name: "librarian", exact: true });
+    expect(librarian.element().querySelector('option[value=""]')?.textContent).toBe(
+      "Automatic (Claude Haiku 5.5)",
+    );
+    expect(
+      page
+        .getByRole("combobox", { name: "librarian thinking strength" })
+        .element()
+        .querySelector('option[value=""]')?.textContent,
+    ).toBe("Automatic (medium)");
+    await librarian.selectOptions("cox/astra");
+    await closeRole();
+    await expect.element(roleTrigger(screen, "librarian")).toHaveTextContent("GPT-6 Astra");
+    await expect
+      .element(screen.getByRole("status"))
+      .toHaveTextContent(
+        "Unapplied changes: 3 · service binding, main model and roles save together.",
+      );
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentModels: { librarian: "cox/astra" },
+          agentReasoning: {},
+        }),
+      }),
+    );
+  });
+
+  it("shows when OMO currently runs a different model than the draft", async () => {
     setLanguagePreference("en");
     await using screen = await render(
       <OmoSettingsSection
         instance={instance}
         models={models}
         modelRouting={[
-          { kind: "agent", name: "explore", effective: "cox/Vendor/Exact", source: "override" },
-          { kind: "category", name: "quick", effective: "cox/other", source: "provider-fallback" },
+          { kind: "agent", name: "explore", effective: "cox/other", source: "override" },
+          { kind: "agent", name: "librarian", effective: "cox/Vendor/Exact", source: "override" },
           { kind: "category", name: "artistry", effective: null, source: "unresolved" },
         ]}
         readOnly={false}
         onUpdate={vi.fn()}
       />,
     );
-    await screen.getByRole("button", { name: /Categories/ }).click();
+    await expand(screen);
     await expect
       .element(
         screen
-          .getByRole("group", { name: /explore/ })
-          .getByText("Effective model: cox/Vendor/Exact (Override)"),
+          .getByRole("group", { name: "Codebase search", exact: true })
+          .getByText("OMO currently uses cox/other"),
       )
       .toBeVisible();
     await expect
       .element(
         screen
-          .getByRole("group", { name: /quick/ })
-          .getByText("Effective model: cox/other (Provider fallback)"),
+          .getByRole("group", { name: "Creative problem solving", exact: true })
+          .getByText("OMO has not resolved a model for this role yet."),
       )
       .toBeVisible();
     await expect
       .element(
-        screen.getByRole("group", { name: /artistry$/ }).getByText("Effective model: Unresolved"),
+        screen
+          .getByRole("group", { name: "External research", exact: true })
+          .getByText(/OMO currently uses/),
       )
-      .toBeVisible();
-  });
-  it.each([640, 900])(
-    "separates agent and category cards with aligned model and strength controls at %spx",
-    async (width) => {
-      setLanguagePreference("en");
-      await using _viewport = await sizedViewport(1280);
-      const container = document.createElement("div");
-      container.style.width = `${width}px`;
-      await using screen = await render(
-        <OmoSettingsSection
-          instance={instance}
-          models={models}
-          readOnly={false}
-          onUpdate={vi.fn()}
-        />,
-        { container },
-      );
-      await screen.getByRole("button", { name: /Categories/ }).click();
-      for (const [title, count] of [
-        ["Agents", 4],
-        ["Categories", 10],
-      ] as const) {
-        const group = screen.getByRole("group", { name: title, exact: true }).element();
-        const rows = expectSeparatedRoleCards(group);
-        expect(rows).toHaveLength(count);
-        const modelLeft = rows[0]!.querySelector("select")!.getBoundingClientRect().left;
-        for (const row of rows) {
-          const header = cardHeader(row);
-          const model = row.querySelector<HTMLSelectElement>("select")!;
-          const strength = row.querySelector<HTMLSelectElement>(
-            'select[aria-label$="thinking strength"]',
-          )!;
-          const modelBox = model.getBoundingClientRect();
-          const strengthBox = strength.getBoundingClientRect();
-          expect(header.getBoundingClientRect().bottom).toBeLessThan(modelBox.top);
-          expect(Math.abs(modelBox.left - modelLeft)).toBeLessThan(1);
-          expect(strengthBox.left).toBeGreaterThan(modelBox.right);
-          expect(Math.abs(modelBox.top - strengthBox.top)).toBeLessThan(1);
-          expect(modelBox.height).toBeGreaterThanOrEqual(44);
-          expect(strengthBox.height).toBeGreaterThanOrEqual(44);
-        }
-      }
-      expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
-      await screen
-        .getByRole("combobox", { name: "explore", exact: true })
-        .selectOptions("cox/other");
-      await screen
-        .getByRole("combobox", { name: "explore thinking strength" })
-        .selectOptions("low");
-      await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeEnabled();
-    },
-  );
-
-  it("keeps role card boundaries and headers themed in light and dark mode", async () => {
-    setLanguagePreference("en");
-    await using _viewport = await sizedViewport(390);
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={instance}
-        models={models}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-    );
-    await screen.getByRole("button", { name: /Categories/ }).click();
-    const root = document.documentElement;
-    const originalDark = root.classList.contains("dark");
-    const colors: { border: string; background: string; header: string }[] = [];
-    try {
-      for (const dark of [false, true]) {
-        root.classList.toggle("dark", dark);
-        for (const title of ["Agents", "Categories"]) {
-          expectSeparatedRoleCards(
-            screen.getByRole("group", { name: title, exact: true }).element(),
-          );
-        }
-        const card = screen
-          .getByRole("group", { name: "Codebase search explore", exact: true })
-          .element();
-        const style = getComputedStyle(card);
-        const header = cardHeader(card);
-        colors.push({
-          border: style.borderTopColor,
-          background: style.backgroundColor,
-          header: getComputedStyle(header).color,
-        });
-      }
-      expect(colors[0]!.border).not.toBe(colors[1]!.border);
-      expect(colors[0]!.background).not.toBe(colors[1]!.background);
-      expect(colors[0]!.header).not.toBe(colors[1]!.header);
-    } finally {
-      root.classList.toggle("dark", originalDark);
-    }
+      .not.toBeInTheDocument();
   });
 
   it.each([
-    { width: 320, language: "en" as const },
-    { width: 360, language: "zh" as const },
     { width: 390, language: "en" as const },
+    { width: 390, language: "zh" as const },
+    { width: 1280, language: "en" as const },
   ])(
-    "groups touch-sized role controls without overflow at $width px in $language",
+    "keeps role rows and long model names inside a $width px viewport in $language",
     async ({ width, language }) => {
       setLanguagePreference(language);
       await using _viewport = await sizedViewport(width);
-      const save = vi.fn();
       const customRole = `custom_${"a".repeat(57)}`;
-      const customCategory = `category_${"b".repeat(55)}`;
       const longModels = models.map((model) => ({
         ...model,
         name: "LongModelName".repeat(40),
@@ -251,124 +273,58 @@ describe("OMO native roles", () => {
             ...instance,
             config: {
               ...instanceConfig,
-              agentModels: { ...instanceConfig.agentModels, [customRole]: "cox/other" },
+              agentModels: { explore: "cox/other", [customRole]: "cox/other" },
             },
           }}
           models={longModels}
           readOnly={false}
-          onUpdate={save}
+          onUpdate={vi.fn()}
         />,
       );
-      const agents = screen
-        .getByRole("group", { name: language === "zh" ? "Agent" : "Agents", exact: true })
-        .element();
-      const rows = expectSeparatedRoleCards(agents);
-      expect(rows).toHaveLength(5);
-      for (const row of rows) {
-        const label = cardHeader(row);
-        const fields = Array.from(row.querySelectorAll("select"));
-        const labels = Array.from(row.querySelectorAll("label"));
-        const rowBox = row.getBoundingClientRect();
-        const modelBox = fields[0]!.getBoundingClientRect();
-        const strengthBox = fields[1]!.getBoundingClientRect();
-        expect(
-          getComputedStyle(fields[0]!.parentElement!.parentElement!).gridTemplateColumns.split(" "),
-        ).toHaveLength(2);
-        expect(labels.map((element) => element.textContent)).toEqual(
-          language === "zh" ? ["模型", "思考强度"] : ["Model", "Thinking strength"],
-        );
-        expect(label.getBoundingClientRect().bottom).toBeLessThan(modelBox.top);
-        expect(Math.abs(modelBox.top - strengthBox.top)).toBeLessThan(1);
-        expect(strengthBox.left).toBeGreaterThan(modelBox.right);
-        for (const field of fields) {
-          const box = field.getBoundingClientRect();
-          expect(box.height).toBeGreaterThanOrEqual(44);
-          expect(box.left).toBeGreaterThanOrEqual(rowBox.left);
-          expect(box.right).toBeLessThanOrEqual(rowBox.right + 1);
-        }
-        expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
-      }
-      for (const input of agents.querySelectorAll("input")) {
-        expect(input.closest("label")!.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-      }
-      const buttons = [
-        ...screen.container.querySelectorAll<HTMLButtonElement>(
-          '[data-slot="collapsible-trigger"], fieldset button',
-        ),
-        ...screen
-          .getByRole("button", {
-            name: language === "zh" ? "应用 OMO 模型" : "Apply OMO models",
-          })
-          .elements(),
-        ...screen
-          .getByRole("button", {
-            name: language === "zh" ? "丢弃更改" : "Discard changes",
-          })
-          .elements(),
-      ];
-      for (const button of buttons) {
-        expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-      }
-      expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-      const search = screen.getByRole("textbox", {
-        name: language === "zh" ? "搜索Agent" : "Search Agents",
-      });
-      await search.fill("explore");
-      await expect
-        .element(screen.getByRole("group", { name: customRole, exact: true }))
-        .not.toBeInTheDocument();
       await screen
-        .getByRole("combobox", { name: "explore", exact: true })
-        .selectOptions("cox/other");
-      await screen
-        .getByRole("combobox", {
-          name: language === "zh" ? "explore 思考强度" : "explore thinking strength",
+        .getByRole("button", {
+          name: language === "zh" ? "自定义专项任务" : "Customize specialized tasks",
         })
-        .selectOptions("low");
-      await screen
-        .getByRole("button", { name: language === "zh" ? "类别" : "Categories", exact: false })
         .click();
-      const categories = screen.getByRole("group", {
-        name: language === "zh" ? "类别" : "Categories",
-        exact: true,
-      });
-      await categories
-        .getByRole("textbox", { name: language === "zh" ? "类别角色名称" : "Categories role name" })
-        .fill(customCategory);
-      await categories
-        .getByRole("button", { name: language === "zh" ? "添加角色" : "Add role", exact: true })
-        .click();
-      const categoryCards = expectSeparatedRoleCards(categories.element());
-      expect(categoryCards).toHaveLength(11);
-      for (const card of categoryCards) {
-        const model = card.querySelector("select")!;
-        expect(cardHeader(card).getBoundingClientRect().bottom).toBeLessThan(
-          model.getBoundingClientRect().top,
-        );
+      const rows = Array.from(screen.container.querySelectorAll<HTMLElement>("[data-omo-role]"));
+      expect(rows).toHaveLength(15);
+      for (const row of rows) {
+        const rowBox = row.getBoundingClientRect();
+        const trigger = row.querySelector<HTMLElement>('[data-slot="popover-trigger"]')!;
+        const triggerBox = trigger.getBoundingClientRect();
+        expect(triggerBox.left).toBeGreaterThanOrEqual(rowBox.left - 1);
+        expect(triggerBox.right).toBeLessThanOrEqual(rowBox.right + 1);
+        expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+        const title = row.querySelector<HTMLElement>(
+          `#${CSS.escape(row.getAttribute("aria-labelledby")!)}`,
+        )!;
+        if (width >= 640) {
+          expect(triggerBox.left).toBeGreaterThan(title.getBoundingClientRect().right);
+        } else {
+          expect(triggerBox.top).toBeGreaterThan(title.getBoundingClientRect().bottom);
+        }
       }
-      await screen
-        .getByRole("combobox", { name: customCategory, exact: true })
-        .selectOptions("cox/other");
-      await screen.getByRole("combobox", { name: "quick", exact: true }).selectOptions("cox/other");
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-      await screen
-        .getByRole("button", { name: language === "zh" ? "应用 OMO 模型" : "Apply OMO models" })
+      await page
+        .elementLocator(
+          screen.container.querySelector(
+            '[data-omo-role="explore"] [data-slot="popover-trigger"]',
+          )!,
+        )
         .click();
-      expect(save).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          config: expect.objectContaining({
-            agentModels: { explore: "cox/other", [customRole]: "cox/other" },
-            agentReasoning: { explore: "low" },
-            categoryModels: { quick: "cox/other", [customCategory]: "cox/other" },
-          }),
-        }),
-      );
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      const popup = page.getByRole("combobox", { name: "explore", exact: true });
+      await expect.element(popup).toBeVisible();
+      const popupBox = popup
+        .element()
+        .closest('[data-slot="popover-popup"]')!
+        .getBoundingClientRect();
+      expect(popupBox.left).toBeGreaterThanOrEqual(0);
+      expect(popupBox.right).toBeLessThanOrEqual(width);
+      await closeRole();
     },
   );
 
-  it("keeps unavailable model and strength errors associated with their fields on narrow screens", async () => {
+  it("opens itself to unavailable selections and blocks saving until they are repaired", async () => {
     setLanguagePreference("en");
     await using _viewport = await sizedViewport(390);
     const missingModel = `cox/${"UnavailableModel".repeat(20)}`;
@@ -389,72 +345,73 @@ describe("OMO native roles", () => {
         onUpdate={save}
       />,
     );
-    const explore = screen.getByRole("combobox", { name: "explore", exact: true });
-    const strength = screen.getByRole("combobox", { name: "explore thinking strength" });
-    const deepStrength = screen.getByRole("combobox", { name: "deep-low thinking strength" });
-    await expect.element(explore).toHaveAttribute("aria-invalid", "true");
-    await expect.element(strength).toHaveAttribute("aria-invalid", "true");
-    await expect.element(deepStrength).toHaveAttribute("aria-invalid", "true");
-    expect(
-      document.getElementById(explore.element().getAttribute("aria-describedby")!)?.textContent,
-    ).toBe(`Unavailable model: ${missingModel}`);
-    for (const field of [strength, deepStrength]) {
-      expect(
-        document.getElementById(field.element().getAttribute("aria-describedby")!)?.textContent,
-      ).toBe("This thinking strength is not supported by the selected model.");
-    }
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    await expect.element(screen.getByText("Some roles need attention")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Hide specialized tasks" }))
+      .toBeDisabled();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Codebase search", exact: true })
+          .getByText(`Unavailable model: ${missingModel}`),
+      )
+      .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
-    await explore.selectOptions("cox/other");
-    await strength.selectOptions("low");
-    await deepStrength.selectOptions("");
+    await openRole(screen, "explore");
+    await expect
+      .element(page.getByRole("combobox", { name: "explore", exact: true }))
+      .toHaveAttribute("aria-invalid", "true");
+    await expect
+      .element(page.getByRole("combobox", { name: "explore thinking strength" }))
+      .toHaveAttribute("aria-invalid", "true");
+    await closeRole();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
+    await screen.getByRole("button", { name: "Use Automatic for deep-low" }).click();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
-    expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentModels: {},
+          agentReasoning: {},
+          categoryReasoning: {},
+        }),
+      }),
+    );
   });
 
-  it.each([390, 900])(
-    "keeps independent model inputs grouped and touch-accessible at %spx",
-    async (width) => {
-      setLanguagePreference("en");
-      await using _viewport = await sizedViewport(width);
-      const save = vi.fn();
-      const { modelService: _binding, ...independent } = instance;
-      await using screen = await render(
-        <OmoSettingsSection
-          instance={{ ...independent, config: { model: "vendor/native-model" } }}
-          models={[]}
-          readOnly={false}
-          onUpdate={save}
-        />,
-      );
-      expectSeparatedRoleCards(
-        screen.getByRole("group", { name: "Agents", exact: true }).element(),
-      );
-      const group = screen.getByRole("group", { name: "Codebase search explore", exact: true });
-      const model = group.getByRole("textbox", { name: "explore", exact: true });
-      const strength = group.getByRole("combobox", { name: "explore thinking strength" });
-      const touchTarget = model.element().closest("label")!;
-      const targetBox = touchTarget.getBoundingClientRect();
-      const strengthBox = strength.element().getBoundingClientRect();
-      expect(targetBox.height).toBeGreaterThanOrEqual(44);
-      expect(Math.abs(targetBox.top - strengthBox.top)).toBeLessThan(1);
-      await page.elementLocator(touchTarget).click({ position: { x: 2, y: 2 } });
-      await expect.element(model).toHaveFocus();
-      await model.fill("vendor/ExactModel");
-      await strength.selectOptions("max");
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-      await screen.getByRole("button", { name: "Apply OMO models" }).click();
-      expect(save).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          config: expect.objectContaining({
-            model: "vendor/native-model",
-            agentModels: { explore: "vendor/ExactModel" },
-            agentReasoning: { explore: "max" },
-          }),
+  it("edits an independent OMO instance through free-text role models", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    const { modelService: _binding, ...independent } = instance;
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{ ...independent, config: { model: "vendor/native-model" } }}
+        models={[]}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expand(screen);
+    await expect
+      .element(roleTrigger(screen, "explore"))
+      .toHaveTextContent("vendor/native-model (Auto)");
+    await roleTrigger(screen, "explore").click();
+    const model = page.getByRole("textbox", { name: "explore", exact: true });
+    await model.fill("vendor/ExactModel");
+    await page.getByRole("combobox", { name: "explore thinking strength" }).selectOptions("max");
+    await closeRole();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          model: "vendor/native-model",
+          agentModels: { explore: "vendor/ExactModel" },
+          agentReasoning: { explore: "max" },
         }),
-      );
-    },
-  );
+      }),
+    );
+  });
 
   it("saves agent and category thinking strengths and rejects an incompatible model change", async () => {
     setLanguagePreference("en");
@@ -473,9 +430,13 @@ describe("OMO native roles", () => {
       />
     );
     await using screen = await render(section("initial"));
-    await screen.getByRole("combobox", { name: "explore thinking strength" }).selectOptions("high");
-    await screen.getByRole("button", { name: /Categories/ }).click();
-    await screen.getByRole("combobox", { name: "quick thinking strength" }).selectOptions("low");
+    await expand(screen);
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore thinking strength" }).selectOptions("high");
+    await closeRole();
+    await openRole(screen, "quick");
+    await page.getByRole("combobox", { name: "quick thinking strength" }).selectOptions("low");
+    await closeRole();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -486,15 +447,20 @@ describe("OMO native roles", () => {
       }),
     );
     await screen.rerender(section("reopened"));
+    await expand(screen);
+    await openRole(screen, "explore");
     await expect
-      .element(screen.getByRole("combobox", { name: "explore thinking strength" }))
+      .element(page.getByRole("combobox", { name: "explore thinking strength" }))
       .toHaveValue("high");
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await page.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await closeRole();
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent("Clear or reassign unsupported thinking strengths before saving.");
-    await screen.getByRole("combobox", { name: "explore thinking strength" }).selectOptions("low");
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore thinking strength" }).selectOptions("low");
+    await closeRole();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -527,18 +493,19 @@ describe("OMO native roles", () => {
       />
     );
     await using screen = await render(renderSection());
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await expand(screen);
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await closeRole();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     await screen.rerender(renderSection());
     await expect.element(screen.getByRole("status")).toHaveTextContent("Configuration saved");
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/other");
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("");
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("other");
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
     await screen.getByRole("button", { name: "Discard changes" }).click();
     await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/other");
+      .element(roleTrigger(screen, "explore"))
+      .toHaveAttribute("data-omo-routing-value", "custom");
     expect(save).toHaveBeenCalledOnce();
   });
 
@@ -548,7 +515,10 @@ describe("OMO native roles", () => {
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await expand(screen);
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await closeRole();
     const external = {
       ...instance,
       config: { binaryPath: "new-binary", agentModels: { explore: "" }, categoryModels: {} },
@@ -576,50 +546,21 @@ describe("OMO native roles", () => {
     });
   });
 
-  it("shows the independently configured main model instead of a bound catalog fallback", async () => {
-    setLanguagePreference("en");
-    const { modelService: _binding, ...independent } = instance;
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={{ ...independent, config: { model: "vendor/native-model" } }}
-        models={models}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-    );
-    const explore = screen.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="explore"]',
-    );
-    expect(explore).toBeNull();
-    await screen.rerender(
-      <OmoSettingsSection
-        instance={{
-          ...instance,
-          modelService: { ...instance.modelService!, defaultModel: "missing" },
-        }}
-        models={models}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-    );
-    expect(screen.container.querySelector<HTMLSelectElement>("select")?.options[0]?.text).toBe(
-      "Inherit main model",
-    );
-  });
   it("keeps a failed save editable and marks saved only after a successful retry", async () => {
     setLanguagePreference("en");
     const save = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await expand(screen);
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await closeRole();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent("Configuration was not saved. Your draft is preserved.");
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/other");
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("Other model");
     await screen.getByRole("button", { name: "Retry saving" }).click();
     await expect.element(screen.getByRole("status")).toHaveTextContent("Configuration saved");
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
@@ -632,6 +573,7 @@ describe("OMO native roles", () => {
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
+    await expand(screen);
     const external = {
       ...instance,
       config: {
@@ -645,68 +587,20 @@ describe("OMO native roles", () => {
     await screen.rerender(
       <OmoSettingsSection instance={external} models={models} readOnly={false} onUpdate={save} />,
     );
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/other");
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("Other model");
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("");
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
     await screen.rerender(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
     await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("");
+      .element(roleTrigger(screen, "explore"))
+      .toHaveAttribute("data-omo-routing-value", "automatic");
     await screen.getByRole("button", { name: "Discard changes" }).click();
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/Vendor/Exact");
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("Vendor/Exact");
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("can discard a role draft and search or collapse long role groups", async () => {
-    setLanguagePreference("en");
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={instance}
-        models={models}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-    );
-    await screen.getByRole("textbox", { name: "Search Agents" }).fill("codebase search");
-    await expect
-      .element(screen.getByRole("combobox", { name: "librarian", exact: true }))
-      .not.toBeInTheDocument();
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
-    await screen.getByRole("button", { name: "Discard changes" }).click();
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/Vendor/Exact");
-    await screen.getByRole("button", { name: /Agents/ }).click();
-    await expect
-      .element(screen.getByRole("button", { name: /Agents/ }))
-      .toHaveAttribute("aria-expanded", "false");
-  });
-
-  it.each([360, 900])("keeps long model names within a %spx settings container", async (width) => {
-    setLanguagePreference("en");
-    const container = document.createElement("div");
-    container.style.width = `${width}px`;
-    container.style.maxWidth = "100%";
-    const longModels = models.map((model) => ({ ...model, name: "LongModelName".repeat(40) }));
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={instance}
-        models={longModels}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-      { container },
-    );
-    expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
-    await screen.getByRole("button", { name: /Agents/ }).click();
-    expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
-  });
   it("repairs unavailable main and role selections together in one settings update", async () => {
     setLanguagePreference("en");
     const serviceId = ModelServiceId.make("shared");
@@ -736,7 +630,7 @@ describe("OMO native roles", () => {
       .toHaveValue("Vendor/Exact");
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
     await screen.getByRole("combobox", { name: "Default model", exact: true }).selectOptions("");
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("");
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
     expect(save).not.toHaveBeenCalled();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenCalledExactlyOnceWith({
@@ -744,46 +638,58 @@ describe("OMO native roles", () => {
       modelService: { serviceId, modelIds: [] },
       config: {
         binaryPath: "custom-omo",
-        agentModels: { explore: "" },
+        agentModels: {},
         categoryModels: {},
         agentReasoning: {},
         categoryReasoning: {},
       },
     });
   });
-  it("saves allowed agent/category models, custom names and empty inheritance", async () => {
+
+  it("saves category models and custom role names, keeping custom roles on reset", async () => {
     setLanguagePreference("en");
     const save = vi.fn();
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
-    await screen.getByRole("combobox", { name: "explore", exact: true }).selectOptions("");
-    await screen.getByRole("button", { name: /Categories/ }).click();
-    await screen
-      .getByRole("combobox", { name: "deep-low", exact: true })
-      .selectOptions("cox/other");
+    await expand(screen);
+    await openRole(screen, "deep-low");
+    const deep = page.getByRole("combobox", { name: "deep-low", exact: true });
+    expect([...deep.element().querySelectorAll("option")].map((option) => option.value)).toEqual([
+      "",
+      "cox/Vendor/Exact",
+      "cox/other",
+    ]);
+    await deep.selectOptions("cox/other");
+    await closeRole();
     await screen.getByRole("textbox", { name: "Agents role name" }).fill("custom_agent");
-    await screen.getByRole("button", { name: "Add role", exact: true }).first().click();
     await screen
+      .getByRole("region", { name: "Agents" })
+      .getByRole("button", { name: "Add role", exact: true })
+      .click();
+    await openRole(screen, "custom_agent");
+    await page
       .getByRole("combobox", { name: "custom_agent", exact: true })
       .selectOptions("cox/Vendor/Exact");
+    await closeRole();
+    await screen.getByRole("button", { name: "Use Automatic for custom_agent" }).click();
+    await expect.element(roleTrigger(screen, "custom_agent")).toBeVisible();
+    await openRole(screen, "custom_agent");
+    await page
+      .getByRole("combobox", { name: "custom_agent", exact: true })
+      .selectOptions("cox/other");
+    await closeRole();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenCalledWith({
       ...instance,
       config: {
         binaryPath: "custom-omo",
-        agentModels: { explore: "", custom_agent: "cox/Vendor/Exact" },
+        agentModels: { explore: "cox/Vendor/Exact", custom_agent: "cox/other" },
         categoryModels: { "deep-low": "cox/other" },
         agentReasoning: {},
         categoryReasoning: {},
       },
     });
-    const options = screen.container.querySelector<HTMLSelectElement>("select")!.options;
-    expect([...options].map((option) => option.value)).toEqual([
-      "",
-      "cox/Vendor/Exact",
-      "cox/other",
-    ]);
   });
 
   it("validates custom role names and keeps raw content while changing interface language", async () => {
@@ -792,9 +698,11 @@ describe("OMO native roles", () => {
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
+    await expand(screen);
+    const agents = screen.getByRole("region", { name: "Agents" });
     await screen.getByRole("textbox", { name: "Agents role name" }).fill("../explore");
     await expect
-      .element(screen.getByRole("button", { name: "Add role", exact: true }).first())
+      .element(agents.getByRole("button", { name: "Add role", exact: true }))
       .toBeDisabled();
     await expect
       .element(screen.getByRole("alert"))
@@ -803,43 +711,17 @@ describe("OMO native roles", () => {
       );
     await screen.getByRole("textbox", { name: "Agents role name" }).fill("explore");
     await expect
-      .element(screen.getByRole("button", { name: "Add role", exact: true }).first())
+      .element(agents.getByRole("button", { name: "Add role", exact: true }))
       .toBeDisabled();
     await act(() => setLanguagePreference("zh"));
     await expect.element(screen.getByRole("button", { name: "应用 OMO 模型" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("group", { name: "代码库搜索", exact: true }))
+      .toBeVisible();
     expect(screen.container.textContent).toContain("Vendor/Exact");
     expect(screen.container.textContent).toContain("explore");
     await act(() => setLanguagePreference("en"));
     expect(save).not.toHaveBeenCalled();
-  });
-
-  it("retains an unavailable explicit role until the user clears it", async () => {
-    setLanguagePreference("en");
-    const save = vi.fn();
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={instance}
-        models={[models[1]!]}
-        readOnly={false}
-        onUpdate={save}
-      />,
-    );
-    const explore = screen.getByRole("combobox", { name: "explore", exact: true });
-    await expect.element(explore).toHaveValue("cox/Vendor/Exact");
-    await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
-    expect(save).not.toHaveBeenCalled();
-    await explore.selectOptions("");
-    await screen.getByRole("button", { name: "Apply OMO models" }).click();
-    expect(save).toHaveBeenCalledWith({
-      ...instance,
-      config: {
-        binaryPath: "custom-omo",
-        agentModels: { explore: "" },
-        categoryModels: {},
-        agentReasoning: {},
-        categoryReasoning: {},
-      },
-    });
   });
 
   it("disables all role editing for read-only settings", async () => {
@@ -847,143 +729,25 @@ describe("OMO native roles", () => {
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly onUpdate={vi.fn()} />,
     );
+    await expand(screen);
+    await expect.element(screen.getByText("These settings are read-only.")).toBeVisible();
     await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
+      .element(screen.getByRole("button", { name: "Use Automatic for explore" }))
+      .not.toBeInTheDocument();
+    await openRole(screen, "explore");
+    await expect
+      .element(page.getByRole("combobox", { name: "explore", exact: true }))
       .toBeDisabled();
     await expect
-      .element(screen.getByRole("combobox", { name: "explore thinking strength" }))
+      .element(page.getByRole("combobox", { name: "explore thinking strength" }))
       .toBeDisabled();
+    await closeRole();
     await expect
       .element(screen.getByRole("textbox", { name: "Agents role name" }))
       .not.toBeInTheDocument();
     await expect
       .element(screen.getByRole("button", { name: "Apply OMO models" }))
       .not.toBeInTheDocument();
-  });
-  it("explains each native role with its title, summary and model advice", async () => {
-    setLanguagePreference("en");
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={instance}
-        models={models}
-        readOnly={false}
-        onUpdate={vi.fn()}
-      />,
-    );
-    const explore = screen.getByRole("group", { name: "Codebase search explore", exact: true });
-    await expect
-      .element(
-        explore.getByText(
-          "Finds where things live in a codebase and which file holds a given behavior.",
-          { exact: true },
-        ),
-      )
-      .toBeVisible();
-    await expect.element(explore.getByText("Runs often", { exact: true })).toBeVisible();
-    await expect
-      .element(explore.getByText("No official match in this service", { exact: true }))
-      .toBeVisible();
-    await explore.getByRole("button", { name: "Model advice" }).click();
-    await expect
-      .element(
-        explore.getByText(
-          "Needs speed more than intelligence; a small fast model fits, and large flagship models waste cost.",
-        ),
-      )
-      .toBeVisible();
-    await act(() => setLanguagePreference("zh"));
-    await expect
-      .element(screen.getByRole("group", { name: "代码库搜索 explore", exact: true }))
-      .toBeVisible();
-    await screen.getByRole("textbox", { name: "搜索Agent" }).fill("远程代码库");
-    await expect
-      .element(screen.getByRole("combobox", { name: "librarian", exact: true }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .not.toBeInTheDocument();
-    await act(() => setLanguagePreference("en"));
-  });
-
-  it("fills native roles from official recommendations after confirming a dirty draft", async () => {
-    setLanguagePreference("en");
-    const save = vi.fn();
-    const catalog = [
-      {
-        slug: "cox/gpt-6-astra",
-        name: "GPT-6 Astra",
-        reasoningLevels: ["low", "medium", "high", "xhigh"] as const,
-      },
-      {
-        slug: "cox/claude-haiku-5-5",
-        name: "Claude Haiku 5.5",
-        reasoningLevels: ["off", "low", "medium", "high"] as const,
-      },
-    ];
-    await using screen = await render(
-      <OmoSettingsSection
-        instance={{
-          ...instance,
-          config: { ...instanceConfig, agentModels: { explore: "cox/gpt-6-astra" } },
-        }}
-        models={catalog}
-        readOnly={false}
-        onUpdate={save}
-      />,
-    );
-    await expect
-      .element(
-        screen
-          .getByRole("group", { name: "Plan review plan-reviewer", exact: true })
-          .getByText("Recommended: GPT-6 Astra · xhigh", { exact: true }),
-      )
-      .toBeVisible();
-    await screen
-      .getByRole("combobox", { name: "librarian", exact: true })
-      .selectOptions("cox/gpt-6-astra");
-    await screen.getByRole("button", { name: "Apply official recommendations" }).click();
-    await expect
-      .element(screen.getByRole("combobox", { name: "librarian", exact: true }))
-      .toHaveValue("cox/gpt-6-astra");
-    await screen.getByRole("button", { name: "Replace with official recommendations" }).click();
-    await expect
-      .element(screen.getByRole("combobox", { name: "plan-reviewer", exact: true }))
-      .toHaveValue("cox/gpt-6-astra");
-    await expect
-      .element(screen.getByRole("combobox", { name: "plan-reviewer thinking strength" }))
-      .toHaveValue("xhigh");
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore", exact: true }))
-      .toHaveValue("cox/claude-haiku-5-5");
-    await expect
-      .element(screen.getByRole("combobox", { name: "explore thinking strength" }))
-      .toHaveValue("medium");
-    await expect
-      .element(screen.getByText(/Left unchanged, no official match in this service:/))
-      .toHaveTextContent(
-        "Official recommendations added to the draft. Left unchanged, no official match in this service: " +
-          "plan-consultant, visual-engineering, architect, deep-low, artistry, unspecified-low, unspecified-high, writing",
-      );
-    await expect
-      .element(screen.getByRole("button", { name: "Use recommended model for explore" }))
-      .not.toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("combobox", { name: "plan-consultant", exact: true }))
-      .toHaveValue("");
-    expect(save).not.toHaveBeenCalled();
-    await screen.getByRole("button", { name: "Apply OMO models" }).click();
-    expect(save).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        config: expect.objectContaining({
-          agentModels: {
-            explore: "cox/claude-haiku-5-5",
-            librarian: "cox/claude-haiku-5-5",
-            "plan-reviewer": "cox/gpt-6-astra",
-          },
-          agentReasoning: { explore: "medium", librarian: "medium", "plan-reviewer": "xhigh" },
-        }),
-      }),
-    );
   });
 
   it("persists selected fallback models, nesting depth, and worktree isolation", async () => {
@@ -992,12 +756,19 @@ describe("OMO native roles", () => {
     await using screen = await render(
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
-    await screen
-      .getByRole("group", { name: "Codebase search explore", exact: true })
-      .getByRole("combobox", { name: "Add fallback model" })
-      .selectOptions("cox/other");
+    await expand(screen);
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "Add fallback model" }).selectOptions("cox/other");
+    await closeRole();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Codebase search", exact: true })
+          .getByText("Fallback models: 1"),
+      )
+      .toBeVisible();
     await screen.getByRole("combobox", { name: "Subagent nesting depth" }).click();
-    await screen.getByRole("option", { name: "3", exact: true }).click();
+    await page.getByRole("option", { name: "3", exact: true }).click();
     await screen.getByRole("switch", { name: "Subagent worktree isolation" }).click();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenCalledExactlyOnceWith(
@@ -1065,7 +836,6 @@ describe("OMO native roles", () => {
         onUpdate={save}
       />,
     );
-
     const defaultModelSelect = screen.getByRole("combobox", { name: "Default model" });
     const defaultReasoningSelect = screen.getByRole("combobox", {
       name: "Default thinking strength",
@@ -1073,31 +843,26 @@ describe("OMO native roles", () => {
     await defaultModelSelect.selectOptions("Vendor/Exact");
     await defaultReasoningSelect.selectOptions("high");
     await expect.element(defaultReasoningSelect).toHaveValue("high");
-
-    const librarianStrength = screen.getByRole("combobox", { name: "librarian thinking strength" });
-    expect(librarianStrength.element().querySelector('option[value=""]')?.textContent).toBe(
-      "Inherit default (high)",
-    );
-
+    await expand(screen);
+    await openRole(screen, "librarian");
+    expect(
+      page
+        .getByRole("combobox", { name: "librarian thinking strength" })
+        .element()
+        .querySelector('option[value=""]')?.textContent,
+    ).toBe("Automatic (high)");
+    await closeRole();
     await defaultModelSelect.selectOptions("other");
     await expect.element(defaultReasoningSelect).toHaveValue("");
-
     await defaultModelSelect.selectOptions("Vendor/Exact");
     await defaultReasoningSelect.selectOptions("high");
-
-    const exploreGroup = screen.getByRole("group", {
-      name: "Codebase search explore",
-      exact: true,
-    });
-    await exploreGroup
-      .getByRole("combobox", { name: "Add fallback model" })
-      .selectOptions("cox/other");
-    const fallbackReasoning = exploreGroup.getByRole("combobox", {
-      name: "explore fallback other thinking strength",
-    });
-    await fallbackReasoning.selectOptions("low");
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "Add fallback model" }).selectOptions("cox/other");
+    await page
+      .getByRole("combobox", { name: "explore fallback other thinking strength" })
+      .selectOptions("low");
+    await closeRole();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
-
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -1106,13 +871,10 @@ describe("OMO native roles", () => {
           defaultReasoning: "high",
         }),
         config: expect.objectContaining({
-          agentFallbacks: {
-            explore: [{ model: "cox/other", reasoning: "low" }],
-          },
+          agentFallbacks: { explore: [{ model: "cox/other", reasoning: "low" }] },
         }),
       }),
     );
-
     await screen.rerender(
       <ModelServiceBindingSection
         environmentId={EnvironmentId.make("test")}
@@ -1120,9 +882,7 @@ describe("OMO native roles", () => {
           ...instance,
           config: {
             ...instanceConfig,
-            agentFallbacks: {
-              explore: [{ model: "cox/other", reasoning: "max" }],
-            },
+            agentFallbacks: { explore: [{ model: "cox/other", reasoning: "max" }] },
           },
         }}
         readOnly={false}
@@ -1133,6 +893,13 @@ describe("OMO native roles", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent("Clear or reassign unsupported thinking strengths before saving.");
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Codebase search", exact: true })
+          .getByText("Fallback models need attention"),
+      )
+      .toBeVisible();
   });
 
   it("lists saved legacy agents separately and removes them only from the draft", async () => {
@@ -1153,11 +920,10 @@ describe("OMO native roles", () => {
         onUpdate={save}
       />,
     );
+    await expand(screen);
     const legacy = screen.getByRole("group", { name: "Not used by OMO Native", exact: true });
     await expect.element(legacy.getByText("sisyphus", { exact: true })).toBeVisible();
-    await expect
-      .element(screen.getByRole("combobox", { name: "sisyphus", exact: true }))
-      .not.toBeInTheDocument();
+    await expect.element(roleTrigger(screen, "sisyphus")).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
     await legacy.getByRole("button", { name: "Remove sisyphus" }).click();
     await expect.element(legacy).not.toBeInTheDocument();

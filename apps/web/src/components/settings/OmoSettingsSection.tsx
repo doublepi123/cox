@@ -32,14 +32,11 @@ import {
 } from "@t3tools/shared/omoRoles";
 import * as Schema from "effect/Schema";
 import { useId, useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SettingsRow } from "./settingsLayout";
-import { OmoOfficialRecommendations } from "./OmoRecommendationControl";
-import { OmoLegacyRoles, OmoRoleCard, type OmoRoleModel } from "./OmoRoleCard";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { OmoLegacyRoles, OmoRoleRow, type OmoRoleModel } from "./OmoRoleRow";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { OmoMemoryInspectorDialog } from "./OmoMemoryInspectorDialog";
@@ -201,11 +198,60 @@ function legacyRoleNames(
   );
 }
 
-function withoutRole(assignments: Record<string, string>, role: string): Record<string, string> {
-  return Object.fromEntries(Object.entries(assignments).filter(([name]) => name !== role));
+function withoutAssignment<Value>(
+  kind: OmoRoleKind,
+  assignments: Record<string, Value>,
+  role: string,
+): Record<string, Value> {
+  const aliases =
+    kind === "category" && ["deep", "deep-low"].includes(role) ? ["deep", "deep-low"] : [role];
+  return Object.fromEntries(
+    Object.entries(assignments).filter(([name]) => !aliases.includes(name)),
+  );
 }
 
-function RoleModelFields({
+function changedRoleCount<Value>(
+  current: Record<string, Value>,
+  saved: Record<string, Value>,
+): number {
+  return [...new Set([...Object.keys(current), ...Object.keys(saved)])].filter(
+    (role) => JSON.stringify(current[role] ?? "") !== JSON.stringify(saved[role] ?? ""),
+  ).length;
+}
+
+function savedDepthOf(instance: ProviderInstanceConfig): number {
+  const value: unknown =
+    instance.config && typeof instance.config === "object"
+      ? Reflect.get(instance.config, "taskMaxDepth")
+      : undefined;
+  return typeof value === "number" ? value : 2;
+}
+
+function savedIsolationOf(instance: ProviderInstanceConfig): boolean {
+  return (
+    instance.config !== null &&
+    typeof instance.config === "object" &&
+    Reflect.get(instance.config, "taskWorktreeIsolation") === true
+  );
+}
+
+function customizedRoleCount(
+  kind: OmoRoleKind,
+  value: Record<string, string>,
+  reasoning: Record<string, string>,
+  fallbacks: Record<string, OmoRoleFallbackEntry[]>,
+): number {
+  const effectiveValue = kind === "category" ? categoryAssignments(value) : value;
+  const effectiveReasoning = kind === "category" ? categoryAssignments(reasoning) : reasoning;
+  const effectiveFallbacks =
+    kind === "category" ? categoryFallbackAssignments(fallbacks) : fallbacks;
+  return visibleRoles(kind, value, reasoning, fallbacks).filter(
+    (role) =>
+      effectiveValue[role] || effectiveReasoning[role] || (effectiveFallbacks[role] ?? []).length,
+  ).length;
+}
+
+function RoleGroup({
   title,
   kind,
   value,
@@ -220,7 +266,6 @@ function RoleModelFields({
   inheritedModel,
   inheritedSlug,
   inheritedReasoning,
-  expandVersion,
   routing,
 }: {
   readonly title: string;
@@ -237,185 +282,111 @@ function RoleModelFields({
   readonly inheritedModel: string | undefined;
   readonly inheritedSlug: string | undefined;
   readonly inheritedReasoning: string | undefined;
-  readonly expandVersion: number;
   readonly routing: ReadonlyArray<OmoModelRoutingRow> | undefined;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const [name, setName] = useState("");
-  const [search, setSearch] = useState("");
   const effectiveValue = kind === "category" ? categoryAssignments(value) : value;
   const effectiveReasoning = kind === "category" ? categoryAssignments(reasoning) : reasoning;
   const effectiveFallbacks =
     kind === "category" ? categoryFallbackAssignments(fallbacks) : fallbacks;
   const roles = visibleRoles(kind, value, reasoning, fallbacks);
-  const invalidCount = roles.filter(
-    (role) =>
-      (managed &&
-        effectiveValue[role] &&
-        !models.some((model) => model.slug === effectiveValue[role])) ||
-      (effectiveReasoning[role] &&
-        !reasoningLevelsForRole(models, managed, effectiveValue[role] || inheritedSlug).some(
-          (level) => level === effectiveReasoning[role],
-        )) ||
-      (effectiveFallbacks[role] ?? []).some((entry) => {
-        const slug = omoFallbackModelSlug(entry);
-        const level = omoFallbackReasoning(entry);
-        return (
-          (managed && !models.some((model) => model.slug === slug)) ||
-          Boolean(
-            level &&
-            !reasoningLevelsForRole(models, managed, slug).some((candidate) => candidate === level),
-          )
-        );
-      }),
-  ).length;
-  const [disclosure, setDisclosure] = useState({
-    open: kind === "agent" || Object.keys(value).length > 0 || invalidCount > 0,
-    version: expandVersion,
-    invalidCount,
-  });
-  if (disclosure.version !== expandVersion || disclosure.invalidCount !== invalidCount) {
-    setDisclosure({
-      open: disclosure.open || expandVersion !== disclosure.version || invalidCount > 0,
-      version: expandVersion,
-      invalidCount,
-    });
-  }
-  const open = disclosure.open;
-  const query = search.trim().toLowerCase();
-  const matchingRoles = roles.filter((role) => {
-    const info = omoRoleInfo(kind, role);
-    return [role, ...(info ? [t(info.title), t(info.summary)] : [])].some((text) =>
-      text.toLowerCase().includes(query),
-    );
-  });
   const validName =
     isOmoRoleName(name) &&
     !roles.includes(name) &&
     !hiddenRoleNames(kind).includes(name) &&
     !Object.hasOwn(value, name);
+  const headingId = `${id}-heading`;
   return (
-    <div className="min-w-0 border-b border-border/60 pb-3">
-      <Collapsible
-        open={open}
-        onOpenChange={(next) => setDisclosure({ ...disclosure, open: next })}
-      >
-        <CollapsibleTrigger variant="omo-roles">
-          <ChevronRightIcon
-            aria-hidden
-            className={`size-4 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
-          />
-          <span className="text-sm font-medium">{title}</span>
-          <span className="ml-auto text-xs text-muted-foreground">
-            {t("{count} roles · {assigned} assigned", {
-              count: roles.length,
-              assigned: roles.filter((role) => effectiveValue[role]).length,
-            })}
-          </span>
-          {invalidCount > 0 ? (
-            <span className="text-xs text-destructive">
-              {t("{count} unavailable", { count: invalidCount })}
-            </span>
-          ) : null}
-        </CollapsibleTrigger>
-        <CollapsiblePanel>
-          <fieldset className="min-w-0 space-y-2 pt-2" disabled={readOnly}>
-            <legend className="sr-only">{title}</legend>
-            <label className="flex min-h-11 min-w-0 items-center">
-              <Input
-                size="lg"
-                aria-label={t("Search {group}", { group: title })}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("Search roles")}
-              />
-            </label>
-            <div className="grid min-w-0 gap-3">
-              {matchingRoles.map((role) => {
-                const info = omoRoleInfo(kind, role);
-                const slug = effectiveValue[role] ?? "";
-                const official = managed && info ? officialOmoAssignment(info, models) : undefined;
-                return (
-                  <OmoRoleCard
-                    key={role}
-                    id={`${id}-${role}`}
-                    role={role}
-                    info={info}
-                    routing={routing?.find(
-                      (row) =>
-                        row.kind === kind &&
-                        (row.name === role ||
-                          (kind === "category" && role === "deep-low" && row.name === "deep")),
-                    )}
-                    slug={slug}
-                    fallbacks={effectiveFallbacks[role] ?? []}
-                    level={effectiveReasoning[role] ?? ""}
-                    levels={reasoningLevelsForRole(models, managed, slug || inheritedSlug)}
-                    models={models}
-                    managed={managed}
-                    readOnly={readOnly}
-                    inheritedModel={inheritedModel}
-                    inheritedReasoning={inheritedReasoning}
-                    official={official}
-                    onModelChange={(selected) =>
-                      onChange(updateAssignment(kind, value, role, selected))
-                    }
-                    onReasoningChange={(selected) =>
-                      onReasoningChange(updateAssignment(kind, reasoning, role, selected))
-                    }
-                    onFallbackChange={(selected) =>
-                      onFallbackChange(updateFallbackAssignment(kind, fallbacks, role, selected))
-                    }
-                    onUseOfficial={() => {
-                      if (!official) return;
-                      onChange(updateAssignment(kind, value, role, official.model));
-                      onReasoningChange(
-                        updateAssignment(kind, reasoning, role, official.reasoning),
-                      );
-                    }}
-                  />
+    <section aria-labelledby={headingId} className="@container min-w-0">
+      <h3 id={headingId} className="pt-1 text-sm font-medium text-foreground">
+        {title}
+      </h3>
+      <div className="divide-y divide-border/60">
+        {roles.map((role) => {
+          const info = omoRoleInfo(kind, role);
+          const slug = effectiveValue[role] ?? "";
+          const official = managed && info ? officialOmoAssignment(info, models) : undefined;
+          const automatic = official
+            ? {
+                slug: official.model,
+                name: models.find((model) => model.slug === official.model)?.name ?? official.model,
+                reasoning: official.reasoning,
+              }
+            : { slug: inheritedSlug, name: inheritedModel, reasoning: inheritedReasoning ?? "" };
+          return (
+            <OmoRoleRow
+              key={role}
+              id={`${id}-${role}`}
+              role={role}
+              info={info}
+              routing={routing?.find(
+                (row) =>
+                  row.kind === kind &&
+                  (row.name === role ||
+                    (kind === "category" && role === "deep-low" && row.name === "deep")),
+              )}
+              slug={slug}
+              fallbacks={effectiveFallbacks[role] ?? []}
+              level={effectiveReasoning[role] ?? ""}
+              levels={reasoningLevelsForRole(models, managed, slug || automatic.slug)}
+              models={models}
+              managed={managed}
+              readOnly={readOnly}
+              automatic={automatic}
+              onModelChange={(selected) => onChange(updateAssignment(kind, value, role, selected))}
+              onReasoningChange={(selected) =>
+                onReasoningChange(updateAssignment(kind, reasoning, role, selected))
+              }
+              onFallbackChange={(selected) =>
+                onFallbackChange(updateFallbackAssignment(kind, fallbacks, role, selected))
+              }
+              onReset={() => {
+                onChange(
+                  info
+                    ? withoutAssignment(kind, value, role)
+                    : updateAssignment(kind, value, role, ""),
                 );
-              })}
-            </div>
-            {matchingRoles.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{t("No matching roles")}</p>
-            ) : null}
-            {!readOnly ? (
-              <div className="flex min-w-0 gap-2">
-                <label className="flex min-h-11 min-w-0 flex-1 items-center">
-                  <Input
-                    size="lg"
-                    aria-label={t("{group} role name", { group: title })}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder={t("Custom role name")}
-                  />
-                </label>
-                <Button
-                  size="xl"
-                  variant="outline"
-                  disabled={!validName}
-                  onClick={() => {
-                    onChange({ ...value, [name]: "" });
-                    setName("");
-                  }}
-                >
-                  {t("Add role")}
-                </Button>
-              </div>
-            ) : null}
-            {name && !validName ? (
-              <p role="alert" className="text-xs text-destructive">
-                {t(
-                  "Use a unique role name starting with a letter, followed by letters, digits, underscores or hyphens (up to 64 characters).",
-                )}
-              </p>
-            ) : null}
-          </fieldset>
-        </CollapsiblePanel>
-      </Collapsible>
-    </div>
+                onReasoningChange(withoutAssignment(kind, reasoning, role));
+                onFallbackChange(withoutAssignment(kind, fallbacks, role));
+              }}
+            />
+          );
+        })}
+      </div>
+      {!readOnly ? (
+        <div className="flex min-w-0 gap-2 pt-2">
+          <label className="flex min-h-11 min-w-0 flex-1 items-center">
+            <Input
+              size="lg"
+              aria-label={t("{group} role name", { group: title })}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={t("Custom role name")}
+            />
+          </label>
+          <Button
+            size="xl"
+            variant="outline"
+            disabled={!validName}
+            onClick={() => {
+              onChange({ ...value, [name]: "" });
+              setName("");
+            }}
+          >
+            {t("Add role")}
+          </Button>
+        </div>
+      ) : null}
+      {name && !validName ? (
+        <p role="alert" className="pt-1 text-xs text-destructive">
+          {t(
+            "Use a unique role name starting with a letter, followed by letters, digits, underscores or hyphens (up to 64 characters).",
+          )}
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -466,7 +437,7 @@ export function OmoSettingsSection({
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "failed">("idle");
   const [conflict, setConflict] = useState(false);
-  const [expandVersion, setExpandVersion] = useState(0);
+  const [routingOpen, setRoutingOpen] = useState(false);
   const savedTaskMaxDepth: unknown =
     savedInstance.config && typeof savedInstance.config === "object"
       ? Reflect.get(savedInstance.config, "taskMaxDepth")
@@ -604,79 +575,55 @@ export function OmoSettingsSection({
           ),
         );
       });
+  const customizedCount =
+    customizedRoleCount("agent", agentModels, agentReasoning, agentFallbacks) +
+    customizedRoleCount("category", categoryModels, categoryReasoning, categoryFallbacks);
+  const changeCount =
+    changedRoleCount(agentModels, roleModels(snapshot.config, "agentModels")) +
+    changedRoleCount(
+      categoryAssignments(categoryModels),
+      categoryAssignments(roleModels(snapshot.config, "categoryModels")),
+    ) +
+    changedRoleCount(agentReasoning, roleModels(snapshot.config, "agentReasoning")) +
+    changedRoleCount(
+      categoryAssignments(categoryReasoning),
+      categoryAssignments(roleModels(snapshot.config, "categoryReasoning")),
+    ) +
+    changedRoleCount(agentFallbacks, roleFallbacks(snapshot.config, "agentFallbacks")) +
+    changedRoleCount(
+      categoryFallbackAssignments(categoryFallbacks),
+      categoryFallbackAssignments(roleFallbacks(snapshot.config, "categoryFallbacks")),
+    ) +
+    (taskMaxDepth !== savedDepthOf(snapshot) ? 1 : 0) +
+    (taskWorktreeIsolation !== savedIsolationOf(snapshot) ? 1 : 0);
+  const needsAttention = invalid || invalidReasoning;
+  const showRouting = routingOpen || needsAttention;
   return (
-    <SettingsRow
-      title={t("OMO native roles")}
-      description={t(
-        "Assign models to native agents and categories. Empty assignments inherit the main model.",
-      )}
-    >
-      <div className="min-w-0 space-y-4">
-        {environmentId && instanceId ? (
-          <div className="flex justify-end">
+    <>
+      {environmentId && instanceId ? (
+        <SettingsRow
+          title={t("OMO memory")}
+          description={t("Review and edit what OMO remembers for this instance.")}
+          control={
             <Button size="sm" variant="outline" onClick={() => setMemoryInspectorOpen(true)}>
               {t("Inspect memory")}
             </Button>
-            <OmoMemoryInspectorDialog
-              environmentId={environmentId}
-              instanceId={instanceId}
-              readOnly={readOnly}
-              open={memoryInspectorOpen}
-              onOpenChange={setMemoryInspectorOpen}
-            />
-          </div>
-        ) : null}
-        {readOnly ? (
-          <p className="text-xs text-muted-foreground">{t("These settings are read-only.")}</p>
-        ) : null}
-        {managed && !readOnly ? (
-          <OmoOfficialRecommendations
-            dirty={dirty}
-            disabled={saving || models.length === 0}
-            onApply={() => {
-              const unmatched: string[] = [];
-              let nextAgents = agentModels;
-              let nextAgentReasoning = agentReasoning;
-              let nextCategories = categoryModels;
-              let nextCategoryReasoning = categoryReasoning;
-              for (const info of [...OMO_NATIVE_AGENT_ROLES, ...OMO_NATIVE_CATEGORY_ROLES]) {
-                const official = officialOmoAssignment(info, models);
-                if (!official) {
-                  unmatched.push(info.name);
-                } else if (info.kind === "agent") {
-                  nextAgents = updateAssignment("agent", nextAgents, info.name, official.model);
-                  nextAgentReasoning = updateAssignment(
-                    "agent",
-                    nextAgentReasoning,
-                    info.name,
-                    official.reasoning,
-                  );
-                } else {
-                  nextCategories = updateAssignment(
-                    "category",
-                    nextCategories,
-                    info.name,
-                    official.model,
-                  );
-                  nextCategoryReasoning = updateAssignment(
-                    "category",
-                    nextCategoryReasoning,
-                    info.name,
-                    official.reasoning,
-                  );
-                }
-              }
-              setAgentModels(nextAgents);
-              setAgentReasoning(nextAgentReasoning);
-              setCategoryModels(nextCategories);
-              setCategoryReasoning(nextCategoryReasoning);
-              setExpandVersion((version) => version + 1);
-              setSaveStatus("idle");
-              return unmatched;
-            }}
+          }
+        >
+          <OmoMemoryInspectorDialog
+            environmentId={environmentId}
+            instanceId={instanceId}
+            readOnly={readOnly}
+            open={memoryInspectorOpen}
+            onOpenChange={setMemoryInspectorOpen}
           />
-        ) : null}
-        <div className="grid gap-2 rounded-lg border border-border/60 p-3">
+        </SettingsRow>
+      ) : null}
+      <SettingsRow
+        title={t("Subagents")}
+        description={t("Control how deeply OMO Native nests subagents and where they run.")}
+      >
+        <div className="grid gap-2 pb-2">
           <SettingsRow
             title={t("Subagent nesting depth")}
             description={t("Maximum subagent nesting depth.")}
@@ -718,230 +665,275 @@ export function OmoSettingsSection({
             />
           </SettingsRow>
         </div>
-        <RoleModelFields
-          title={t("Agents")}
-          kind="agent"
-          routing={modelRouting}
-          value={agentModels}
-          reasoning={agentReasoning}
-          fallbacks={agentFallbacks}
-          models={models}
-          managed={managed}
-          readOnly={readOnly || saving}
-          onChange={(next) => {
-            setAgentModels(next);
-            setSaveStatus("idle");
-          }}
-          inheritedModel={inheritedModel}
-          inheritedSlug={inheritedSlug}
-          inheritedReasoning={inheritedReasoning}
-          onReasoningChange={(next) => {
-            setAgentReasoning(next);
-            setSaveStatus("idle");
-          }}
-          onFallbackChange={(next) => {
-            setAgentFallbacks(next);
-            setSaveStatus("idle");
-          }}
-          expandVersion={expandVersion}
-        />
-        <RoleModelFields
-          title={t("Categories")}
-          kind="category"
-          routing={modelRouting}
-          value={categoryModels}
-          reasoning={categoryReasoning}
-          fallbacks={categoryFallbacks}
-          models={models}
-          managed={managed}
-          readOnly={readOnly || saving}
-          onChange={(next) => {
-            setCategoryModels(next);
-            setSaveStatus("idle");
-          }}
-          inheritedModel={inheritedModel}
-          inheritedSlug={inheritedSlug}
-          inheritedReasoning={inheritedReasoning}
-          onReasoningChange={(next) => {
-            setCategoryReasoning(next);
-            setSaveStatus("idle");
-          }}
-          onFallbackChange={(next) => {
-            setCategoryFallbacks(next);
-            setSaveStatus("idle");
-          }}
-          expandVersion={expandVersion}
-        />
-        {legacyRoleNames(agentModels, agentReasoning).length > 0 ? (
-          <OmoLegacyRoles
-            readOnly={readOnly || saving}
-            roles={legacyRoleNames(agentModels, agentReasoning).map((name) => {
-              const slug = agentModels[name] ?? "";
-              const level = agentReasoning[name] ?? "";
-              return {
-                name,
-                summary: [slug || t("Inherit main model"), level].filter(Boolean).join(" · "),
-                error:
-                  managed && slug && !models.some((model) => model.slug === slug)
-                    ? t("Unavailable model: {model}", { model: slug })
-                    : level &&
-                        !reasoningLevelsForRole(models, managed, slug || inheritedSlug).some(
-                          (candidate) => candidate === level,
-                        )
-                      ? t("This thinking strength is not supported by the selected model.")
-                      : undefined,
-              };
-            })}
-            onRemove={(name) => {
-              setAgentModels(withoutRole(agentModels, name));
-              setAgentReasoning(withoutRole(agentReasoning, name));
-              setSaveStatus("idle");
-            }}
-          />
-        ) : null}
-        {invalid ? (
-          <p role="alert" className="text-xs text-destructive">
-            {t("Clear or reassign unavailable role models before saving.")}
-          </p>
-        ) : null}
-        {invalidReasoning ? (
-          <p role="alert" className="text-xs text-destructive">
-            {t("Clear or reassign unsupported thinking strengths before saving.")}
-          </p>
-        ) : null}
-        {!readOnly ? (
-          <div className="space-y-3 border-t border-border/60 pt-3" aria-busy={saving}>
-            <p role="status" className="text-xs text-muted-foreground">
-              {saving
-                ? t("Saving configuration…")
-                : saveStatus === "saved" && !dirty
-                  ? t("Configuration saved")
-                  : dirty
-                    ? t("Unapplied changes · service binding, main model and roles save together.")
-                    : t("Service binding, main model and roles save together.")}
-            </p>
-            {saveStatus === "failed" ? (
-              <p role="alert" className="text-xs text-destructive">
-                {t("Configuration was not saved. Your draft is preserved.")}
-              </p>
+      </SettingsRow>
+      <SettingsRow
+        title={t("Category & agent routing")}
+        description={t(
+          "Choose which models handle visual, deep, research and other specialist work. Most users can leave this automatic.",
+        )}
+        status={
+          needsAttention ? (
+            <span className="text-destructive">{t("Some roles need attention")}</span>
+          ) : customizedCount > 0 ? (
+            t("Customized roles: {count}. The rest choose their model automatically.", {
+              count: customizedCount,
+            })
+          ) : (
+            t("All roles choose their model automatically.")
+          )
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={showRouting}
+            disabled={needsAttention}
+            onClick={() => setRoutingOpen(!showRouting)}
+          >
+            {showRouting ? t("Hide specialized tasks") : t("Customize specialized tasks")}
+          </Button>
+        }
+      >
+        {showRouting ? (
+          <div className="min-w-0 space-y-4 pb-3 pt-2">
+            {readOnly ? (
+              <p className="text-xs text-muted-foreground">{t("These settings are read-only.")}</p>
             ) : null}
-            {conflict ? (
-              <div className="space-y-2">
-                <p role="alert" className="text-xs text-destructive">
-                  {t(
-                    "Saved OMO configuration changed elsewhere. Discard to load it, or keep this draft and apply it explicitly.",
-                  )}
-                </p>
-                <Button
-                  size="xl"
-                  variant="outline"
-                  disabled={saving}
-                  onClick={() => {
-                    setConflict(false);
-                    setSaveStatus("idle");
-                  }}
-                >
-                  {t("Keep my draft for review")}
-                </Button>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap justify-between gap-2">
-              <Button
-                size="xl"
-                variant="ghost-muted"
-                disabled={!dirty || saving}
-                onClick={() => {
-                  setAgentModels(roleModels(snapshot.config, "agentModels"));
-                  setCategoryModels(roleModels(snapshot.config, "categoryModels"));
-                  setAgentReasoning(roleModels(snapshot.config, "agentReasoning"));
-                  setCategoryReasoning(roleModels(snapshot.config, "categoryReasoning"));
-                  setAgentFallbacks(roleFallbacks(snapshot.config, "agentFallbacks"));
-                  setCategoryFallbacks(roleFallbacks(snapshot.config, "categoryFallbacks"));
-                  const savedDepth: unknown =
-                    snapshot.config && typeof snapshot.config === "object"
-                      ? Reflect.get(snapshot.config, "taskMaxDepth")
-                      : undefined;
-                  setTaskMaxDepth(
-                    typeof savedDepth === "number" && savedDepth >= 1 && savedDepth <= 4
-                      ? savedDepth
-                      : 2,
-                  );
-                  setTaskWorktreeIsolation(
-                    snapshot.config && typeof snapshot.config === "object"
-                      ? Reflect.get(snapshot.config, "taskWorktreeIsolation") === true
-                      : false,
-                  );
-                  setSaveStatus("idle");
-                  setConflict(false);
-                  onReset?.();
-                }}
-              >
-                {t("Discard changes")}
-              </Button>
-              <Button
-                size="xl"
-                disabled={invalid || invalidReasoning || !canSave || saving || !dirty || conflict}
-                onClick={async () => {
-                  setSaving(true);
-                  onSavingChange?.(true);
-                  setSaveStatus("idle");
-                  const nextConfig: Record<string, unknown> = {
-                    ...(instance.config && typeof instance.config === "object"
-                      ? instance.config
-                      : {}),
-                    agentModels,
-                    categoryModels,
-                    agentReasoning,
-                    categoryReasoning,
+            <RoleGroup
+              title={t("Categories")}
+              kind="category"
+              routing={modelRouting}
+              value={categoryModels}
+              reasoning={categoryReasoning}
+              fallbacks={categoryFallbacks}
+              models={models}
+              managed={managed}
+              readOnly={readOnly || saving}
+              onChange={(next) => {
+                setCategoryModels(next);
+                setSaveStatus("idle");
+              }}
+              inheritedModel={inheritedModel}
+              inheritedSlug={inheritedSlug}
+              inheritedReasoning={inheritedReasoning}
+              onReasoningChange={(next) => {
+                setCategoryReasoning(next);
+                setSaveStatus("idle");
+              }}
+              onFallbackChange={(next) => {
+                setCategoryFallbacks(next);
+                setSaveStatus("idle");
+              }}
+            />
+            <RoleGroup
+              title={t("Agents")}
+              kind="agent"
+              routing={modelRouting}
+              value={agentModels}
+              reasoning={agentReasoning}
+              fallbacks={agentFallbacks}
+              models={models}
+              managed={managed}
+              readOnly={readOnly || saving}
+              onChange={(next) => {
+                setAgentModels(next);
+                setSaveStatus("idle");
+              }}
+              inheritedModel={inheritedModel}
+              inheritedSlug={inheritedSlug}
+              inheritedReasoning={inheritedReasoning}
+              onReasoningChange={(next) => {
+                setAgentReasoning(next);
+                setSaveStatus("idle");
+              }}
+              onFallbackChange={(next) => {
+                setAgentFallbacks(next);
+                setSaveStatus("idle");
+              }}
+            />
+            {legacyRoleNames(agentModels, agentReasoning).length > 0 ? (
+              <OmoLegacyRoles
+                readOnly={readOnly || saving}
+                roles={legacyRoleNames(agentModels, agentReasoning).map((name) => {
+                  const slug = agentModels[name] ?? "";
+                  const level = agentReasoning[name] ?? "";
+                  return {
+                    name,
+                    summary: [slug || t("Inherit main model"), level].filter(Boolean).join(" · "),
+                    error:
+                      managed && slug && !models.some((model) => model.slug === slug)
+                        ? t("Unavailable model: {model}", { model: slug })
+                        : level &&
+                            !reasoningLevelsForRole(models, managed, slug || inheritedSlug).some(
+                              (candidate) => candidate === level,
+                            )
+                          ? t("This thinking strength is not supported by the selected model.")
+                          : undefined,
                   };
-                  if (
-                    JSON.stringify(agentFallbacks) !==
-                    JSON.stringify(roleFallbacks(snapshot.config, "agentFallbacks"))
-                  )
-                    nextConfig.agentFallbacks = agentFallbacks;
-                  if (
-                    JSON.stringify(categoryFallbacks) !==
-                    JSON.stringify(roleFallbacks(snapshot.config, "categoryFallbacks"))
-                  )
-                    nextConfig.categoryFallbacks = categoryFallbacks;
-                  const savedDepth: unknown =
-                    snapshot.config && typeof snapshot.config === "object"
-                      ? Reflect.get(snapshot.config, "taskMaxDepth")
-                      : undefined;
-                  if (taskMaxDepth !== (typeof savedDepth === "number" ? savedDepth : 2))
-                    nextConfig.taskMaxDepth = taskMaxDepth;
-                  const savedIsolation =
-                    snapshot.config &&
-                    typeof snapshot.config === "object" &&
-                    Reflect.get(snapshot.config, "taskWorktreeIsolation") === true;
-                  if (taskWorktreeIsolation !== savedIsolation)
-                    nextConfig.taskWorktreeIsolation = taskWorktreeIsolation;
-                  const next = { ...instance, config: nextConfig };
-                  try {
-                    const saved = await onUpdate(next);
-                    if (saved === true) {
-                      setSnapshot(next);
-                      setBaseline(currentKey);
-                      setSaveStatus("saved");
-                    } else if (saved === false) setSaveStatus("failed");
-                  } catch {
-                    setSaveStatus("failed");
-                  }
-                  setSaving(false);
-                  onSavingChange?.(false);
+                })}
+                onRemove={(name) => {
+                  setAgentModels(withoutAssignment("agent", agentModels, name));
+                  setAgentReasoning(withoutAssignment("agent", agentReasoning, name));
+                  setSaveStatus("idle");
                 }}
-              >
-                {saving
-                  ? t("Saving configuration…")
-                  : saveStatus === "failed"
-                    ? t("Retry saving")
-                    : t("Apply OMO models")}
-              </Button>
-            </div>
+              />
+            ) : null}
           </div>
         ) : null}
-      </div>
-    </SettingsRow>
+      </SettingsRow>
+      {!readOnly || needsAttention ? (
+        <div className="sticky bottom-0 z-10 space-y-3 border-t border-border/60 bg-background px-3 py-3 sm:px-4">
+          {invalid ? (
+            <p role="alert" className="text-xs text-destructive">
+              {t("Clear or reassign unavailable role models before saving.")}
+            </p>
+          ) : null}
+          {invalidReasoning ? (
+            <p role="alert" className="text-xs text-destructive">
+              {t("Clear or reassign unsupported thinking strengths before saving.")}
+            </p>
+          ) : null}
+          {!readOnly ? (
+            <div className="space-y-3" aria-busy={saving}>
+              <p role="status" className="text-xs text-muted-foreground">
+                {saving
+                  ? t("Saving configuration…")
+                  : saveStatus === "saved" && !dirty
+                    ? t("Configuration saved")
+                    : dirty && changeCount > 0
+                      ? t(
+                          "Unapplied changes: {count} · service binding, main model and roles save together.",
+                          { count: changeCount },
+                        )
+                      : dirty
+                        ? t(
+                            "Unapplied changes · service binding, main model and roles save together.",
+                          )
+                        : t("Service binding, main model and roles save together.")}
+              </p>
+              {saveStatus === "failed" ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {t("Configuration was not saved. Your draft is preserved.")}
+                </p>
+              ) : null}
+              {conflict ? (
+                <div className="space-y-2">
+                  <p role="alert" className="text-xs text-destructive">
+                    {t(
+                      "Saved OMO configuration changed elsewhere. Discard to load it, or keep this draft and apply it explicitly.",
+                    )}
+                  </p>
+                  <Button
+                    size="xl"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => {
+                      setConflict(false);
+                      setSaveStatus("idle");
+                    }}
+                  >
+                    {t("Keep my draft for review")}
+                  </Button>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap justify-between gap-2">
+                <Button
+                  size="xl"
+                  variant="ghost-muted"
+                  disabled={!dirty || saving}
+                  onClick={() => {
+                    setAgentModels(roleModels(snapshot.config, "agentModels"));
+                    setCategoryModels(roleModels(snapshot.config, "categoryModels"));
+                    setAgentReasoning(roleModels(snapshot.config, "agentReasoning"));
+                    setCategoryReasoning(roleModels(snapshot.config, "categoryReasoning"));
+                    setAgentFallbacks(roleFallbacks(snapshot.config, "agentFallbacks"));
+                    setCategoryFallbacks(roleFallbacks(snapshot.config, "categoryFallbacks"));
+                    const savedDepth: unknown =
+                      snapshot.config && typeof snapshot.config === "object"
+                        ? Reflect.get(snapshot.config, "taskMaxDepth")
+                        : undefined;
+                    setTaskMaxDepth(
+                      typeof savedDepth === "number" && savedDepth >= 1 && savedDepth <= 4
+                        ? savedDepth
+                        : 2,
+                    );
+                    setTaskWorktreeIsolation(
+                      snapshot.config && typeof snapshot.config === "object"
+                        ? Reflect.get(snapshot.config, "taskWorktreeIsolation") === true
+                        : false,
+                    );
+                    setSaveStatus("idle");
+                    setConflict(false);
+                    onReset?.();
+                  }}
+                >
+                  {t("Discard changes")}
+                </Button>
+                <Button
+                  size="xl"
+                  disabled={invalid || invalidReasoning || !canSave || saving || !dirty || conflict}
+                  onClick={async () => {
+                    setSaving(true);
+                    onSavingChange?.(true);
+                    setSaveStatus("idle");
+                    const nextConfig: Record<string, unknown> = {
+                      ...(instance.config && typeof instance.config === "object"
+                        ? instance.config
+                        : {}),
+                      agentModels,
+                      categoryModels,
+                      agentReasoning,
+                      categoryReasoning,
+                    };
+                    if (
+                      JSON.stringify(agentFallbacks) !==
+                      JSON.stringify(roleFallbacks(snapshot.config, "agentFallbacks"))
+                    )
+                      nextConfig.agentFallbacks = agentFallbacks;
+                    if (
+                      JSON.stringify(categoryFallbacks) !==
+                      JSON.stringify(roleFallbacks(snapshot.config, "categoryFallbacks"))
+                    )
+                      nextConfig.categoryFallbacks = categoryFallbacks;
+                    const savedDepth: unknown =
+                      snapshot.config && typeof snapshot.config === "object"
+                        ? Reflect.get(snapshot.config, "taskMaxDepth")
+                        : undefined;
+                    if (taskMaxDepth !== (typeof savedDepth === "number" ? savedDepth : 2))
+                      nextConfig.taskMaxDepth = taskMaxDepth;
+                    const savedIsolation =
+                      snapshot.config &&
+                      typeof snapshot.config === "object" &&
+                      Reflect.get(snapshot.config, "taskWorktreeIsolation") === true;
+                    if (taskWorktreeIsolation !== savedIsolation)
+                      nextConfig.taskWorktreeIsolation = taskWorktreeIsolation;
+                    const next = { ...instance, config: nextConfig };
+                    try {
+                      const saved = await onUpdate(next);
+                      if (saved === true) {
+                        setSnapshot(next);
+                        setBaseline(currentKey);
+                        setSaveStatus("saved");
+                      } else if (saved === false) setSaveStatus("failed");
+                    } catch {
+                      setSaveStatus("failed");
+                    }
+                    setSaving(false);
+                    onSavingChange?.(false);
+                  }}
+                >
+                  {saving
+                    ? t("Saving configuration…")
+                    : saveStatus === "failed"
+                      ? t("Retry saving")
+                      : t("Apply OMO models")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }
 

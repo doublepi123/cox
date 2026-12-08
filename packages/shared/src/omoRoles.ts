@@ -12,8 +12,6 @@ export interface OmoRoleInfo {
   readonly kind: OmoRoleKind;
   readonly title: string;
   readonly summary: string;
-  readonly modelGuidance: string;
-  readonly usage: "frequent" | "occasional" | "rare";
   readonly officialChain: ReadonlyArray<OmoRoleRung>;
 }
 
@@ -38,9 +36,6 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "agent",
     title: "Codebase search",
     summary: "Finds where things live in a codebase and which file holds a given behavior.",
-    modelGuidance:
-      "Needs speed more than intelligence; a small fast model fits, and large flagship models waste cost.",
-    usage: "frequent",
     officialChain: [
       { model: "kimi-for-coding-highspeed", reasoning: "off" },
       { model: "gpt-6-luna-fast", reasoning: "low" },
@@ -56,9 +51,6 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "External research",
     summary:
       "Researches multiple repositories, remote codebases, official documentation and implementation examples.",
-    modelGuidance:
-      "Needs speed more than intelligence; a small fast model fits, and large flagship models waste cost.",
-    usage: "occasional",
     officialChain: [
       { model: "kimi-for-coding-highspeed", reasoning: "off" },
       { model: "gpt-6-luna-fast", reasoning: "low" },
@@ -74,9 +66,6 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Pre-planning consultant",
     summary:
       "Identifies hidden intentions, ambiguities and likely AI failure points before planning; runs once per plan.",
-    modelGuidance:
-      "Needs strong reasoning; use a top-tier reasoning model, since weak reasoning misses hidden requirements.",
-    usage: "rare",
     officialChain: [
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
@@ -91,9 +80,6 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Plan review",
     summary:
       "Reviews work plans for clarity, verifiability and completeness; runs once per review round.",
-    modelGuidance:
-      "Must not be a small model; use a strong reasoning model that can spot gaps and unverifiable steps.",
-    usage: "occasional",
     officialChain: [
       { model: "gpt-6.2-astra", reasoning: "xhigh" },
       { model: "gpt-6-astra", reasoning: "xhigh" },
@@ -112,9 +98,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Visual engineering",
     summary:
       "Handles visual design, UI and UX, frontend work, styling, animation and design systems.",
-    modelGuidance:
-      "Needs strong frontend and design judgment; must not be a utility or search model.",
-    usage: "occasional",
     officialChain: [
       { model: "gemini-4-argon", reasoning: "low" },
       { model: "claude-fable-5-2", reasoning: "max" },
@@ -129,9 +112,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Architecture",
     summary:
       "Handles big-picture system design and broad debugging across many sources; implements when needed.",
-    modelGuidance:
-      "Needs top-tier reasoning across many sources; use the strongest available model.",
-    usage: "rare",
     officialChain: [
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
@@ -142,9 +122,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "Hard logic tasks",
     summary: "Used only for genuinely hard, logic-heavy tasks with clear goals.",
-    modelGuidance:
-      "Use the strongest reasoning model; this lane is built for GPT-style autonomous work.",
-    usage: "rare",
     officialChain: [
       { model: "gpt-6.2-astra", reasoning: "max" },
       { model: "gpt-6-astra", reasoning: "max" },
@@ -157,9 +134,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Deep work",
     summary:
       "The default deep lane for one goal and one deliverable, with decisions settled from evidence; covers backend, algorithms and browser or computer use.",
-    modelGuidance:
-      "Built for GPT-style autonomous work; use a capable coding model with sustained reasoning.",
-    usage: "frequent",
     officialChain: [
       { model: "gpt-6.2-sol", reasoning: "medium" },
       { model: "gpt-6.2-sol-fast", reasoning: "medium" },
@@ -174,8 +148,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "Deep escalation",
     summary: "The escalation deep lane for a central decision that evidence alone cannot settle.",
-    modelGuidance: "Use the strongest GPT-style autonomous model for a difficult central decision.",
-    usage: "rare",
     officialChain: [
       { model: "gpt-6.2-astra", reasoning: "high" },
       { model: "gpt-6-astra", reasoning: "high" },
@@ -186,9 +158,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "Creative problem solving",
     summary: "Handles unconventional, creative problem solving and design.",
-    modelGuidance:
-      "Use a model with flexible thinking that can still implement the result practically.",
-    usage: "rare",
     officialChain: [
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
@@ -201,8 +170,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "Quick edits",
     summary: "Handles trivial tasks such as single-file changes and typo fixes.",
-    modelGuidance: "Use a small, fast model; avoid heavyweight reasoning models for simple edits.",
-    usage: "frequent",
     officialChain: [
       { model: "gpt-6-luna-fast", reasoning: "low" },
       { model: "claude-haiku-5-5", reasoning: "medium" },
@@ -220,9 +187,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "General low effort",
     summary: "Handles general low-complexity work that fits no other category.",
-    modelGuidance:
-      "Use an efficient model with adequate instruction following and coding ability; keep heavyweight reasoning for harder tasks.",
-    usage: "frequent",
     officialChain: [
       { model: "claude-sonnet-5-5", reasoning: "medium" },
       { model: "mimo-v2.6-pro", reasoning: "high" },
@@ -242,9 +206,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "General high effort",
     summary: "Handles general high-complexity work that fits no other category.",
-    modelGuidance:
-      "Use a strong reasoning and coding model that executes reliably on unfamiliar tasks.",
-    usage: "occasional",
     officialChain: [
       { model: "claude-opus-5-5", reasoning: "medium" },
       { model: "glm-5.3", reasoning: "max" },
@@ -256,9 +217,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     kind: "category",
     title: "Writing",
     summary: "Handles documentation, technical writing and prose editing.",
-    modelGuidance:
-      "Use a model with strong clarity and structure; coding strength alone is not enough.",
-    usage: "occasional",
     officialChain: [
       { model: "gemini-4-argon", reasoning: "low" },
       { model: "claude-opus-5-5", reasoning: "low" },

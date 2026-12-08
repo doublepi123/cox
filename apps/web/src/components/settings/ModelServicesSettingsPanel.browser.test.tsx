@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 import { modelServiceRuntimeId } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "~/index.css";
 import { LANGUAGE_STORAGE_KEY, setLanguagePreference } from "../../i18n";
@@ -2079,7 +2079,9 @@ describe("agent model service binding", () => {
         onUpdate={update}
       />,
     );
-    const role = screen.getByRole("combobox", { name: "explore", exact: true });
+    await screen.getByRole("button", { name: "Customize specialized tasks" }).click();
+    await screen.getByRole("button", { name: /^Model for explore: / }).click();
+    const role = page.getByRole("combobox", { name: "explore", exact: true });
     const first = `cox/${modelServiceRuntimeId(binding, { serviceId: id, modelId: "Vendor/Exact" })}`;
     const second = `cox/${modelServiceRuntimeId(binding, { serviceId: secondId, modelId: "Vendor/Exact" })}`;
     await expect
@@ -2089,6 +2091,7 @@ describe("agent model service binding", () => {
       .element(role.getByRole("option", { name: "Second API · Exact model" }))
       .toHaveValue(second);
     await role.selectOptions(second);
+    await userEvent.keyboard("{Escape}");
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(update.mock.calls[0]![0].config.agentModels.explore).toBe(second);
   });
