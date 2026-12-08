@@ -1609,9 +1609,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
           style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
-          <p className="max-w-xs px-4 text-center text-pretty text-sm text-muted-foreground">
-            {translateUi("Send a message to start the conversation.")}
-          </p>
+          {hideEmptyPlaceholder ? null : (
+            <p className="max-w-xs px-4 text-center text-pretty text-sm text-muted-foreground">
+              {translateUi("Send a message to start the conversation.")}
+            </p>
+          )}
         </div>
       </>
     );

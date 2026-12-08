@@ -1396,6 +1396,15 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.querySelector("global-agent-instructions, nested")).toBeNull();
   });
 
+  it("shows the empty-thread hint only when the composer hero does not replace it", async () => {
+    {
+      await using screen = await renderTimeline([]);
+      expect(screen.text()).toContain("Send a message to start the conversation.");
+    }
+    await using hero = await renderTimeline([], { hideEmptyPlaceholder: true });
+    expect(hero.text()).not.toContain("Send a message to start the conversation.");
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
