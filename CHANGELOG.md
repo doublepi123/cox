@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.78 — 2026-12-08
+
+- macOS desktop: the sidebar's Cox brand stays clear of the window's traffic-light buttons in narrow windows.
+- Model picker: a provider tab whose models come from more than one model service lists them under one header per service (`Anthropic · 13`, `Responses · 5`) instead of repeating the service name after every model, so a service called "Anthropic" no longer reads like the vendor of Qwen or GLM. Search results and favorites keep the per-row service label, and screen readers still hear it.
+- OMO profiles: the picker entry sits first and names the model the profile resolves to in this instance (`Daily · Normal → Claude Opus 5.5`, or "no matching model"), using the same matcher OMO applies when a chat starts. The effort column shows the full entry when the selection has no effort levels, and truncated model names show their full name on hover.
+
 ## 0.2.77 — 2026-12-08
 
 - OMO role routing works automatically: a category or agent without its own model now uses the first model from OMO's official recommendation chain that the bound model service offers, with the recommended thinking strength, and keeps it when you switch the chat model. Roles with no official match still follow the main model. Existing roles left empty switch to automatic routing, so lanes such as explore, quick and plan-reviewer may move to faster or stronger models; background memory follows the automatic quick model.
