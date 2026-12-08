@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.76 — 2026-12-08
+
+- CoCode phone-control progress: when CoCode starts Cox with `COCODE_ANDROID_BRIDGE_ADDRESS_FILE`, Cox links to CoCode's private accessibility-bridge socket (`cox_link` v1) and reports the run state of every conversation whose current run used the `cocode-android` tools: running, waiting for approval/answer/secret, the other tool it is running, the latest assistant message (throttled to once a second), and completed / failed / interrupted. CoCode's on-screen overlay shows it, and its Stop button interrupts that run through the same `thread.stop` / `run.interrupt` path as the web UI. Phone tools are recognised across Claude, Codex, ACP, Pi/OMO and other adapters; recomputation is coalesced to once per 250 ms per thread, the link reconnects with backoff, and without the variable nothing runs.
+
 ## 0.2.75 — 2026-12-07
 
 - OMO Native session history: the thread menu opens an OMO history dialog to edit assistant replies on the active branch, continue from the edited reply, switch between branch tips (workspace files stay unchanged), and download the native session as HTML. The timeline and the next turn's context follow the selected branch, and Edit from here keeps working on prompts sent after a branch switch.
