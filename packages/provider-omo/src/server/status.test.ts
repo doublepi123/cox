@@ -1,6 +1,29 @@
 import { describe, expect, it } from "vite-plus/test";
 import { PiRpcError, PiRpcTimeoutError } from "@t3tools/provider-pi/server";
-import { omoModelRoutingRows, omoProbeFailureMessage } from "./status.ts";
+import * as Schema from "effect/Schema";
+import { OmoSettings } from "../settings.ts";
+import { omoModelRoutingRows, omoProbeFailureMessage, omoProfileModelName } from "./status.ts";
+
+const settings = Schema.decodeSync(OmoSettings);
+
+it("names the model an OMO profile resolves to in the bound inventory", () => {
+  const managed = settings({
+    modelProfile: "daily-normal",
+    modelServiceManaged: true,
+    customModels: [{ slug: "cox/cox-ms-opus" }, { slug: "cox/cox-ms-glm" }],
+    modelServiceUpstreamIds: { "cox/cox-ms-opus": "claude-opus-5-5", "cox/cox-ms-glm": "glm-5.3" },
+  });
+  const opus = { provider: "cox", id: "cox-ms-opus", name: "Claude Opus 5.5", reasoning: true };
+  const glm = { provider: "cox", id: "cox-ms-glm", name: "GLM-5.3", reasoning: true };
+  expect(omoProfileModelName(managed, [glm, opus])).toBe(
+    "OMO profile: Daily · Normal → Claude Opus 5.5 · medium",
+  );
+  expect(omoProfileModelName(managed, [glm])).toBe(
+    "OMO profile: Daily · Normal → no matching model",
+  );
+  expect(omoProfileModelName(managed, undefined)).toBe("OMO profile: Daily · Normal");
+  expect(omoProfileModelName(settings({}), [opus])).toBe("OMO default");
+});
 
 it("reads versioned OMO routing rows without turning RPC errors into assignments", () => {
   const rows = [

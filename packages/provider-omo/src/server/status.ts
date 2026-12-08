@@ -26,7 +26,12 @@ import {
 import type { OmoSettings } from "../settings.ts";
 import { buildOmoLaunch } from "./extension.ts";
 import { makeOmoRpcConnection, OMO_STARTUP_TIMEOUT_MS } from "./runtime.ts";
-import { OMO_MODEL_PROFILE_LABELS } from "../modelProfiles.ts";
+import {
+  OMO_MODEL_PROFILE_CANDIDATES,
+  OMO_MODEL_PROFILE_LABELS,
+  resolveOmoModelProfile,
+  type OmoProfileInventoryModel,
+} from "../modelProfiles.ts";
 import { omoSubscriptionLimits } from "./subscriptionLimits.ts";
 import { OMO_MINIMUM_VERSION, isSupportedOmoVersion } from "./configuration.ts";
 
@@ -54,9 +59,47 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
 
+type OmoInventoryModel = OmoProfileInventoryModel & { readonly name?: string };
+
+function inventoryModel(value: unknown): OmoInventoryModel | undefined {
+  const model = record(value);
+  if (typeof model.provider !== "string" || typeof model.id !== "string") return undefined;
+  const thinkingLevelMap = record(model.thinkingLevelMap);
+  return {
+    provider: model.provider,
+    id: model.id,
+    ...(typeof model.name === "string" ? { name: model.name } : {}),
+    ...(model.reasoning === true ? { reasoning: true } : {}),
+    ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
+  };
+}
+
+export function omoProfileModelName(
+  settings: OmoSettings,
+  inventory: ReadonlyArray<OmoInventoryModel> | undefined,
+): string {
+  if (settings.modelProfile === "manual") return "OMO default";
+  const label = `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`;
+  if (inventory === undefined) return label;
+  const selected = resolveOmoModelProfile(
+    OMO_MODEL_PROFILE_CANDIDATES[settings.modelProfile],
+    inventory,
+    settings.modelServiceManaged
+      ? new Set(
+          settings.customModels.map((model) => (typeof model === "string" ? model : model.slug)),
+        )
+      : undefined,
+    settings.modelServiceUpstreamIds,
+  );
+  return selected
+    ? `${label} → ${selected.model.name ?? selected.model.id} · ${selected.thinking}`
+    : `${label} → no matching model`;
+}
+
 function modelsFromSettings(
   settings: OmoSettings,
   discovered: ReadonlyArray<ServerProviderModel> = [],
+  inventory?: ReadonlyArray<OmoInventoryModel>,
 ) {
   return providerModelsFromSettings(
     settings.modelServiceManaged && settings.modelProfile === "manual"
@@ -64,11 +107,13 @@ function modelsFromSettings(
       : [
           {
             slug: "default",
-            name:
-              settings.modelProfile === "manual"
-                ? "OMO default"
-                : `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`,
-            ...(settings.modelProfile === "manual" ? {} : { isDefault: true }),
+            name: omoProfileModelName(settings, inventory),
+            ...(settings.modelProfile === "manual"
+              ? {}
+              : {
+                  shortName: `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`,
+                  isDefault: true,
+                }),
             isCustom: false,
             capabilities: EMPTY_PI_MODEL_CAPABILITIES,
           },
@@ -176,17 +221,19 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
       Effect.forkScoped,
     );
     const inventory = record(yield* connection.request({ type: "get_available_models" }));
+    const inventoryModels: Array<OmoInventoryModel> = [];
     const discovered: Array<ServerProviderModel> = [];
     for (const value of Array.isArray(inventory.models) ? inventory.models : []) {
-      const model = record(value);
-      if (typeof model.provider !== "string" || typeof model.id !== "string") continue;
+      const model = inventoryModel(value);
+      if (model === undefined) continue;
       if (settings.modelServiceManaged && model.provider !== "cox") continue;
+      inventoryModels.push(model);
       discovered.push({
         slug: `${model.provider}/${model.id}`,
-        name: typeof model.name === "string" ? model.name : model.id,
+        name: model.name ?? model.id,
         subProvider: model.provider,
         isCustom: false,
-        capabilities: piModelCapabilities(model, undefined),
+        capabilities: piModelCapabilities(record(value), undefined),
       });
     }
     const commands = parsePiDiscoveredCommands(
@@ -212,7 +259,7 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
       presentation,
       enabled: true,
       checkedAt,
-      models: modelsFromSettings(settings, discovered),
+      models: modelsFromSettings(settings, discovered, inventoryModels),
       ...commands,
       slashCommands: withPiBuiltinSlashCommands(commands.slashCommands),
       probe: {
