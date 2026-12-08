@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.79 — 2026-12-08
+
+- New thread: the timeline's "Send a message to start the conversation." hint no longer shows through the centered composer while the "What should we build?" hero is on screen.
+- OMO composer: "Start a parallel workflow" is an outlined chip with a workflow icon, aligned with the prompt text, so it reads as a button instead of a heading on touch screens.
+- Model picker: with models from more than one model service, the composer model button shows only the model name (`Opus 5.5`) instead of appending the service (`Opus 5.5 · Anthropic`).
+- Sidebar: the titlebar control spacing is restored so the Cox brand no longer overlaps the sidebar toggle.
+
 ## 0.2.78 — 2026-12-08
 
 - macOS desktop: the sidebar's Cox brand stays clear of the window's traffic-light buttons in narrow windows.
