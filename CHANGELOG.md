@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.77 — 2026-12-08
+
+- OMO role routing works automatically: a category or agent without its own model now uses the first model from OMO's official recommendation chain that the bound model service offers, with the recommended thinking strength, and keeps it when you switch the chat model. Roles with no official match still follow the main model. Existing roles left empty switch to automatic routing, so lanes such as explore, quick and plan-reviewer may move to faster or stronger models; background memory follows the automatic quick model.
+- OMO settings follow OmO Desktop: memory, subagent and routing settings are separate rows; Category & agent routing starts collapsed with a summary and lists categories before agents as single rows showing the effective model, labelled `(Auto)` when automatic. Each role's model, thinking strength and fallbacks open in a popover, an Automatic action clears its overrides, and the bulk official-recommendation control, per-role recommendations, model advice and role search are removed.
+
 ## 0.2.76 — 2026-12-08
 
 - CoCode phone-control progress: when CoCode starts Cox with `COCODE_ANDROID_BRIDGE_ADDRESS_FILE`, Cox links to CoCode's private accessibility-bridge socket (`cox_link` v1) and reports the run state of every conversation whose current run used the `cocode-android` tools: running, waiting for approval/answer/secret, the other tool it is running, the latest assistant message (throttled to once a second), and completed / failed / interrupted. CoCode's on-screen overlay shows it, and its Stop button interrupts that run through the same `thread.stop` / `run.interrupt` path as the web UI. Phone tools are recognised across Claude, Codex, ACP, Pi/OMO and other adapters; recomputation is coalesced to once per 250 ms per thread, the link reconnects with backoff, and without the variable nothing runs.
