@@ -71,9 +71,12 @@ export const messages = {
     "caps.omo.title": "依赖图驱动的​多智能体工作流",
     "caps.omo.description":
       "一键发起 mass ulw 并行工作流，在实时依赖图查看波次、关键路径、重试与错误；停止后保留暂停节点，由你明确恢复。",
-    "caps.omo.roles": "模型档位与角色分配：支持 Daily / Obsessive 档位及按智能体、类别指定模型",
+    "caps.omo.roles":
+      "角色自动路由：未单独设置的类别与智能体，自动选用 OMO 官方推荐链中你的模型服务可用的模型和思考强度",
     "caps.omo.subagents":
       "单子智能体控制台：查看角色、实际模型、耗时与用量，可单独发送纠偏或停止单个子智能体",
+    "caps.omo.history":
+      "会话历史分支：编辑回复并从此处继续，在分支间切换或导出 HTML；扩展请求的密钥经私密输入直达，不进入聊天记录",
     "caps.omo.todo": "结构化 Todo 同步到 Cox 的任务面板",
     "caps.omo.memory": "按实例隔离的持久记忆，保存在 Cox 状态目录，不使用全局 ~/.omo",
     "caps.omo.critical": "关键路径",
@@ -83,7 +86,7 @@ export const messages = {
       "OMO Native、Codex、Claude Code、Oh My Pi、Pi、OpenCode 和 DeepSeek Harness 可使用多个模型连接。Cox 按你配置的协议路由，并按需转换下列协议。",
     "caps.gateway.hub": "Cox 本地网关",
     "caps.gateway.keys": "上游密钥存于本地密钥库，轮换即时生效，自动补全 models.dev 元数据",
-    "caps.gateway.recovery": "协议流边界校验与可配置重试预算",
+    "caps.gateway.recovery": "协议流边界校验、可配置重试预算与 Standard / Fast 服务档位",
     "caps.queue.title": "排队，或立即引导",
     "caps.queue.description":
       "智能体工作时，后续消息默认排队。上下调整顺序，或从发送菜单选择立即引导。",
@@ -108,9 +111,10 @@ export const messages = {
     "caps.more.notify": "端到端加密 Web Push 与 Webhook 通知",
     "caps.more.language": "中英双语界面，切换不丢草稿",
     "caps.more.mcp": "按对话和项目配置 MCP 与技能，已删对话可从回收站恢复",
-    "caps.more.usage": "订阅用量、重置时间与主机 CPU/内存/磁盘负载预警",
+    "caps.more.usage": "订阅用量（按账号显示额度窗口）、重置时间与主机 CPU/内存/磁盘负载预警",
     "caps.more.schedule": "单次与周期定时任务，可按指定时区运行",
-    "caps.more.updates": "每小时检查新版本，在“关于”中一键升级服务",
+    "caps.more.updates":
+      "每小时检查新版本，在“关于”中一键升级服务，在提供商版本徽标上更新智能体运行时",
     "caps.more.themes": "深浅主题、图片标注与自定义快捷键",
     "workflow.title": "从一个想法，到一处​可审阅的变更",
     "workflow.description":
@@ -123,7 +127,7 @@ export const messages = {
     "workflow.statusAutomation": "工作流与 PR",
     "feature.providers.title": "你的智能体，随需选择",
     "feature.providers.description":
-      "为不同项目选择合适的智能体。订阅账号与模型服务独立并存，模型由你配置。",
+      "为不同项目选择合适的智能体。订阅账号与模型服务独立并存；模型选择器按模型服务分组，OMO 档位直接显示实际使用的模型。",
     "feature.providers.kind1": "ChatGPT 订阅",
     "feature.providers.kind2": "Claude 订阅",
     "feature.providers.kind3": "绑定模型服务",
@@ -221,7 +225,7 @@ export const messages = {
     "mobile.matrix.cocodeWhere":
       "手机本地的 Alpine Linux（Android 用 PRoot，iOS 用 Kernarium 虚拟机）",
     "mobile.matrix.cocodeFit":
-      "不需要电脑、root 或越狱。与 Cox Mobile 同时安装时，两款应用的数据各自独立。",
+      "不需要电脑、root 或越狱。Android 上本机智能体还能操作手机应用。与 Cox Mobile 同时安装时，两款应用的数据各自独立。",
     "mobile.matrix.pwaName": "手机浏览器 / PWA",
     "mobile.matrix.pwaPlatform": "现代 iOS / iPadOS 与 Android 浏览器",
     "mobile.matrix.pwaWhere": "你部署的 HTTPS Cox 服务器",
@@ -255,7 +259,7 @@ export const messages = {
       "连接自建 Cox 服务器要求 HTTPS 与密码，兼容 Cloudflare Access 身份验证。每个服务器拥有独立浏览器配置，可同时连接与单独断开。",
     "desktop.mobile": "在手机本地运行 CoCode",
     "desktop.mobileDescription":
-      "无需电脑、root 或越狱，在 Android 手机上本地运行 Cox 与智能体，iPhone 可试用实验版；可与 Cox Mobile 远程版同机共存。",
+      "无需电脑、root 或越狱，在 Android 手机上本地运行 Cox 与智能体，并可让智能体操作手机；iPhone 可试用实验版；可与 Cox Mobile 远程版同机共存。",
     "local.title": "本地控制面，不是云端托管",
     "local.description":
       "Cox 服务运行在你的电脑或自建主机上，默认只监听 127.0.0.1。项目、对话、凭据与检查点留在本地数据目录，上游密钥由本地网关保管，桌面与移动端均直连你的实例。",
@@ -386,10 +390,12 @@ export const messages = {
     "caps.omo.description":
       "Start a parallel mass ulw workflow in one click and follow waves, critical paths, retries, and errors on a live dependency graph. Stop keeps paused nodes so you can resume them explicitly.",
     "caps.omo.roles":
-      "Model profiles and role routing: pick Daily / Obsessive profiles or assign models per agent and category",
+      "Automatic role routing: categories and agents without their own model use the first model from OMO’s official recommendation chain that your services offer, with its recommended thinking",
     "caps.omo.subagents":
       "Per-subagent console: inspect role, actual model, elapsed time, and usage, or steer and stop one child without interrupting siblings",
     "caps.omo.todo": "The structured Todo list mirrors into Cox’s Tasks panel",
+    "caps.omo.history":
+      "Session history branches: edit a reply and continue from it, switch branch tips, or export HTML; secrets requested by extensions go through masked input and never enter the chat",
     "caps.omo.memory": "Instance-scoped persistent memory under Cox state, never the global ~/.omo",
     "caps.omo.critical": "Critical path",
     "caps.omo.retry": "retry",
@@ -399,7 +405,8 @@ export const messages = {
     "caps.gateway.hub": "Cox local gateway",
     "caps.gateway.keys":
       "Upstream keys stay local; rotations apply live with models.dev metadata enrichment",
-    "caps.gateway.recovery": "Stream boundary validation and retry budgets",
+    "caps.gateway.recovery":
+      "Stream boundary validation, retry budgets, and Standard / Fast service tiers",
     "caps.queue.title": "Queue it, or steer now",
     "caps.queue.description":
       "Follow-ups queue by default while an agent works. Reorder them, or choose Steer now from the Send menu.",
@@ -426,9 +433,11 @@ export const messages = {
     "caps.more.language": "Chinese and English UI, drafts kept on switch",
     "caps.more.mcp":
       "Per-thread and per-project MCP servers and skills, plus trash recovery for deleted threads",
-    "caps.more.usage": "Subscription usage, reset times, and host CPU/memory/disk pressure alerts",
+    "caps.more.usage":
+      "Subscription usage per account, reset times, and host CPU/memory/disk pressure alerts",
     "caps.more.schedule": "One-shot and recurring tasks in a chosen time zone",
-    "caps.more.updates": "Hourly update checks and one-click upgrades from About",
+    "caps.more.updates":
+      "Hourly update checks, one-click server upgrades from About, and agent runtime updates from each provider’s version badge",
     "caps.more.themes": "Light/dark themes, image annotations, and custom keybindings",
     "workflow.title": "From an idea to a reviewable change",
     "workflow.description":
@@ -441,7 +450,7 @@ export const messages = {
     "workflow.statusAutomation": "Workflows and PRs",
     "feature.providers.title": "The right agent, right when you need it",
     "feature.providers.description":
-      "Choose the right agent for each project. Subscriptions and model services stay independent, with models you configure.",
+      "Choose the right agent for each project. Subscriptions and model services stay independent; the model picker groups models by service and shows which model an OMO profile resolves to.",
     "feature.providers.kind1": "ChatGPT subscription",
     "feature.providers.kind2": "Claude subscription",
     "feature.providers.kind3": "Bound model service",
@@ -542,7 +551,7 @@ export const messages = {
     "mobile.matrix.cocodeWhere":
       "Alpine Linux on the phone (PRoot on Android, a Kernarium virtual machine on iOS)",
     "mobile.matrix.cocodeFit":
-      "Run Cox without a computer, root, or a jailbreak. CoCode and Cox Mobile keep their app data separate.",
+      "Run Cox without a computer, root, or a jailbreak. On Android, local agents can also operate phone apps. CoCode and Cox Mobile keep their app data separate.",
     "mobile.matrix.pwaName": "Mobile Browser / PWA",
     "mobile.matrix.pwaPlatform": "Modern iOS / iPadOS and Android browsers",
     "mobile.matrix.pwaWhere": "Your HTTPS Cox server",
@@ -577,7 +586,7 @@ export const messages = {
       "Connect to self-hosted Cox servers over HTTPS with a password and optional Cloudflare Access SSO. Each server stays in an isolated profile and disconnects independently.",
     "desktop.mobile": "Run CoCode locally on your phone",
     "desktop.mobileDescription":
-      "Run Cox and coding agents on an Android phone without a computer, root, or a jailbreak, with an experimental iPhone build, side by side with Cox Mobile.",
+      "Run Cox and coding agents on an Android phone without a computer, root, or a jailbreak, and let them operate the phone itself. An experimental iPhone build is available, side by side with Cox Mobile.",
     "local.title": "A local control plane, not a hosted service",
     "local.description":
       "Cox runs on your computer or self-hosted server and listens on 127.0.0.1 by default. Projects, threads, credentials, and checkpoints stay in your local data directory while desktop and mobile clients connect directly.",

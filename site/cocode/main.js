@@ -14,12 +14,12 @@ const messages = {
     "hero.status": "手机上的 Cox",
     "hero.title": "把编码\u200b工作台<br /><span>装进口袋</span>",
     "hero.description":
-      "在 Android 手机或 iPhone 上本地运行 Cox 和编码智能体。无需电脑，也不需要 root 或越狱。",
+      "在 Android 手机或 iPhone 上本地运行 Cox 和编码智能体。无需电脑，也不需要 root 或越狱。在 Android 上，智能体还能直接操作这台手机。",
     "hero.download": "下载 Android APK",
     "hero.ios": "下载 iOS 实验版",
     "hero.cox": "了解 Cox 桌面版",
     "hero.note":
-      "Android 8.0+（v1.0.7 APK 直连下载）· iOS / iPadOS 27+ 实验版（v1.0.4 IPA，需自行签名）",
+      "Android 8.0+（v1.0.13 APK 直连下载）· iOS / iPadOS 27+ 实验版（v1.0.4 IPA，需自行签名）",
     "demo.label": "CoCode 手机工作台示意",
     "demo.project": "当前项目",
     "demo.thread": "完善首页的移动端布局",
@@ -47,6 +47,12 @@ const messages = {
     "feature4.title": "项目\u200b与\u200b凭据，清晰\u200b隔离",
     "feature4.description":
       "默认使用 App 私有工作区；开启共享项目后仅映射项目目录，所有智能体的登录凭据与会话始终留在应用私有目录。",
+    "feature5.title": "让智能体\u200b操作\u200b这台\u200b手机",
+    "feature5.description":
+      "在 Android 无障碍设置中开启 CoCode 后，本机 Cox 自动接入 cocode-android 工具：以紧凑文本读取屏幕、截图、点击、输入、滑动、打开链接与应用，一次连续执行最多 20 步，并自动滚动收集整个列表。遇到登录、验证码或支付时，智能体会把手机交给你，你在浮窗点“继续”后它接着做。屏幕顶部的进度浮窗显示当前步骤，可随时停止或打开对应对话；密码框和敏感内容不读取文本。",
+    "control.step": "点击「发送」· 第 7 步",
+    "control.stop": "停止",
+    "control.open": "打开对话",
     "model.hub": "Cox 模型中心",
     "model.url": "服务地址",
     "model.key": "API 密钥",
@@ -103,12 +109,12 @@ const messages = {
     "hero.status": "Cox on your phone",
     "hero.title": "Your coding workspace<br /><span>in your pocket</span>",
     "hero.description":
-      "Run Cox and your coding agents locally on your Android phone or iPhone. No computer. No root or jailbreak.",
+      "Run Cox and your coding agents locally on your Android phone or iPhone. No computer. No root or jailbreak. On Android, agents can even operate the phone itself.",
     "hero.download": "Download Android APK",
     "hero.ios": "Download iOS (experimental)",
     "hero.cox": "Explore Cox for desktop",
     "hero.note":
-      "Android 8.0+ (v1.0.7 APK direct download) · Experimental iOS / iPadOS 27+ (v1.0.4 IPA, sign it yourself)",
+      "Android 8.0+ (v1.0.13 APK direct download) · Experimental iOS / iPadOS 27+ (v1.0.4 IPA, sign it yourself)",
     "demo.label": "CoCode mobile workspace illustration",
     "demo.project": "Current project",
     "demo.thread": "Polish the mobile homepage",
@@ -138,6 +144,12 @@ const messages = {
     "feature4.title": "Projects and credentials, cleanly separated",
     "feature4.description":
       "Start with the app-private workspace, or opt into Shared Projects to map only project folders while keeping all agent credentials and sessions strictly private.",
+    "feature5.title": "Let agents operate this phone",
+    "feature5.description":
+      "Turn CoCode on in Android’s accessibility settings and local Cox picks up the cocode-android tools automatically: read the screen as compact text, take screenshots, tap, type, swipe, open links and apps, run up to 20 steps in one call, and collect whole lists. For logins, codes, or payments the agent hands the phone to you and carries on after you tap Continue. A progress pill at the top of the screen shows the current step, with Stop and Open conversation; password fields and sensitive text are never read.",
+    "control.step": "Tap “Send” · step 7",
+    "control.stop": "Stop",
+    "control.open": "Open conversation",
     "model.hub": "Cox model services",
     "model.url": "Service URL",
     "model.key": "API key",

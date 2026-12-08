@@ -1089,6 +1089,67 @@ h3 {
   white-space: nowrap;
 }
 
+.card-control-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.control-demo {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+.control-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-4);
+  border: var(--hairline) solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash);
+  color: var(--text-primary);
+  font-size: var(--type-small);
+  font-weight: 600;
+}
+.control-pill code {
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+  font-weight: 400;
+}
+.control-tools,
+.control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.control-tools li,
+.control-actions span {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-xs);
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.control-tools li {
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.control-actions span {
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+}
+
 .local {
   background: var(--bg-surface);
 }
@@ -1500,7 +1561,8 @@ h3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .card-runtime,
-  .card-workspace {
+  .card-workspace,
+  .card-control {
     grid-column: span 2;
   }
   .stack-strip {
@@ -1573,6 +1635,17 @@ h3 {
   .card-agents,
   .card-models {
     grid-column: span 2;
+  }
+  .card-control {
+    display: grid;
+    grid-column: span 6;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--space-8);
+    align-items: center;
+    padding: var(--space-8);
+  }
+  .card-control .evidence {
+    margin-top: 0;
   }
 }
 

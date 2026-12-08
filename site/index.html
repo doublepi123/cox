@@ -363,16 +363,16 @@
             </p>
             <div class="release-strip" aria-label="当前发布版本" data-i18n-aria="releases.label">
               <a href="https://github.com/doublepi123/cox/releases/latest"
-                ><span>Cox</span><code data-version="cox">v0.2.66</code></a
+                ><span>Cox</span><code data-version="cox">v0.2.79</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
                 ><span>Desktop</span><code data-version="desktop">v0.2.49</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
-                ><span>Mobile</span><code data-version="mobile">v0.1.15</code></a
+                ><span>Mobile</span><code data-version="mobile">v0.1.16</code></a
               >
               <a href="https://github.com/doublepi123/co_code/releases/latest"
-                ><span>CoCode</span><code data-version="cocode">v1.0.7</code></a
+                ><span>CoCode</span><code data-version="cocode">v1.0.13</code></a
               >
             </div>
           </div>
@@ -672,13 +672,21 @@
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
                   ><span data-i18n="caps.omo.roles"
-                    >模型档位与角色分配：支持 Daily / Obsessive 档位及按智能体、类别指定模型</span
+                    >角色自动路由：未单独设置的类别与智能体，自动选用 OMO
+                    官方推荐链中你的模型服务可用的模型和思考强度</span
                   >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-users" /></svg
                   ><span data-i18n="caps.omo.subagents"
                     >单子智能体控制台：查看角色、实际模型、耗时与用量，可单独发送纠偏或停止单个子智能体</span
+                  >
+                </li>
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-restore" /></svg
+                  ><span data-i18n="caps.omo.history"
+                    >会话历史分支：编辑回复并从此处继续，在分支间切换或导出
+                    HTML；扩展请求的密钥经私密输入直达，不进入聊天记录</span
                   >
                 </li>
                 <li>
@@ -732,7 +740,9 @@
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-restore" /></svg
-                  ><span data-i18n="caps.gateway.recovery">协议流边界校验与可配置重试预算</span>
+                  ><span data-i18n="caps.gateway.recovery"
+                    >协议流边界校验、可配置重试预算与 Standard / Fast 服务档位</span
+                  >
                 </li>
               </ul>
             </article>
@@ -868,13 +878,13 @@
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-arrow-down" /></svg
                   ><span data-i18n="caps.more.updates"
-                    >每小时检查新版本，在“关于”中一键升级服务</span
+                    >每小时检查新版本，在“关于”中一键升级服务，在提供商版本徽标上更新智能体运行时</span
                   >
                 </li>
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-gauge" /></svg
                   ><span data-i18n="caps.more.usage"
-                    >订阅用量、重置时间与主机 CPU/内存/磁盘负载预警</span
+                    >订阅用量（按账号显示额度窗口）、重置时间与主机 CPU/内存/磁盘负载预警</span
                   >
                 </li>
                 <li>
@@ -921,7 +931,8 @@
                 ><span class="workflow-tab-copy"
                   ><strong data-i18n="feature.providers.title">你的智能体，随需选择</strong
                   ><span data-i18n="feature.providers.description"
-                    >为不同项目选择合适的智能体。订阅账号与模型服务独立并存，模型由你配置。</span
+                    >为不同项目选择合适的智能体。订阅账号与模型服务独立并存；模型选择器按模型服务分组，OMO
+                    档位直接显示实际使用的模型。</span
                   ></span
                 >
               </button>
@@ -1572,8 +1583,8 @@
                     <td>
                       <span class="cell-label" data-i18n="mobile.matrix.colFit">适用场景</span>
                       <span data-i18n="mobile.matrix.cocodeFit"
-                        >不需要电脑、root 或越狱。与 Cox Mobile
-                        同时安装时，两款应用的数据各自独立。</span
+                        >不需要电脑、root 或越狱。Android 上本机智能体还能操作手机应用。与 Cox
+                        Mobile 同时安装时，两款应用的数据各自独立。</span
                       >
                     </td>
                   </tr>
@@ -1689,8 +1700,9 @@
                   ><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
                 ></a>
                 <p data-i18n="desktop.mobileDescription">
-                  无需电脑、root 或越狱，在 Android 手机上本地运行 Cox 与智能体，iPhone
-                  可试用实验版；可与 Cox Mobile 远程版同机共存。
+                  无需电脑、root 或越狱，在 Android 手机上本地运行 Cox
+                  与智能体，并可让智能体操作手机；iPhone 可试用实验版；可与 Cox Mobile
+                  远程版同机共存。
                 </p>
               </div>
             </div>

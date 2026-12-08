@@ -294,7 +294,7 @@ descriptive (existing convention: `.button`, `.button-primary`, `.segmented`, `.
 - **Primary action**: Download Android APK (GitHub Releases). Secondary: Explore Cox for desktop (`../`).
 - **Priorities**:
   1. Split-screen hero: headline "Your coding workspace in your pocket" + lead + actions on the left; device frame with the illustrative mobile cockpit on the right (stacks below copy under 900px).
-  2. 2-column capability matrix (stack on mobile): runs Cox locally on the phone, no computer or root, uses configured agents, local `127.0.0.1` server, same threads/terminals/diffs, bilingual.
+  2. 2-column capability matrix (stack on mobile): runs Cox locally on the phone, no computer or root, uses configured agents, local `127.0.0.1` server, same threads/terminals/diffs, bilingual. A full-width phone-control card closes the matrix (6 columns at >= 1100px, copy left and an illustrative progress pill, `cocode-android` tool chips and Stop / Open conversation chips right; stacked below that width).
   3. How it works (three steps in a stack) and a download block with the minimum Android version and a link to current release status.
 - **Left out on purpose**: Unicode symbol glyph icons (arrows, check marks, dots as text), app-store badges, fake ratings, a clipped phone frame at 320px, root-relative asset paths.
 - **Required content**: CoCode icon (`cocode/icon.png`), header with language + theme switch, "Cox on Android" status line, device frame (status bar, project card, transcript, task checklist using `#i-check` sprite, footer "Cox running on this device - 127.0.0.1" in mono), `Illustrative interface` caption, capability matrix, steps, download, MIT license + upstream NOTICE links (`./LICENSE`, `./NOTICE`).

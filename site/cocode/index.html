@@ -219,7 +219,8 @@
               把编码&#8203;工作台<br /><span>装进口袋</span>
             </h1>
             <p class="hero-lead" data-i18n="hero.description">
-              在 Android 手机或 iPhone 上本地运行 Cox 和编码智能体。无需电脑，也不需要 root 或越狱。
+              在 Android 手机或 iPhone 上本地运行 Cox 和编码智能体。无需电脑，也不需要 root
+              或越狱。在 Android 上，智能体还能直接操作这台手机。
             </p>
             <div class="hero-actions">
               <a
@@ -242,7 +243,8 @@
               ></a>
             </div>
             <p class="hero-note" data-i18n="hero.note">
-              Android 8.0+（v1.0.7 APK 直连下载）· iOS / iPadOS 27+ 实验版（v1.0.4 IPA，需自行签名）
+              Android 8.0+（v1.0.13 APK 直连下载）· iOS / iPadOS 27+ 实验版（v1.0.4
+              IPA，需自行签名）
             </p>
           </div>
 
@@ -445,6 +447,35 @@
                   ><span class="perm-state" data-i18n="ws.credsState">仅限私有</span>
                 </li>
               </ul>
+            </article>
+
+            <article class="card card-control">
+              <div class="card-control-copy">
+                <h3 data-i18n="feature5.title">让智能体&#8203;操作&#8203;这台&#8203;手机</h3>
+                <p data-i18n="feature5.description">
+                  在 Android 无障碍设置中开启 CoCode 后，本机 Cox 自动接入 cocode-android
+                  工具：以紧凑文本读取屏幕、截图、点击、输入、滑动、打开链接与应用，一次连续执行最多
+                  20
+                  步，并自动滚动收集整个列表。遇到登录、验证码或支付时，智能体会把手机交给你，你在浮窗点“继续”后它接着做。屏幕顶部的进度浮窗显示当前步骤，可随时停止或打开对应对话；密码框和敏感内容不读取文本。
+                </p>
+              </div>
+              <div class="evidence control-demo" aria-hidden="true">
+                <div class="control-pill">
+                  <span class="live-dot"></span
+                  ><span data-i18n="control.step">点击「发送」· 第 7 步</span><code>00:12</code>
+                </div>
+                <ul class="control-tools">
+                  <li>android_inspect</li>
+                  <li>android_actions</li>
+                  <li>android_handoff</li>
+                  <li>android_open_url</li>
+                  <li>android_collect</li>
+                </ul>
+                <div class="control-actions">
+                  <span data-i18n="control.stop">停止</span
+                  ><span data-i18n="control.open">打开对话</span>
+                </div>
+              </div>
             </article>
           </div>
         </div>
