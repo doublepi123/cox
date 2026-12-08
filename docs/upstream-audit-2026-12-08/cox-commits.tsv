@@ -1,0 +1,4 @@
+sha	subject
+607fa2fd313617cdaa8e0be53fe7a972c62f4b3d	feat(packages): port T3 2026-12-08 contracts, shared, providers, and client-runtime updates
+3a45952a7b604e9fd30600520ebbb43482a114c9	feat(server): port T3 2026-12-08 server, orchestration, MCP force-stop, VCS, and preview updates
+518f0bcfcb3be5bf60a43db593fc71ce7dad8d56	feat(web): port T3 2026-12-08 web UI, Markdown find, picker add-provider, and bilingual updates
