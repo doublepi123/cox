@@ -116,6 +116,25 @@ describe("mobile sidebar", () => {
     },
   );
 
+  it.each([
+    [undefined, 52],
+    ["macos", 132],
+  ] as const)(
+    "places the brand after the sidebar toggle in a wide window: %s",
+    async (desktop, left) => {
+      const root = document.documentElement;
+      if (desktop) root.dataset.coxDesktop = desktop;
+      try {
+        await page.viewport(1200, 700);
+        await using screen = await render(<MobileSidebar />);
+        const brand = screen.getByRole("link", { name: "Cox home" }).element();
+        expect(brand.getBoundingClientRect().left).toBeCloseTo(left, 0);
+      } finally {
+        delete root.dataset.coxDesktop;
+      }
+    },
+  );
+
   it("keeps the brand clear of the macOS traffic lights in a narrow desktop window", async () => {
     const root = document.documentElement;
     root.dataset.coxDesktop = "macos";
