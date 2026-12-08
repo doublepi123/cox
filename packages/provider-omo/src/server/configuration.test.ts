@@ -70,8 +70,8 @@ describe("OMO model configuration", () => {
         );
         expect(first.environment.OMO_MEMORY_HOME).toBe(first.environment.COX_OMO_MEMORY_HOME);
         expect(JSON.parse(first.environment.COX_OMO_FIXED_ROLES!).categories).toEqual([
-          "deep",
           "deep-low",
+          "deep",
         ]);
         const explicit = yield* prepareOmoConfiguration(
           { ...config, categoryModels: { deep: "cox/expert", "deep-low": "" } },
@@ -324,6 +324,73 @@ describe("OMO model configuration", () => {
         COX_OMO_DEFAULT_REASONING: "low",
       }).COX_OMO_DEFAULT_REASONING,
     ).toBe("xhigh");
+  });
+
+  it("routes unassigned native roles to their first available official model and fixes them", () => {
+    const thinking = (levels: ReadonlyArray<string>) => ({
+      optionDescriptors: [
+        {
+          id: "thinking",
+          label: "Reasoning",
+          type: "select" as const,
+          options: levels.map((id) => ({ id, label: id })),
+        },
+      ],
+    });
+    const result = buildOmoTaskConfiguration(
+      settings({
+        provider: "cox",
+        model: "main",
+        modelServiceManaged: true,
+        customModels: [
+          { slug: "cox/main", capabilities: thinking(["low", "high"]) },
+          { slug: "cox/sol", capabilities: thinking(["medium", "high"]) },
+          { slug: "cox/haiku", capabilities: thinking(["medium"]) },
+        ],
+        modelServiceUpstreamIds: {
+          "cox/main": "vendor/main-model",
+          "cox/sol": "openai/gpt-6.2-sol",
+          "cox/haiku": "claude-haiku-5-5",
+        },
+        agentModels: { "plan-reviewer": "cox/main" },
+        agentReasoning: { librarian: "high" },
+        categoryReasoning: { "deep-low": "high" },
+      }),
+      "/tasks",
+    );
+    expect(result.config.agents.explore).toEqual({
+      models: ["cox/haiku"],
+      models_distribution: "round_robin",
+      reasoning: "medium",
+    });
+    expect(result.config.agents.librarian).toEqual({
+      models: ["cox/haiku"],
+      models_distribution: "round_robin",
+    });
+    expect(result.config.agents["plan-reviewer"]).toEqual({
+      models: ["cox/main"],
+      models_distribution: "round_robin",
+    });
+    expect(result.config.categories["deep-low"]).toEqual({
+      models: ["cox/sol"],
+      models_distribution: "round_robin",
+      reasoning: "high",
+    });
+    expect(result.config.categories.deep).toEqual(result.config.categories["deep-low"]);
+    expect(result.config.categories.quick).toEqual({
+      models: ["cox/haiku"],
+      models_distribution: "round_robin",
+      reasoning: "medium",
+    });
+    expect(result.config.categories.architect).toEqual({
+      models: ["cox/main"],
+      models_distribution: "round_robin",
+    });
+    expect(result.ignoredReasoning).toEqual(["agent librarian (high on cox/haiku)"]);
+    expect(result.fixedRoles).toEqual({
+      agents: ["explore", "librarian", "plan-reviewer"],
+      categories: ["deep-low", "quick", "unspecified-low", "deep"],
+    });
   });
 
   it("assigns both native deep lanes and preserves saved deep selections through the alias", () => {

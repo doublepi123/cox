@@ -4,7 +4,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
-import { OMO_NATIVE_AGENT_ROLES, OMO_NATIVE_CATEGORY_ROLES } from "@t3tools/shared/omoRoles";
+import {
+  OMO_NATIVE_AGENT_ROLES,
+  OMO_NATIVE_CATEGORY_ROLES,
+  officialOmoAssignment,
+  omoRoleInfo,
+} from "@t3tools/shared/omoRoles";
 import { piEnvironment } from "@t3tools/provider-pi/server";
 import { OmoReasoningLevel } from "@t3tools/contracts";
 import {
@@ -103,6 +108,22 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
       return undefined;
     return result;
   };
+  const catalog = settings.customModels.map((model) =>
+    typeof model === "string"
+      ? { slug: model }
+      : {
+          slug: model.slug,
+          ...(settings.modelServiceUpstreamIds[model.slug]
+            ? { modelId: settings.modelServiceUpstreamIds[model.slug] }
+            : {}),
+          reasoningLevels: omoModelReasoningLevels({ capabilities: model.capabilities ?? null }),
+        },
+  );
+  const automatic = (kind: "agent" | "category", name: string) => {
+    const info = omoRoleInfo(kind, name);
+    return info ? officialOmoAssignment(info, catalog) : undefined;
+  };
+  const fixedRoles = { agents: [] as string[], categories: [] as string[] };
   const resolveReasoning = (
     kind: "agent" | "category",
     name: string,
@@ -152,10 +173,18 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
             "OMO role names must start with a letter and use letters, numbers, underscores or hyphens; reserved names are not allowed.",
           );
         const explicitPrimary = overrides[name];
-        const model = resolve(explicitPrimary);
+        const official = explicitPrimary ? undefined : automatic(kind, name);
+        const model = official ? official.model : resolve(explicitPrimary);
+        if (explicitPrimary || official)
+          fixedRoles[kind === "agent" ? "agents" : "categories"].push(name);
         const explicitPrimaryReasoning = reasoning[name];
         const primaryRawLevel =
-          explicitPrimaryReasoning || (!explicitPrimary ? settings.defaultReasoning : undefined);
+          explicitPrimaryReasoning ||
+          (official
+            ? official.reasoning || undefined
+            : !explicitPrimary
+              ? settings.defaultReasoning
+              : undefined);
         const primaryLevel = resolveReasoning(
           kind,
           name,
@@ -279,7 +308,7 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
     },
     teams: {},
   };
-  return { config, ignoredReasoning };
+  return { config, ignoredReasoning, fixedRoles };
 }
 
 export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(function* (
@@ -329,7 +358,7 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
     }
   }
   const stateDir = path.join(agentDir, "tasks");
-  const { config, ignoredReasoning } = yield* Effect.try(() =>
+  const { config, ignoredReasoning, fixedRoles } = yield* Effect.try(() =>
     buildOmoTaskConfiguration(configured, stateDir),
   );
   const warning = [
@@ -341,21 +370,7 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
       : []),
   ].join(" ");
   env.COX_OMO_TASK_CONFIG = yield* encodeJson(config);
-  env.COX_OMO_FIXED_ROLES = yield* encodeJson({
-    agents: Object.entries(settings.agentModels)
-      .filter(([, model]) => model !== "")
-      .map(([name]) => name),
-    categories: Object.entries({
-      ...settings.categoryModels,
-      ...(Object.hasOwn(settings.categoryModels, "deep-low")
-        ? { deep: settings.categoryModels["deep-low"]! }
-        : Object.hasOwn(settings.categoryModels, "deep")
-          ? { "deep-low": settings.categoryModels.deep! }
-          : {}),
-    })
-      .filter(([, model]) => model !== "")
-      .map(([name]) => name),
-  });
+  env.COX_OMO_FIXED_ROLES = yield* encodeJson(fixedRoles);
   env.COX_OMO_MANAGED_MODELS = configured.modelServiceManaged ? "1" : "0";
   env.COX_OMO_ALLOWED_MODELS = yield* encodeJson(
     configured.customModels.map((model) => (typeof model === "string" ? model : model.slug)),
