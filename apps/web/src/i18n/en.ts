@@ -1,4 +1,5 @@
 export const en = {
+  "Find in file": "Find in file",
   Notes: "Notes",
   Reference: "Reference",
   People: "People",

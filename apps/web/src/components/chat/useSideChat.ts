@@ -1,3 +1,5 @@
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { CommandId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -21,10 +23,16 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
+export type SideChatMessage = Pick<
+  StartThreadTurnInput["message"],
+  "text" | "attachments" | "context"
+> & { readonly titleSeed: string };
+
+type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
+
 /**
- * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
- * thread's latest stable point, sends `prompt` there, and shows the side chat's tab. It
- * resolves false when the side chat did not start, or another one is still starting.
+ * Starts side chats from `threadRef`, or offers none when it is null. `open` sends a message
+ * in the fork; `openDraft` leaves a prompt unsent in its composer.
  */
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -57,6 +65,7 @@ export function useSideChat(input: {
     prompt: string | undefined,
     isolated: boolean,
     reuseUnconfirmed = true,
+    leaveUnsent = false,
   ): Promise<boolean> => {
     const previous = unconfirmedFork.current;
     const inMemory =
@@ -119,7 +128,7 @@ export function useSideChat(input: {
     }
     const text = prompt?.trim();
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
-    if (text) {
+    if (text && !leaveUnsent) {
       // The server asks before edits on a side chat's first turn whatever mode is sent.
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
@@ -138,6 +147,10 @@ export function useSideChat(input: {
         return false;
       }
     }
+    if (leaveUnsent && text)
+      useComposerDraftStore
+        .getState()
+        .setPrompt(scopeThreadRef(threadRef.environmentId, targetThreadId), text);
     useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
     return true;
   };
@@ -149,5 +162,28 @@ export function useSideChat(input: {
       pendingRef.current = false;
     });
   };
-  return { available: input.threadRef !== null, open: useStableCallback(open) };
+  const begin = async (content: SideChatStart) => {
+    const { threadRef } = input;
+    if (!threadRef || pendingRef.current) return false;
+    pendingRef.current = true;
+    return start(
+      threadRef,
+      content.message?.text ?? content.draft,
+      false,
+      true,
+      content.draft !== undefined,
+    ).finally(() => {
+      pendingRef.current = false;
+    });
+  };
+  return {
+    available: input.threadRef !== null,
+    open: useStableCallback(
+      (messageOrPrompt?: SideChatMessage | string, isolated: boolean = false) =>
+        typeof messageOrPrompt === "string"
+          ? open(messageOrPrompt, isolated)
+          : begin(messageOrPrompt ? { message: messageOrPrompt } : {}),
+    ),
+    openDraft: useStableCallback((draft: string) => begin({ draft })),
+  };
 }

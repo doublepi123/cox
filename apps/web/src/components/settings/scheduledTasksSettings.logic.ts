@@ -1,7 +1,10 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -346,7 +349,7 @@ export function scheduledTaskDestinationThreads(
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        matchesDestinationQuery(thread.title, target.query),
+        threadTitleMatchesQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }

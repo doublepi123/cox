@@ -1628,6 +1628,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             viewport
             data-assistant-citation-viewport="true"
+            // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+            data-thread-find-highlights={findActive ? "" : undefined}
           >
             {onCiteAssistantText && citationThreadRef ? (
               <AssistantSelectionToolbar

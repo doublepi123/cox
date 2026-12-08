@@ -7,12 +7,26 @@ import {
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
 
 const isGitCommandError = Schema.is(GitCommandError);
+
+function foldRefSearchText(value: string) {
+  return value.toLowerCase().replace(/ς/g, "σ");
+}
+
+function refSearchMatches(name: string, query: string) {
+  return (
+    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
+    foldRefSearchText(foldLatinDiacritics(name)).includes(
+      foldRefSearchText(foldLatinDiacritics(query)),
+    )
+  );
+}
 
 // A toast clamps to a few lines, so Git failures show their sanitized detail
 // rather than the message's operation and cwd prefix.
@@ -308,8 +322,7 @@ export function shouldIncludeBranchPickerItem(input: {
   createBranchItemValue: string | null;
   checkoutPullRequestItemValue: string | null;
 }): boolean {
-  const { itemValue, createBranchItemValue, checkoutPullRequestItemValue } = input;
-  const normalizedQuery = foldRefSearchText(input.normalizedQuery);
+  const { itemValue, normalizedQuery, createBranchItemValue, checkoutPullRequestItemValue } = input;
 
   if (normalizedQuery.length === 0) {
     return true;
@@ -323,8 +336,7 @@ export function shouldIncludeBranchPickerItem(input: {
     return true;
   }
 
-  const lowerItemValue = foldRefSearchText(itemValue);
-  if (lowerItemValue.includes(normalizedQuery)) {
+  if (refSearchMatches(itemValue, normalizedQuery)) {
     return true;
   }
 
@@ -332,7 +344,7 @@ export function shouldIncludeBranchPickerItem(input: {
   return (
     sanitizedQuery.length > 0 &&
     sanitizedQuery !== normalizedQuery &&
-    lowerItemValue.includes(sanitizedQuery)
+    refSearchMatches(itemValue, sanitizedQuery)
   );
 }
 

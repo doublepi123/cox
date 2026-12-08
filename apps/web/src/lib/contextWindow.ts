@@ -24,6 +24,24 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
   readonly updatedAt: string;
 };
 
+/** Provider turns from rolled back runs describe context the conversation has discarded. */
+export function keptProviderTurns(
+  projection: Pick<ThreadStructure, "providerTurns" | "runs" | "attempts">,
+): ThreadStructure["providerTurns"] {
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  if (rolledBackRuns.size === 0) return projection.providerTurns;
+  const discardedAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => rolledBackRuns.has(attempt.runId))
+      .map((attempt) => attempt.id),
+  );
+  return projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId),
+  );
+}
+
 /** Newest report by timestamp; snapshots order turns by provider thread. */
 export function latestProviderTurnTokenUsage(
   turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "tokenUsage">>,

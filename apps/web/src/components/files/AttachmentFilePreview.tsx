@@ -54,6 +54,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -378,13 +379,17 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea sizing="flex" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea sizing="flex" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )

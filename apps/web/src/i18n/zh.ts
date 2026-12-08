@@ -1,4 +1,5 @@
 export const zh = {
+  "Find in file": "在文件中查找",
   Notes: "笔记",
   Reference: "参考资料",
   People: "人物",

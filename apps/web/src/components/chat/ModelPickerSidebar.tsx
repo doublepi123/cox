@@ -3,7 +3,7 @@ import { useTranslation } from "../../i18n";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
-import { StarIcon } from "lucide-react";
+import { PlusIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 import { cn } from "~/lib/utils";
@@ -135,6 +135,8 @@ export function ModelPickerProviderChips(props: {
 
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
+const RAIL_BUTTON_CLASS_NAME =
+  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
@@ -166,7 +168,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   const button = (
     <Toolbar.Button
       className={cn(
-        "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+        RAIL_BUTTON_CLASS_NAME,
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
       data-provider-accent-color={entry.accentColor}
@@ -230,6 +232,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
+  /** Pins an Add provider action under the scrolling provider list. */
+  onAddProvider?: () => void;
 }) {
   const { t } = useTranslation();
   const { onSelectInstance } = props;
@@ -260,7 +264,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   return (
     <Toolbar.Root
-      className="w-11 shrink-0 overflow-hidden bg-muted/30"
+      className="flex w-11 shrink-0 flex-col overflow-hidden bg-muted/30"
       data-model-picker-sidebar="true"
       aria-label={t("Providers")}
       orientation="vertical"
@@ -273,7 +277,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
         }
       }}
     >
-      <div className="h-full overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div ref={sidebarContentRef} className="relative flex min-h-full flex-col gap-1 p-1">
           {selectedIndicatorTop !== null ? (
             <div
@@ -325,6 +329,29 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ))}
         </div>
       </div>
+      {props.onAddProvider ? (
+        <div className="shrink-0 p-1 pt-0">
+          <SharedTooltipTrigger
+            render={
+              <Toolbar.Button
+                className={cn(
+                  RAIL_BUTTON_CLASS_NAME,
+                  "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+                )}
+                onClick={props.onAddProvider}
+                type="button"
+                aria-label={t("Add provider")}
+              >
+                <PlusIcon className="size-5 shrink-0" aria-hidden />
+              </Toolbar.Button>
+            }
+            side={PICKER_TOOLTIP_SIDE}
+            sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+            align="center"
+            label={t("Add provider")}
+          />
+        </div>
+      ) : null}
     </Toolbar.Root>
   );
 });

@@ -18,6 +18,7 @@ import {
   serializeRenderedMarkdownFragment,
 } from "../markdown-clipboard";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { markdownTree } from "../markdown/wordsHast";
 
 const deniedVideoEnvironment = EnvironmentId.make("denied-video-environment");
 

@@ -154,34 +154,37 @@ export function QueuedRunsControl({
   );
   const items = [
     ...queued.map(
-      ({ run, text, attachments, context, message, stopBlocksPromotion }, serverIndex) => ({
-        key: run.id,
-        message,
-        runId: run.id,
-        messageId: run.userMessageId,
-        freshContext: run.freshContext === true,
-        stopBlocksPromotion,
-        serverIndex,
-        text,
-        // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-        editable: context?.guest === undefined,
-        attachments,
-        thumbnails: attachments
-          .filter((attachment) => attachment.type === "image")
-          .map<QueuedRowThumbnail>((attachment) => ({
-            key: attachment.id,
-            name: attachment.name,
-            url: queuedImageUrlById.get(attachment.id) ?? null,
-          })),
-        pending: false,
-      }),
+      ({ run, text, attachments, context, message, stopBlocksPromotion }, serverIndex) => {
+        const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
+        return {
+          key: run.id,
+          message,
+          runId: run.id,
+          messageId: run.userMessageId,
+          startsOwnTurn,
+          stopBlocksPromotion,
+          serverIndex,
+          text,
+          // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
+          editable: context?.guest === undefined,
+          attachments,
+          thumbnails: attachments
+            .filter((attachment) => attachment.type === "image")
+            .map<QueuedRowThumbnail>((attachment) => ({
+              key: attachment.id,
+              name: attachment.name,
+              url: queuedImageUrlById.get(attachment.id) ?? null,
+            })),
+          pending: false,
+        };
+      },
     ),
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
       runId: null,
       messageId: null,
-      freshContext: false,
+      startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
@@ -243,7 +246,7 @@ export function QueuedRunsControl({
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
         next.run.id === props.editingRunId ||
-        !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)
+        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
       ) {
         return true;
       }
@@ -358,7 +361,7 @@ export function QueuedRunsControl({
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
               >
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}

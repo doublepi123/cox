@@ -155,6 +155,7 @@ export default function ReadOnlySourcePreview(props: {
     <div
       ref={wrapper}
       className="contents"
+      aria-keyshortcuts="Space Shift+Space"
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {

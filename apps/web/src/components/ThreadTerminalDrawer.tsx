@@ -55,11 +55,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
-import {
-  observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
-} from "~/lib/selectionActions";
+import { observeSelectionActions, resolveSelectionToolbarPosition } from "~/lib/selectionActions";
 import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
@@ -893,9 +889,7 @@ function TerminalSessionViewport({
       };
       setupCleanups.push(clearSelectionAction);
 
-      const readSelectionAction = (
-        pointer: SelectionActionPoint | null = null,
-      ): {
+      const readSelectionAction = (): {
         position: { x: number; y: number };
         clipboardText: string;
         selection: TerminalContextSelection;
@@ -916,11 +910,17 @@ function TerminalSessionViewport({
           activeTerminal.getSelectionRows(),
         );
         const bounds = mountElement.getBoundingClientRect();
-        const position = resolveSelectionActionPosition({
+        const selectionRect = activeTerminal.getSelectionEndClientRect();
+        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        const position = resolveSelectionToolbarPosition({
           bounds,
-          selectionRect: activeTerminal.getSelectionEndClientRect(),
-          pointer,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
+          selection: {
+            top: bounds.top,
+            bottom: selectionRect?.bottom ?? bounds.top,
+          },
+          anchorLeft: selectionRect?.right ?? bounds.left,
+          size: { width: 220, height: 40 },
+          viewport,
         });
         return {
           position,
@@ -1034,7 +1034,7 @@ function TerminalSessionViewport({
         }
       };
 
-      const showSelectionAction = async (pointer: SelectionActionPoint | null) => {
+      const showSelectionAction = async () => {
         if (!localApi) {
           clearSelectionAction();
           return;
@@ -1042,7 +1042,7 @@ function TerminalSessionViewport({
         if (openSelectionMenuRequestIdRef.current === selectionActionRequestIdRef.current) {
           return;
         }
-        const nextAction = readSelectionAction(pointer);
+        const nextAction = readSelectionAction();
         if (!nextAction) {
           clearSelectionAction();
           return;
@@ -1297,8 +1297,8 @@ function TerminalSessionViewport({
 
       selectionActions = observeSelectionActions({
         element: mount,
-        onSelection: (pointer) => {
-          void showSelectionAction(pointer);
+        onSelection: () => {
+          void showSelectionAction();
         },
         onDismiss: (reason) => dismissSelectionAction(reason === "interaction"),
       });
