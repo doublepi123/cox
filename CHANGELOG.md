@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.83 — 2026-12-09
+
+- Antigravity: Cox now installs and manages Google's official agy CLI instead of the agy-acp-server package pinned to 1.4.1, which Cox itself refused. Installs follow the CLI's own update manifest with SHA-512 verification, so Settings and the update menu offer "Update now" whenever Google publishes a newer CLI. An old managed runtime shows "not installed" until the CLI is installed in Antigravity setup, after which the old files are removed.
+- Antigravity: agy runs with `--gemini-dir` pointed at the instance profile, so it no longer writes configuration, conversations or a blank `mcp_config.json` into the user's real `~/.gemini`. Commands the agent runs keep the real `HOME`.
+
 ## 0.2.82 — 2026-12-09
 
 - Antigravity: instances can be bound to model services, like Codex, Claude, Pi, OMO, omp, OpenCode and dsh. A bound instance runs agy (1.5.1 or newer) through its custom AI API Gateway against Cox's model gateway, needs no Google sign-in, lists the bound models under their service names, and works with Gemini, Anthropic Messages, OpenAI Chat and Responses services. Image generation is turned off for bound instances because the binding has no image model.
