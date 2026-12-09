@@ -64,6 +64,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(CoxWorkspaceWebViewPlugin::class.java)
+        registerPlugin(CoxLauncherUpdatesPlugin::class.java)
         try {
             registerPlugin(Class.forName("dev.doublepi.cox.mobile.CoxVaultPlugin").asSubclass(Plugin::class.java))
         } catch (_: ClassNotFoundException) {

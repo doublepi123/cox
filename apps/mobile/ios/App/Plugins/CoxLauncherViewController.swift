@@ -7,6 +7,7 @@ final class CoxLauncherViewController: CAPBridgeViewController {
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(CoxWorkspaceWebViewPlugin())
+        bridge?.registerPluginInstance(CoxLauncherUpdatesPlugin())
         if let vaultClass = NSClassFromString("App.CoxVaultPlugin") as? CAPPlugin.Type
             ?? NSClassFromString("CoxVaultPlugin") as? CAPPlugin.Type {
             bridge?.registerPluginInstance(vaultClass.init())
