@@ -29,16 +29,11 @@ function omoIdleUiClear(state: PiRpcRecord): boolean {
   );
 }
 
-function omoIdleWait(value: unknown): boolean {
-  const lifecycle = record(value);
+function omoNothingToWake(lifecycle: PiRpcRecord): boolean {
   const waits = record(lifecycle.waitingOn);
   return (
-    (lifecycle.state === "waiting_human" || lifecycle.state === "waiting_background") &&
     lifecycle.runActive !== true &&
-    lifecycle.runPaused !== true &&
     lifecycle.activity === undefined &&
-    Array.isArray(lifecycle.holds) &&
-    lifecycle.holds.length === 0 &&
     waits.children === 0 &&
     Array.isArray(waits.background) &&
     waits.background.every((wait) => {
@@ -46,9 +41,32 @@ function omoIdleWait(value: unknown): boolean {
       return typeof source === "string" && source.length > 0 && !source.startsWith("delivery:");
     }) &&
     Array.isArray(waits.human) &&
-    waits.human.every(omoSyntheticHumanWait) &&
+    waits.human.every(omoSyntheticHumanWait)
+  );
+}
+
+function omoIdleWait(value: unknown): boolean {
+  const lifecycle = record(value);
+  const waits = record(lifecycle.waitingOn);
+  return (
+    (lifecycle.state === "waiting_human" || lifecycle.state === "waiting_background") &&
+    lifecycle.runPaused !== true &&
+    Array.isArray(lifecycle.holds) &&
+    lifecycle.holds.length === 0 &&
+    omoNothingToWake(lifecycle) &&
+    Array.isArray(waits.human) &&
+    Array.isArray(waits.background) &&
     waits.human.length + waits.background.length > 0
   );
+}
+
+function omoPausedWait(value: unknown): boolean {
+  const lifecycle = record(value);
+  return lifecycle.state === "paused" && omoNothingToWake(lifecycle);
+}
+
+function omoSettledWait(value: unknown): boolean {
+  return omoIdleWait(value) || omoPausedWait(value);
 }
 
 const omoWaitLabels: Readonly<Record<string, string>> = {
@@ -59,6 +77,8 @@ const omoWaitLabels: Readonly<Record<string, string>> = {
 export const OMO_WAIT_STATUS_KEY = "cox-omo-wait";
 
 function omoWaitStatusText(value: unknown): string | undefined {
+  if (omoPausedWait(value))
+    return "OMO paused this session. Not generating; send a message to continue.";
   const background = record(record(value).waitingOn).background;
   if (!Array.isArray(background)) return undefined;
   const labels = [
@@ -148,13 +168,13 @@ export class OmoLifecycle {
     const waiting =
       this.waitStatus === undefined
         ? []
-        : this.showWait(omoIdleWait(lifecycle) ? omoWaitStatusText(lifecycle) : undefined);
-    if (!advanced && !omoIdleWait(lifecycle)) return waiting;
+        : this.showWait(omoSettledWait(lifecycle) ? omoWaitStatusText(lifecycle) : undefined);
+    if (!advanced && !omoSettledWait(lifecycle)) return waiting;
     return [...waiting, ...this.settle(lifecycle)];
   }
 
   private settle(lifecycle: PiRpcRecord): ReadonlyArray<PiRpcRecord> {
-    const idleWait = this.idle && omoIdleWait(lifecycle);
+    const idleWait = this.idle && omoSettledWait(lifecycle);
     if (typeof lifecycle.state !== "string" || (!terminalStates.has(lifecycle.state) && !idleWait))
       return [];
     if (lifecycle.restoring === true || (lifecycle.persisted !== true && !this.ephemeral))
@@ -203,7 +223,7 @@ export function omoSessionState(value: unknown, ephemeral = false): unknown {
   if (typeof lifecycle.state !== "string")
     throw new Error("OMO Native did not expose the required session lifecycle.");
   return (terminalStates.has(lifecycle.state) ||
-    (omoIdleWait(lifecycle) && state.isStreaming === false && omoIdleUiClear(state))) &&
+    (omoSettledWait(lifecycle) && state.isStreaming === false && omoIdleUiClear(state))) &&
     lifecycle.restoring !== true &&
     (lifecycle.persisted === true || ephemeral || lifecycle.epoch === 0)
     ? state

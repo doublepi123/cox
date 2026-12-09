@@ -595,6 +595,71 @@ describe("OMO root work lifecycle", () => {
     });
   });
 
+  it("settles an idle root that OMO paused with nothing left to wake it", () => {
+    const paused = (seq: number, extra: Record<string, unknown> = {}) =>
+      lifecycle("paused", seq, {
+        completionId: undefined,
+        runPaused: true,
+        runActive: false,
+        holds: [{ kind: "run_fence", since: "2026-12-08T16:55:33.969Z" }],
+        waitingOn: { children: 0, background: [{ source: "cox-memory:1:2" }], human: [] },
+        ...extra,
+      });
+    const started = () => {
+      const mapper = new OmoLifecycle();
+      mapper.observe({ type: "agent_start", runId: "run" });
+      return mapper;
+    };
+    const notice = {
+      type: "extension_ui_request",
+      method: "setStatus",
+      statusKey: OMO_WAIT_STATUS_KEY,
+      statusText: expect.any(String),
+    };
+
+    const mapper = started();
+    expect(mapper.observe(paused(1))).toEqual([]);
+    expect(mapper.observe({ type: "agent_idle" })).toEqual([
+      notice,
+      { type: "agent_settled", aborted: false },
+    ]);
+    expect(mapper.observe(paused(2))).toEqual([]);
+    expect(mapper.observe({ type: "agent_start", runId: "next" })).toEqual([
+      { type: "extension_ui_request", method: "setStatus", statusKey: OMO_WAIT_STATUS_KEY },
+      { type: "agent_start", runId: "next" },
+    ]);
+
+    const late = started();
+    expect(late.observe({ type: "agent_idle" })).toEqual([]);
+    expect(late.observe(paused(1))).toEqual([notice, { type: "agent_settled", aborted: false }]);
+
+    for (const extra of [
+      { runActive: true },
+      { activity: { kind: "tool" } },
+      { waitingOn: { children: 1, background: [], human: [] } },
+      { waitingOn: { children: 0, background: [{ source: "delivery:steer" }], human: [] } },
+      {
+        waitingOn: {
+          children: 0,
+          background: [],
+          human: [{ kind: "question", requestId: "c55499f5-79fc-4adc-87cf-97ee99539b0f" }],
+        },
+      },
+      { runId: "prior" },
+    ]) {
+      const busy = started();
+      busy.observe(paused(1, extra));
+      expect(busy.observe({ type: "agent_idle" })).toEqual([]);
+    }
+
+    expect(omoSessionState({ isStreaming: false, lifecycle: paused(1).lifecycle })).toMatchObject({
+      isStreaming: false,
+    });
+    expect(
+      omoSessionState({ isStreaming: false, lifecycle: paused(1, { runActive: true }).lifecycle }),
+    ).toMatchObject({ isStreaming: true });
+  });
+
   it("still emits agent_settled on terminal done after an idle-wait settlement", () => {
     const mapper = new OmoLifecycle();
     mapper.observe({ type: "agent_start", runId: "1c64dce8-b369-4f06-8d23-ac2a52b00c48" });
