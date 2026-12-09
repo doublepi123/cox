@@ -1,12 +1,21 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers } from "../../test/render";
-import { observeSelectionActions, SELECTION_MULTI_CLICK_INTERVAL_MS } from "./selectionActions";
+import {
+  observeSelectionActions,
+  resolveSelectionToolbarPosition,
+  SELECTION_MULTI_CLICK_INTERVAL_MS,
+  SELECTION_TOUCH_SETTLE_MS,
+} from "./selectionActions";
 
 describe("observeSelectionActions", () => {
   it.each([
-    { immediateMultiClick: false, nextFrame: [], afterInterval: [[]] },
-    { immediateMultiClick: true, nextFrame: [[]], afterInterval: [[]] },
+    { immediateMultiClick: false, nextFrame: [], afterInterval: [[{ touch: false }]] },
+    {
+      immediateMultiClick: true,
+      nextFrame: [[{ touch: false }]],
+      afterInterval: [[{ touch: false }]],
+    },
   ])(
     "double-click with immediateMultiClick=$immediateMultiClick",
     ({ immediateMultiClick, nextFrame, afterInterval }) => {
@@ -93,5 +102,60 @@ describe("observeSelectionActions", () => {
     expect(escape(document.body)).toBe(true);
     expect(reached).toEqual([]);
     expect(onDismiss).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows a touch selection once its handles settle", () => {
+    using stack = new DisposableStack();
+    const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
+      e.remove(),
+    );
+    stack.use(fakeTimers());
+    const onSelection = vi.fn();
+    const actions = observeSelectionActions({
+      element,
+      restoreAfterScroll: true,
+      onSelection,
+      onDismiss: () => {},
+    });
+    stack.defer(() => actions.dispose());
+    const touch = (type: string) =>
+      element.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, pointerType: "touch" }),
+      );
+
+    touch("pointerdown");
+    element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    touch("pointercancel");
+    actions.selectionChanged();
+    vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_MS - 50);
+    actions.selectionChanged();
+    vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_MS - 50);
+    expect(onSelection.mock.calls).toEqual([]);
+    vi.advanceTimersByTime(100);
+    expect(onSelection.mock.calls).toEqual([[{ touch: true }]]);
+
+    touch("pointerdown");
+    touch("pointercancel");
+    element.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_MS);
+    expect(onSelection.mock.calls).toEqual([[{ touch: true }], [{ touch: true }]]);
+  });
+});
+
+describe("resolveSelectionToolbarPosition", () => {
+  const space = {
+    bounds: { left: 0, top: 0, right: 400, bottom: 600 },
+    viewport: { width: 400, height: 600 },
+    anchorLeft: 40,
+    size: { width: 80, height: 30 },
+  };
+
+  it.each([
+    { touch: false, selection: { top: 200, bottom: 260 }, y: 164 },
+    { touch: true, selection: { top: 200, bottom: 260 }, y: 288 },
+    { touch: false, selection: { top: 20, bottom: 80 }, y: 86 },
+    { touch: true, selection: { top: 200, bottom: 550 }, y: 142 },
+  ])("places touch=$touch at $y for $selection", ({ touch, selection, y }) => {
+    expect(resolveSelectionToolbarPosition({ ...space, selection, touch })).toEqual({ x: 40, y });
   });
 });

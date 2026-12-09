@@ -33,7 +33,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "touch"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -63,7 +63,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = () => {
+    const update = ({ touch }: { touch: boolean }) => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -134,8 +134,10 @@ export function AssistantSelectionToolbar({
         placement: {
           bounds: viewportRect,
           selection: rect,
-          // The message's own edge, so every selection in it shows the actions in one column.
-          anchorLeft: captured.source.getBoundingClientRect().left,
+          anchorLeft: (
+            Array.from(captured.range.getClientRects()).find((line) => line.width > 0) ?? rect
+          ).left,
+          touch,
         },
       });
     };
@@ -203,7 +205,6 @@ export function AssistantSelectionToolbar({
         type="button"
         size="xs"
         variant="glass"
-        placement="selection"
         disabled={tooLong}
         aria-label={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
         onPointerDown={(event) => event.preventDefault()}

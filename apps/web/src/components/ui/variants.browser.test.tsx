@@ -62,44 +62,32 @@ describe("semantic control variants", () => {
       getComputedStyle(screen.getByText("bold text", { exact: true }).element()).fontWeight,
     ).toBe("700");
   });
-  it.each([390, 1280])(
-    "preserves fixed selection and responsive media navigation placement at %spx",
-    async (width) => {
-      await page.viewport(width, 800);
-      await using screen = await render(
-        <div style={{ position: "relative", width: 300, height: 200 }}>
-          <Button placement="selection" style={{ left: 80, top: 120 }}>
-            Cite
-          </Button>
-          <Button variant="media-navigation" navigation="previous" aria-label="Previous media">
-            Previous
-          </Button>
-          <Button variant="media-navigation" navigation="next" aria-label="Next media">
-            Next
-          </Button>
-        </div>,
-      );
-      const selection = screen.getByRole("button", { name: "Cite" }).element();
-      expect(getComputedStyle(selection).position).toBe("fixed");
-      expect(selection.getBoundingClientRect().left).toBe(80);
-      expect(selection.getBoundingClientRect().top).toBe(120);
-      const previous = screen.getByRole("button", { name: "Previous media" }).element();
-      const next = screen.getByRole("button", { name: "Next media" }).element();
-      expect(previous.getBoundingClientRect().left).toBe(0);
-      expect(next.getBoundingClientRect().right).toBe(300);
-      if (width < 640) {
-        expect(previous.getBoundingClientRect().bottom).toBe(200);
-        expect(next.getBoundingClientRect().bottom).toBe(200);
-      } else {
-        expect(
-          previous.getBoundingClientRect().top + previous.getBoundingClientRect().height / 2,
-        ).toBe(100);
-        expect(next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2).toBe(
-          100,
-        );
-      }
-    },
-  );
+  it.each([390, 1280])("preserves responsive media navigation placement at %spx", async (width) => {
+    await page.viewport(width, 800);
+    await using screen = await render(
+      <div style={{ position: "relative", width: 300, height: 200 }}>
+        <Button variant="media-navigation" navigation="previous" aria-label="Previous media">
+          Previous
+        </Button>
+        <Button variant="media-navigation" navigation="next" aria-label="Next media">
+          Next
+        </Button>
+      </div>,
+    );
+    const previous = screen.getByRole("button", { name: "Previous media" }).element();
+    const next = screen.getByRole("button", { name: "Next media" }).element();
+    expect(previous.getBoundingClientRect().left).toBe(0);
+    expect(next.getBoundingClientRect().right).toBe(300);
+    if (width < 640) {
+      expect(previous.getBoundingClientRect().bottom).toBe(200);
+      expect(next.getBoundingClientRect().bottom).toBe(200);
+    } else {
+      expect(
+        previous.getBoundingClientRect().top + previous.getBoundingClientRect().height / 2,
+      ).toBe(100);
+      expect(next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2).toBe(100);
+    }
+  });
   it("keeps menu trigger refs, keyboard activation, and disabled tooltips on the control", async () => {
     const buttonRef = createRef<HTMLButtonElement>();
     const selected = vi.fn();

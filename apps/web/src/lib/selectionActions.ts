@@ -1,6 +1,8 @@
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
+export const SELECTION_TOUCH_SETTLE_MS = 300;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
+const SELECTION_TOUCH_TOOLBAR_GAP = 28;
 const SELECTION_TOOLBAR_MARGIN = 8;
 
 type SelectionToolbarSpace = {
@@ -17,26 +19,33 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 /**
  * Places a selection toolbar above the selection at `anchorLeft`, an edge that stays put
  * whichever way the selection was dragged and wherever its lines end. The toolbar goes below
- * the selection when there is no room above, and stays inside `bounds` and the window.
+ * the selection when there is no room above, and stays inside `bounds` and the window. A touch
+ * selection keeps the space above for the platform's own selection menu, so its toolbar goes
+ * below, clear of the selection handles.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
     selection: { top: number; bottom: number };
     anchorLeft: number;
     size: { width: number; height: number };
+    touch?: boolean;
   },
 ) {
-  const { bounds, selection, anchorLeft, size, viewport } = options;
+  const { bounds, selection, anchorLeft, size, viewport, touch = false } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
-  const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
-  const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
+  const gap = touch ? SELECTION_TOUCH_TOOLBAR_GAP : SELECTION_TOOLBAR_GAP;
+  const above = Math.max(selection.top, bounds.top) - gap - size.height;
+  const below = Math.min(selection.bottom, bounds.bottom) + gap;
+  const [preferred, fallback] = touch
+    ? [below <= maxTop ? below : null, above >= minTop ? above : null]
+    : [above >= minTop ? above : null, below <= maxTop ? below : null];
   return {
     x: Math.max(minLeft, Math.min(anchorLeft, maxLeft)),
     // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
-    y: above >= minTop ? above : below <= maxTop ? below : minTop,
+    y: preferred ?? fallback ?? minTop,
   };
 }
 
@@ -73,7 +82,7 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  onSelection: () => void;
+  onSelection: (selection: { touch: boolean }) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -82,6 +91,7 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let touch = false;
   let timer: number | null = null;
   let frame: number | null = null;
 
@@ -104,6 +114,7 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
   const onContextMenu = () => {
+    if (touch) return;
     cancel();
     onDismiss("interaction");
   };
@@ -114,7 +125,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection();
+        onSelection({ touch });
       });
     }, delay);
   };
@@ -125,6 +136,7 @@ export function observeSelectionActions({
       return;
     }
     cancelPending();
+    touch = event.pointerType === "touch";
     pointerDown = event.button === 0;
     const inside = element.contains(event.target as Node);
     gestureActive = false;
@@ -143,6 +155,13 @@ export function observeSelectionActions({
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
     if (event.isPrimary && event.button === 0) pointerDown = false;
+  };
+  const onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      pointerDown = gestureActive = false;
+      return;
+    }
+    dismiss();
   };
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 0) return;
@@ -165,6 +184,7 @@ export function observeSelectionActions({
       cancelPending();
       gestureActive = false;
       dismissed = false;
+      touch = false;
     }
   };
   const onFocusIn = (event: FocusEvent) => {
@@ -175,8 +195,11 @@ export function observeSelectionActions({
     cancelPending();
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown) {
-      if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
-      else dismissed = true;
+      if (restoreAfterScroll && (touch || (!dismissed && restorable))) {
+        schedule(SELECTION_SCROLL_SETTLE_MS);
+      } else {
+        dismissed = true;
+      }
     }
     onDismiss("cancel");
   };
@@ -185,7 +208,7 @@ export function observeSelectionActions({
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", onPointerCancel);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
@@ -201,7 +224,9 @@ export function observeSelectionActions({
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
-      if (pointerDown || gestureActive) {
+      if (touch) {
+        schedule(SELECTION_TOUCH_SETTLE_MS);
+      } else if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
         schedule(0);
@@ -213,7 +238,7 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", onPointerCancel);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);

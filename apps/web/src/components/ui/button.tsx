@@ -95,7 +95,6 @@ interface ButtonProps extends useRender.ComponentProps<"button"> {
   flexible?: boolean;
   position?: "default" | "inline";
   interactive?: boolean;
-  placement?: "default" | "selection";
   navigation?: "previous" | "next";
   alignContent?: "center" | "start";
 }
@@ -111,7 +110,6 @@ function Button({
   flexible = false,
   position = "default",
   interactive = false,
-  placement = "default",
   navigation,
   alignContent = "center",
   ...props
@@ -130,7 +128,6 @@ function Button({
       flexible && "min-w-0 flex-1 sm:flex-none",
       position === "inline" && "relative top-auto translate-y-0",
       interactive && "pointer-events-auto",
-      placement === "selection" && "fixed z-50 max-w-[calc(100vw-1rem)]",
       navigation && "top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2",
       navigation === "previous" && "left-0",
       navigation === "next" && "right-0",
