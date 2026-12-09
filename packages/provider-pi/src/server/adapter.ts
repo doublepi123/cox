@@ -96,6 +96,7 @@ import {
   readOmoHistoryEntry,
   type OmoHistoryEntry,
 } from "./omoHistory.ts";
+import { readOmoHistoryAfterMutation } from "./omoHistoryReader.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -4222,10 +4223,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     (outcome !== "edited" && outcome !== "navigated")
                   )
                     return yield* protocolError("Invalid OMO history mutation response");
-                  const after = yield* readHistory();
-                  const projection = projectOmoHistory(after.entries, after.leafId);
-                  if (projection === null)
+                  const after = yield* readOmoHistoryAfterMutation(readHistory, request);
+                  if (after === null)
                     return yield* protocolError("Invalid OMO conversation ancestry");
+                  const projection = after.projection;
                   const activeFile = archived?.file ?? currentFile;
                   lastNativeThreadId = activeFile;
                   lastKnownLeaf = after.leafId;

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
 import {
   archivedOmoBranchId,
   matchesOmoHistoryLeaf,
   projectOmoHistory,
   readOmoHistoryEntry,
 } from "./omoHistory.ts";
+import { readOmoHistoryAfterMutation } from "./omoHistoryReader.ts";
 
 describe("OMO session history projection", () => {
   it("keeps exact leaves and projects only the active visible ancestry", () => {
@@ -47,6 +49,55 @@ describe("OMO session history projection", () => {
       "final",
     ]);
     expect(projectOmoHistory(entries, "missing")).toBeNull();
+  });
+
+  it("reads a consistent tree snapshot when entry history has a missing leaf", async () => {
+    const stale = readOmoHistoryEntry({
+      id: "stale-entry",
+      parentId: null,
+      type: "message",
+      message: { role: "user", content: "Stale" },
+    });
+    if (stale === null) throw new Error("Expected a valid stale entry");
+    const result = await Effect.runPromise(
+      readOmoHistoryAfterMutation(
+        () => Effect.succeed({ entries: [stale], leafId: "not-written-yet" }),
+        () =>
+          Effect.succeed({
+            leafId: "answer",
+            tree: [
+              {
+                entry: {
+                  id: "question",
+                  parentId: null,
+                  type: "message",
+                  message: { role: "user", content: "Question" },
+                },
+                children: [
+                  {
+                    entry: {
+                      id: "answer",
+                      parentId: "question",
+                      type: "message",
+                      message: { role: "assistant", content: "Answer" },
+                    },
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          }),
+      ),
+    );
+    expect(result).toMatchObject({
+      leafId: "answer",
+      projection: {
+        messages: [
+          { id: "question", role: "user", text: "Question" },
+          { id: "answer", role: "assistant", text: "Answer" },
+        ],
+      },
+    });
   });
 
   it("accepts a changed native leaf id only while its visible history stays the same", () => {

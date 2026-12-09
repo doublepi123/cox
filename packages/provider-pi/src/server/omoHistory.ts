@@ -102,6 +102,26 @@ export function matchesOmoHistoryLeaf(input: {
   });
 }
 
+export function readOmoHistoryTree(value: unknown): {
+  readonly entries: ReadonlyArray<OmoHistoryEntry>;
+  readonly leafId: string | null;
+} | null {
+  const tree = field(value, "tree");
+  const leafId = field(value, "leafId");
+  if (!Array.isArray(tree) || (leafId !== null && typeof leafId !== "string")) return null;
+  const pending: Array<unknown> = [...tree].reverse();
+  const entries: OmoHistoryEntry[] = [];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    const entry = readOmoHistoryEntry(field(node, "entry"));
+    const children = field(node, "children");
+    if (entry === null || !Array.isArray(children)) return null;
+    entries.push(entry);
+    for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
+  }
+  return { entries, leafId };
+}
+
 export async function archivedOmoBranchId(
   threadId: string,
   file: string,

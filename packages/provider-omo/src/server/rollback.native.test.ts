@@ -404,7 +404,7 @@ export default function (pi) {
             expectedLeafId: currentLeaf,
           });
           expect(returnToEdit.canContinue).toBe(true);
-          const exportsBefore = yield* fs.readDirectory(process.env.TMPDIR!);
+          const exportsBefore = yield* fs.readDirectory(path.dirname(temporary));
           const exported = (yield* history({ type: "export" })).result;
           if (exported.type !== "export") return yield* Effect.die("Expected native HTML export");
           expect(exported.html.startsWith("<!DOCTYPE html>")).toBe(true);
@@ -416,7 +416,7 @@ export default function (pi) {
           expect(Buffer.from(payload!, "base64").toString("utf8").includes("REWRITTEN-REPLY")).toBe(
             true,
           );
-          const exportsAfter = yield* fs.readDirectory(process.env.TMPDIR!);
+          const exportsAfter = yield* fs.readDirectory(path.dirname(temporary));
           expect(exportsAfter.filter((file) => file.startsWith("cox-omo-history-")).sort()).toEqual(
             exportsBefore.filter((file) => file.startsWith("cox-omo-history-")).sort(),
           );
