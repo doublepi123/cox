@@ -24,6 +24,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import { parse as parseYaml } from "yaml";
+import { parse as parseToml } from "smol-toml";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -1428,6 +1429,98 @@ it.layer(layer)("model service gateway", (it) => {
       expect(
         (yield* h.invoke("/v1beta/models/Vendor%ZZExact:generateContent", { contents: [] })).status,
       ).toBe(400);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("writes Grok Build's custom models into a private GROK_HOME", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ driver: "cursorCli", protocol: "anthropic-messages" });
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+        [instanceId]: {
+          ...h.instances[instanceId]!,
+          modelService: { serviceId, modelIds: ["Vendor/Exact", "hidden"], defaultModel: "hidden" },
+          environment: [
+            { name: "GROK_HOME", value: "/home/user/.grok", sensitive: false },
+            { name: "XAI_API_KEY", value: "real-xai-key", sensitive: true },
+            { name: "GROK_MODELS_BASE_URL", value: "https://elsewhere.test/v1", sensitive: false },
+            { name: "KEEP_ME", value: "1", sensitive: false },
+          ],
+        },
+      });
+      const environment = Object.fromEntries(
+        (result[instanceId]!.environment ?? []).map((entry) => [entry.name, entry.value]),
+      );
+      expect(environment.XAI_API_KEY).toBe(environment.COX_MODEL_SERVICE_KEY);
+      expect(environment.GROK_MODELS_BASE_URL).toBeUndefined();
+      expect(
+        (result[instanceId]!.environment ?? []).filter((entry) =>
+          ["GROK_HOME", "XAI_API_KEY"].includes(entry.name),
+        ),
+      ).toHaveLength(2);
+      expect(environment.KEEP_ME).toBe("1");
+      expect(String(environment.GROK_HOME)).not.toBe("/home/user/.grok");
+      expect(record(result[instanceId]!.config).modelServiceManaged).toBe(true);
+      const config = parseToml(
+        yield* (yield* FileSystem.FileSystem).readFileString(
+          `${environment.GROK_HOME}/config.toml`,
+        ),
+      ) as {
+        models: { default: string };
+        model: Record<string, Record<string, unknown>>;
+      };
+      expect(config.models.default).toBe("hidden");
+      expect(Object.keys(config.model).toSorted()).toEqual(["Vendor/Exact", "hidden"]);
+      expect(config.model["Vendor/Exact"]).toEqual({
+        model: "Vendor/Exact",
+        name: "Exact",
+        base_url: "http://127.0.0.1:0/api/model-gateway/v1",
+        env_key: "COX_MODEL_SERVICE_KEY",
+        api_backend: "messages",
+        context_window: 64000,
+        max_completion_tokens: 4000,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["openai-responses", "openai-responses"],
+    ["anthropic-messages", "anthropic-messages"],
+    ["gemini", "openai-chat-completions"],
+  ] as const)("connects fx to a %s service through a private FX_HOME", ([protocol, expected]) =>
+    Effect.gen(function* () {
+      const h = yield* harness({ driver: "fx", protocol });
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+        [instanceId]: {
+          ...h.instances[instanceId]!,
+          environment: [{ name: "FX_HOME", value: "/home/user/.fx", sensitive: false }],
+        },
+      });
+      const environment = Object.fromEntries(
+        (result[instanceId]!.environment ?? []).map((entry) => [entry.name, entry.value]),
+      );
+      expect(String(environment.FX_HOME)).not.toBe("/home/user/.fx");
+      expect(
+        (result[instanceId]!.environment ?? []).filter((entry) => entry.name === "FX_HOME"),
+      ).toHaveLength(1);
+      const settings = JSON.parse(
+        yield* (yield* FileSystem.FileSystem).readFileString(
+          `${environment.FX_HOME}/settings.json`,
+        ),
+      );
+      expect(settings.provider).toBe("cox");
+      expect(settings.models).toEqual({ cox: "Vendor/Exact" });
+      expect(settings.providers.cox).toEqual({
+        protocol: expected,
+        base_url: "http://127.0.0.1:0/api/model-gateway/v1",
+        auth: { type: "bearer", env: "COX_MODEL_SERVICE_KEY" },
+        model_metadata: {
+          "Vendor/Exact": {
+            supports_tool_use: true,
+            context_window: 64000,
+            max_output_tokens: 4000,
+          },
+        },
+      });
     }).pipe(Effect.scoped),
   );
 

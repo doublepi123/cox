@@ -82,6 +82,7 @@ import {
   withAnthropicResponseModel,
 } from "./anthropicResponseModel.ts";
 import { parse as parseYamlText, stringify as stringifyYamlValue } from "yaml";
+import { parse as parseTomlText, stringify as stringifyTomlValue } from "smol-toml";
 import {
   HttpClient,
   HttpClientRequest,
@@ -454,7 +455,19 @@ export const make = Effect.gen(function* () {
                 variable.name === "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
               ) &&
               !(instance.driver === "omo" && variable.name === "COX_OMO_GATEWAY_TIMEOUT_MS") &&
-              !(instance.driver === "antigravity" && /^AGY_(?:LLM_)?GATEWAY_/.test(variable.name)),
+              !(
+                instance.driver === "antigravity" && /^AGY_(?:LLM_)?GATEWAY_/.test(variable.name)
+              ) &&
+              !(
+                instance.driver === "cursorCli" &&
+                /^(?:GROK_HOME|GROK_AUTH_PATH|XAI_API_KEY|GROK_CODE_XAI_API_KEY|GROK_DEFAULT_MODEL|GROK_(?:MODELS|XAI_API|CLI_CHAT_PROXY)_[A-Z_]+)$/i.test(
+                  variable.name,
+                )
+              ) &&
+              !(
+                instance.driver === "fx" &&
+                /^FX_(?:HOME|PROVIDER|MODEL|AUTO_UPGRADE)$/i.test(variable.name)
+              ),
           );
           environment.push({ name: "COX_MODEL_SERVICE_KEY", value: token, sensitive: true });
           if (warning)
@@ -499,6 +512,127 @@ export const make = Effect.gen(function* () {
               runtimeModels.filter((model) => model.slug === id),
             );
             additions.modelServiceManaged = true;
+          }
+          const agentProtocol = (
+            model: (typeof activeModels)[number],
+            supported: ReadonlyArray<ModelServiceProtocol>,
+          ) =>
+            modelServiceCandidateProtocols(model.service, model.upstreamModel).find((candidate) =>
+              supported.includes(candidate),
+            ) ?? "openai-chat";
+          if (instance.driver === "cursorCli") {
+            const grokHome = path.join(directory, "grok");
+            const configPath = path.join(grokHome, "config.toml");
+            const existingText = (yield* fs.exists(configPath))
+              ? yield* fs.readFileString(configPath)
+              : "";
+            const existing = record(
+              yield* Effect.try({
+                try: () => parseTomlText(existingText) as unknown,
+                catch: () =>
+                  new ModelServiceError({
+                    detail: "Could not parse the existing Grok Build config.toml.",
+                  }),
+              }),
+            );
+            const backends = {
+              "openai-responses": "responses",
+              "anthropic-messages": "messages",
+              "openai-chat": "chat_completions",
+            } as const;
+            yield* writeRuntimeText(
+              configPath,
+              stringifyTomlValue({
+                ...existing,
+                models: { ...record(existing.models), default: selected },
+                model: Object.fromEntries(
+                  activeModels.map((model) => [
+                    model.id,
+                    {
+                      model: model.id,
+                      name: model.name ?? model.id,
+                      base_url: baseUrl + "/v1",
+                      env_key: "COX_MODEL_SERVICE_KEY",
+                      api_backend:
+                        backends[
+                          agentProtocol(model, [
+                            "openai-responses",
+                            "anthropic-messages",
+                            "openai-chat",
+                          ]) as keyof typeof backends
+                        ],
+                      ...(model.capabilities?.contextWindow
+                        ? { context_window: model.capabilities.contextWindow }
+                        : {}),
+                      ...(model.maxOutputTokens
+                        ? { max_completion_tokens: model.maxOutputTokens }
+                        : {}),
+                    },
+                  ]),
+                ),
+              }),
+            );
+            environment.push(
+              { name: "GROK_HOME", value: grokHome, sensitive: false },
+              { name: "XAI_API_KEY", value: token, sensitive: true },
+            );
+            additions.modelServiceManaged = true;
+          }
+          if (instance.driver === "fx") {
+            const fxHome = path.join(directory, "fx");
+            const settingsPath = path.join(fxHome, "settings.json");
+            const existing = record(
+              yield* decode(
+                (yield* fs.exists(settingsPath)) ? yield* fs.readFileString(settingsPath) : "{}",
+              ),
+            );
+            const connectionProtocol = {
+              "openai-responses": "openai-responses",
+              "anthropic-messages": "anthropic-messages",
+              "openai-chat": "openai-chat-completions",
+            } as const;
+            yield* write(settingsPath, {
+              ...existing,
+              provider: "cox",
+              auto_upgrade: false,
+              providers: {
+                ...record(existing.providers),
+                cox: {
+                  protocol:
+                    connectionProtocol[
+                      agentProtocol(selectedModel, [
+                        "openai-responses",
+                        "anthropic-messages",
+                        "openai-chat",
+                      ]) as keyof typeof connectionProtocol
+                    ],
+                  base_url: baseUrl + "/v1",
+                  auth: { type: "bearer", env: "COX_MODEL_SERVICE_KEY" },
+                  model_metadata: Object.fromEntries(
+                    activeModels.map((model) => {
+                      const contextWindow = model.capabilities?.contextWindow;
+                      return [
+                        model.id,
+                        {
+                          supports_tool_use: true,
+                          ...(model.capabilities?.supportsImages ? { supports_vision: true } : {}),
+                          ...(contextWindow ? { context_window: contextWindow } : {}),
+                          ...(model.maxOutputTokens &&
+                          (!contextWindow || model.maxOutputTokens < contextWindow)
+                            ? { max_output_tokens: model.maxOutputTokens }
+                            : {}),
+                        },
+                      ];
+                    }),
+                  ),
+                },
+              },
+              models: { ...record(existing.models), cox: selected },
+            });
+            environment.push(
+              { name: "FX_HOME", value: fxHome, sensitive: false },
+              { name: "FX_AUTO_UPGRADE", value: "0", sensitive: false },
+            );
           }
           if (instance.driver === "codex" || instance.driver === "claudeAgent") {
             additions.baseUrl = baseUrl + "/v1";

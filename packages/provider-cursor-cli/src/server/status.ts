@@ -289,7 +289,9 @@ function snapshotFromDiscovery(
           installed: true,
           version: about.version,
           status: "ready",
-          auth: authFromAbout(about, usesApiKey),
+          auth: settings.modelServiceManaged
+            ? { status: "authenticated", type: "modelService", label: "Cox model service" }
+            : authFromAbout(about, usesApiKey),
         },
         discovery.models,
       );
@@ -310,9 +312,11 @@ function snapshotFromDiscovery(
           !usesApiKey && about.email !== undefined
             ? authFromAbout(about, false)
             : { status: "unknown" },
-        message: usesApiKey
-          ? `Grok Build could not use the configured XAI_API_KEY or could not start (${discovery.detail}).`
-          : `Grok Build model discovery failed (${discovery.detail}). Model options may be incomplete.`,
+        message: settings.modelServiceManaged
+          ? `Grok Build could not use its Cox model service (${discovery.detail}).`
+          : usesApiKey
+            ? `Grok Build could not use the configured XAI_API_KEY or could not start (${discovery.detail}).`
+            : `Grok Build model discovery failed (${discovery.detail}). Model options may be incomplete.`,
       });
   }
 }

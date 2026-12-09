@@ -298,7 +298,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Next");
     await click("Next");
     expect(document.body.textContent).toContain(
-      "This agent uses its native account and model configuration",
+      "Share a centrally managed API connection and model catalog with this agent.",
     );
     expect(document.querySelector('select[id$="-connection"]')).toBeNull();
     await click("Add instance");

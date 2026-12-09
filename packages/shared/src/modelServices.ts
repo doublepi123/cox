@@ -29,6 +29,8 @@ export const MODEL_SERVICE_AGENT_DRIVERS = [
   "opencode",
   "dsh",
   "antigravity",
+  "cursorCli",
+  "fx",
 ] as const;
 
 export function modelServiceDisplayName(id: string): string {
