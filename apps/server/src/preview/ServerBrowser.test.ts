@@ -2266,6 +2266,38 @@ it.live("a select answer applies the option that was offered, wherever the page 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("tells viewers when the browser closes a dialog", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const manager = yield* Manager.PreviewManager;
+      const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      const viewer = yield* (yield* ServerBrowser.ServerBrowser).attachViewer(
+        viewerInput(tabId, true),
+      );
+      const context = contexts[0]!;
+      const cdp = context.sessions[0]!;
+      context.page.emit("dialog", {
+        type: () => "beforeunload",
+        message: () => "",
+        defaultValue: () => "",
+        accept: async () => undefined,
+        dismiss: async () => undefined,
+      });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({
+          _tag: "control",
+          dialog: expect.objectContaining({ type: "beforeunload" }),
+        }),
+      );
+      // The person at the desktop answered it there, so no viewer did.
+      yield* Effect.promise(() => cdp.emitAsync("Page.javascriptDialogClosed"));
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ _tag: "control", dialog: null }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("navigating away or releasing control withdraws an offered select menu", () =>
   Effect.scoped(
     Effect.gen(function* () {

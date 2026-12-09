@@ -89,6 +89,18 @@ interface VerifiedProviderRefresh {
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
+const OPENCODE_SERVER_RESTART_MESSAGE =
+  "OpenCode CLI updated. Restart the configured local OpenCode server to use the new version.";
+
+const needsOpenCodeServerRestart = (providers: ReadonlyArray<ServerProvider>) =>
+  providers.some(
+    (provider) =>
+      provider.driver === ProviderDriverKind.make("opencode") &&
+      provider.installedVersion != null &&
+      provider.version != null &&
+      provider.installedVersion !== provider.version,
+  );
+
 const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceRunner.runCommand")(
   function* (input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
@@ -563,7 +575,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     status: "succeeded",
                     startedAt,
                     finishedAt: yield* nowIso,
-                    message: "Already up to date.",
+                    message: needsOpenCodeServerRestart(precheck.verifiedProviders)
+                      ? OPENCODE_SERVER_RESTART_MESSAGE
+                      : "Already up to date.",
                   }),
                 );
               }
@@ -574,6 +588,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               yield* Ref.get(stateRecipientsRef),
               Effect.gen(function* () {
                 if (fresh.requireVerifiedLatestVersion !== true) {
+                  yield* providerRegistry.prepareUpdate(yield* Ref.get(stateRecipientsRef));
                   yield* setRunningMessage(`Running ${describeCommand(command)}`);
                   return {
                     result: yield* runMaintenanceCommand(command, setRunningMessage),
@@ -644,6 +659,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   } as const;
                 }
 
+                yield* providerRegistry.prepareUpdate(yield* Ref.get(stateRecipientsRef));
                 yield* setRunningMessage(`Running ${describeCommand(afterDrainCommand)}`);
                 return {
                   result: yield* runMaintenanceCommand(afterDrainCommand, setRunningMessage),
@@ -732,7 +748,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     : "Update command completed, but Cox could not verify the provider version."
                   : stillOutdated
                     ? "Update command completed, but Cox still detects an outdated provider version."
-                    : "Provider updated.",
+                    : needsOpenCodeServerRestart(verifiedProviders)
+                      ? OPENCODE_SERVER_RESTART_MESSAGE
+                      : "Provider updated.",
                 output: commandOutput(result),
               }),
             );

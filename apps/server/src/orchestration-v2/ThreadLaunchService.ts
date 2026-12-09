@@ -693,6 +693,7 @@ const make = Effect.gen(function* () {
           }
         }
         yield* setupTracker.stageStatus(threadId, "checkout", "running");
+        let leftOutDetail: string | undefined;
         if (plan !== null) {
           const result = yield* taskFolders
             .create({
@@ -714,6 +715,7 @@ const make = Effect.gen(function* () {
                 }),
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+          leftOutDetail = TaskFolders.leftOutRepositoriesDetail(result.skippedRepositories);
           yield* setupTracker.update(threadId, (snapshot) => ({
             ...snapshot,
             stages: snapshot.stages.flatMap((stage) =>
@@ -762,7 +764,9 @@ const make = Effect.gen(function* () {
           createdWorktreePath = worktreePath;
         }
         yield* setupTracker.update(threadId, (snapshot) => ({ ...snapshot, worktreePath, branch }));
-        yield* setupTracker.stageStatus(threadId, "checkout", "done");
+        yield* leftOutDetail === undefined
+          ? setupTracker.stageStatus(threadId, "checkout", "done")
+          : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.

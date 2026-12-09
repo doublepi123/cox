@@ -21,6 +21,7 @@ import { EDITORS } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 
 // Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
@@ -135,6 +136,8 @@ const layerTest = (input: {
   readonly onSpawn?: (command: ChildProcess.StandardCommand) => void;
   readonly onUnref?: () => void;
   readonly existingPaths?: ReadonlyArray<string>;
+  readonly executableFiles?: ReadonlyMap<string, string>;
+  readonly openFolder?: WindowsShellOpen.WindowsFolderOpener;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
 }) => {
   const layerSpawner = Layer.succeed(
@@ -160,13 +163,21 @@ const layerTest = (input: {
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
+      stat: (path: string) => fs.stat(input.executableFiles?.get(path) ?? path),
       exists: (path: string) =>
         input.existingPaths?.includes(path) ? Effect.succeed(true) : fs.exists(path),
     })),
   ).pipe(Layer.provide(NodeServices.layer));
   return Layer.mergeAll(
     ExternalLauncher.layer.pipe(
-      Layer.provide(Layer.mergeAll(NodeServices.layer, layerSpawner, layerFileSystem)),
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          layerSpawner,
+          layerFileSystem,
+          input.openFolder ? Layer.succeed(WindowsShellOpen.Opener, input.openFolder) : Layer.empty,
+        ),
+      ),
     ),
     Layer.succeed(HostProcess.Platform, input.platform),
     Layer.succeed(
@@ -577,6 +588,129 @@ it.effect.skipIf(windowsHost)(
         "$ProgressPreference = 'SilentlyContinue'; $folderVerb = (Get-ItemProperty -LiteralPath 'Registry::HKEY_CLASSES_ROOT\\Directory\\shell' -ErrorAction SilentlyContinue).'(default)'; if ($folderVerb -and $folderVerb -ne 'none') { Invoke-Item -LiteralPath '\\\\wsl.localhost\\Ubuntu-24.04\\home\\t3\\workspace [draft]\\author''s $media' } else { Start-Process 'explorer.exe' -ArgumentList ('/select,\"' + '\\\\wsl.localhost\\Ubuntu-24.04\\home\\t3\\workspace [draft]\\author''s $media\\clip|draft.mp4' + '\"') }",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const STOCK_FOLDER_VERB =
+  "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
+// reg.exe's answer for Folder\shell on stock Windows, which has no default verb.
+const STOCK_FOLDER_UNSET =
+  "\r\nHKEY_CLASSES_ROOT\\Folder\\shell\r\n    (Default)    REG_SZ    (value not set)\r\n\r\n";
+const stockShellVerb = (command: ChildProcess.StandardCommand) => ({
+  stdout: command.args[1] === "HKCR\\Folder\\shell" ? STOCK_FOLDER_UNSET : STOCK_FOLDER_VERB,
+});
+
+const REPLACED_FOLDER_VERB = { stdout: "    (Default)    REG_SZ    open\r\n" };
+
+it.effect.each([
+  { name: "selects the file with Explorer on stock Windows", reveal: "explorer" },
+  {
+    name: "opens the parent through the shell-open worker for a replacement file manager",
+    registry: REPLACED_FOLDER_VERB,
+    opener: "opened",
+    reveal: "folder",
+    lookups: 9,
+  },
+  {
+    name: "opens the parent through the shell-open worker for a replacement under Folder only",
+    registry: { stdout: "    (Default)    REG_SZ    openindopus\r\n" },
+    only: "Folder",
+    opener: "opened",
+    reveal: "folder",
+    lookups: 5,
+  },
+  {
+    name: "falls back to the PowerShell reveal when the shell-open worker fails",
+    registry: REPLACED_FOLDER_VERB,
+    opener: "failed",
+    reveal: "powershell",
+    lookups: 9,
+  },
+  {
+    name: "starts no PowerShell reveal after the shell-open worker times out",
+    registry: REPLACED_FOLDER_VERB,
+    opener: "timed-out",
+    reveal: "folder",
+    lookups: 9,
+  },
+  {
+    name: "selects the file with Explorer when the default verb runs Explorer",
+    registry: REPLACED_FOLDER_VERB,
+    handler: {
+      stdout: "    (Default)    REG_EXPAND_SZ    %SystemRoot%\\Explorer.exe /idlist,%I,%L\r\n",
+    },
+    reveal: "explorer",
+    lookups: 9,
+  },
+  {
+    name: "keeps the PowerShell reveal when the registry lookup fails",
+    registry: { exitCode: 1 },
+    reveal: "powershell",
+  },
+] as const satisfies ReadonlyArray<{
+  readonly name: string;
+  readonly registry?: MockSpawnResult;
+  readonly handler?: MockSpawnResult;
+  readonly only?: string;
+  readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
+  readonly reveal: "explorer" | "folder" | "powershell";
+  readonly lookups?: number;
+}>)("$name", (testCase) =>
+  Effect.gen(function* () {
+    const registry: MockSpawnResult | undefined =
+      "registry" in testCase ? testCase.registry : undefined;
+    const handler: MockSpawnResult | undefined =
+      "handler" in testCase ? testCase.handler : undefined;
+    const only: string | undefined = "only" in testCase ? testCase.only : undefined;
+    const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
+    const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "cox-editors-" });
+    yield* fs.writeFileString(path.join(binDir, "explorer.EXE"), "");
+    const cwd = "C:/Users/cox/my project/a,b.ts";
+    const spawned: ChildProcess.StandardCommand[] = [];
+    const folderOpens: string[] = [];
+    yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+      launcher.launchEditor({ editor: "file-manager", cwd, reveal: true }),
+    ).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "win32",
+          env: { PATH: binDir, PATHEXT: ".EXE" },
+          existingPaths: [cwd],
+          executableFiles: new Map([
+            [
+              String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+              path.join(binDir, "explorer.EXE"),
+            ],
+          ]),
+          onSpawn: (command) => spawned.push(command),
+          openFolder: async (folder) => {
+            folderOpens.push(folder);
+            return "opener" in testCase ? testCase.opener : "failed";
+          },
+          spawnResult: (command) => {
+            if (!command.command.endsWith("reg.exe")) return undefined;
+            const key = String(command.args[1]);
+            if (key.endsWith("\\command")) return handler ?? registry;
+            return registry !== undefined && (only === undefined || key === `HKCR\\${only}\\shell`)
+              ? registry
+              : stockShellVerb(command);
+          },
+        }),
+      ),
+    );
+    assert.lengthOf(
+      spawned.filter((command) => command.command.endsWith("reg.exe")),
+      "lookups" in testCase ? testCase.lookups : 3,
+    );
+    assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\cox\\my project"] : []);
+    const launch = spawned.find((command) => command.command.endsWith("powershell.exe"));
+    if (testCase.reveal === "folder") assert.isUndefined(launch);
+    else {
+      assert.ok(launch);
+      const script = Buffer.from(String(launch.args.at(-1)), "base64").toString("utf16le");
+      assert.include(script, testCase.reveal === "explorer" ? "SelectItem" : "Invoke-Item");
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("does not ask Explorer to select a file that does not exist", () =>

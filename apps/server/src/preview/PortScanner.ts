@@ -430,16 +430,15 @@ const parseProcEnvironThread = (raw: string): ThreadId | null => {
   return value ? ThreadId.make(value) : null;
 };
 
-const parseProcStatParent = (raw: string): number | null => {
-  const end = raw.lastIndexOf(")");
-  if (end < 0) return null;
-  const parent = Number(
-    raw
-      .slice(end + 1)
-      .trim()
-      .split(/\s+/)[1],
-  );
-  return Number.isSafeInteger(parent) && parent > 0 ? parent : null;
+const parseProcStat = (raw: string): { readonly parent: number; readonly group: number } | null => {
+  const [, parent, group] = raw
+    .slice(raw.lastIndexOf(")") + 1)
+    .trim()
+    .split(" ")
+    .map(Number);
+  return Number.isInteger(parent) && Number.isInteger(group)
+    ? { parent: parent!, group: group! }
+    : null;
 };
 
 const parsePsCommandLines = (raw: string): ReadonlyMap<number, string> => {
@@ -592,13 +591,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       threadId === null
                         ? Effect.succeed([listenerPid, null] as const)
                         : fileSystem.readFileString(`/proc/${listenerPid}/stat`).pipe(
-                            Effect.map(parseProcStatParent),
+                            Effect.map(parseProcStat),
                             Effect.orElseSucceed(() => null),
+                            Effect.flatMap((stat) =>
+                              stat &&
+                              stat.group !== listenerPid &&
+                              stat.parent !== process.pid &&
+                              stat.parent !== launcherPid
+                                ? fileSystem.readFileString(`/proc/${stat.group}/stat`).pipe(
+                                    Effect.map((group) => parseProcStat(group)?.parent),
+                                    Effect.orElseSucceed(() => undefined),
+                                  )
+                                : Effect.succeed(stat?.parent),
+                            ),
                             Effect.map(
                               (parent) =>
                                 [
                                   listenerPid,
-                                  parent === process.pid || parent === launcherPid
+                                  parent !== undefined &&
+                                  (parent === process.pid || parent === launcherPid)
                                     ? null
                                     : threadId,
                                 ] as const,
@@ -669,6 +680,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                     pid,
                     value && !DEVTOOLS_PORT_ARGUMENT.test(command) ? ThreadId.make(value) : null,
                   );
+                }
+                const marked = [...threads].filter(([, thread]) => thread !== null);
+                if (marked.length > 0) {
+                  const table = yield* processRunner
+                    .run({
+                      command: "ps",
+                      args: ["-A", "-o", "pid=,ppid=,pgid="],
+                      timeout: Duration.millis(PS_TIMEOUT_MS),
+                      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+                    })
+                    .pipe(Effect.map((result) => parseProcessTable(result.stdout)));
+                  for (const [pid] of marked) {
+                    const row = table.get(pid);
+                    if (
+                      row?.ppid === process.pid ||
+                      (row && table.get(row.pgid)?.ppid === process.pid)
+                    )
+                      threads.set(pid, null);
+                  }
                 }
                 return threads;
               }).pipe(

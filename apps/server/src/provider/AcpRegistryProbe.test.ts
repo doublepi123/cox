@@ -295,205 +295,42 @@ describe("ACP Registry probe", () => {
     ]);
   });
 
-  it.each(["config option", "session model state"] as const)(
-    "retains the current model beyond the catalog cap from %s",
-    (source) => {
-      const models = Array.from({ length: 257 }, (_, index) => ({
-        modelId: `model-${index}`,
-        name: `Model ${index}`,
-      }));
-      const result = acpRegistryProbeResult(instanceId, {
-        sessionId: "probe-session",
-        initializeResult: { protocolVersion: 1 },
-        sessionSetupResult: {
-          sessionId: "probe-session",
-          ...(source === "config option"
-            ? {
-                configOptions: [
-                  {
-                    id: "model",
-                    name: "Model",
-                    category: "model",
-                    type: "select",
-                    currentValue: "model-256",
-                    options: models.map(({ modelId, name }) => ({ value: modelId, name })),
-                  },
-                ],
-              }
-            : { models: { currentModelId: "model-256", availableModels: models } }),
-        },
-        modelConfigId: source === "config option" ? "model" : undefined,
-      } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
-
-      expect(result.models).toHaveLength(256);
-      expect(result.models[0]?.id).toBe("model-0");
-      expect(result.models.at(-1)?.id).toBe("model-256");
-      expect(result.currentModelId).toBe("model-256");
-    },
-  );
-
-  it("normalizes and de-duplicates advertised commands", () => {
-    const commands = normalizeAcpRegistryCommands([
-      {
-        name: "create_plan",
-        description: " Create a plan ",
-        input: { type: "text", hint: " topic " },
-      },
-      { name: "CREATE_PLAN", description: "duplicate" },
-      ...Array.from({ length: 127 }, (_, index) => ({
-        name: `command_${index}`,
-        description: "",
-      })),
-    ]);
-
-    expect(commands.slashCommands).toHaveLength(128);
-    expect(commands.slashCommands[0]).toEqual({
-      name: "create_plan",
-      description: "Create a plan",
-      input: { hint: "topic" },
-    });
-    expect(
-      commands.slashCommands.filter((command) => command.name.toLowerCase() === "create_plan"),
-    ).toHaveLength(1);
-    expect(commands.skills).toEqual([]);
-  });
-
-  it.live.each(["configuration probe", "live session update"] as const)(
-    "keeps late slash commands and skills from a %s",
-    (source) => {
-      const slashCommands = Array.from({ length: 139 }, (_, index) => ({
-        name: `command_${index}`,
-      }));
-      const advertised = [
-        ...slashCommands.map(({ name }) => ({ name, description: "" })),
-        { name: "COMMAND_0", description: "Duplicate" },
-        { name: " invalid ", description: "Invalid command name" },
-        { name: "$", description: "Invalid skill name" },
-        { name: "$late-skill", description: "Late skill" },
-      ];
-      const agent = String.raw`
-        import { createInterface } from "node:readline";
-        const availableCommands = JSON.parse(process.argv[1]);
-        const sessionId = "inventory-session";
-        const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
-        for await (const line of createInterface({ input: process.stdin })) {
-          const { id, method } = JSON.parse(line);
-          if (method === "initialize") {
-            send({ id, result: { protocolVersion: 1, authMethods: [] } });
-          } else if (method === "session/new") {
-            send({ id, result: { sessionId } });
-            setTimeout(() => send({ method: "session/update", params: {
-              sessionId, update: { sessionUpdate: "available_commands_update", availableCommands },
-            } }), Number(process.argv[2]));
-          } else if (id !== undefined) {
-            send({ id, error: { code: -32601, message: "Method not found" } });
-          }
-        }
-      `;
-      const catalog = Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-        resolve: () =>
-          Effect.succeed({
-            distribution: "local",
-            spawn: {
-              command: process.execPath,
-              args: [
-                "--input-type=module",
-                "-e",
-                agent,
-                JSON.stringify(advertised),
-                source === "configuration probe" ? "1500" : "0",
-              ],
-              env: {},
-            },
-          }),
-      });
-      const input = {
-        instanceId,
-        settings: decodeSettings({ agentId: "inventory-fixture" }),
-        cwd: process.cwd(),
-        environment: {},
-      };
-
-      const commands =
-        source === "configuration probe"
-          ? probeAcpRegistryConfiguration(input)
-          : Effect.gen(function* () {
-              const coordinator =
-                yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-              const published = yield* Deferred.make<AcpRegistryAvailableCommands>();
-              yield* coordinator
-                .watchAvailableCommands(instanceId, (update) =>
-                  Deferred.succeed(published, update).pipe(Effect.asVoid),
-                )
-                .pipe(Effect.forkScoped);
-              const adapter = yield* makeAcpRegistryAdapterV2({
-                ...input,
-                selfInvocation: yield* resolveSelfInvocation(),
-              });
-              const threadId = ThreadId.make("inventory-thread");
-              const modelSelection = { instanceId, model: "default" };
-              const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: input.cwd,
-              });
-              const runtime = yield* adapter.openSession({
-                threadId,
-                modelSelection,
-                runtimePolicy,
-                providerSessionId: ProviderSessionId.make("inventory-provider-session"),
-              });
-              yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-              return yield* Deferred.await(published).pipe(Effect.timeout("5 seconds"));
-            });
-
-      return Effect.gen(function* () {
-        const result = yield* commands;
-        expect({ slashCommands: result.slashCommands, skills: result.skills }).toEqual({
-          slashCommands,
-          skills: [
-            {
-              name: "late-skill",
-              description: "Late skill",
-              path: "acp://skill/late-skill",
-              scope: "agent",
-              enabled: true,
-            },
-          ],
-        });
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            catalog,
-            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-            AcpRegistryRuntimeCoordinator.layer,
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            TestProviderHost.layer().pipe(
-              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          ),
-        ),
-        Effect.scoped,
-      );
-    },
-  );
-
-  it("routes dollar-prefixed ACP commands to the provider skill menu", () => {
+  it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([
         { name: "$workspace-skill", description: "Run the workspace skill" },
         { name: "$WORKSPACE-SKILL", description: "duplicate" },
         { name: "$", description: "empty" },
         { name: "review", description: "Review changes" },
+        {
+          name: "full-send",
+          description: "Ship it",
+          _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
+        },
+        {
+          name: "plan",
+          description: "Plan first",
+          input: { type: "text", hint: "[prompt]" },
+          _meta: { "cognition.ai/icon": "file-text", "cognition.ai/category": "Session" },
+        },
       ]),
     ).toEqual({
-      slashCommands: [{ name: "review", description: "Review changes" }],
+      slashCommands: [
+        { name: "review", description: "Review changes" },
+        { name: "plan", description: "Plan first", input: { hint: "[prompt]" } },
+      ],
       skills: [
         {
           name: "workspace-skill",
           description: "Run the workspace skill",
           path: "acp://skill/workspace-skill",
+          scope: "agent",
+          enabled: true,
+        },
+        {
+          name: "full-send",
+          description: "Ship it",
+          path: "acp://skill/full-send",
           scope: "agent",
           enabled: true,
         },

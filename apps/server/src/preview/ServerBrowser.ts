@@ -930,6 +930,12 @@ const make = Effect.gen(function* () {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
     await applyRendering(tab, snapshot);
+    cdp.on("Page.javascriptDialogClosed", () => {
+      if (tab.dialog === null) return;
+      tab.dialog = null;
+      broadcastControl(tab);
+    });
+    await cdp.send("Page.enable");
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainNavigation = (request: { isNavigationRequest(): boolean; frame(): unknown }) => {

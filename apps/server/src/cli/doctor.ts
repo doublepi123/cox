@@ -4,7 +4,21 @@ import * as Effect from "effect/Effect";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
+import * as ServerConfig from "../config.ts";
+import * as Option from "effect/Option";
+import { readServerSettingsFileFailure } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+
+const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
+  const failure = yield* readServerSettingsFileFailure;
+  if (Option.isNone(failure)) return;
+  yield* Console.log(
+    "Settings file rejected: " +
+      failure.value.settingsPath +
+      "\n  Cox is using default settings and cannot save changes until this file is fixed:\n  " +
+      failure.value.reason.replaceAll("\n", "\n  "),
+  );
+});
 
 const formatBytes = (bytes: number) => {
   const mebibytes = (bytes / 1024 ** 2).toFixed(1);
@@ -136,6 +150,7 @@ export const doctorCommand = Command.make("doctor", {
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
         prepareDirectories: !flags.dryRun,
       });
+      yield* reportSettingsFile().pipe(Effect.provide(ServerConfig.layer(config)));
       yield* runDoctor(config.dbPath, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(DatabaseMaintenance.layer),
       );

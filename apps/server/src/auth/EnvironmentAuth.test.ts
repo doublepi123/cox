@@ -158,6 +158,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("EnvironmentAuth.
     }).pipe(Effect.provide(layerEnvironmentAuth({ authPassword: Redacted.make(password) }))),
   );
 
+  it.effect("distinguishes revoked and expired browser sessions", () =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const sessions = yield* SessionStore.SessionStore;
+      const first = yield* auth.createBrowserSession(password, metadata);
+      const second = yield* auth.createBrowserSession(password, metadata, first.sessionToken);
+      yield* TestClock.adjust(Duration.days(31));
+      for (const [issued, reason] of [
+        [first, "session_revoked"],
+        [second, "session_expired"],
+      ] as const) {
+        const input = request({}, { [sessions.cookieName]: issued.sessionToken });
+        expect(yield* Effect.flip(auth.authenticateHttpRequest(input))).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          credentialFailureReason: reason,
+        });
+      }
+    }).pipe(Effect.provide(layerEnvironmentAuth({ authPassword: Redacted.make(password) }))),
+  );
+
   it.effect("accepts a password-protected HTTP session on a trusted remote network", () =>
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;

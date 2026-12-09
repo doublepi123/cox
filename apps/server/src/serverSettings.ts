@@ -642,6 +642,27 @@ const LegacySettingsJson = fromLenientJson(
 );
 const decodeLegacySettingsJsonExit = Schema.decodeUnknownExit(LegacySettingsJson);
 
+/** Why the settings file on disk is rejected, if it is. */
+export const readServerSettingsFileFailure = Effect.gen(function* () {
+  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
+  if (Option.isNone(raw)) return Option.none<{ settingsPath: string; reason: string }>();
+  const decoded = decodeServerSettingsJsonExit(raw.value);
+  const legacy = decodeLegacySettingsJsonExit(raw.value);
+  const failure = Exit.isFailure(decoded)
+    ? decoded.cause
+    : Exit.isFailure(legacy)
+      ? legacy.cause
+      : undefined;
+  if (failure === undefined) return Option.none();
+  const squashed = Cause.squash(failure);
+  return Option.some({
+    settingsPath,
+    reason: squashed instanceof Error ? squashed.message : String(squashed),
+  });
+}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
+
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
  * `{command, args, env}` or `{url, headers}`, read as Cox's shape. Its env and headers count
@@ -1820,3 +1841,15 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
+
+/** Whether the user turned off `server`'s MCP sign-in notice on this environment. */
+export const mcpSignInNoticeDismissed = (
+  settings: Option.Option<ServerSettingsService["Service"]>,
+  server: string,
+) =>
+  Option.isNone(settings)
+    ? Effect.succeed(false)
+    : settings.value.getSettings.pipe(
+        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.orElseSucceed(() => false),
+      );

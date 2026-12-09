@@ -42,6 +42,7 @@ import {
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravitySubagentOutput,
@@ -180,7 +181,9 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
-            additionalDirectories: [options.host.paths.attachmentsDir],
+            additionalDirectories: options.host?.paths?.attachmentsDir
+              ? [options.host.paths.attachmentsDir]
+              : [],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -343,6 +346,7 @@ export function makeAntigravityAcpAdapterFlavor(
     },
     approvalOptions: antigravityApprovalOptions,
     permissionDisposition: antigravityPermissionDisposition,
+    approvalPresentation: antigravityApprovalPresentation,
     extractPermissionQuestion: (request) => {
       const question = extractAntigravityUserInputQuestion(request);
       if (question === undefined) return undefined;

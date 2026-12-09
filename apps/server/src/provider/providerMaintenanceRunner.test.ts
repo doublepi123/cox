@@ -221,6 +221,7 @@ function makeRegistry(
       invalidateModelCaches: () => Effect.void,
       refreshModelCatalog: Effect.void,
       refreshUsageLimits: () => Effect.void,
+      prepareUpdate: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),
       setProviderMaintenanceActionState,
@@ -331,9 +332,13 @@ describe("providerMaintenanceRunner", () => {
       ...baseNativeCliProvider,
       instanceId: ProviderInstanceId.make("nativeCli-secondary"),
     };
+    const prepared: Array<ReadonlyArray<ProviderInstanceId>> = [];
     return Effect.gen(function* () {
       const { registry } = yield* makeRegistry([baseNativeCliProvider, sibling]);
-      const updater = yield* makeTestRunner(registry);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        prepareUpdate: (instanceIds) => Effect.sync(() => prepared.push(instanceIds)),
+      });
 
       const result = yield* updater.updateProvider(NATIVE_CLI_DRIVER);
 
@@ -344,6 +349,7 @@ describe("providerMaintenanceRunner", () => {
           [sibling.instanceId, "succeeded"],
         ],
       );
+      assert.deepStrictEqual(prepared, [[NATIVE_CLI_INSTANCE_ID, sibling.instanceId]]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

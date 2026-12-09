@@ -1849,7 +1849,10 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       auth: { status: "authenticated" },
       checkedAt: "2026-10-25T00:00:00.000Z",
       models: [],
-      slashCommands: [{ name: "machine-command", description: "A machine command" }],
+      slashCommands: [
+        { name: "machine-command", description: "A machine command" },
+        { name: "compact", description: "Compact the conversation" },
+      ],
       skills: [
         {
           name: "machine-skill",
@@ -1974,7 +1977,10 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const snapshot = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
     if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
     assert.isUndefined(snapshot.config.providers[0]?.workspaceSnapshots);
-    assert.deepEqual(snapshot.config.providers[0]?.slashCommands, [{ name: "machine-command" }]);
+    assert.deepEqual(snapshot.config.providers[0]?.slashCommands, [
+      { name: "machine-command" },
+      { name: "compact" },
+    ]);
     assert.deepEqual(snapshot.config.providers[0]?.skills, [
       { name: "machine-skill", path: "/skills/machine-skill", enabled: true },
     ]);
@@ -2001,6 +2007,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isUndefined(update.payload.providers[0]?.workspaceSnapshots);
     assert.deepEqual(update.payload.providers[0]?.slashCommands, [
       { name: "machine-command" },
+      { name: "compact" },
       { name: USAGE_LIMITS_COMMAND.name },
     ]);
     yield* server.write(0, { _tag: "Ack", requestId: configRequest });

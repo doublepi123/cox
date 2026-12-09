@@ -2936,7 +2936,7 @@ describe("AcpAdapterV2", () => {
       const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
       assert.equal(firstDefault.textBlockCount, 2);
       assert.include(firstDefault.prompt, "Cox interaction mode: Default");
-      assert.include(firstDefault.prompt, "## Cox browser");
+      assert.notInclude(firstDefault.prompt, "## Cox browser");
       assert.include(firstDefault.prompt, "Cox orchestration");
       assert.notInclude(
         firstDefault.methods,

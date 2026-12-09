@@ -338,25 +338,26 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const { profileMcpLogFile, ...runtimeInput } = input;
+      // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
       const logFile =
-        profileMcpLogFile === undefined
+        profileMcpLogFile === undefined || profileMcpNames.length === 0
           ? undefined
-          : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.flatMap((names) =>
-                names.length === 0
-                  ? Effect.undefined
-                  : fileSystem
-                      .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
-                      .pipe(Effect.as(profileMcpLogFile)),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+          : yield* fileSystem
+              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+              .pipe(
+                Effect.as(profileMcpLogFile),
+                Effect.orElseSucceed(() => undefined),
+              );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
+        profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,

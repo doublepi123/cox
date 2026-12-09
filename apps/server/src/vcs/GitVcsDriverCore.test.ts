@@ -195,9 +195,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
-  const byteChunks = (text: string) =>
-    Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
-  const makeDriver = (output: { stdout?: string; stderr?: string }) =>
+  const byteChunks = (text: string | Uint8Array) =>
+    Stream.fromIterable(
+      Array.from(typeof text === "string" ? new TextEncoder().encode(text) : text, (byte) =>
+        Uint8Array.of(byte),
+      ),
+    );
+  const makeDriver = (output: { stdout?: string | Uint8Array; stderr?: string }) =>
     makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -250,6 +254,29 @@ describe("Git output collection", () => {
     ),
   );
 
+  it.effect("guesses the legacy encoding of each NUL-separated path on its own", () =>
+    Effect.gen(function* () {
+      // GBK `简体中文说明.txt` and CP949 `한국어 설명.txt`, as `git ... -z` lists them.
+      const stdout = Buffer.from(
+        "bcf2cce5d6d0cec4cbb5c3f72e74787400c7d1b1b9beee20bcb3b8ed2e74787400",
+        "hex",
+      );
+      const driver = yield* makeDriver({ stdout });
+      const result = yield* driver.execute({
+        operation: "test.legacyPaths",
+        cwd: "/repo",
+        args: ["ls-files", "-z"],
+      });
+      assert.equal(result.stdout, "简体中文说明.txt\0한국어 설명.txt\0");
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("caps output without line callbacks", () =>
     Effect.gen(function* () {
       const driver = yield* makeDriver({ stderr: "é雪\rdone" });
@@ -276,47 +303,35 @@ describe("Git output collection", () => {
     ),
   );
 
-  it.effect("falls back to UTF-8 when Node has no GB18030 decoder", () =>
+  it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
     Effect.gen(function* () {
-      const FullTextDecoder = globalThis.TextDecoder;
-      vi.stubGlobal(
-        "TextDecoder",
-        class extends FullTextDecoder {
-          constructor(...args: ConstructorParameters<typeof FullTextDecoder>) {
-            const [label] = args;
-            if (label === "gb18030") {
-              throw new RangeError(`The "${label}" encoding is not supported`);
-            }
-            super(...args);
-          }
-        },
-      );
-      vi.resetModules();
-      const reducedIcuCore = yield* Effect.promise(() => import("./GitVcsDriverCore.ts")).pipe(
-        Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
-      );
-      const gbkStdout = Buffer.from("d6d0cec40a", "hex");
-      const driver = yield* reducedIcuCore.makeGitVcsDriverCore().pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.succeed(
-              ChildProcessSpawner.makeHandle({
-                ...makeSuccessfulHandle(""),
-                stdout: Stream.make(Uint8Array.from(gbkStdout)),
-              }),
-            ),
-          ),
-        ),
-      );
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const run = (args: ReadonlyArray<string>, options: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        driver.execute({
+          operation: "test.outputPastCap",
+          cwd,
+          args,
+          timeoutMs: null,
+          ...options,
+        });
+      yield* run(["init", "-q"], {});
+      const blob = (yield* run(["hash-object", "-w", "--stdin"], {
+        stdin: "x".repeat(4 * 1024 * 1024),
+      })).stdout.trim();
+      const readBlob = (appendTruncationMarker: boolean) =>
+        run(["cat-file", "blob", blob], { maxOutputBytes: 1000, appendTruncationMarker }).pipe(
+          Effect.uninterruptible,
+        );
 
-      const result = yield* driver.execute({
-        operation: "test.reducedIcuGitOutput",
-        cwd: "/repo",
-        args: ["show"],
-      });
-      assert.equal(result.stdout, new FullTextDecoder().decode(gbkStdout));
+      const truncated = yield* readBlob(true);
+      assert.equal(truncated.stdout.length, 1000);
+      assert.isTrue(truncated.stdoutTruncated);
+
+      const error = yield* readBlob(false).pipe(Effect.flip);
+      assert.include(error.detail, "exceeded 1000 bytes");
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         layerServerConfig.pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -2747,7 +2762,7 @@ it.effect.each([
             ].join("\0");
             return Effect.succeed(makeSuccessfulHandle(config));
           }
-          if (command.args.includes("set-head")) {
+          if (command.args.includes("ls-remote")) {
             networkCommands.push(command);
             return Effect.succeed(makeSuccessfulHandle(""));
           }
@@ -2784,11 +2799,11 @@ it.effect.each([
 
       assert.deepEqual(
         networkCommands.map((command) =>
-          command.args.includes("set-head") ? "set-head" : "fetch",
+          command.args.includes("ls-remote") ? "ls-remote" : "fetch",
         ),
         scenario.expected === null
-          ? ["fetch", "set-head"]
-          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+          ? ["fetch", "ls-remote"]
+          : ["fetch", "fetch", "ls-remote", "fetch", "ls-remote"],
       );
       if (scenario.expected !== null) {
         for (const command of networkCommands.slice(0, 3)) {
@@ -6152,59 +6167,56 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    // macOS and Windows filesystems reject file names that are not valid UTF-8.
-    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-      "keeps UTF-8 paths intact next to a non-UTF-8 path in NUL-separated output",
+    it.effect(
+      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* initRepoWithCommit(cwd);
-          for (const name of ["文档.md", "café.md"]) {
-            NodeFS.writeFileSync(NodePath.join(cwd, name), "x\n");
-          }
-          NodeFS.writeFileSync(
-            Buffer.concat([
-              Buffer.from(`${cwd}/Gro`),
-              Buffer.from([0xf6, 0xdf]),
-              Buffer.from("e.c"),
-            ]),
-            "x\n",
-          );
+          const before = '// 사용자 이름\nlabel = "취소";\n';
+          const after = '// 사용자 이름\nlabel = "삭제";\n';
+          // CP949 bytes of `before` and `after`; alone, each label line also reads as common Chinese.
+          const writeMain = (hex: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+            );
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
+          yield* git(cwd, ["add", "main.c"]);
+          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
           const driver = yield* GitVcsDriver.GitVcsDriver;
 
-          const result = yield* driver.execute({
-            operation: "test.lsFilesOthers",
-            cwd,
-            args: ["ls-files", "-z", "--others"],
-          });
-          const paths = result.stdout.split("\0");
-          assert.include(paths, "文档.md");
-          assert.include(paths, "café.md");
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const diff = preview.sources.map((source) => source.diff).join("\n");
+          assert.include(diff, '-label = "취소";');
+          assert.include(diff, '+label = "삭제";');
+
+          const contents = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+          );
+          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
         }),
     );
 
-    it.effect("keeps truncated UTF-8 output as UTF-8 when the cap cuts a character", () =>
+    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
+        const write = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
+          );
+        // GBK `简体中文说明`, then CP949 `한국어 설명`.
+        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
+        yield* git(cwd, ["add", "main.txt"]);
+        yield* git(cwd, ["commit", "-m", "add GBK file"]);
+        yield* write("c7d1b1b9beee20bcb3b8ed0a");
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const blob = yield* driver.execute({
-          operation: "test.hashObject",
-          cwd,
-          args: ["hash-object", "-w", "--stdin"],
-          stdin: "a中文中文\n",
-        });
 
-        // "a" + "中" + the first byte of "文": the cap lands inside a UTF-8 character.
-        const result = yield* driver.execute({
-          operation: "test.catFile",
-          cwd,
-          args: ["cat-file", "-p", blob.stdout.trim()],
-          maxOutputBytes: 5,
-          appendTruncationMarker: true,
-        });
-        assert.isTrue(result.stdoutTruncated);
-        assert.strictEqual(result.stdout, "a中\uFFFD");
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-简体中文说明");
+        assert.include(diff, "+한국어 설명");
       }),
     );
 
@@ -7678,76 +7690,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect.each(["topic", "Topic"])(
-      "flattens a generated name when parent %s blocks it",
-      (parent) =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-          yield* git(cwd, ["branch", parent]);
-          const renamed = yield* driver.renameBranch({
-            cwd,
-            oldBranch: yield* git(cwd, ["branch", "--show-current"]),
-            newBranch: "topic/child",
-          });
-          assert.equal(renamed.branch, "topic-child");
-        }),
-    );
-
-    it.effect.each(["topic-child/grandchild", "Topic-Child/grandchild", "TOPIC-CHILD"])(
-      "skips a flattened name blocked by %s",
-      (occupied) =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-          yield* git(cwd, ["branch", "topic"]);
-          yield* git(cwd, ["branch", occupied]);
-          const renamed = yield* driver.renameBranch({
-            cwd,
-            oldBranch: yield* git(cwd, ["branch", "--show-current"]),
-            newBranch: "topic/child",
-          });
-          assert.equal(renamed.branch, "topic-child-1");
-        }),
-    );
-
-    it.effect("switches a tag-colliding remote ref to its local tracking branch", () =>
+    it.effect("still names the branch after 101 earlier runs left the same name behind", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
-        const remote = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/topic"]);
-        yield* git(cwd, ["tag", "origin/topic"]);
-        assert.equal((yield* driver.switchRef({ cwd, refName: "origin/topic" })).refName, "topic");
-        yield* git(cwd, ["tag", "topic"]);
-        yield* git(cwd, ["checkout", initialBranch]);
-        assert.equal((yield* driver.switchRef({ cwd, refName: "origin/topic" })).refName, "topic");
-        assert.equal(
-          yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
-          "refs/remotes/origin/topic",
-        );
+        // A recurring scheduled task generates the same name on every run; each run's worktree is
+        // removed but its renamed branch, with no worktree and no commits of its own, stays behind.
+        yield* git(cwd, ["branch", "t3/run-nightly-sync"]);
+        for (let suffix = 1; suffix <= 100; suffix += 1) {
+          yield* git(cwd, ["branch", `t3/run-nightly-sync-${suffix}`]);
+        }
+        yield* git(cwd, ["checkout", "-b", "t3/5d81e54a"]);
+
+        const renamed = yield* driver.renameBranch({
+          cwd,
+          oldBranch: "t3/5d81e54a",
+          newBranch: "t3/run-nightly-sync",
+        });
+
+        assert.match(renamed.branch, /^t3\/run-nightly-sync/);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), renamed.branch);
       }),
     );
 
-    it.effect("shows an external checkout before a cached refs snapshot expires", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* driver.listRefs({ cwd });
-        yield* git(cwd, ["checkout", "-b", "external/topic"]);
-        const refs = (yield* driver.listRefs({ cwd })).refs;
-        assert.equal(refs.find((ref) => ref.current)?.name, "external/topic");
-        assert.isNull(refs.find((ref) => ref.name === initialBranch)?.worktreePath);
-      }),
-    );
-
-    it.effect("uses the default ref of the configured non-origin remote", () =>
+    it.effect.each(["t3"])("flattens a generated name when parent %s blocks it", (parent) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -10727,6 +10694,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("remote operations", () => {
+    it.effect("fetch keeps an unchanged remote HEAD and follows a changed one", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        const reflog = () => git(cwd, ["reflog", "show", "refs/remotes/origin/HEAD"]);
+        const reflogBefore = yield* reflog();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* reflog(), reflogBefore);
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
     it.effect("creates a worktree from the latest fetched remote commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

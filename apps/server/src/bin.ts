@@ -49,6 +49,9 @@ if (
       import("@t3tools/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
+  } else if (command === "__shell-open") {
+    const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
+    runWindowsShellOpenWorker();
   } else if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
     const [NodeRuntime, NodeServices, Effect, { Command }, packageJson] = await Promise.all([
       import("@effect/platform-node/NodeRuntime"),

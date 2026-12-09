@@ -535,10 +535,9 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
                 (cause) => new Orchestrator.OrchestratorProjectionError({ threadId: id, cause }),
               ),
               Effect.tap((records) =>
-                Queue.offer(
-                  reads,
-                  "runs" in records && Array.isArray(records.runs) ? records.runs.length : 0,
-                ),
+                "runs" in records && Array.isArray(records.runs)
+                  ? Queue.offer(reads, records.runs.length)
+                  : Effect.void,
               ),
             ),
         }),
@@ -1300,7 +1299,14 @@ it.effect("waitForThread returns the cut run once its continuation is declined",
           getThreadRecords: () =>
             Effect.succeed({
               thread: { id: threadId, projectId, deletedAt: null },
-              runs: [{ id: runId, status: "cancelled" }],
+              runs: [
+                {
+                  id: runId,
+                  status: "cancelled",
+                  userMessageId: MessageId.make("message:wait-declined"),
+                },
+              ],
+              messages: [{ id: MessageId.make("message:wait-declined"), runId }],
             } as unknown as OrchestrationV2ThreadProjection),
         }),
       ),
