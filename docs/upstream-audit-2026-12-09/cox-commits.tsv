@@ -1,0 +1,9 @@
+sha	short	date	subject
+6d99f3eb3ac7fc199bffaa6bb56a58ff6f3244f9	6d99f3eb3a	2026-12-09	fix(server): let running turns finish when a provider instance is reconfigured
+9e398f1786115361ab16dd1418575b8ee2f7e919	9e398f1786	2026-12-09	fix(omo): settle root turns that OMO paused with nothing left to wake them
+81098d93f818b9754078f40da827912bbe341559	81098d93f8	2026-12-09	fix(model-services): keep the first upstream failure when a stream repeats it
+66d7ce07c3ad20b646d8053c7aa97b3163585efb	66d7ce07c3	2026-12-09	fix(model-services): end recovery before the client gives up
+156ce45faa3cd598fb514cdfac253b0660ade5ad	156ce45faa	2026-12-09	chore: release Cox 0.2.81
+c2b8edc6d7da2a46bcdd0130a9e4f85aa889c507	c2b8edc6d7	2026-12-09	fix(web): place Cite beside the selection and show it for touch selections
+7914cd846ffa61399d9e995d2e3e7b27993e1cf4	7914cd846f	2026-12-09	feat(antigravity): bind Antigravity to model services through the Cox gateway
+6931b98597f309a324238d4b25c4f7abe4178477	6931b98597	2026-12-09	chore: release Cox 0.2.82
