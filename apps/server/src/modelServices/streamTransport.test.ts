@@ -125,6 +125,16 @@ describe("model service stream transport and terminal integrity", () => {
     },
     {
       protocol: "openai-responses",
+      text: response("completed") + frame({ type: "error", code: "server_error" }),
+      reason: "duplicate_terminal_event",
+    },
+    {
+      protocol: "openai-responses",
+      text: frame({ type: "error", code: "server_error" }) + response("completed"),
+      reason: "duplicate_terminal_event",
+    },
+    {
+      protocol: "openai-responses",
       text: frame({ type: "response.completed" }),
       reason: "invalid_stream_event",
     },
@@ -135,6 +145,32 @@ describe("model service stream transport and terminal integrity", () => {
       expect(() => monitor.push(encoder.encode(text))).toThrow(expect.objectContaining({ reason }));
     },
   );
+
+  const upstreamError = frame({ type: "error", code: "server_error", message: "synthetic" });
+  const failedResponse = frame({
+    type: "response.failed",
+    response: { status: "failed", error: { code: "server_error" } },
+  });
+  it.each([
+    { order: "error first", text: upstreamError + failedResponse, terminal: "error" },
+    { order: "failure first", text: failedResponse + upstreamError, terminal: "failed" },
+  ])("keeps the first Responses failure at every split point ($order)", ({ text, terminal }) => {
+    const bytes = encoder.encode(text);
+    for (let split = 0; split <= bytes.length; split++) {
+      const monitor = makeModelServiceStreamMonitor("openai-responses");
+      const frames = [
+        ...monitor.push(bytes.subarray(0, split)),
+        ...monitor.push(bytes.subarray(split)),
+      ];
+      monitor.finish();
+      expect(frames).toEqual(text.split(/(?<=\n\n)/).map((value) => value.trimEnd()));
+      expect(monitor.snapshot()).toMatchObject({
+        terminal,
+        terminalEvents: 2,
+        validationError: undefined,
+      });
+    }
+  });
 
   it("records protocol errors without recording upstream error messages or arbitrary finish reasons", () => {
     const monitor = makeModelServiceStreamMonitor("openai-chat");

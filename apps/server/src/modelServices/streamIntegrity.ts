@@ -68,6 +68,11 @@ export function makeModelServiceStreamMonitor(protocol: ModelServiceProtocol) {
   };
   const mark = (state: typeof terminal) => {
     terminalEvents++;
+    if (
+      (terminal === "error" || terminal === "failed") &&
+      (state === "error" || state === "failed")
+    )
+      return;
     if (terminal !== "none")
       fail("duplicate_terminal_event", "The model service sent duplicate terminal events.");
     terminal = state;

@@ -6730,6 +6730,45 @@ it.layer(layer)("model service gateway", (it) => {
       }).pipe(Effect.scoped),
   );
   it.effect.each([
+    {
+      first: { type: "error", code: "server_error", message: "synthetic" },
+      second: {
+        type: "response.failed",
+        response: { status: "failed", error: { code: "server_error" } },
+      },
+    },
+    {
+      first: {
+        type: "response.failed",
+        response: { status: "failed", error: { code: "server_error" } },
+      },
+      second: { type: "error", code: "server_error", message: "synthetic" },
+    },
+  ])(
+    "keeps the first upstream failure when one chunk repeats it ($first.type)",
+    ({ first, second }) =>
+      Effect.gen(function* () {
+        const h = yield* harness({
+          protocol: "openai-responses",
+          respond: () =>
+            new Response(sseFrame(first) + sseFrame(second), {
+              headers: { "content-type": "text/event-stream" },
+            }),
+        });
+        const result = yield* h.invoke("/v1/responses", {
+          model: "Vendor/Exact",
+          input: "hello",
+          stream: true,
+        });
+        expect(result.status).toBe(502);
+        expect(JSON.parse(result.text).error).toMatchObject({
+          code: "server_error",
+          source: "upstream",
+        });
+        expect(h.calls).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+  it.effect.each([
     { path: "/v1/messages", expected: { type: "authentication_error" }, top: "error" },
     {
       path: "/v1beta/models/Vendor%2FExact:generateContent",
