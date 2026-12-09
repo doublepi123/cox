@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.84 — 2026-12-09
+
+- Grok Build and fx: instances can be bound to model services. A bound Grok Build instance gets a private `GROK_HOME` whose `config.toml` lists the bound models as custom models on Cox's model gateway (Chat Completions, Responses or Anthropic Messages per model) and needs no Grok or Cursor sign-in; a bound fx instance gets a private `FX_HOME` whose settings select a `cox` custom connection to the gateway. Inherited `GROK_HOME`, `XAI_API_KEY`, Grok endpoint and `FX_*` profile variables no longer redirect a bound instance.
+- OMO: branch navigation and rollback accept the new leaf ID that newer OMO releases return for the same restored conversation, and model routing in settings falls back to Cox's own task configuration when the installed OMO (such as 5.1.69) has no routing probe. This fixes the failing native OMO CI jobs.
+
 ## 0.2.83 — 2026-12-09
 
 - Antigravity: Cox now installs and manages Google's official agy CLI instead of the agy-acp-server package pinned to 1.4.1, which Cox itself refused. Installs follow the CLI's own update manifest with SHA-512 verification, so Settings and the update menu offer "Update now" whenever Google publishes a newer CLI. An old managed runtime shows "not installed" until the CLI is installed in Antigravity setup, after which the old files are removed.
