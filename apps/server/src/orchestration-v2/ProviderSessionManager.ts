@@ -314,6 +314,7 @@ interface LiveSessionEntry {
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
+  readonly retired: boolean;
 }
 
 interface IdleThreadUnload {
@@ -1907,6 +1908,26 @@ export const layerWithOptions = (
           );
         },
       );
+
+      const retireEntry = Effect.fn("ProviderSessionManager.retireEntry")(function* (
+        providerSessionId: ProviderSessionId,
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      ) {
+        const key = sessionKey(providerSessionId);
+        const idleGeneration = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined || entry.runtime !== runtime) {
+            return [undefined, current] as const;
+          }
+          return [
+            entry.busyTurns.size > 0 ? undefined : entry.idleGeneration,
+            new Map(current).set(key, { ...entry, retired: true }),
+          ] as const;
+        });
+        if (idleGeneration !== undefined) {
+          yield* releaseIfStillIdle({ providerSessionId, generation: idleGeneration });
+        }
+      });
 
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
@@ -3548,6 +3569,7 @@ export const layerWithOptions = (
                 const reusable =
                   existing.runtime.instanceId === input.modelSelection.instanceId &&
                   existing.credentialGeneration === currentCredentialGeneration &&
+                  !existing.retired &&
                   !settingsChanged;
                 if (reusable) {
                   const attached = existing.attachedThreadIds.has(input.threadId);
@@ -3599,12 +3621,21 @@ export const layerWithOptions = (
                 if (settingsChanged && (hadPendingWake || existing.busyTurns.size > 0)) {
                   return yield* deferConfigurationChange();
                 }
+                if (existing.retired && existing.busyTurns.size > 0) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: `Provider instance ${existing.runtime.instanceId} was reconfigured. Wait for the running turn in this session to finish, then retry.`,
+                  });
+                }
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
                   detail: settingsChanged
                     ? "Codex context settings changed."
-                    : "Provider credentials changed.",
+                    : existing.retired
+                      ? `Provider instance ${existing.runtime.instanceId} was reconfigured.`
+                      : "Provider credentials changed.",
                   ...(settingsChanged ? { onlyIfIdleGeneration: existing.idleGeneration } : {}),
                   gracefulSubscribers: existing.busyTurns.size === 0,
                 });
@@ -3728,6 +3759,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
+                retired: false,
               };
               yield* Ref.update(sessions, (current) => {
                 const updated = new Map(current);
@@ -3787,12 +3819,7 @@ export const layerWithOptions = (
                   Effect.flatMap((isRetired) =>
                     !isRetired || shutdownSignal.received
                       ? Effect.void
-                      : releaseEntry({
-                          providerSessionId: input.providerSessionId,
-                          reason: "manual_shutdown",
-                          detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
-                          expectedRuntime: entry.runtime,
-                        }).pipe(logReleaseFailure(input.providerSessionId)),
+                      : retireEntry(input.providerSessionId, entry.runtime),
                   ),
                   Effect.forkIn(layerScope),
                 );

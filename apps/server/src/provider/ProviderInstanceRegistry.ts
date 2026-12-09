@@ -69,6 +69,7 @@ interface LiveEntry {
   readonly credentialFingerprint: ProviderCredentialFingerprint;
   readonly credentialGeneration: number;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
+  readonly retire: Effect.Effect<void>;
 }
 
 interface RegistryState {
@@ -357,12 +358,42 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       : yield* input.allocateCredentialGeneration;
 
   const retired = yield* Deferred.make<void>();
+  const drained = yield* Deferred.make<void>();
+  let openSessions = 0;
+  let retiring = false;
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
+  const adapter = created.orchestrationAdapter;
+  const closeSession = Effect.suspend(() => {
+    openSessions--;
+    return retiring && openSessions === 0 ? Deferred.done(drained, Exit.void) : Effect.void;
+  });
+  const retire = Effect.suspend(() => {
+    retiring = true;
+    const close = Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+    return Deferred.done(retired, Exit.void).pipe(
+      Effect.andThen(
+        openSessions === 0
+          ? close
+          : Deferred.await(drained).pipe(Effect.andThen(close), Effect.forkIn(parentScope)),
+      ),
+      Effect.asVoid,
+    );
+  });
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
-      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+      orchestrationAdapter: {
+        ...adapter,
+        retired: Deferred.await(retired),
+        openSession: (sessionInput) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              openSessions++;
+            }),
+            () => closeSession,
+          ).pipe(Effect.andThen(adapter.openSession(sessionInput))),
+      },
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
@@ -381,6 +412,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       secrets,
       credentialFingerprint,
       credentialGeneration,
+      retire,
     },
   };
 });
@@ -405,7 +437,7 @@ const makeReconcile = <R>(input: {
         nextRaw.map(([raw]) => ProviderInstanceId.make(raw)),
       );
 
-      // Close changed/removed scopes before replacements to preserve one live scope per id.
+      // Retire changed/removed instances before replacements; one with open sessions closes after them.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
       for (const [instanceId, live] of previousEntries) {
@@ -430,7 +462,7 @@ const makeReconcile = <R>(input: {
       for (const id of retiredIds) {
         const live = previousEntries.get(id);
         if (live) {
-          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
+          yield* live.retire;
         }
       }
 

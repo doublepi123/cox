@@ -26,6 +26,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import { PiDriver } from "@t3tools/provider-pi/server";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -376,6 +377,58 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
       });
       yield* Fiber.join(retiredFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a replaced instance open until the sessions opened through it close", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      let closes = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: Effect.fn("ProviderInstanceRegistry.test.create")(function* (
+          input: Parameters<typeof CodexDriver.create>[0],
+        ) {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              closes++;
+            }),
+          );
+          const instance = yield* CodexDriver.create(input);
+          return {
+            ...instance,
+            orchestrationAdapter: {
+              ...instance.orchestrationAdapter,
+              openSession: () => Effect.succeed({} as ProviderAdapterV2SessionRuntime),
+            },
+          };
+        }),
+      };
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const original = (yield* registry.getInstance(instanceId))!;
+      const sessionScope = yield* Scope.make();
+      yield* original.orchestrationAdapter
+        .openSession({} as Parameters<typeof original.orchestrationAdapter.openSession>[0])
+        .pipe(Effect.provideService(Scope.Scope, sessionScope));
+
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
+      });
+      yield* original.orchestrationAdapter.retired!;
+      expect(yield* registry.getInstance(instanceId)).not.toBe(original);
+      expect(closes).toBe(0);
+
+      yield* Scope.close(sessionScope, Exit.void);
+      yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => closes > 0, times: 100 }));
+      expect(closes).toBe(1);
     }).pipe(Effect.provide(layerTest)),
   );
 
