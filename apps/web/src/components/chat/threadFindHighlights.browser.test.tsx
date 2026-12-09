@@ -56,7 +56,7 @@ it("reads collapsed spaces as shown for file find and highlights the original te
         <b> is</b>
         {"\n  ready."}
       </p>
-      <p style={{ whiteSpace: "pre-wrap" }}>a b</p>
+      <p style={{ whiteSpace: "pre-wrap" }}>{"a  b"}</p>
     </>,
   );
   const runs = collectFindRuns(page.container, true);
