@@ -60,7 +60,10 @@ import {
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  providerModelsFromSettings,
+  type ServerProviderDraft,
+} from "@t3tools/provider-core/server/snapshotProbe";
 import {
   removeAntigravityRuntimeTempDirs,
   removeAntigravitySessionFiles,
@@ -159,7 +162,7 @@ export const AntigravityDriver: ProviderDriver<
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
-      authMethod: settings.authMethod,
+      authMethod: settings.modelServiceManaged ? "gateway" : settings.authMethod,
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
@@ -224,12 +227,20 @@ export const AntigravityDriver: ProviderDriver<
       currentCatalog.pipe(
         Effect.map((catalog) => {
           const listed = draft.models.map((model) => model.slug);
-          return stampIdentity(
-            ModelCatalog.applyModelCatalog(draft, catalog, {
-              family: (slug) =>
-                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
-            }),
-          );
+          const classified = ModelCatalog.applyModelCatalog(draft, catalog, {
+            family: (slug) =>
+              listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+          });
+          if (!settings.modelServiceManaged) return stampIdentity(classified);
+          const warning =
+            settings.modelServiceWarning !== undefined && classified.status !== "error"
+              ? { status: "warning" as const, message: settings.modelServiceWarning }
+              : {};
+          return stampIdentity({
+            ...classified,
+            ...warning,
+            models: providerModelsFromSettings(classified.models, settings.customModels, null),
+          });
         }),
       );
 

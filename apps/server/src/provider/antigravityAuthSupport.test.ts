@@ -164,6 +164,37 @@ describe("Antigravity process environment", () => {
     expect(business.GOOGLE_API_KEY).toBeUndefined();
   });
 
+  it("hands the Cox gateway only to model-service sessions and drops other gateway settings", () => {
+    const baseEnv = {
+      PATH: "/usr/bin",
+      AGY_LLM_GATEWAY_URL: "http://127.0.0.1:3773/api/model-gateway",
+      AGY_LLM_GATEWAY_API_KEY: "cox-token",
+      AGY_LLM_GATEWAY_MODELS: "model-a,model-b",
+      AGY_LLM_GATEWAY_HEADERS: "x-team=ambient",
+      AGY_GATEWAY_URL: "https://legacy-gateway.test",
+      agy_acp_enable_gateway_auth: "1",
+    };
+    const spawnFor = (authMethod: AntigravityAuthConfig["authMethod"]) =>
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+        profile,
+        cwd: "/project",
+        baseEnv,
+        auth: { authMethod, apiKey: "", gcpProject: "", gcpLocation: "" },
+      }).env ?? {};
+    const gatewayKeys = (env: NodeJS.ProcessEnv) =>
+      Object.keys(env).filter((key) => /GATEWAY/i.test(key));
+
+    const managed = spawnFor("gateway");
+    expect(gatewayKeys(managed).toSorted()).toEqual([
+      "AGY_LLM_GATEWAY_API_KEY",
+      "AGY_LLM_GATEWAY_MODELS",
+      "AGY_LLM_GATEWAY_URL",
+    ]);
+    expect(managed.AGY_LLM_GATEWAY_API_KEY).toBe("cox-token");
+    expect(gatewayKeys(spawnFor("oauth-personal"))).toEqual([]);
+  });
+
   it("preserves the host temp directories on Windows", () => {
     const windowsProfile: AntigravityProfile = {
       platform: "win32",

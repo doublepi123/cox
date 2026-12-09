@@ -37,6 +37,7 @@ import {
 import {
   buildServerProvider,
   isCommandMissingCause,
+  providerModelsFromSettings,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
@@ -248,7 +249,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   options: AntigravityProviderOptions,
 ) {
   const usesCredentials =
-    options.auth?.type === "gemini-api-key" || options.auth?.type === "agent-platform";
+    options.auth?.type === "gemini-api-key" ||
+    options.auth?.type === "agent-platform" ||
+    options.auth?.type === "gateway";
+  const managedModels = settings.modelServiceManaged
+    ? providerModelsFromSettings([], settings.customModels, EMPTY_MODEL_CAPABILITIES).map(
+        (model, index) =>
+          index === 0 ? { ...model, isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] } : model,
+      )
+    : [];
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const initialDraft = {
     ...buildServerProvider({
@@ -259,19 +268,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       },
       enabled: settings.enabled,
       checkedAt,
-      models: [],
+      models: managedModels,
       slashCommands: options.rememberedMetadata?.slashCommands ?? [],
       probe: {
         installed: false,
         version: options.rememberedMetadata?.version ?? null,
         status: "warning",
-        auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
+        auth: settings.modelServiceManaged
+          ? {
+              status: "authenticated",
+              ...(options.auth ? { type: options.auth.type, label: options.auth.label } : {}),
+            }
+          : { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
         message: settings.enabled
           ? "Checking Antigravity availability."
-          : "Antigravity is disabled in Cox settings.",
+          : (settings.modelServiceWarning ?? "Antigravity is disabled in Cox settings."),
       },
     }),
-    setup: { canAuthenticate: true, canInstall: true },
+    setup: { canAuthenticate: !settings.modelServiceManaged, canInstall: true },
     supportsConversationRollback: false,
     supportsTextGeneration: false,
     workspaceSnapshots: [],
@@ -314,7 +328,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
+  // API-key, Agent Platform and model-service sign-ins have no quota: the probe reports them unsupported
   // without reading a sign-in, so they never ask for access.
   const usageAccess = usesCredentials
     ? Effect.succeed(true)

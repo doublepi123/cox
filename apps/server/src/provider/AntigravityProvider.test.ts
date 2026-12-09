@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
     readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+    readonly modelServiceModels?: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -151,9 +152,20 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   );
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
   const provider = yield* makeAntigravityProvider(
-    decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
+    decodeSettings(
+      options.modelServiceModels
+        ? {
+            enabled: options.enabled ?? true,
+            customModels: options.modelServiceModels,
+            modelServiceManaged: true,
+          }
+        : { enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] },
+    ),
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
+      ...(options.modelServiceModels
+        ? { auth: { type: "gateway", label: "Cox model service" } }
+        : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
@@ -452,6 +464,33 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         expect(yield* Ref.get(harness.probeCalls)).toBe(0);
         expect(yield* Ref.get(harness.safetyCalls)).toBe(0);
+      }),
+    ),
+  );
+
+  it.effect("offers model-service models as ready without a Google sign-in", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          modelServiceModels: [
+            { slug: "cox-ms-default", name: "Default model" },
+            { slug: "cox-ms-other", name: "Other model" },
+          ],
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          auth: { status: "authenticated", type: "gateway", label: "Cox model service" },
+          setup: { canAuthenticate: false },
+          models: [
+            { slug: "cox-ms-default", name: "Default model", isDefault: true },
+            { slug: "cox-ms-other", name: "Other model" },
+          ],
+        });
+        yield* harness.initialize;
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          installed: true,
+          status: "ready",
+          models: [{ slug: "cox-ms-default" }, { slug: "cox-ms-other" }],
+        });
       }),
     ),
   );

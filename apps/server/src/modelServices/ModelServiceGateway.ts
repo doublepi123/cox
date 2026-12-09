@@ -49,6 +49,7 @@ import {
   limitAnthropicRequestOutput,
   modelServiceRequestBody,
   modelServiceRequestOutputBudget,
+  normalizedGeminiRequest,
   withoutEncryptedReasoning,
   withoutForcedToolThinking,
   withoutForcedToolChoice,
@@ -452,7 +453,8 @@ export const make = Effect.gen(function* () {
                 instance.driver === "claudeAgent" &&
                 variable.name === "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
               ) &&
-              !(instance.driver === "omo" && variable.name === "COX_OMO_GATEWAY_TIMEOUT_MS"),
+              !(instance.driver === "omo" && variable.name === "COX_OMO_GATEWAY_TIMEOUT_MS") &&
+              !(instance.driver === "antigravity" && /^AGY_(?:LLM_)?GATEWAY_/.test(variable.name)),
           );
           environment.push({ name: "COX_MODEL_SERVICE_KEY", value: token, sensitive: true });
           if (warning)
@@ -477,6 +479,27 @@ export const make = Effect.gen(function* () {
             });
           }
           const additions: Record<string, unknown> = { customModels: runtimeModels };
+          if (instance.driver === "antigravity") {
+            const gatewayModels = [
+              selectedModel,
+              ...activeModels.filter((model) => model !== selectedModel),
+            ].filter(
+              (model) =>
+                !model.id.includes(",") &&
+                modelServiceUpstreamProtocol(model.service, model.upstreamModel, protocol) !==
+                  undefined,
+            );
+            const gatewayIds = gatewayModels.map((model) => model.id);
+            environment.push(
+              { name: "AGY_LLM_GATEWAY_URL", value: baseUrl, sensitive: false },
+              { name: "AGY_LLM_GATEWAY_API_KEY", value: token, sensitive: true },
+              { name: "AGY_LLM_GATEWAY_MODELS", value: gatewayIds.join(","), sensitive: false },
+            );
+            additions.customModels = gatewayIds.flatMap((id) =>
+              runtimeModels.filter((model) => model.slug === id),
+            );
+            additions.modelServiceManaged = true;
+          }
           if (instance.driver === "codex" || instance.driver === "claudeAgent") {
             additions.baseUrl = baseUrl + "/v1";
             additions.apiKey = token;
@@ -1181,7 +1204,9 @@ export const make = Effect.gen(function* () {
       incoming === "anthropic-messages" &&
       !countTokens
         ? limitAnthropicRequestOutput(requestedBody, selected.maxOutputTokens)
-        : requestedBody;
+        : incoming === "gemini"
+          ? normalizedGeminiRequest(requestedBody)
+          : requestedBody;
     const routing = modelServiceRequestRouting({
       incoming,
       body,

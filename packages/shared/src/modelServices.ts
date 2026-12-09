@@ -28,6 +28,7 @@ export const MODEL_SERVICE_AGENT_DRIVERS = [
   "omp",
   "opencode",
   "dsh",
+  "antigravity",
 ] as const;
 
 export function modelServiceDisplayName(id: string): string {
@@ -143,6 +144,7 @@ export function modelServiceAgentProtocol(
 ): ModelServiceProtocol {
   if (driver === "codex") return "openai-responses";
   if (driver === "claudeAgent") return "anthropic-messages";
+  if (driver === "antigravity") return "gemini";
   return modelServiceProtocols(service)[0]!;
 }
 

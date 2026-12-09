@@ -59,7 +59,13 @@ const browserHelperSource =
   `()=>process.exit(0))`;
 const browserPreflightUrl = "https://example.invalid/t3-antigravity-browser-preflight";
 
-const removedEnvironmentKeys = new Set([
+const ANTIGRAVITY_GATEWAY_ENVIRONMENT_KEYS = [
+  "AGY_LLM_GATEWAY_URL",
+  "AGY_LLM_GATEWAY_API_KEY",
+  "AGY_LLM_GATEWAY_MODELS",
+] as const;
+
+const removedEnvironmentKeys = new Set<string>([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
   "GOOGLE_APPLICATION_CREDENTIALS",
@@ -79,6 +85,15 @@ const removedEnvironmentKeys = new Set([
   "PYTHONUNBUFFERED",
   "ELECTRON_RUN_AS_NODE",
   "CHROME_CRASHPAD_PIPE_NAME",
+  ...ANTIGRAVITY_GATEWAY_ENVIRONMENT_KEYS,
+  "AGY_LLM_GATEWAY_HEADERS",
+  "AGY_LLM_GATEWAY_CA_CERT",
+  "AGY_LLM_GATEWAY_PROXY_URL",
+  "AGY_GATEWAY_URL",
+  "AGY_GATEWAY_API_KEY",
+  "AGY_GATEWAY_HEADERS",
+  "AGY_CA_CERT",
+  "AGY_ACP_ENABLE_GATEWAY_AUTH",
 ]);
 
 export interface AntigravityProfile {
@@ -91,8 +106,10 @@ export interface AntigravityProfile {
   readonly caBundlePath?: string;
 }
 
+export type AntigravityRuntimeAuthMethod = AntigravityAuthMethod | "gateway";
+
 export interface AntigravityAuthConfig {
-  readonly authMethod: AntigravityAuthMethod;
+  readonly authMethod: AntigravityRuntimeAuthMethod;
   readonly apiKey: string;
   readonly gcpProject: string;
   readonly gcpLocation: string;
@@ -105,12 +122,14 @@ const ANTIGRAVITY_PERSONAL_AUTH: AntigravityAuthConfig = {
   gcpLocation: "",
 };
 
-export function antigravityAuthUsesBrowser(authMethod: AntigravityAuthMethod): boolean {
+export function antigravityAuthUsesBrowser(authMethod: AntigravityRuntimeAuthMethod): boolean {
   return authMethod === "oauth-personal" || authMethod === "oauth-business";
 }
 
-export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string {
+export function antigravityAuthLabel(authMethod: AntigravityRuntimeAuthMethod): string {
   switch (authMethod) {
+    case "gateway":
+      return "Cox model service";
     case "oauth-personal":
       return "Google account";
     case "oauth-business":
@@ -124,6 +143,8 @@ export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string 
 
 export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string | null {
   switch (auth.authMethod) {
+    case "gateway":
+      return null;
     case "oauth-personal":
       return null;
     case "oauth-business":
@@ -206,11 +227,17 @@ function antigravityEnvironment(
   }
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
-    auth.authMethod === "gemini-api-key" && auth.apiKey
-      ? { GEMINI_API_KEY: auth.apiKey }
-      : auth.authMethod === "agent-platform" && auth.apiKey
-        ? { GOOGLE_API_KEY: auth.apiKey }
-        : {};
+    auth.authMethod === "gateway"
+      ? Object.fromEntries(
+          ANTIGRAVITY_GATEWAY_ENVIRONMENT_KEYS.flatMap((key) =>
+            baseEnv[key] === undefined ? [] : [[key, baseEnv[key]]],
+          ),
+        )
+      : auth.authMethod === "gemini-api-key" && auth.apiKey
+        ? { GEMINI_API_KEY: auth.apiKey }
+        : auth.authMethod === "agent-platform" && auth.apiKey
+          ? { GOOGLE_API_KEY: auth.apiKey }
+          : {};
   return {
     ...environment,
     ...credential,

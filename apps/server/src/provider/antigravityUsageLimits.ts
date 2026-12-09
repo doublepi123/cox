@@ -1,6 +1,5 @@
 import {
   ProviderDriverKind,
-  type AntigravitySettings,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -27,6 +26,7 @@ import {
 import {
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
+  type AntigravityRuntimeAuthMethod,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 
@@ -115,7 +115,7 @@ function antigravityUsageOutputToLimits(
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
-  readonly authMethod: AntigravitySettings["authMethod"];
+  readonly authMethod: AntigravityRuntimeAuthMethod;
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<

@@ -1431,6 +1431,125 @@ it.layer(layer)("model service gateway", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("hands Antigravity the gateway through its own variables", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ driver: "antigravity" });
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+        [instanceId]: {
+          ...h.instances[instanceId]!,
+          modelService: { serviceId, modelIds: ["Vendor/Exact", "hidden"], defaultModel: "hidden" },
+          environment: [
+            { name: "AGY_GATEWAY_URL", value: "https://elsewhere.test", sensitive: false },
+            { name: "AGY_LLM_GATEWAY_MODELS", value: "stale", sensitive: false },
+            { name: "KEEP_ME", value: "1", sensitive: false },
+          ],
+        },
+      });
+      const environment = Object.fromEntries(
+        (result[instanceId]!.environment ?? []).map((entry) => [entry.name, entry.value]),
+      );
+      expect(environment.AGY_LLM_GATEWAY_URL).toBe("http://127.0.0.1:0/api/model-gateway");
+      expect(environment.AGY_LLM_GATEWAY_API_KEY).toBe(environment.COX_MODEL_SERVICE_KEY);
+      expect(environment.AGY_LLM_GATEWAY_MODELS).toBe("hidden,Vendor/Exact");
+      expect(environment.AGY_GATEWAY_URL).toBeUndefined();
+      expect(environment.KEEP_ME).toBe("1");
+      const config = record(result[instanceId]!.config);
+      expect(config.modelServiceManaged).toBe(true);
+      expect(
+        (config.customModels as ReadonlyArray<{ slug: string }>).map((model) => model.slug),
+      ).toEqual(["hidden", "Vendor/Exact"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("converts Antigravity tool results into an Anthropic user turn", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({
+        driver: "antigravity",
+        protocol: "anthropic-messages",
+        respond: () =>
+          Response.json({
+            id: "message-tool",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "ok" }],
+            stop_reason: "end_turn",
+          }),
+      });
+      const response = yield* h.invoke("/v1beta/models/Vendor%2FExact:generateContent", {
+        sessionId: "4912692884808200559",
+        contents: [
+          { role: "user", parts: [{ text: "read the file" }] },
+          {
+            role: "model",
+            parts: [{ functionCall: { name: "view_file", args: { AbsolutePath: "/tmp/a" } } }],
+          },
+          {
+            role: "model",
+            parts: [{ functionResponse: { name: "view_file", response: { output: "hello" } } }],
+          },
+        ],
+        tools: [
+          {
+            functionDeclarations: [
+              {
+                name: "view_file",
+                parameters: {
+                  type: "object",
+                  properties: { AbsolutePath: { type: "string" } },
+                },
+              },
+            ],
+          },
+        ],
+      });
+      expect(response.status).toBe(200);
+      const sent = sentBody(h.calls[0]!);
+      expect(sent.sessionId).toBeUndefined();
+      expect(
+        sent.messages.map((message: { role: string; content: ReadonlyArray<{ type: string }> }) => [
+          message.role,
+          message.content.map((part) => part.type),
+        ]),
+      ).toEqual([
+        ["user", ["text"]],
+        ["assistant", ["tool_use"]],
+        ["user", ["tool_result"]],
+      ]);
+      expect(sent.messages[2].content[0].tool_use_id).toBe(sent.messages[1].content[0].id);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forwards Antigravity tool results to a Gemini upstream as a user turn", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({
+        driver: "antigravity",
+        protocol: "gemini",
+        respond: () =>
+          Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }] }),
+      });
+      const functionCall = {
+        role: "model",
+        parts: [{ functionCall: { name: "view_file", args: {} }, thoughtSignature: "c2ln" }],
+      };
+      const response = yield* h.invoke("/v1beta/models/Vendor%2FExact:generateContent", {
+        sessionId: "4912692884808200559",
+        contents: [
+          { role: "user", parts: [{ text: "read the file" }] },
+          functionCall,
+          {
+            role: "model",
+            parts: [{ functionResponse: { name: "view_file", response: { output: "hi" } } }],
+          },
+        ],
+      });
+      expect(response.status).toBe(200);
+      const sent = sentBody(h.calls[0]!);
+      expect(sent.sessionId).toBeUndefined();
+      expect(sent.contents[1]).toEqual(functionCall);
+      expect(sent.contents[2].role).toBe("user");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("isolates a corrupt omp config.yml from other bindings", () =>
     Effect.gen(function* () {
       const h = yield* harness({ driver: "codex" });

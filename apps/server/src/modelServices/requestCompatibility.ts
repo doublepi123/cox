@@ -231,6 +231,30 @@ export function withoutEncryptedReasoning(
   return changed ? { ...body, input } : body;
 }
 
+export function normalizedGeminiRequest(
+  body: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const { sessionId: _sessionId, ...request } = body;
+  if (!Array.isArray(body.contents)) return request;
+  return {
+    ...request,
+    contents: body.contents.map((content: unknown) =>
+      content !== null &&
+      typeof content === "object" &&
+      "role" in content &&
+      content.role === "model" &&
+      "parts" in content &&
+      Array.isArray(content.parts) &&
+      content.parts.length > 0 &&
+      content.parts.every(
+        (part: unknown) => part !== null && typeof part === "object" && "functionResponse" in part,
+      )
+        ? { ...content, role: "user" }
+        : content,
+    ),
+  };
+}
+
 export function modelServiceRequestBody(
   protocol: ModelServiceProtocol,
   model: string,

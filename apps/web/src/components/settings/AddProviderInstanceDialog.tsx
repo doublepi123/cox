@@ -99,6 +99,7 @@ const MODEL_SERVICE_MANAGED_CONFIG_FIELDS: Readonly<Record<string, ReadonlyArray
   omo: ["provider", "model", "defaultReasoning", "apiKey", "agentDir"],
   omp: ["provider", "model", "apiKey", "agentDir"],
   opencode: ["model", "smallModel", "serverUrl", "serverPassword"],
+  antigravity: ["authMethod", "apiKey", "gcpProject", "gcpLocation"],
 };
 function validateInstanceId(id: string, existing: ReadonlySet<string>): string | null {
   if (id.length === 0) return translateCurrent("Instance ID is required.");
