@@ -1,3 +1,4 @@
+import type { InstalledClient as InstalledClientInfo } from "../updates/native";
 import type {
   GatewaySignInRequest,
   ProfileUrlRequest,
@@ -18,7 +19,13 @@ export const native = (() => {
     signInToGateway: new Array<GatewaySignInRequest>(),
     openWorkspace: new Array<unknown>(),
     forgetProfile: new Array<unknown>(),
+    getInstalledClient: new Array<unknown>(),
+    fetchClientManifest: new Array<unknown>(),
+    openClientRelease: new Array<unknown>(),
   };
+  let installedClient: InstalledClientInfo = { channel: "unknown", version: "0.1.16", build: "16" };
+  let clientManifest: unknown = { schema: 1, channels: {} };
+  let openReleaseHandler: (() => Promise<void>) | undefined;
   const reset = () => {
     calls.savePassword = [];
     calls.unlockAndAutofillPassword = [];
@@ -27,9 +34,38 @@ export const native = (() => {
     calls.signInToGateway = [];
     calls.openWorkspace = [];
     calls.forgetProfile = [];
+    calls.getInstalledClient = [];
+    calls.fetchClientManifest = [];
+    calls.openClientRelease = [];
+    installedClient = { channel: "unknown", version: "0.1.16", build: "16" };
+    clientManifest = { schema: 1, channels: {} };
+    openReleaseHandler = undefined;
     requestHandler = undefined;
     gatewaySignInHandler = undefined;
     locationListeners.clear();
+  };
+  const setUpdateHandlers = (handlers: {
+    readonly installed?: { readonly channel: "android" | "testflight" | "sideload" | "unknown"; readonly version: string; readonly build: string };
+    readonly manifest?: unknown;
+    readonly openRelease?: () => Promise<void>;
+  }) => {
+    if (handlers.installed) installedClient = handlers.installed;
+    if ("manifest" in handlers) clientManifest = handlers.manifest;
+    openReleaseHandler = handlers.openRelease;
+  };
+  const updates = {
+    getInstalledClient: () => {
+      calls.getInstalledClient.push(undefined);
+      return Promise.resolve(installedClient);
+    },
+    fetchClientManifest: () => {
+      calls.fetchClientManifest.push(undefined);
+      return Promise.resolve({ manifest: clientManifest });
+    },
+    openClientRelease: (options: unknown) => {
+      calls.openClientRelease.push(options);
+      return openReleaseHandler ? openReleaseHandler() : Promise.resolve();
+    },
   };
   const setHandlers = (handlers: {
     readonly requestProfileUrl?: (request: ProfileUrlRequest) => Promise<ProfileUrlResponse>;
@@ -89,5 +125,5 @@ export const native = (() => {
       });
     },
   };
-  return { calls, emitLocation, reset, setHandlers, vault, workspace };
+  return { calls, emitLocation, reset, setHandlers, setUpdateHandlers, vault, workspace, updates };
 })();

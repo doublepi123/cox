@@ -14,6 +14,17 @@ import {
 } from "./i18n";
 import { applyThemePreference, readThemePreference, type ThemePreference } from "./theme";
 import {
+  getInstalledClient,
+  fetchClientManifest,
+  openClientRelease,
+} from "./updates/native";
+import {
+  checkClientUpdate,
+  snoozeClientRelease,
+  type ClientRelease,
+  type InstalledClient,
+} from "./updates/clientUpdate";
+import {
   forgetWorkspaceProfile,
   hasNativeWorkspace,
   openWorkspace,
@@ -27,6 +38,7 @@ type ActiveSheet =
       readonly origin: string;
     }
   | { readonly kind: "forget"; readonly profile: SavedServerProfile }
+  | { readonly kind: "update"; readonly installed: InstalledClient; readonly release: ClientRelease }
   | null;
 
 interface AppProps {
@@ -45,6 +57,13 @@ export function App({ store }: AppProps) {
     readonly profile: SavedServerProfile;
     readonly index: number;
   } | null>(null);
+  const [update, setUpdate] = useState<{
+    readonly installed: InstalledClient;
+    readonly release: ClientRelease;
+  } | null>(null);
+  const [installedClient, setInstalledClient] = useState<InstalledClient | null>(null);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const t = translator(locale);
 
   useEffect(() => {
@@ -53,6 +72,82 @@ export function App({ store }: AppProps) {
   }, [locale]);
 
   useEffect(() => applyThemePreference(theme), [theme]);
+
+  useEffect(() => {
+    if (!hasNativeWorkspace()) return;
+    let active = true;
+    let checking = false;
+    const check = async (manual = false) => {
+      if (checking || (!manual && (document.visibilityState !== "visible" || sheet || busyId))) return;
+      checking = true;
+      try {
+        const installed = await getInstalledClient();
+        if (active) setInstalledClient(installed);
+        if (installed.channel === "unknown") {
+          if (manual) {
+            await openClientRelease(installed.channel, installed.version);
+            if (active) setUpdateMessage(t("updateOpenedOfficial"));
+          }
+          return;
+        }
+        const result = await checkClientUpdate({
+          installed,
+          fetchManifest: fetchClientManifest,
+          storage: localStorage,
+          now: Date.now(),
+          manual,
+        });
+        if (active) {
+          setUpdate(result.release ? { installed, release: result.release } : null);
+          setUpdateMessage(manual ? t(result.release ? "updateAvailable" : "updateCurrent") : null);
+        }
+      } catch {
+        if (active && manual) setUpdateMessage(t("updateCheckFailed"));
+      } finally {
+        checking = false;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    void check();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [sheet, busyId, locale]);
+
+  const checkForUpdate = async () => {
+    if (sheet || busyId || document.visibilityState !== "visible") return;
+    setUpdateMessage(null);
+    try {
+      const installed = await getInstalledClient();
+      setInstalledClient(installed);
+      if (installed.channel === "unknown") {
+        await openClientRelease(installed.channel, installed.version);
+        setUpdateMessage(t("updateOpenedOfficial"));
+        return;
+      }
+      const result = await checkClientUpdate({
+        installed,
+        fetchManifest: fetchClientManifest,
+        storage: localStorage,
+        now: Date.now(),
+        manual: true,
+      });
+      setUpdate(result.error || !result.release ? null : { installed, release: result.release });
+      setUpdateMessage(t(result.error ? "updateCheckFailed" : result.release ? "updateAvailable" : "updateCurrent"));
+    } catch {
+      setUpdateMessage(t("updateCheckFailed"));
+    }
+  };
+
+  const snoozeUpdate = () => {
+    if (!update) return;
+    snoozeClientRelease(localStorage, update.release, Date.now());
+    setUpdate(null);
+  };
 
   useEffect(() => {
     if (!notice) return;
@@ -174,6 +269,45 @@ export function App({ store }: AppProps) {
         </div>
       </header>
       <main>
+        {update && !sheet && !busyId && document.visibilityState === "visible" ? (
+          <section
+            className="client-update"
+            aria-labelledby="client-update-title"
+            data-testid="client-update"
+          >
+            <h2 id="client-update-title">{t("updateTitle")}</h2>
+            <p>
+              {t("updateInstalledVersion")
+                .replace("{version}", update.installed.version)
+                .replace("{build}", update.installed.build)}
+            </p>
+            <p>
+              {t("updateVersion")
+                .replace("{version}", update.release.version)
+                .replace("{build}", update.release.build)}
+            </p>
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="button button-primary"
+              onClick={() => {
+                setReleaseError(null);
+                setSheet({ kind: "update", ...update });
+              }}
+              >
+                {t("updateDetails")}
+              </button>
+              <button type="button" className="button button-ghost" onClick={snoozeUpdate}>
+                {t("remindLater")}
+              </button>
+            </div>
+          </section>
+        ) : null}
+        {updateMessage && !sheet && !busyId && document.visibilityState === "visible" ? (
+          <p className="page-message" role="status">
+            {updateMessage}
+          </p>
+        ) : null}
         {error ? (
           <p className="form-error page-message" role="alert" data-testid="connection-error">
             {error}
@@ -216,6 +350,23 @@ export function App({ store }: AppProps) {
       </main>
       <footer className="preferences">
         <h2>{t("preferences")}</h2>
+        {installedClient ? (
+          <div className="preference-row">
+            <span>
+              {t("installedVersion")
+                .replace("{version}", installedClient.version)
+                .replace("{build}", installedClient.build)}
+            </span>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => void checkForUpdate()}
+              disabled={busyId !== null || sheet !== null}
+            >
+              {t("checkForUpdates")}
+            </button>
+          </div>
+        ) : null}
         <div className="preference-row">
           <span>{t("language")}</span>
           <div className="segmented" role="group" aria-label={t("language")}>
@@ -258,6 +409,46 @@ export function App({ store }: AppProps) {
           onClose={() => setSheet(null)}
           t={t}
         />
+      ) : null}
+      {sheet?.kind === "update" ? (
+        <Sheet
+          title={t("updateTitle")}
+          closeLabel={t("close")}
+          onClose={() => setSheet(null)}
+          className="confirm-sheet"
+        >
+          <p>
+            {t("updateInstalledVersion")
+              .replace("{version}", sheet.installed.version)
+              .replace("{build}", sheet.installed.build)}
+          </p>
+          <p>
+            {t("updateVersion")
+              .replace("{version}", sheet.release.version)
+              .replace("{build}", sheet.release.build)}
+          </p>
+          <p>{sheet.release.notes[locale]}</p>
+          {releaseError ? <p role="alert" className="form-error">{releaseError}</p> : null}
+          <div className="sheet-actions">
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => {
+                void openClientRelease(sheet.installed.channel, sheet.release.version).catch(() => {
+                  setReleaseError(t("openReleaseFailed"));
+                });
+              }}
+            >
+              {t(
+                sheet.installed.channel === "android"
+                  ? "openAndroidRelease"
+                  : sheet.installed.channel === "testflight"
+                    ? "openTestFlightRelease"
+                    : "openSideloadRelease",
+              )}
+            </button>
+          </div>
+        </Sheet>
       ) : null}
       {sheet?.kind === "forget" ? (
         <Sheet

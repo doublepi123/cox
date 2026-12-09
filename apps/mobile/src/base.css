@@ -51,6 +51,20 @@ button {
   padding-inline: max(var(--space-4), var(--safe-left)) max(var(--space-4), var(--safe-right));
   padding-block: 0 max(var(--space-8), var(--safe-bottom));
 }
+.client-update {
+  display: grid;
+  gap: var(--space-3);
+  margin-block: 0 var(--space-5);
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+.client-update > p {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .app-header {
   position: sticky;
   top: 0;

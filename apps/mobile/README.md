@@ -4,6 +4,8 @@ Cox Mobile is a lightweight, pure-remote client for **iOS 17+** and **Android 8+
 
 It never embeds a local backend, Linux container, or client self-updater. Every active workspace loads the target server's own matching Web UI directly on that server's origin.
 
+The launcher checks for Cox Mobile updates when it opens. When a release is available for your installation channel, you can read its notes, open its official distribution page, or delay the reminder for seven days. To check again sooner, use **Check for updates** in the launcher's **Preferences**.
+
 ## Choosing a mobile setup
 
 | Option                          | Package / surface                                                                        | Where Cox and agents run                                                                                               | Best fit                                                                                                                                                                        |

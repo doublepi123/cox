@@ -22,6 +22,7 @@ vi.mock("@capacitor/core", async () => {
     registerPlugin: (name: string) => {
       if (name === "CoxVault") return native.vault;
       if (name === "CoxWorkspaceWebView") return native.workspace;
+      if (name === "CoxLauncherUpdates") return native.updates;
       throw new Error(`Unexpected native plugin: ${name}`);
     },
   };
@@ -129,6 +130,79 @@ afterEach(() => {
 });
 
 describe("launcher to workspace integration", () => {
+  it("checks installed releases on launch, localizes notes and opens the official release", async () => {
+    native.setUpdateHandlers({
+      installed: { channel: "android", version: "1.2", build: "9.8" },
+      manifest: {
+        schema: 1,
+        channels: {
+          android: { version: "1.3", build: "10.1", notes: { en: "Faster startup", "zh-CN": "启动更快" } },
+        },
+      },
+    });
+    renderApp(createStore());
+
+    await expect
+      .element(
+        page.getByRole("contentinfo").getByRole("button", { name: t("checkForUpdates") }),
+      )
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByRole("banner").getByRole("button", { name: t("checkForUpdates") }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Installed: 1.2 (build 9.8)")).toBeInTheDocument();
+    await expect.element(page.getByText("Available: 1.3 (build 10.1)")).toBeInTheDocument();
+    await expect.element(page.getByText("Installed version: 1.2 (build 9.8)")).toBeInTheDocument();
+    await page.getByRole("button", { name: "简体中文" }).click();
+    await page.getByRole("button", { name: translator("zh-CN")("updateDetails") }).click();
+    await expect.element(page.getByRole("dialog").getByText("启动更快")).toBeInTheDocument();
+    expect(native.calls.openClientRelease).toHaveLength(0);
+    await page.getByRole("button", { name: translator("zh-CN")("openAndroidRelease") }).click();
+    expect(native.calls.openClientRelease).toEqual([{ channel: "android", version: "1.3" }]);
+  });
+
+  it("routes manual checks for unknown channels to official release information", async () => {
+    renderApp(createStore());
+
+    await page.getByRole("button", { name: t("checkForUpdates") }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("updateOpenedOfficial"));
+    expect(native.calls.fetchClientManifest).toHaveLength(0);
+    expect(native.calls.openClientRelease).toEqual([{ channel: "unknown", version: "0.1.16" }]);
+  });
+
+  it("shows a localized error when opening release information is rejected", async () => {
+    native.setUpdateHandlers({
+      installed: { channel: "sideload", version: "1.2", build: "9.8" },
+      manifest: {
+        schema: 1,
+        channels: {
+          sideload: { version: "1.3", build: "10.1", notes: { en: "Release", "zh-CN": "发布" } },
+        },
+      },
+      openRelease: async () => {
+        throw new Error("Native browser unavailable");
+      },
+    });
+    renderApp(createStore());
+
+    await page.getByRole("button", { name: t("updateDetails") }).click();
+    await page.getByRole("button", { name: t("openSideloadRelease") }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(t("openReleaseFailed"));
+    expect(native.calls.openClientRelease).toEqual([{ channel: "sideload", version: "1.3" }]);
+  });
+
+  it("reports a failed manual check instead of claiming the client is current", async () => {
+    native.setUpdateHandlers({
+      installed: { channel: "android", version: "1.2", build: "9.8" },
+      manifest: { schema: 1, channels: { android: { version: "latest", build: "x", notes: { en: "", "zh-CN": "" } } } },
+    });
+    renderApp(createStore());
+
+    await page.getByRole("button", { name: t("checkForUpdates") }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("updateCheckFailed"));
+    expect(native.calls.fetchClientManifest.length).toBeGreaterThan(0);
+  });
+
   it("pins both identities and switches the native workspace and credentials from A to B", async () => {
     const store = createStore();
     renderApp(store);
