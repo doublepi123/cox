@@ -4,7 +4,11 @@ import type {
   PreviewUrlResolution,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 
 import { readPreparedConnection } from "~/state/session";
 import { isDesktopPageWindow } from "../lib/desktopSettingsNavigation";
@@ -72,18 +76,21 @@ export function isLoopbackWebUrl(rawUrl: string): boolean {
 export function resolveReachableExternalServerUrl(
   environmentId: EnvironmentId,
   rawUrl: string,
+  tunnelled = false,
 ): string {
-  if (!isLoopbackWebUrl(rawUrl)) return rawUrl;
-  const parsed = new URL(normalizePreviewUrl(rawUrl));
+  const normalizedUrl = normalizePreviewUrl(rawUrl);
+  const parsed = new URL(normalizedUrl);
+  if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return normalizedUrl;
+  const target = readPreparedConnection(environmentId)?.target;
+  if (tunnelled || target?._tag === "PrimaryConnectionTarget") return normalizedUrl;
   const environmentUrl = readEnvironmentUrl(environmentId);
-  if (isLocalLoopbackHost(environmentUrl.hostname)) return parsed.toString();
   return resolveEnvironmentPortTarget(
     environmentId,
     {
       kind: "environment-port",
       port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
       protocol: parsed.protocol === "https:" ? "https" : "http",
-      path: parsed.pathname,
+      path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
     },
     environmentUrl,
     rawUrl,

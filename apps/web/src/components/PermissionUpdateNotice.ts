@@ -24,6 +24,16 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
 
+/** Environments not yet known to have scoped permissions; any other shown notice is withdrawn. */
+const unscopedEnvironmentIdsAtom = Atom.make((get) =>
+  get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
+    );
+  }),
+).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
+
 const dismissalKey = (environmentId: EnvironmentId) =>
   `t3code:permission-update:v1:${environmentId}`;
 
@@ -32,7 +42,9 @@ function showPermissionNotice(
   { environmentId, label }: LegacyPermissionEnvironment,
 ) {
   const key = dismissalKey(environmentId);
+  let withdrawn = false;
   const persistDismissal = () => {
+    if (withdrawn) return;
     try {
       setLocalStorageItem(key, true, Schema.Boolean);
     } catch {}
@@ -60,12 +72,16 @@ function showPermissionNotice(
       secondaryActionVariant: "ghost",
     },
   });
+  return () => {
+    withdrawn = true;
+    toastManager.close(id);
+  };
 }
 
 /** Asks once per environment, until dismissed, to re-pair a connection that predates scoped permissions. */
 export function startPermissionUpdateNotices(router: AnyRouter): () => void {
-  const shown = new Set<EnvironmentId>();
-  return appAtomRegistry.subscribe(
+  const shown = new Map<EnvironmentId, () => void>();
+  const stopShowing = appAtomRegistry.subscribe(
     legacyPermissionEnvironmentsAtom,
     (environments) => {
       for (const environment of environments) {
@@ -74,10 +90,24 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
           if (getLocalStorageItem(dismissalKey(environment.environmentId), Schema.Boolean))
             continue;
         } catch {}
-        shown.add(environment.environmentId);
-        showPermissionNotice(router, environment);
+        shown.set(environment.environmentId, showPermissionNotice(router, environment));
       }
     },
     { immediate: true },
   );
+  const stopWithdrawing = appAtomRegistry.subscribe(
+    unscopedEnvironmentIdsAtom,
+    (environmentIds) => {
+      const present = new Set(environmentIds);
+      for (const [environmentId, withdraw] of shown) {
+        if (present.has(environmentId)) continue;
+        shown.delete(environmentId);
+        withdraw();
+      }
+    },
+  );
+  return () => {
+    stopShowing();
+    stopWithdrawing();
+  };
 }

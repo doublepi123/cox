@@ -224,8 +224,8 @@ function PullRequestFilterRadioGroup<Value extends string>({
           <SharedTooltipTrigger
             key={option.value}
             render={item}
-            side="top"
             label={option.unavailable}
+            disabled={false}
           />
         );
       })}

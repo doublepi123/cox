@@ -22,6 +22,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "side-chat",
+  "subagents",
   "workflow-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
@@ -74,6 +75,7 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
+  | { id: "subagents"; kind: "subagents" }
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
       id: `workflow-run:${string}`;
@@ -109,6 +111,7 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
+  proactiveSubagentsKey?: string;
 }
 
 export interface ThreadPanelVisibility {
@@ -132,6 +135,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     request:
       | Extract<RightPanelSurface, { kind: "pull-request" | "pull-requests" }>
+      | { kind: "subagents"; key: string }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
     activateExisting?: boolean,
@@ -269,6 +273,8 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
+    case "subagents":
+      return { id: "subagents", kind };
   }
 };
 
@@ -406,7 +412,8 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
-    next.proactiveDiffTurnId === undefined
+    next.proactiveDiffTurnId === undefined &&
+    next.proactiveSubagentsKey === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -508,21 +515,35 @@ const userActionOnThread = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
-): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
-  userActionRevisionByThreadKey: {
-    ...state.userActionRevisionByThreadKey,
-    [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
-  },
-  ...(closesView
-    ? {
-        closeRevisionByThreadKey: {
-          ...state.closeRevisionByThreadKey,
-          [threadKey]: (state.closeRevisionByThreadKey[threadKey] ?? 0) + 1,
-        },
-      }
-    : {}),
-});
+): Partial<RightPanelStoreState> => {
+  const updated = updateThread(state, threadKey, updater);
+  const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  const threadPanelVisibilityByThreadKey =
+    nextThread.isOpen && !closesView
+      ? updateThreadPanelVisibilityMap(
+          updated.threadPanelVisibilityByThreadKey,
+          threadKey,
+          (visibility) =>
+            visibility.popoverOpen ? { ...visibility, popoverOpen: false } : visibility,
+        )
+      : updated.threadPanelVisibilityByThreadKey;
+  return {
+    byThreadKey: updated.byThreadKey,
+    threadPanelVisibilityByThreadKey,
+    userActionRevisionByThreadKey: {
+      ...state.userActionRevisionByThreadKey,
+      [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
+    },
+    ...(closesView
+      ? {
+          closeRevisionByThreadKey: {
+            ...state.closeRevisionByThreadKey,
+            [threadKey]: (state.closeRevisionByThreadKey[threadKey] ?? 0) + 1,
+          },
+        }
+      : {}),
+  };
+};
 
 const withoutTerminal = (
   current: ThreadRightPanelState,
@@ -760,6 +781,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
+                  ...(typeof validThreadState?.proactiveSubagentsKey === "string"
+                    ? { proactiveSubagentsKey: validThreadState.proactiveSubagentsKey }
+                    : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                 },
               ];
@@ -786,6 +810,23 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
 
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
 let lastFileRevealRequestId = 0;
+
+function subagentsKeyIds(key: string | undefined): string[] {
+  if (!key) return [];
+  return key.split(",").filter((id) => id.length > 0);
+}
+
+function subagentsKeyAlreadySeen(seenKey: string | undefined, nextKey: string): boolean {
+  const nextIds = subagentsKeyIds(nextKey);
+  if (nextIds.length === 0) return true;
+  const seenIds = new Set(subagentsKeyIds(seenKey));
+  return nextIds.every((id) => seenIds.has(id));
+}
+
+function mergeSubagentsKeys(seenKey: string | undefined, nextKey: string): string {
+  const merged = new Set([...subagentsKeyIds(seenKey), ...subagentsKeyIds(nextKey)]);
+  return [...merged].sort().join(",");
+}
 
 export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
@@ -833,6 +874,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return automaticUpdate(state, threadKey, (thread) => ({
               ...(opened ? upsertSurface(thread, singletonSurface("diff")) : thread),
               proactiveDiffTurnId: request.turnId,
+            }));
+          }
+          if (request.kind === "subagents") {
+            const current = selectThreadRightPanelState(state.byThreadKey, ref);
+            if (subagentsKeyAlreadySeen(current.proactiveSubagentsKey, request.key)) return state;
+            const alreadyInSurfaces =
+              !activateExisting &&
+              current.isOpen &&
+              current.surfaces.some((entry) => entry.id === "subagents");
+            opened =
+              (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
+                expectedUserActionRevision && !alreadyInSurfaces;
+            // Record the union of offered ids even when refused, so an omitted child shrinking the key does not reopen.
+            return automaticUpdate(state, threadKey, (thread) => ({
+              ...(opened ? upsertSurface(thread, singletonSurface("subagents")) : thread),
+              proactiveSubagentsKey: mergeSubagentsKeys(thread.proactiveSubagentsKey, request.key),
             }));
           }
           if (

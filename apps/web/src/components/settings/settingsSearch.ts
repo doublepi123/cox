@@ -636,9 +636,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
-    title: "Open pull requests and changes panels proactively",
+    title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",
-    searchTerms: ["proactive automatically open diff pull request pr right panel agent completion"],
+    searchTerms: [
+      msg(
+        "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+      ),
+    ],
   },
   {
     id: "skills-in-slash-menu",

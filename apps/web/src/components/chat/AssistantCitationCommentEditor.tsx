@@ -1,20 +1,26 @@
 import { useTranslation } from "../../i18n";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
-import { useState, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { textDirection } from "~/textDirection";
 
 import { Button } from "../ui/button";
+import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
+
+export type AssistantCitationCommentEditorHandle = { confirmDiscard: () => boolean };
 
 export function AssistantCitationCommentEditor({
   citation,
   inputRef,
+  editorRef,
   onSubmit,
   onSubmitAndSend,
   onCancel,
   onDraftChange,
 }: {
   citation: AssistantCitation;
-  inputRef?: Ref<HTMLTextAreaElement>;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  editorRef?: Ref<AssistantCitationCommentEditorHandle>;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -22,6 +28,24 @@ export function AssistantCitationCommentEditor({
 }) {
   const { t } = useTranslation();
   const [comment, setComment] = useState(citation.comment ?? "");
+  const localInputRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = inputRef ?? localInputRef;
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const confirmDiscard = () => {
+    if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
+    flushSync(() => setConfirmingDiscard(true));
+    keepEditingRef.current?.focus();
+    return true;
+  };
+  useImperativeHandle(editorRef, () => ({ confirmDiscard }));
+  const cancel = () => {
+    if (!confirmDiscard()) onCancel();
+  };
+  const keepEditing = () => {
+    flushSync(() => setConfirmingDiscard(false));
+    textareaRef.current?.focus();
+  };
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const submit = () => {
     if (!commentTooLong) onSubmit(comment);
@@ -43,12 +67,13 @@ export function AssistantCitationCommentEditor({
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
-          onCancel();
+          if (confirmingDiscard) keepEditing();
+          else cancel();
         }
       }}
     >
       <textarea
-        ref={inputRef}
+        ref={textareaRef}
         aria-label={t("Comment on selected text")}
         aria-description="Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line."
         aria-invalid={commentTooLong || undefined}
@@ -58,6 +83,7 @@ export function AssistantCitationCommentEditor({
         className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
         value={comment}
         onChange={(event) => {
+          setConfirmingDiscard(false);
           setComment(event.currentTarget.value);
           onDraftChange?.(event.currentTarget.value);
         }}
@@ -86,22 +112,38 @@ export function AssistantCitationCommentEditor({
         </p>
       ) : null}
       <div className="mt-2 flex items-center justify-end gap-2">
-        <Button
-          variant="outline"
-          size="xs"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={onCancel}
-        >
-          {t("Cancel")}
-        </Button>
-        <Button
-          size="xs"
-          disabled={commentTooLong}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={submit}
-        >
-          {commentTooLong ? "Shorten comment" : t("Save")}
-        </Button>
+        {confirmingDiscard ? (
+          <>
+            <p role="status" className="me-auto text-xs text-muted-foreground">
+              {t("Discard your comment?")}
+            </p>
+            <Button variant="destructive-outline" size="xs" onClick={onCancel}>
+              {t("Discard")}
+            </Button>
+            <Button ref={keepEditingRef} size="xs" onClick={keepEditing}>
+              {t("Keep editing")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              variant="outline"
+              size="xs"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={cancel}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              size="xs"
+              disabled={commentTooLong}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={submit}
+            >
+              {commentTooLong ? "Shorten comment" : t("Save")}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

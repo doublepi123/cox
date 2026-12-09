@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   formatCpuTime,
+  formatCpuPercent,
   formatSamplingStatus,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
@@ -79,5 +80,13 @@ describe("formatSamplingStatus", () => {
       "Sampling every 500 ms",
       "Sampling every 2 seconds",
     ]);
+  });
+});
+
+describe("formatCpuPercent", () => {
+  it("formats CPU with the locale separator and fixed rounding", () => {
+    expect(formatCpuPercent(12.34, "de")).toBe("12,3");
+    expect(formatCpuPercent(0.15, "en")).toBe((0.15).toFixed(1));
+    expect(formatCpuPercent(1234.56, "en")).toBe("1234.6");
   });
 });

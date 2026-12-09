@@ -136,10 +136,10 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
+  isLocalEditorFileHref,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   rewriteMarkdownFileUriHref,
-  isLocalEditorFileHref,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 import {
@@ -327,6 +327,7 @@ function CodexArtifactTemplateCard(props: {
   );
 }
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
+
 function orderedListGutterStyle(
   itemValues: ReadonlyArray<unknown>,
   start: unknown,
@@ -390,6 +391,7 @@ function normalizeMarkdownLinkHrefKey(href: string): string {
     ? rewrittenHref.replaceAll("\\", "/")
     : rewrittenHref;
 }
+
 /** A component per element, with the hast node it renders, as react-markdown typed them. */
 type MarkdownComponents = {
   [Tag in keyof React.JSX.IntrinsicElements]?: React.ComponentType<
@@ -1218,6 +1220,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
+            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
           })
         : null;
       const isSameDocumentLink = href?.startsWith("#") ?? false;

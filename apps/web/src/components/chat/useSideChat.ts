@@ -110,7 +110,7 @@ export function useSideChat(input: {
           ? readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId))
           : null;
       if (existing !== null && sideChatHasStarted(existing)) {
-        return start(threadRef, prompt, isolated, false);
+        return start(threadRef, prompt, isolated, false, leaveUnsent);
       }
       reportFailure(fork, "Could not start a side chat.");
       return false;
@@ -184,6 +184,10 @@ export function useSideChat(input: {
           ? open(messageOrPrompt, isolated)
           : begin(messageOrPrompt ? { message: messageOrPrompt } : {}),
     ),
-    openDraft: useStableCallback((draft: string) => begin({ draft })),
+    openDraft: useStableCallback((draft: string) => {
+      if (!input.threadRef || pendingRef.current) return false;
+      void begin({ draft });
+      return true;
+    }),
   };
 }

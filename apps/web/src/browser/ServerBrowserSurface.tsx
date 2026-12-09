@@ -287,17 +287,24 @@ export function ServerBrowserSurface(props: {
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+  const [uploadingChooser, setUploadingChooser] = useState<PreviewStreamFileChooser | null>(null);
+  const fileChooserBusy = fileChooser !== null && uploadingChooser === fileChooser;
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
-    if (!chooser) return;
-    setFileChooser(null);
-    void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: "Could not send the files to the page",
-        description: cause instanceof Error ? cause.message : undefined,
-      }),
-    );
+    if (!chooser || fileChooserBusy) return;
+    setUploadingChooser(chooser);
+    // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
+    void uploadPreviewStreamFiles(chooser, files)
+      .then(
+        () => setFileChooser((current) => (current === chooser ? null : current)),
+        (cause: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: t("Could not send the files to the page"),
+            description: cause instanceof Error ? cause.message : undefined,
+          }),
+      )
+      .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
   };
   const unauthorizedRef = useRef(0);
   const [accessDenied, setAccessDenied] = useState(false);
@@ -1133,11 +1140,20 @@ export function ServerBrowserSurface(props: {
               }}
             />
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => answerFileChooser([])}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={fileChooserBusy}
+                onClick={() => answerFileChooser([])}
+              >
                 {t("Cancel")}
               </Button>
-              <Button size="sm" onClick={() => fileInputRef.current?.click()}>
-                Choose {fileChooser.multiple ? "files" : "file"}
+              <Button
+                size="sm"
+                disabled={fileChooserBusy}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {fileChooser.multiple ? t("Choose files") : t("Choose file")}
               </Button>
             </div>
           </div>

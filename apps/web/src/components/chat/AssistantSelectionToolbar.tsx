@@ -4,7 +4,8 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { QuoteIcon } from "lucide-react";
+import { useTranslation } from "../../i18n";
+import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -24,11 +25,14 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onAskInSideChat,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
+  onAskInSideChat?: ((citation: AssistantCitation) => boolean) | undefined;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
 }) {
+  const { t } = useTranslation();
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     placement: Pick<
@@ -193,13 +197,26 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
+  const askInSideChat = () => {
+    if (tooLong || !onAskInSideChat?.(selection.citation)) return;
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label="Selection actions"
-      className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1"
       style={{ left: 0, top: 0 }}
+      onPointerDown={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          dismiss();
+        }
+      }}
     >
       <Button
         type="button"
@@ -207,19 +224,17 @@ export function AssistantSelectionToolbar({
         variant="glass"
         disabled={tooLong}
         aria-label={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
-        onPointerDown={(event) => event.preventDefault()}
         onClick={cite}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            dismiss();
-          }
-        }}
       >
         <QuoteIcon aria-hidden="true" className="size-3.5" />
         {tooLong ? "Shorten selection" : "Cite"}
       </Button>
+      {onAskInSideChat ? (
+        <Button type="button" size="xs" variant="glass" disabled={tooLong} onClick={askInSideChat}>
+          <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
+          {t("Ask in side chat")}
+        </Button>
+      ) : null}
     </div>,
     document.body,
   );

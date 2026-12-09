@@ -9,8 +9,6 @@ import { ORCHESTRATION_V2_WS_METHODS, ProjectId, ThreadId } from "@t3tools/contr
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
-import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

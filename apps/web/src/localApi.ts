@@ -23,7 +23,14 @@ export function createLocalApi(): LocalApi {
         if (!["http:", "https:", "mailto:"].includes(parsed.protocol)) {
           throw new Error("Unsupported external link protocol.");
         }
-        window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+        const opened = window.open("", "_blank");
+        if (!opened) throw new Error("Unable to open link.");
+        opened.opener = null;
+        const link = opened.document.createElement("a");
+        link.href = parsed.toString();
+        link.rel = "noreferrer";
+        opened.document.body.append(link);
+        link.click();
       },
     },
     contextMenu: {

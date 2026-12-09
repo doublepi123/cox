@@ -1,5 +1,10 @@
 import { useSyncLayout } from "@legendapp/list/react";
 import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
+import {
+  sideThreadOpenIntentOf,
+  type SideThreadOpenIntent,
+} from "@t3tools/client-runtime/side-thread";
+import { isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "../../i18n";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -13,6 +18,7 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Link } from "@tanstack/react-router";
@@ -678,7 +684,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               aria-label={t("Open subagent thread")}
               onClick={(event) => {
                 event.stopPropagation();
-                ctx.onOpenThread(notifiedSubagentThreadId);
+                const openThread: (
+                  threadId: ThreadId,
+                  environmentId?: EnvironmentId,
+                  intent?: SideThreadOpenIntent,
+                ) => void = ctx.onOpenThread;
+                openThread(
+                  notifiedSubagentThreadId,
+                  undefined,
+                  sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
+                );
               }}
               onKeyDown={stopRowToggle}
             >

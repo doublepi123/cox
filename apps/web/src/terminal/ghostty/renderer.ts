@@ -176,6 +176,25 @@ function fillGhosttyRunText(
   }
 }
 
+const NO_LINES = { strikethrough: false, overline: false } as const;
+
+// Draws in the current fill style, so a block cursor can redraw them in its text colour.
+function fillCellDecorations(
+  context: CanvasRenderingContext2D,
+  cell: Pick<GhosttyCell, "strikethrough" | "overline">,
+  underline: boolean,
+  left: number,
+  top: number,
+  width: number,
+  metrics: GhosttyCellMetrics,
+): void {
+  if (underline) context.fillRect(left, top + metrics.height - 2, width, 1);
+  if (cell.strikethrough) {
+    context.fillRect(left, top + Math.floor(metrics.height * 0.55), width, 1);
+  }
+  if (cell.overline) context.fillRect(left, top + 1, width, 1);
+}
+
 function fontForCell(cell: GhosttyCell, fontSize: number, fontFamily: string): string {
   const style = cell.italic ? "italic" : "normal";
   const weight = cell.bold ? "700" : "400";
@@ -211,22 +230,6 @@ export function terminalGridSize(
     cols: Math.max(1, Math.floor((width - padding * 2) / metrics.width)),
     rows: Math.max(1, Math.floor((height - padding * 2) / metrics.height)),
   };
-}
-
-function fillCellDecorations(
-  context: CanvasRenderingContext2D,
-  cell: GhosttyCell,
-  underline: boolean,
-  left: number,
-  top: number,
-  width: number,
-  metrics: GhosttyCellMetrics,
-): void {
-  if (underline) context.fillRect(left, top + metrics.height - 2, width, 1);
-  if (cell.strikethrough) {
-    context.fillRect(left, top + Math.floor(metrics.height * 0.55), width, 1);
-  }
-  if (cell.overline) context.fillRect(left, top + 1, width, 1);
 }
 
 export function renderGhosttySnapshot(options: {
@@ -390,12 +393,17 @@ export function renderGhosttySnapshot(options: {
         (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
       if (!cell || cell.invisible) continue;
       if (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink) continue;
-      context.fillStyle = cssColor(cell.foreground);
       const left = padding + column * metrics.width;
+      const underline = cell.underline || hoveredLink;
+      if (underline && cell.underlineColor) {
+        context.fillStyle = cssColor(cell.underlineColor);
+        fillCellDecorations(context, NO_LINES, true, left, top, metrics.width, metrics);
+      }
+      context.fillStyle = cssColor(cell.foreground);
       fillCellDecorations(
         context,
         cell,
-        cell.underline || hoveredLink,
+        underline && !cell.underlineColor,
         left,
         top,
         metrics.width,

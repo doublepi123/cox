@@ -1,4 +1,9 @@
 import {
+  sideThreadOpenIntentOf,
+  type SideThreadOpenIntent,
+} from "@t3tools/client-runtime/side-thread";
+import { isMacPlatform } from "~/lib/utils";
+import {
   type EnvironmentId,
   type OrchestrationV2PendingBackgroundTask,
   type ThreadId,
@@ -29,7 +34,11 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
   readonly lineLabel: string | undefined;
 }) {
   const { t } = useTranslation();
@@ -129,9 +138,13 @@ export function BackgroundWorkDetails(props: {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
+                      onClick={(event) => {
                         setOpen(false);
-                        props.onOpenThread(childThreadId);
+                        props.onOpenThread(
+                          childThreadId,
+                          undefined,
+                          sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
+                        );
                       }}
                     >
                       {t("Open subagent")}
@@ -140,9 +153,13 @@ export function BackgroundWorkDetails(props: {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
+                      onClick={(event) => {
                         setOpen(false);
-                        props.onOpenThread(remoteChild.threadId);
+                        props.onOpenThread(
+                          remoteChild.threadId,
+                          remoteChild.environmentId,
+                          sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
+                        );
                       }}
                     >
                       {t("Open subagent")}

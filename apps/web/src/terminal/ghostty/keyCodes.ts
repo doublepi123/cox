@@ -225,24 +225,7 @@ export interface GhosttyKeyboardLayoutMap {
   get(code: string): string | undefined;
 }
 
-let keyboardLayoutMapPromise: Promise<GhosttyKeyboardLayoutMap | undefined> | undefined;
-
-export function loadGhosttyKeyboardLayoutMap(): Promise<GhosttyKeyboardLayoutMap | undefined> {
-  if (keyboardLayoutMapPromise) return keyboardLayoutMapPromise;
-  const browserNavigator = globalThis.navigator as
-    | (Navigator & {
-        readonly keyboard?: {
-          getLayoutMap(): Promise<GhosttyKeyboardLayoutMap>;
-        };
-      })
-    | undefined;
-  const keyboard = browserNavigator?.keyboard;
-  const promise = keyboard?.getLayoutMap().catch(() => undefined) ?? Promise.resolve(undefined);
-  keyboardLayoutMapPromise = promise;
-  return promise;
-}
-
-// Browsers omit consumed modifiers; treat Shift as consumed for unchorded characters.
+// Browsers omit consumed modifiers; macOS Option composes layout characters too.
 export function ghosttyConsumedMods(
   event: Pick<KeyboardEvent, "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
   platform = navigator.platform,

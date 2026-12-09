@@ -244,9 +244,15 @@ function Children({ className, render, ...props }: useRender.ComponentProps<"div
   });
 }
 
-function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollArea>) {
+function Scroll({
+  children,
+  preset = "banner",
+  ...props
+}: Omit<ComponentProps<typeof ScrollArea>, "className" | "preset"> & {
+  preset?: "banner" | "banner-stash" | "banner-input" | "banner-activity";
+}) {
   return (
-    <ScrollArea radius="none" scrollFade preset="banner" className={className} {...props}>
+    <ScrollArea radius="none" scrollFade preset={preset} {...props}>
       <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
     </ScrollArea>
   );

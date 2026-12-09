@@ -92,6 +92,12 @@ describe("chat canvas layout", () => {
     });
     expect(result.chat).toMatchObject({ left: 48, width: 641 });
     expectClear(result);
+    const at = (width: number, x: number) =>
+      resolve(width, { ...preview, width: 240, position: { x, y: 200 } });
+    expect(at(953, 12).chat).toEqual({ left: 264, width: 641, insetStart: 216, insetEnd: 0 });
+    expectClear(at(953, 12));
+    expect(at(953, 300).chat).toEqual({ left: 265, width: 640, insetStart: 217, insetEnd: 0 });
+    expect(at(1600, 12).chat).toEqual(resolve(1600, null).chat);
   });
 
   it.each([1012, 1040, 1100])(
@@ -485,5 +491,14 @@ describe("workspace card beside chat", () => {
       expect(chat.width).toBeGreaterThanOrEqual(640);
       expect(card.x - chat.left - chat.width).toBeGreaterThanOrEqual(32);
     }
+  });
+  it("keeps chat inside its lane beside a resized preview on the left", () => {
+    const player = { ...preview, width: 240, position: { x: 12, y: 200 } };
+    expect(withCard(1228, player).chat).toEqual({
+      left: 264,
+      width: 640,
+      insetStart: 216,
+      insetEnd: 276,
+    });
   });
 });

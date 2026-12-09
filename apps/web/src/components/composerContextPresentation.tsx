@@ -5,6 +5,7 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import type {
   ChatAttachment,
   ComposerContextId,
@@ -329,12 +330,15 @@ function FileContextChip(props: {
 
 function PullRequestContextChip(props: { record: ReviewCommentContext; kind: ContextChipKind }) {
   const actions = use(ComposerContextActionsContext);
+  const { activeThread, activeDraftThread } = useHandleNewThread();
+  const thread = activeThread ?? activeDraftThread;
   const metadata = props.record.pullRequest;
   if (metadata === undefined) return null;
   return (
     <PullRequestChip
       metadata={metadata}
       environmentId={actions.environmentId}
+      projectId={thread?.environmentId === actions.environmentId ? thread.projectId : undefined}
       label={reviewCommentContextLabel(props.record)}
       kindLabel={pullRequestContextKindLabel(props.record)}
       kind={props.kind}

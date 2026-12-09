@@ -48,6 +48,16 @@ import { downloadPreviewCapture } from "../browser/previewCaptureDownload";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import {
+  filterNonRolledBackSubagentShells,
+  hasAnyThreadSubagents,
+  partitionProjectionSubagents,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  deriveProactiveSubagentsKey,
+  hasActiveFamilySubagents,
+} from "./chat/threadSubagentsPanel.logic";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -293,7 +303,9 @@ import {
   useThreadError,
   useThreadStatus,
   useThreadHistory,
+  useDescendantSubagentShells,
   useQuietThreadShell,
+  useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -409,6 +421,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import {
@@ -929,7 +942,24 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
-  const activeThread = isServerThread ? serverThread : localDraftThread;
+  const serverThreadProviders = serverThread
+    ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
+    : [];
+  const serverThreadModelSelection = serverThread
+    ? resolveUnstartedThreadModelSelection(serverThread, serverThreadProviders, () =>
+        resolveProjectDefaultProviderModelSelection(
+          serverThreadProviders.filter((provider) => provider.installed),
+          settings,
+          serverThread.projectId,
+        ),
+      )
+    : null;
+  const activeThread =
+    serverThread && serverThreadModelSelection
+      ? serverThreadModelSelection === serverThread.modelSelection
+        ? serverThread
+        : { ...serverThread, modelSelection: serverThreadModelSelection }
+      : localDraftThread;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -2210,6 +2240,59 @@ export default function ChatView(props: ChatViewProps) {
   const visiblePullRequestCount = visiblePullRequests.length;
   const pullRequestsSurfaceAvailable =
     isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
+  const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
+    partitionProjectionSubagents(serverProjection);
+  const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
+    task.kind === "subagent" ? [task] : [],
+  );
+  const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
+  const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
+  const childSubagentShells = filterNonRolledBackSubagentShells(
+    rawChildSubagentShells,
+    rolledBackOnlyChildThreadIds,
+  );
+  const reopenedRemoteTasks = useReopenedRemoteTasks(subagentsOwnerRef);
+  const hasActiveSubagents = hasActiveFamilySubagents({
+    projectedSubagents,
+    pendingSubagentTasks,
+    runningSubagentCount: activeThreadShell?.runningSubagentCount ?? 0,
+    childSubagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+  });
+  const subagentsSurfaceAvailable =
+    isServerThread &&
+    activeThreadId !== null &&
+    (pendingSubagentTasks.length > 0 ||
+      (activeThreadShell?.runningSubagentCount ?? 0) > 0 ||
+      hasAnyThreadSubagents({
+        currentThreadId: activeThreadId,
+        projection: serverProjection,
+        shells: childSubagentShells,
+      }));
+  const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
+    (acc, shell) => {
+      if (acc === "approval") return acc;
+      const kind = subagentRequest(shell);
+      return kind === "approval" ? "approval" : (acc ?? kind);
+    },
+    null,
+  );
+  const subagentsTabStatus =
+    childSubagentPendingRequest === "approval"
+      ? ("approval" as const)
+      : childSubagentPendingRequest === "user_input"
+        ? ("user_input" as const)
+        : hasActiveSubagents
+          ? ("running" as const)
+          : null;
+  const proactiveSubagents =
+    isServerThread && !embedded
+      ? deriveProactiveSubagentsKey({
+          subagents: projectedSubagents,
+          childSubagentShells,
+          reopenedRemoteTaskIds: reopenedRemoteTasks,
+        })
+      : { key: null, activeKey: null };
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
   const activeProjectRepository = sourceControlClients.repositorySelector(
@@ -2253,6 +2336,9 @@ export default function ChatView(props: ChatViewProps) {
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
     visiblePullRequestCount,
+    subagentsKey: proactiveSubagents.key,
+    activeSubagentsKey: proactiveSubagents.activeKey,
+    hasActiveSubagents,
     onDiffPanelOpen,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
@@ -2610,6 +2696,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     closePreviewPanelWithoutFloatingStable,
+    addSubagentsSurfaceStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
     createBrowserSurfaceStable,
@@ -2642,6 +2729,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
+    subagentsSurfaceAvailable,
     gitCwd,
     activeProjectCwd,
     explicitDiffOpenRef,
@@ -2707,6 +2795,10 @@ export default function ChatView(props: ChatViewProps) {
       (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0),
   );
   const pendingHandoffSelection = composerSelectedModelSelection ?? activeThread?.modelSelection;
+  const freshSessionAvailable =
+    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
+  const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>
       entry.instanceId === pendingHandoffSelection?.instanceId &&
@@ -2717,6 +2809,7 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
+    freshSessionPending,
   );
   const compactThreadUnavailable =
     !canOperateThread ||
@@ -2776,14 +2869,11 @@ export default function ChatView(props: ChatViewProps) {
       return next;
     });
   };
-  const freshSessionAvailable =
-    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
   const freshSessionCommandAvailable =
     freshSessionAvailable &&
     activePendingApproval === null &&
     pendingUserInputs.length === 0 &&
     !queuedRunEdit.isEditing;
-  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const toggleKeepFullHistory = () => setKeepFullHistory(routeThreadKey, !keepFullHistory);
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
@@ -3157,6 +3247,9 @@ export default function ChatView(props: ChatViewProps) {
   const computerTaskAvailable = serverConfig?.environment.capabilities.isolatedSideChats === true;
   const sendSideChatStable = useStableCallback((prompt: string, isolated?: boolean) =>
     sideChat.open(prompt, isolated),
+  );
+  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
+    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -3854,6 +3947,7 @@ export default function ChatView(props: ChatViewProps) {
                 citationRequest={citationRequest}
                 citationHistory={citationHistory}
                 onCiteAssistantText={citeAssistantTextStable}
+                onAskAssistantTextInSideChat={sideChat.available ? askInSideChatStable : undefined}
                 {...(activeProject
                   ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                   : {})}
@@ -4449,6 +4543,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
+          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -4456,6 +4551,8 @@ export default function ChatView(props: ChatViewProps) {
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={pullRequestsSurfaceAvailable}
+          subagentsAvailable={subagentsSurfaceAvailable}
+          subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

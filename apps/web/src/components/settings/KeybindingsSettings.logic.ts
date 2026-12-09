@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
@@ -359,15 +360,11 @@ export function commandMatchesQuery(
   query: string,
   resolve: (message: string) => string = (message) => message,
 ): boolean {
-  const normalizedQuery = normalizeSearchText(query);
+  const normalizedQuery = foldSearchText(query);
   return (
-    normalizeSearchText(String(command)).includes(normalizedQuery) ||
-    normalizeSearchText(resolve(commandLabel(command))).includes(normalizedQuery)
+    foldSearchText(String(command)).includes(normalizedQuery) ||
+    foldSearchText(resolve(commandLabel(command))).includes(normalizedQuery)
   );
-}
-
-function normalizeSearchText(value: string): string {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 export function filterKeybindingRows(
@@ -375,7 +372,7 @@ export function filterKeybindingRows(
   query: string,
   translateMessage?: (message: string) => string,
 ): ReadonlyArray<KeybindingRow> {
-  const normalizedQuery = normalizeSearchText(query.trim());
+  const normalizedQuery = foldSearchText(query.trim());
   if (normalizedQuery.length === 0) return rows;
   return rows.filter((row) => {
     return (
@@ -383,9 +380,9 @@ export function filterKeybindingRows(
       row.key.toLowerCase().includes(normalizedQuery) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
-      normalizeSearchText(row.source).includes(normalizedQuery) ||
+      foldSearchText(row.source).includes(normalizedQuery) ||
       (row.source !== "Default" &&
-        normalizeSearchText(translateMessage?.(row.source) ?? "").includes(normalizedQuery))
+        foldSearchText(translateMessage?.(row.source) ?? "").includes(normalizedQuery))
     );
   });
 }

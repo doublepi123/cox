@@ -6,6 +6,7 @@ import { useState } from "react";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
@@ -13,11 +14,10 @@ import { readableFailure } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 
 function matches(candidate: PullRequestLabelCandidate, query: string): boolean {
-  if (query.length === 0) return true;
-  const needle = query.toLowerCase();
+  const foldedQuery = foldSearchText(query.trim());
   return (
-    candidate.name.toLowerCase().includes(needle) ||
-    (candidate.description ?? "").toLowerCase().includes(needle)
+    foldedQuery.length === 0 ||
+    foldSearchText(candidate.name + " " + (candidate.description ?? "")).includes(foldedQuery)
   );
 }
 
@@ -41,8 +41,8 @@ export function PullRequestLabelPicker({
     reportFailure: false,
   });
 
-  const candidates = (candidatesQuery.data?.candidates ?? []).filter((entry) =>
-    matches(entry, query),
+  const candidates = (candidatesQuery.data?.candidates ?? []).filter((candidate) =>
+    matches(candidate, query),
   );
 
   const toggle = async (candidate: PullRequestLabelCandidate) => {

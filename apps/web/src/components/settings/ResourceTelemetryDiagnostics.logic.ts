@@ -1,3 +1,4 @@
+import { formatFixed } from "../../lib/formatBytes";
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
 import { translateCurrent } from "../../i18n";
 
@@ -59,6 +60,10 @@ export function resourceHistoryCpuScaleMax(
   buckets: ReadonlyArray<{ readonly avgCpuPercent: number }>,
 ): number {
   return Math.max(1, ...buckets.map((bucket) => bucket.avgCpuPercent));
+}
+
+export function formatCpuPercent(value: number, locale?: string): string {
+  return formatFixed(Number(value.toFixed(1)), 1, locale);
 }
 
 export function formatCpuTime(seconds: number): string {

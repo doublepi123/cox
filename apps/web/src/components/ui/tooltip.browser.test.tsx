@@ -551,3 +551,20 @@ it("keeps a shared hover card open during diagonal travel across a lower sibling
   await userEvent.click(bottomLink);
   expect(onSelectBottom).toHaveBeenCalledOnce();
 });
+
+it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="Unavailable on another environment"
+        disabled={false}
+        render={<div role="option" aria-disabled="true" {...({ disabled: true } as object)} />}
+      >
+        Disabled item
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
+  await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
+});

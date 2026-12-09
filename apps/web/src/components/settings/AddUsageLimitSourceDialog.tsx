@@ -41,7 +41,10 @@ export function AddUsageLimitSourceDialog({
   const [managementKey, setManagementKey] = useState("");
   const trimmedUrl = url.trim();
   const http = kind === "http";
-  const endpoint = URL.parse(trimmedUrl);
+  let endpoint: URL | null = null;
+  try {
+    endpoint = new URL(trimmedUrl);
+  } catch {}
   const canSave = http
     ? endpoint !== null &&
       /^https?:$/.test(endpoint.protocol) &&

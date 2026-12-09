@@ -1,3 +1,4 @@
+import { formatCpuPercent } from "./ResourceTelemetryDiagnostics.logic";
 import { formatProcessName, formatShortProcessName } from "./DiagnosticsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { translateCurrent, useTranslation } from "../../i18n";
@@ -370,7 +371,7 @@ function ProcessDiagnosticsTable({
                   />
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.rssBytes)}
@@ -480,8 +481,8 @@ function ProcessResourceHistoryChart({
                   <div className="relative h-full w-full">
                     <span className="sr-only">
                       {t("Average CPU {average}%, peak CPU {peak}%", {
-                        average: bucket.avgCpuPercent.toFixed(1),
-                        peak: bucket.maxCpuPercent.toFixed(1),
+                        average: formatCpuPercent(bucket.avgCpuPercent),
+                        peak: formatCpuPercent(bucket.maxCpuPercent),
                       })}
                     </span>
                     <div
@@ -498,8 +499,8 @@ function ProcessResourceHistoryChart({
               side="top"
               label={
                 <>
-                  {t("Avg")} {bucket.avgCpuPercent.toFixed(1)}
-                  {t("%, peak")} {bucket.maxCpuPercent.toFixed(1)}%
+                  {t("Avg")} {formatCpuPercent(bucket.avgCpuPercent)}
+                  {t("%, peak")} {formatCpuPercent(bucket.maxCpuPercent)}%
                 </>
               }
             />
@@ -602,13 +603,13 @@ function ProcessResourceHistoryTable({
                   {formatCpuTime(process.cpuSecondsApprox)}
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.currentCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.currentCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.avgCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.avgCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.maxRssBytes)}
@@ -927,7 +928,7 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label="CPU"
-            value={processData ? `${processData.totalCpuPercent.toFixed(1)}%` : "..."}
+            value={processData ? `${formatCpuPercent(processData.totalCpuPercent)}%` : "..."}
             tooltip={t(
               "Total CPU across live child processes of the current server process. Parent processes are not included.",
             )}

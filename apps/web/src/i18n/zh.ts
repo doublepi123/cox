@@ -1,4 +1,16 @@
 export const zh = {
+  "Could not send the files to the page": "无法将文件发送到页面",
+  "{additions} additions, {deletions} deletions": "新增 {additions} 行，删除 {deletions} 行",
+  "Open subagents, pull requests, and changes panels proactively":
+    "自动打开子 Agent、拉取请求和变更面板",
+  "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.":
+    "优先打开活跃的子 Agent 和关联的拉取请求。否则，当编辑至少 3 个文件或 50 行时打开变更面板。",
+  "Show subagents": "显示子 Agent",
+  "Ask in side chat": "在侧边聊天中提问",
+  "Discard your comment?": "放弃这条评论？",
+  "Keep editing": "继续编辑",
+  "Don't ask again": "不再询问",
+  "Don't ask to sign in to {server} again": "不再提示登录 {server}",
   "Find in file": "在文件中查找",
   Notes: "笔记",
   Reference: "参考资料",

@@ -1,10 +1,15 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
+import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import {
   composerDraftHasUserContent,
   type DraftId,
@@ -41,6 +46,14 @@ export function moveDraftToProject(
     return false;
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
+  if (session.environmentId !== project.environmentId) {
+    const previous = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
+    const next = scopedThreadKey(scopeThreadRef(project.environmentId, session.threadId));
+    appAtomRegistry.set(
+      draftFanoutSelectionsAtom(next),
+      appAtomRegistry.get(draftFanoutSelectionsAtom(previous)),
+    );
+  }
   store.setLogicalProjectDraftThreadId(
     logicalProjectKey ??
       deriveLogicalProjectKeyFromSettings(

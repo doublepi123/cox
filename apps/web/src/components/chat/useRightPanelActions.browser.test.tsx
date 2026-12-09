@@ -30,6 +30,7 @@ function TogglePanel() {
     rightPanelMaximized: false,
     supportsPullRequests: false,
     pullRequestsSurfaceAvailable: false,
+    subagentsSurfaceAvailable: false,
     gitCwd: null,
     activeProjectCwd: null,
     explicitDiffOpenRef: { current: null },

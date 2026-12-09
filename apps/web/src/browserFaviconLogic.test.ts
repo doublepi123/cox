@@ -7,6 +7,7 @@ import {
   faviconKey,
   faviconStorageLocation,
   isStorableFaviconDataUrl,
+  canCanonicalizeFaviconWithoutEnvironment,
   migratePersistedBrowserFaviconState,
 } from "./browserFaviconLogic";
 
@@ -26,6 +27,13 @@ describe("browser favicon logic", () => {
     );
     expect(faviconKey("env:project", "http://127.0.0.1:3000/", null)).toBe(
       faviconKey("env:project", "http://0.0.0.0:3000/", null),
+    );
+    expect(faviconKey("env:project", "http://[::]:3000/", null)).toBe(
+      faviconKey("env:project", "http://localhost:3000/", null),
+    );
+    expect(canCanonicalizeFaviconWithoutEnvironment("http://[::]:3000/")).toBe(true);
+    expect(faviconStorageLocation("env:project", "http://[::]:3000/", "192.168.64.2")).toEqual(
+      faviconStorageLocation("env:project", "http://localhost:3000/", "192.168.64.2"),
     );
     const keys = [
       faviconKey("env:a", "http://localhost:3000/", null),

@@ -1057,13 +1057,20 @@ export async function boundedArchive(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
         }
       ).internalStream("uint8array");
+      let stopped = false;
+      const stop = (cause: unknown) => {
+        stopped = true;
+        stream.pause();
+        reject(cause);
+      };
       stream
         .on("data", (chunk: Uint8Array) => {
+          // JSZip's inflater still emits the rest of the current block after pause().
+          if (stopped) return;
           total += chunk.length;
           length += chunk.length;
           if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES)) {
-            stream.pause();
-            reject(new Error("The expanded document is too large to preview safely."));
+            stop(new Error("The expanded document is too large to preview safely."));
             return;
           }
           try {
@@ -1072,8 +1079,7 @@ export async function boundedArchive(
               sections.write(decoder.decode(chunk, { stream: true }));
             }
           } catch (cause) {
-            stream.pause();
-            reject(cause);
+            stop(cause);
             return;
           }
           if (document && length > 4 * 1024 * 1024) {
@@ -1087,10 +1093,7 @@ export async function boundedArchive(
           if (input.kind === "docx" && !document && !media) {
             for (const byte of chunk) if (byte === 0x3c) wordAuxiliaryMarkup++;
             if (length > 1024 * 1024 || wordAuxiliaryMarkup > 50_000) {
-              stream.pause();
-              reject(
-                new Error("Preview limited: this Word document has too much auxiliary markup."),
-              );
+              stop(new Error("Preview limited: this Word document has too much auxiliary markup."));
               return;
             }
           }
@@ -1101,8 +1104,7 @@ export async function boundedArchive(
               (spreadsheet || media || isXmlEntry) &&
               length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
           ) {
-            stream.pause();
-            reject(new Error("The expanded document is too large to preview safely."));
+            stop(new Error("The expanded document is too large to preview safely."));
           } else chunks.push(chunk);
         })
         .on("error", reject)

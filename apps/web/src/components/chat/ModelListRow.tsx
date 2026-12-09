@@ -167,6 +167,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       side="left"
       align="center"
       label={<>{props.disabledReason}</>}
+      disabled={false}
     />
   );
 });

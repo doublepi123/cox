@@ -7,7 +7,13 @@ import {
   type VisibleSubagentInstance,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
-import { NodeId, ThreadId, type EnvironmentId, type ServerProvider } from "@t3tools/contracts";
+import {
+  NodeId,
+  ThreadId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   CheckCircleIcon,
@@ -255,20 +261,33 @@ function SubagentInstanceRow({
   );
 }
 
-export function ThreadSubagentsPanel(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
+export function ThreadSubagentsPanel(
+  props:
+    | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+    | { readonly threadRef: ScopedThreadRef },
+) {
+  const environmentId = "threadRef" in props ? props.threadRef.environmentId : props.environmentId;
+  const threadId = "threadRef" in props ? props.threadRef.threadId : props.threadId;
+  const isRightPanel = "threadRef" in props;
   const { t } = useTranslation();
-  const thread = useQuietThreadProjection(scopeThreadRef(props.environmentId, props.threadId));
-  const providers = useEnvironmentProviders().get(props.environmentId) ?? EMPTY_PROVIDERS;
+  const thread = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_PROVIDERS;
   const agents = deriveVisibleSubagentInstances(thread?.projection.subagents ?? []);
-  if (agents.length === 0) return null;
+  if (agents.length === 0) {
+    return isRightPanel ? (
+      <div
+        className="flex h-full items-center justify-center p-6 text-center text-xs text-muted-foreground"
+        data-thread-subagents-panel
+      >
+        {t("No subagents for this thread yet.")}
+      </div>
+    ) : null;
+  }
   const activeCount = agents.filter((agent) => isActiveSubagentStatus(agent.status)).length;
   const recentCount = agents.length - activeCount;
-  return (
+  const section = (
     <ThreadDetailsSection
-      headingId={`thread-details-subagents-${props.threadId}`}
+      headingId={`thread-details-subagents-${threadId}`}
       title={t(recentCount > 0 ? "Subagents" : "Active subagents")}
       data-thread-subagents-panel
       actions={
@@ -292,12 +311,17 @@ export function ThreadSubagentsPanel(props: {
           <SubagentInstanceRow
             key={agent.id}
             agent={agent}
-            environmentId={props.environmentId}
+            environmentId={environmentId}
             providers={providers}
-            threadId={props.threadId}
+            threadId={threadId}
           />
         ))}
       </ul>
     </ThreadDetailsSection>
+  );
+  return isRightPanel ? (
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto p-3">{section}</div>
+  ) : (
+    section
   );
 }

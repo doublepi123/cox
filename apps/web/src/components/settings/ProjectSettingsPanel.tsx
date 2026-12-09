@@ -16,7 +16,7 @@ import {
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { readLocalApi } from "../../localApi";
 import {
@@ -49,6 +49,7 @@ import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
+  scopeProjectSettingsGroup,
   SCRATCH_PROJECT_TITLE,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
@@ -154,12 +155,7 @@ export function ProjectSettingsPanel({
         )}
       </p>
     );
-  const scopedGroup = {
-    ...selected,
-    memberProjects: members,
-    environmentId: members[0]!.environmentId,
-    id: members[0]!.id,
-  };
+  const scopedGroup = scopeProjectSettingsGroup(selected, members);
   return (
     <ProjectDetail
       key={`${selected.projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`}
@@ -298,13 +294,23 @@ function ProjectDetail({
         projectRef,
         memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
       );
-      const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
-      if (projectDraftThread && remainingMember) {
-        draftStore.setDraftThreadContext(projectDraftThread.draftId, {
-          projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
-        });
-      } else if (projectDraftThread) {
-        draftStore.clearDraftThread(projectDraftThread.draftId);
+      for (const [id, draft] of Object.entries(
+        useComposerDraftStore.getState().draftThreadsByThreadKey,
+      )) {
+        if (
+          draft.environmentId !== member.environmentId ||
+          draft.projectId !== member.id ||
+          draft.promotedTo
+        )
+          continue;
+        const draftId = DraftId.make(id);
+        if (remainingMember) {
+          draftStore.setDraftThreadContext(draftId, {
+            projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
+          });
+        } else {
+          draftStore.clearDraftThread(draftId);
+        }
       }
       draftStore.clearProjectDraftThreadId(projectRef);
     }

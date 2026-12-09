@@ -9,6 +9,7 @@
     "dev:built": "vp build --watch",
     "build": "vp build",
     "preview": "vp preview",
+    "typecheck": "tsc --noEmit",
     "test": "vp test run --passWithNoTests --project unit --project browser",
     "bench": "vp test bench --run --project \"unit (bench)\""
   },

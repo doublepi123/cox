@@ -2,6 +2,7 @@ import { useTranslation } from "../../i18n";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -55,7 +56,12 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../../compos
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
+import {
+  useChildThreadInputs,
+  readThreadShell,
+  waitForThreadShell,
+  useServerConfigs,
+} from "../../state/entities";
 import { environmentShell } from "../../state/shell";
 import { ThreadStatusLine } from "./ThreadStatusLine";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -183,6 +189,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   } = input;
   const navigate = useNavigate();
   const router = useRouter();
+  const serverConfigs = useServerConfigs();
   const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -439,15 +446,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
   const openRelatedThreadGenerationRef = useRef(0);
-  const onOpenRelatedThread = async (threadId: ThreadId) => {
+  const onOpenRelatedThread = async (
+    threadId: ThreadId,
+    targetEnvironmentId = environmentId,
+    intent?: SideThreadOpenIntent,
+  ) => {
     const generation = ++openRelatedThreadGenerationRef.current;
-    const threadRef = scopeThreadRef(environmentId, threadId);
+    const threadRef = scopeThreadRef(targetEnvironmentId, threadId);
     const isEnvironmentLive = () =>
-      appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).status === "live";
-    // The shell can leave idle subagent children out, so absence is not deletion there: the
-    // route decides from the thread's own detail.
-    const shellOmitsChildren = serverConfig?.shellThreadFamilies === true;
-    // A just-launched child can reach this timeline before its shell syncs.
+      appAtomRegistry.get(environmentShell.stateValueAtom(targetEnvironmentId)).status === "live";
+    const shellOmitsChildren = serverConfigs.get(targetEnvironmentId)?.shellThreadFamilies === true;
     if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
       const location = router.latestLocation;
       await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
@@ -461,13 +469,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
     const shell = readThreadShell(threadRef);
     if (shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null) {
-      toastManager.add({ type: "info", title: "This thread is no longer available" });
+      toastManager.add({
+        type: "info",
+        title: translateUi("This thread is no longer available"),
+      });
       return;
     }
     openRelatedSideThread({
       thread: shell,
       threadRef,
       current: activeThread?.lineage.parentThreadId === threadId ? null : activeThreadRef,
+      ...(intent === undefined ? {} : { intent }),
       navigate: (target) =>
         void navigate({
           to: "/$environmentId/$threadId",

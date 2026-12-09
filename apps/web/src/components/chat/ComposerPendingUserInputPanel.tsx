@@ -292,7 +292,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         </ComposerBanner.Actions>
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <ComposerBanner.Scroll className="max-sm:min-h-0 max-sm:max-h-[min(55dvh,calc(var(--visual-viewport-height,100dvh)-9rem))]">
+        <ComposerBanner.Scroll preset="banner-input">
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <ChatMarkdown
               text={activeQuestion.question}

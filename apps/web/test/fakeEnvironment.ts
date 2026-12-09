@@ -82,6 +82,27 @@ const auth = {
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 let settingsOverride: Record<string, unknown> = {};
 let scratchWorkspaceRoot: string | undefined;
+export const CODEX_PROVIDER = {
+  instanceId: CODEX,
+  driver: "codex",
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-03-17T19:12:28.000Z",
+  models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+  slashCommands: [{ name: "compact", description: "Compact context" }],
+};
+export const CLAUDE_PROVIDER = {
+  ...CODEX_PROVIDER,
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: "claudeAgent",
+  models: [
+    { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false, capabilities: null },
+  ],
+};
+let providers: readonly unknown[] = [CODEX_PROVIDER];
 const buildServerConfig = (settings: Record<string, unknown> = {}): ServerConfig => ({
   ...decodeServerConfig({
     environment: descriptor,
@@ -91,20 +112,7 @@ const buildServerConfig = (settings: Record<string, unknown> = {}): ServerConfig
     keybindingsConfigPath: "/workspace/.cox/keybindings.json",
     keybindings: [],
     issues: [],
-    providers: [
-      {
-        instanceId: CODEX,
-        driver: "codex",
-        enabled: true,
-        installed: true,
-        version: "1.0.0",
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: "2026-03-17T19:12:28.000Z",
-        models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
-        slashCommands: [{ name: "compact", description: "Compact context" }],
-      },
-    ],
+    providers,
     availableEditors: [],
     observability: {
       logsDirectoryPath: "/workspace/.cox/logs",
@@ -768,6 +776,7 @@ export function installFakeEnvironment(
         readonly projects?: typeof additionalProjects;
         readonly holdConfig?: boolean;
         readonly settings?: Record<string, unknown>;
+        readonly providers?: readonly unknown[];
         readonly scratchWorkspaceRoot?: string;
       },
 ): Disposable {
@@ -778,11 +787,13 @@ export function installFakeEnvironment(
             readonly projects?: typeof additionalProjects;
             readonly holdConfig?: boolean;
             readonly settings?: Record<string, unknown>;
+            readonly providers?: readonly unknown[];
             readonly scratchWorkspaceRoot?: string;
           }
         | undefined);
   const projects = Array.isArray(projectsOrOptions) ? projectsOrOptions : (options?.projects ?? []);
   const holdConfig = options?.holdConfig === true;
+  providers = options?.providers ?? [CODEX_PROVIDER];
   settingsOverride = options?.settings ?? {};
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
@@ -819,6 +830,7 @@ export function installFakeEnvironment(
       threads = [];
       additionalProjects = [];
       configGate = null;
+      providers = [CODEX_PROVIDER];
       settingsOverride = {};
       scratchWorkspaceRoot = undefined;
     },

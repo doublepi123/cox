@@ -1,4 +1,16 @@
 export const en = {
+  "Could not send the files to the page": "Could not send the files to the page",
+  "{additions} additions, {deletions} deletions": "{additions} additions, {deletions} deletions",
+  "Open subagents, pull requests, and changes panels proactively":
+    "Open subagents, pull requests, and changes panels proactively",
+  "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.":
+    "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+  "Show subagents": "Show subagents",
+  "Ask in side chat": "Ask in side chat",
+  "Discard your comment?": "Discard your comment?",
+  "Keep editing": "Keep editing",
+  "Don't ask again": "Don't ask again",
+  "Don't ask to sign in to {server} again": "Don't ask to sign in to {server} again",
   "Find in file": "Find in file",
   Notes: "Notes",
   Reference: "Reference",

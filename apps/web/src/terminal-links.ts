@@ -63,8 +63,7 @@ const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
-// Paths also drop a trailing colon: compilers end `file:line:col:` with one.
-const TRAILING_PATH_PUNCTUATION_PATTERN = /(?<![.,;:!?])[.,;:!?]+$/;
+const TRAILING_PUNCTUATION_WITH_COLON_PATTERN = /(?<![.,;:!?])[.,;:!?]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
 const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
@@ -73,15 +72,13 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
+function trimClosingDelimiters(rawValue: string, punctuation: RegExp, emphasis: string): string {
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
-  const trailingPunctuation =
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
-  const unpunctuated = value.replace(trailingPunctuation, "");
+  const unpunctuated = value.replace(punctuation, "");
   const closesEmphasis = emphasis.length > 0 && unpunctuated.endsWith(emphasis);
   const output = closesEmphasis
-    ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+    ? unpunctuated.slice(0, -emphasis.length).replace(punctuation, "")
     : unpunctuated;
   if (output.length === 0) return output;
   const excess = new Map<string, number>(
@@ -99,9 +96,9 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
     end -= 1;
     close = output.charAt(end - 1);
   }
-  const peeled = output.slice(0, end).replace(trailingPunctuation, "");
+  const peeled = output.slice(0, end).replace(punctuation, "");
   return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
-    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
+    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), punctuation, "")
     : peeled;
 }
 
@@ -210,7 +207,9 @@ function collectMatches(
       quotedPath === undefined
         ? trimClosingDelimiters(
             raw,
-            kind,
+            kind === "path" || /^\s+\S/.test(line.slice(start + raw.length))
+              ? TRAILING_PUNCTUATION_WITH_COLON_PATTERN
+              : TRAILING_PUNCTUATION_PATTERN,
             emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
           )
         : raw;
@@ -274,7 +273,27 @@ function collectMatches(
   return matches;
 }
 
-export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
+// A folder whose name has a space would end at it, so an unquoted path under the terminal's own
+// folder is read from that folder on. Each match starts where a bare path could and runs to the
+// next space, as other paths do.
+function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCandidate> {
+  // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
+  const separatorsAsEither = folder
+    .replace(/[\\/]+$/u, "")
+    .split(/[\\/]/u)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("[\\\\/]");
+  for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
+    if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
+    const rest = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(index + root.length))?.[0] ?? "";
+    const after = line.slice(index + root.length + rest.length);
+    // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
+    if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
+    yield { 0: root + rest, index };
+  }
+}
+
+export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -298,7 +317,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     const emphasis = raw.includes("*")
       ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
       : "";
-    const text = trimClosingDelimiters(raw, "path", emphasis);
+    const text = trimClosingDelimiters(raw, TRAILING_PUNCTUATION_WITH_COLON_PATTERN, emphasis);
     const uri = new URL(text);
     const position = /:(\d+)(?::(\d+))?$/u.exec(uri.pathname + uri.search + uri.hash);
     const filename = uri.pathname.slice(0, position?.index).replace(/^\/([a-z])%3a\//iu, "/$1:/");
@@ -316,10 +335,19 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     ...promptMatches,
     ...urlMatches,
   ]);
-  const pathMatches = collectMatches(line, "path", line.matchAll(FILE_PATH_PATTERN), [
+  const folderMatches =
+    folder !== undefined && /\s/u.test(folder)
+      ? collectMatches(line, "path", spacedFolderCandidates(line, folder), [
+          ...promptMatches,
+          ...urlMatches,
+          ...quotedMatches,
+        ])
+      : [];
+  const pathMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
     ...quotedMatches,
+    ...folderMatches,
   ]);
   const scriptMatches = collectMatches(
     line,
@@ -327,7 +355,14 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     line.matchAll(BASH_SCRIPT_DIAGNOSTIC_PATTERN),
     [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches],
   );
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches, ...scriptMatches]
+  return [
+    ...promptMatches,
+    ...urlMatches,
+    ...quotedMatches,
+    ...folderMatches,
+    ...pathMatches,
+    ...scriptMatches,
+  ]
     .filter(
       (match) =>
         (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||

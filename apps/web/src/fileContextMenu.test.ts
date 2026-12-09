@@ -84,4 +84,31 @@ describe("resolveFileContextMenuAbsolutePath", () => {
       }),
     ).toBeNull();
   });
+
+  it("opens files with numeric suffixes at the literal path", async () => {
+    menuState.allowed = true;
+    menuState.open.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+    expect(menu.buildItems(BASE_TARGET).map((item) => item.id)).toEqual([
+      "open",
+      "reveal-in-folder",
+      "open-with",
+    ]);
+    await menu.activate("open", BASE_TARGET);
+    await menu.activate("editor:cursor", { ...BASE_TARGET, filePath: "report.txt:12" });
+    expect(menuState.open.mock.calls).toEqual([
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
+        },
+      ],
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/report.txt:12", editor: "cursor" },
+        },
+      ],
+    ]);
+  });
 });

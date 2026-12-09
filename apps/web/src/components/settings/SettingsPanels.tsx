@@ -238,7 +238,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.diffLayout !== DEFAULT_UNIFIED_SETTINGS.diffLayout ? [t("Diff layout")] : []),
     ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
-      ? [t("Open pull requests and changes panels proactively")]
+      ? [t("Open subagents, pull requests, and changes panels proactively")]
       : []),
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [t("Show skills in slash menu")]
@@ -1148,7 +1148,7 @@ export function DiffsSettingsPanel() {
         <SettingsRow
           {...searchableSetting("proactive-panels")}
           description={t(
-            "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+            "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
           )}
           resetAction={
             settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled ? (
@@ -1168,7 +1168,7 @@ export function DiffsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ proactivePanelsEnabled: Boolean(checked) })
               }
-              aria-label={t("Open pull requests and changes panels proactively")}
+              aria-label={t("Open subagents, pull requests, and changes panels proactively")}
             />
           }
         />

@@ -48,6 +48,9 @@ function ScrollArea({
   preset?:
     | "onboarding"
     | "imports"
+    | "banner-stash"
+    | "banner-input"
+    | "banner-activity"
     | "banner"
     | "checks"
     | "picker"
@@ -70,6 +73,10 @@ function ScrollArea({
         scrollbarInset && "*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4",
         preset === "onboarding" && "mt-5 h-auto max-h-[min(32rem,55dvh)]",
         preset === "imports" && "mt-2 h-auto max-h-80",
+        preset === "banner-stash" && "flex h-auto max-h-[min(24rem,40dvh)] flex-col",
+        preset === "banner-input" &&
+          "h-auto max-h-[min(24rem,40dvh)] max-sm:min-h-0 max-sm:max-h-[min(55dvh,calc(var(--visual-viewport-height,100dvh)-9rem))]",
+        preset === "banner-activity" && "h-auto max-h-[min(var(--available-height),24rem,40dvh)]",
         preset === "banner" && "h-auto max-h-[min(24rem,40dvh)]",
         preset === "checks" && "-me-3 w-auto max-h-64",
         preset === "picker" && "max-h-64",
