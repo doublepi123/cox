@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.81 — 2026-12-09
+
+- Model Services: an upstream Responses stream that sends `error` and `response.failed` together now reports the original upstream error (for example `server_error`) however the bytes are split across network chunks, instead of `duplicate_terminal_event` / `upstream_incomplete_stream`. Repeated success terminals and success/failure conflicts are still rejected.
+- Model Services: automatic retries end before the client gives up. The recovery budget is bounded by the timeout the client advertises (`X-Stainless-Timeout`) and, for Claude Agent, by its 300 s limit on waiting for response headers, minus a safety margin, so a failing upstream ends in an error that names the last attempt's upstream failure rather than Claude's "Request timed out".
+- Saving model service or provider settings no longer fails running Codex and Claude Agent turns: busy sessions finish on the previous instance and the next turn uses the reconfigured one.
+- OMO: a root turn that OMO paused with nothing left to wake it settles instead of showing as running indefinitely.
+
 ## 0.2.80 — 2026-12-08
 
 - Port T3 upstream updates (`9e6c4996610c..d01bf6e2ae7e`, 101 ported / 74 excluded across 175 reviewed commits): Cmd/Ctrl+F search inside rendered Markdown file and attachment previews, adding providers directly from the composer model picker, external MCP `cox_thread_force_stop` for stuck runs, `Input` status surfacing when background waits need user action, grouped pull-request watch status banners, selection-toolbar side-chat launch and stable placement, Alt+digit option shortcuts from the pending question answer box, single-file ripgrep output filename attribution, Korean CP949 review diffs, workflow run pagination past 500 runs, CUDA (`.cu`, `.cuh`) syntax highlighting, and context-usage reset after chat rewinds.
