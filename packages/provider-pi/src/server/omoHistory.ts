@@ -73,6 +73,35 @@ export function projectOmoHistory(entries: readonly OmoHistoryEntry[], leafId: s
   return { messages, branches, canContinue: visibleLeaf?.role === "assistant" };
 }
 
+type OmoHistorySnapshot = {
+  readonly leafId: string | null;
+  readonly messages: ReadonlyArray<NonNullable<NativeHistoryEntry["message"]>>;
+};
+
+export function matchesOmoHistoryLeaf(input: {
+  readonly expectedLeafId: string | null;
+  readonly current: OmoHistorySnapshot;
+  readonly previous: OmoHistorySnapshot | undefined;
+}): boolean {
+  if (input.current.leafId === input.expectedLeafId) return true;
+  if (input.expectedLeafId === null) return false;
+  if (
+    input.previous === undefined ||
+    input.previous.leafId !== input.expectedLeafId ||
+    input.previous.messages.length !== input.current.messages.length
+  )
+    return false;
+  return input.previous.messages.every((message, index) => {
+    const current = input.current.messages[index];
+    return (
+      current !== undefined &&
+      current.id === message.id &&
+      current.role === message.role &&
+      current.text === message.text
+    );
+  });
+}
+
 export async function archivedOmoBranchId(
   threadId: string,
   file: string,

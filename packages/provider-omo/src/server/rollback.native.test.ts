@@ -358,7 +358,7 @@ export default function (pi) {
             entryId: returnBranch!.entryId,
             expectedLeafId: archived.leafId!,
           });
-          expect(resumed.leafId).toBe(edited.leafId);
+          expect(resumed.messages).toEqual(edited.messages);
           expect(
             resumed.branches.map((branch) => branch.entryId),
             JSON.stringify(resumed.branches),
@@ -388,8 +388,8 @@ export default function (pi) {
               });
               expect(response.result).toMatchObject({
                 outcome: "inspected",
-                leafId: currentLeaf,
                 messages: selected.messages,
+                canContinue: selected.canContinue,
               });
             }),
           );

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { PiRpcError, PiRpcTimeoutError } from "@t3tools/provider-pi/server";
 import * as Schema from "effect/Schema";
 import { OmoSettings } from "../settings.ts";
-import { omoModelRoutingRows, omoProbeFailureMessage, omoProfileModelName } from "./status.ts";
+import { omoModelRoutingRows, omoProbeFailureMessage } from "./status.ts";
+import { omoProfileModelName } from "./statusModels.ts";
 
 const settings = Schema.decodeSync(OmoSettings);
 

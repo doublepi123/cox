@@ -91,6 +91,7 @@ import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtension
 import { PI_STANDARD_SERVICE_TIER } from "./thinkingCapabilities.ts";
 import {
   archivedOmoBranchId,
+  matchesOmoHistoryLeaf,
   projectOmoHistory,
   readOmoHistoryEntry,
   type OmoHistoryEntry,
@@ -4049,14 +4050,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 }
 
                 const before = yield* readHistory();
-                if ("expectedLeafId" in action && action.expectedLeafId !== before.leafId)
+                const observed = projectOmoHistory(before.entries, before.leafId);
+                if (observed === null)
+                  return yield* protocolError("Invalid OMO conversation ancestry");
+                if (
+                  "expectedLeafId" in action &&
+                  !matchesOmoHistoryLeaf({
+                    expectedLeafId: action.expectedLeafId,
+                    current: { leafId: before.leafId, messages: observed.messages },
+                    previous: state.providerThread.nativeMetadata?.omoHistory,
+                  })
+                )
                   return yield* historyError(
                     "stale_leaf",
                     "The OMO conversation has moved since it was opened",
                   );
-                const observed = projectOmoHistory(before.entries, before.leafId);
-                if (observed === null)
-                  return yield* protocolError("Invalid OMO conversation ancestry");
                 const archive = yield* archivedHistoryChoices(state.providerThread);
                 const snapshot = (
                   outcome: Extract<OrchestrationV2OmoHistoryResult, { type: "history" }>["outcome"],
@@ -4122,7 +4130,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
                 let needsRecovery = false;
                 return yield* Effect.gen(function* () {
-                  let expectedLeafId: string | null = action.expectedLeafId;
+                  let expectedLeafId: string | null = before.leafId;
                   if (archived !== undefined) {
                     const switched = yield* lifecycleRequest({
                       type: "switch_session",
@@ -4181,10 +4189,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     return yield* protocolError("Invalid OMO history mutation response");
                   const after = yield* readHistory();
                   const projection = projectOmoHistory(after.entries, after.leafId);
-                  if (projection === null || after.leafId !== recordField(reply, "leafId"))
-                    return yield* protocolError(
-                      "OMO did not acknowledge the new conversation leaf",
-                    );
+                  if (projection === null)
+                    return yield* protocolError("Invalid OMO conversation ancestry");
                   const activeFile = archived?.file ?? currentFile;
                   lastNativeThreadId = activeFile;
                   lastKnownLeaf = after.leafId;

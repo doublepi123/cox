@@ -1,4 +1,4 @@
-import { OmoModelRoutingRow, type ServerProviderModel } from "@t3tools/contracts";
+import { type ServerProviderModel, OmoModelRoutingRow } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -10,13 +10,11 @@ import * as Stream from "effect/Stream";
 import {
   buildServerProvider,
   parseGenericCliVersion,
-  providerModelsFromSettings,
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   configuredPiLaunchArgs,
-  EMPTY_PI_MODEL_CAPABILITIES,
   PiRpcError,
   PiRpcTimeoutError,
   piModelCapabilities,
@@ -26,21 +24,16 @@ import {
 import type { OmoSettings } from "../settings.ts";
 import { buildOmoLaunch } from "./extension.ts";
 import { makeOmoRpcConnection, OMO_STARTUP_TIMEOUT_MS } from "./runtime.ts";
-import {
-  OMO_MODEL_PROFILE_CANDIDATES,
-  OMO_MODEL_PROFILE_LABELS,
-  resolveOmoModelProfile,
-  type OmoProfileInventoryModel,
-} from "../modelProfiles.ts";
 import { omoSubscriptionLimits } from "./subscriptionLimits.ts";
+import { configuredOmoRoutingRows } from "./routing.ts";
+import {
+  inventoryModel,
+  modelsFromSettings,
+  presentation,
+  record,
+  type OmoInventoryModel,
+} from "./statusModels.ts";
 import { OMO_MINIMUM_VERSION, isSupportedOmoVersion } from "./configuration.ts";
-
-const presentation = {
-  displayName: "OMO Native",
-  showInteractionModeToggle: false,
-  supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
-  reportsContextWindow: true,
-} as const;
 
 const isRoutingSnapshot = Schema.is(
   Schema.Struct({ schemaVersion: Schema.Literal(1), rows: Schema.Array(Schema.Unknown) }),
@@ -54,82 +47,6 @@ export function omoModelRoutingRows(payload: unknown): readonly OmoModelRoutingR
 const isPiRpcError = Schema.is(PiRpcError);
 const isPiRpcTimeoutError = Schema.is(PiRpcTimeoutError);
 const OMO_PROBE_TIMEOUT_SECONDS = OMO_STARTUP_TIMEOUT_MS / 1_000 + 30;
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-}
-
-type OmoInventoryModel = OmoProfileInventoryModel & { readonly name?: string };
-
-function inventoryModel(value: unknown): OmoInventoryModel | undefined {
-  const model = record(value);
-  if (typeof model.provider !== "string" || typeof model.id !== "string") return undefined;
-  const thinkingLevelMap = record(model.thinkingLevelMap);
-  return {
-    provider: model.provider,
-    id: model.id,
-    ...(typeof model.name === "string" ? { name: model.name } : {}),
-    ...(model.reasoning === true ? { reasoning: true } : {}),
-    ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
-  };
-}
-
-export function omoProfileModelName(
-  settings: OmoSettings,
-  inventory: ReadonlyArray<OmoInventoryModel> | undefined,
-): string {
-  if (settings.modelProfile === "manual") return "OMO default";
-  const label = OMO_MODEL_PROFILE_LABELS[settings.modelProfile];
-  if (inventory === undefined) return `OMO profile: ${label}`;
-  const selected = resolveOmoModelProfile(
-    OMO_MODEL_PROFILE_CANDIDATES[settings.modelProfile],
-    inventory,
-    settings.modelServiceManaged
-      ? new Set(
-          settings.customModels.map((model) => (typeof model === "string" ? model : model.slug)),
-        )
-      : undefined,
-    settings.modelServiceUpstreamIds,
-  );
-  if (!selected) return `${label} → no matching model`;
-  const slug = `${selected.model.provider}/${selected.model.id}`;
-  const configured = settings.customModels.find(
-    (model) => typeof model !== "string" && model.slug === slug,
-  );
-  const name =
-    (typeof configured === "object" ? configured.name : undefined) ??
-    selected.model.name ??
-    selected.model.id;
-  return `${label} → ${name}`;
-}
-
-function modelsFromSettings(
-  settings: OmoSettings,
-  discovered: ReadonlyArray<ServerProviderModel> = [],
-  inventory?: ReadonlyArray<OmoInventoryModel>,
-) {
-  return providerModelsFromSettings(
-    settings.modelServiceManaged && settings.modelProfile === "manual"
-      ? discovered
-      : [
-          {
-            slug: "default",
-            name: omoProfileModelName(settings, inventory),
-            ...(settings.modelProfile === "manual"
-              ? {}
-              : {
-                  shortName: `OMO profile: ${OMO_MODEL_PROFILE_LABELS[settings.modelProfile]}`,
-                  isDefault: true,
-                }),
-            isCustom: false,
-            capabilities: EMPTY_PI_MODEL_CAPABILITIES,
-          },
-          ...discovered,
-        ],
-    settings.customModels,
-    EMPTY_PI_MODEL_CAPABILITIES,
-  );
-}
 
 export function omoProbeFailureMessage(error: unknown): string {
   const timeout = (value: unknown) =>
@@ -246,17 +163,19 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
     const commands = parsePiDiscoveredCommands(
       yield* connection.request({ type: "get_commands" }).pipe(Effect.orElseSucceed(() => ({}))),
     );
+    const routingPayload =
+      extensionPath === undefined
+        ? undefined
+        : yield* connection
+            .request(
+              { type: "extension_request", name: "omo.modelRouting.resolve", data: {} },
+              2_000,
+            )
+            .pipe(Effect.orElseSucceed(() => undefined));
     const omoModelRouting =
       extensionPath === undefined
         ? undefined
-        : omoModelRoutingRows(
-            yield* connection
-              .request(
-                { type: "extension_request", name: "omo.modelRouting.resolve", data: {} },
-                2_000,
-              )
-              .pipe(Effect.orElseSucceed(() => undefined)),
-          );
+        : (omoModelRoutingRows(routingPayload) ?? configuredOmoRoutingRows(settings));
     const usageLimits = omoSubscriptionLimits(
       yield* connection
         .request({ type: "get_subscription_limits" }, 2_000)

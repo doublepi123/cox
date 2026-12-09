@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { archivedOmoBranchId, projectOmoHistory, readOmoHistoryEntry } from "./omoHistory.ts";
+import {
+  archivedOmoBranchId,
+  matchesOmoHistoryLeaf,
+  projectOmoHistory,
+  readOmoHistoryEntry,
+} from "./omoHistory.ts";
 
 describe("OMO session history projection", () => {
   it("keeps exact leaves and projects only the active visible ancestry", () => {
@@ -42,6 +47,45 @@ describe("OMO session history projection", () => {
       "final",
     ]);
     expect(projectOmoHistory(entries, "missing")).toBeNull();
+  });
+
+  it("accepts a changed native leaf id only while its visible history stays the same", () => {
+    const user = { id: "user", role: "user" as const, text: "Question" };
+    const assistant = { id: "assistant", role: "assistant" as const, text: "Answer" };
+    const previous = { leafId: "native-leaf-before", messages: [user, assistant] };
+    const current = { leafId: "native-leaf-after", messages: [user, assistant] };
+
+    expect(
+      matchesOmoHistoryLeaf({
+        expectedLeafId: previous.leafId,
+        current,
+        previous,
+      }),
+    ).toBe(true);
+    expect(
+      matchesOmoHistoryLeaf({
+        expectedLeafId: "another-leaf",
+        current,
+        previous,
+      }),
+    ).toBe(false);
+    expect(
+      matchesOmoHistoryLeaf({
+        expectedLeafId: previous.leafId,
+        current: {
+          ...current,
+          messages: [user, { ...assistant, text: "Changed answer" }],
+        },
+        previous,
+      }),
+    ).toBe(false);
+    expect(
+      matchesOmoHistoryLeaf({
+        expectedLeafId: null,
+        current: { leafId: "new-leaf", messages: [] },
+        previous: { leafId: null, messages: [] },
+      }),
+    ).toBe(false);
   });
 
   it("scopes archived branch identifiers to the thread and to the native file", async () => {
