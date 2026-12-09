@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.82 — 2026-12-09
+
+- Antigravity: instances can be bound to model services, like Codex, Claude, Pi, OMO, omp, OpenCode and dsh. A bound instance runs agy (1.5.1 or newer) through its custom AI API Gateway against Cox's model gateway, needs no Google sign-in, lists the bound models under their service names, and works with Gemini, Anthropic Messages, OpenAI Chat and Responses services. Image generation is turned off for bound instances because the binding has no image model.
+- Model Services: Gemini requests now drop agy's non-standard top-level `sessionId` and treat model turns that carry only tool results as user turns, so tool results stay valid when the gateway converts a Gemini request for an Anthropic or OpenAI upstream.
+
 ## 0.2.81 — 2026-12-09
 
 - Model Services: an upstream Responses stream that sends `error` and `response.failed` together now reports the original upstream error (for example `server_error`) however the bytes are split across network chunks, instead of `duplicate_terminal_event` / `upstream_incomplete_stream`. Repeated success terminals and success/failure conflicts are still rejected.
