@@ -27,9 +27,6 @@ export async function fetchClientManifest(): Promise<unknown> {
   return (await nativeUpdates.fetchClientManifest()).manifest;
 }
 
-export function openClientRelease(
-  channel: InstalledClientChannel,
-  version: string,
-): Promise<void> {
+export function openClientRelease(channel: InstalledClientChannel, version: string): Promise<void> {
   return nativeUpdates.openClientRelease({ channel, version });
 }

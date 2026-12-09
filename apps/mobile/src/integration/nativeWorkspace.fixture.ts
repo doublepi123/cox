@@ -45,7 +45,11 @@ export const native = (() => {
     locationListeners.clear();
   };
   const setUpdateHandlers = (handlers: {
-    readonly installed?: { readonly channel: "android" | "testflight" | "sideload" | "unknown"; readonly version: string; readonly build: string };
+    readonly installed?: {
+      readonly channel: "android" | "testflight" | "sideload" | "unknown";
+      readonly version: string;
+      readonly build: string;
+    };
     readonly manifest?: unknown;
     readonly openRelease?: () => Promise<void>;
   }) => {

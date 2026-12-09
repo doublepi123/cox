@@ -90,8 +90,12 @@ function parseManifest(
   const buildOrder = compareNumeric(release.build, installed.build);
   return {
     valid: versionOrder !== null && buildOrder !== null,
-    release: versionOrder !== null && buildOrder !== null &&
-      (versionOrder > 0 || (versionOrder === 0 && buildOrder > 0)) ? release : null,
+    release:
+      versionOrder !== null &&
+      buildOrder !== null &&
+      (versionOrder > 0 || (versionOrder === 0 && buildOrder > 0))
+        ? release
+        : null,
   };
 }
 
@@ -115,7 +119,7 @@ function cachedRelease(
     ) {
       return undefined;
     }
-    return value.release === null ? null : validRelease(value.release) ?? undefined;
+    return value.release === null ? null : (validRelease(value.release) ?? undefined);
   } catch {
     return undefined;
   }
@@ -131,7 +135,11 @@ function isSnoozed(storage: UpdateStorage, release: ClientRelease, now: number):
   }
 }
 
-export function snoozeClientRelease(storage: UpdateStorage, release: ClientRelease, now: number): void {
+export function snoozeClientRelease(
+  storage: UpdateStorage,
+  release: ClientRelease,
+  now: number,
+): void {
   let snoozes: Record<string, number> = {};
   try {
     snoozes = JSON.parse(storage.getItem(SNOOZE_KEY) ?? "{}") as Record<string, number>;

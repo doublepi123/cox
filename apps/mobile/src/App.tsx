@@ -13,11 +13,7 @@ import {
   type Locale,
 } from "./i18n";
 import { applyThemePreference, readThemePreference, type ThemePreference } from "./theme";
-import {
-  getInstalledClient,
-  fetchClientManifest,
-  openClientRelease,
-} from "./updates/native";
+import { getInstalledClient, fetchClientManifest, openClientRelease } from "./updates/native";
 import {
   checkClientUpdate,
   snoozeClientRelease,
@@ -38,7 +34,11 @@ type ActiveSheet =
       readonly origin: string;
     }
   | { readonly kind: "forget"; readonly profile: SavedServerProfile }
-  | { readonly kind: "update"; readonly installed: InstalledClient; readonly release: ClientRelease }
+  | {
+      readonly kind: "update";
+      readonly installed: InstalledClient;
+      readonly release: ClientRelease;
+    }
   | null;
 
 interface AppProps {
@@ -78,7 +78,8 @@ export function App({ store }: AppProps) {
     let active = true;
     let checking = false;
     const check = async (manual = false) => {
-      if (checking || (!manual && (document.visibilityState !== "visible" || sheet || busyId))) return;
+      if (checking || (!manual && (document.visibilityState !== "visible" || sheet || busyId)))
+        return;
       checking = true;
       try {
         const installed = await getInstalledClient();
@@ -137,7 +138,11 @@ export function App({ store }: AppProps) {
         manual: true,
       });
       setUpdate(result.error || !result.release ? null : { installed, release: result.release });
-      setUpdateMessage(t(result.error ? "updateCheckFailed" : result.release ? "updateAvailable" : "updateCurrent"));
+      setUpdateMessage(
+        t(
+          result.error ? "updateCheckFailed" : result.release ? "updateAvailable" : "updateCurrent",
+        ),
+      );
     } catch {
       setUpdateMessage(t("updateCheckFailed"));
     }
@@ -290,10 +295,10 @@ export function App({ store }: AppProps) {
               <button
                 type="button"
                 className="button button-primary"
-              onClick={() => {
-                setReleaseError(null);
-                setSheet({ kind: "update", ...update });
-              }}
+                onClick={() => {
+                  setReleaseError(null);
+                  setSheet({ kind: "update", ...update });
+                }}
               >
                 {t("updateDetails")}
               </button>
@@ -428,7 +433,11 @@ export function App({ store }: AppProps) {
               .replace("{build}", sheet.release.build)}
           </p>
           <p>{sheet.release.notes[locale]}</p>
-          {releaseError ? <p role="alert" className="form-error">{releaseError}</p> : null}
+          {releaseError ? (
+            <p role="alert" className="form-error">
+              {releaseError}
+            </p>
+          ) : null}
           <div className="sheet-actions">
             <button
               type="button"

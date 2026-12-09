@@ -136,16 +136,18 @@ describe("launcher to workspace integration", () => {
       manifest: {
         schema: 1,
         channels: {
-          android: { version: "1.3", build: "10.1", notes: { en: "Faster startup", "zh-CN": "启动更快" } },
+          android: {
+            version: "1.3",
+            build: "10.1",
+            notes: { en: "Faster startup", "zh-CN": "启动更快" },
+          },
         },
       },
     });
     renderApp(createStore());
 
     await expect
-      .element(
-        page.getByRole("contentinfo").getByRole("button", { name: t("checkForUpdates") }),
-      )
+      .element(page.getByRole("contentinfo").getByRole("button", { name: t("checkForUpdates") }))
       .toBeInTheDocument();
     await expect
       .element(page.getByRole("banner").getByRole("button", { name: t("checkForUpdates") }))
@@ -194,7 +196,10 @@ describe("launcher to workspace integration", () => {
   it("reports a failed manual check instead of claiming the client is current", async () => {
     native.setUpdateHandlers({
       installed: { channel: "android", version: "1.2", build: "9.8" },
-      manifest: { schema: 1, channels: { android: { version: "latest", build: "x", notes: { en: "", "zh-CN": "" } } } },
+      manifest: {
+        schema: 1,
+        channels: { android: { version: "latest", build: "x", notes: { en: "", "zh-CN": "" } } },
+      },
     });
     renderApp(createStore());
 

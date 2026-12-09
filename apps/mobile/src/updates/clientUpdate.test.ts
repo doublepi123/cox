@@ -51,9 +51,9 @@ describe("launcher client updates", () => {
         },
       };
     };
-    expect(
-      await checkClientUpdate({ installed, fetchManifest, storage: saved, now: 100 }),
-    ).toEqual({ release: null, checked: true });
+    expect(await checkClientUpdate({ installed, fetchManifest, storage: saved, now: 100 })).toEqual(
+      { release: null, checked: true },
+    );
     expect(
       await checkClientUpdate({
         installed,
