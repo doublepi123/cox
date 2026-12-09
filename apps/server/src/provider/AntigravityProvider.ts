@@ -211,6 +211,7 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 
 interface AntigravityProviderOptions {
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
+  readonly enrichSnapshot?: (snapshot: ServerProvider) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
     EffectAcpSchema.InitializeResponse & { readonly invalidatedVersion?: string },
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
@@ -318,8 +319,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       thinkingLevels.set(model.currentValue, merged);
     }
   };
+  let versionAdvisory: ServerProvider["versionAdvisory"];
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
+    Effect.map((snapshot) => (versionAdvisory ? { ...snapshot, versionAdvisory } : snapshot)),
   );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
@@ -483,9 +486,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     checkProvider: checkProvider(),
     enrichSnapshot: ({ publishSnapshot }) =>
       SubscriptionRef.changes(metadata).pipe(
-        Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
-        ),
+        Stream.runForEach((state) => {
+          const stamped = options.stampIdentity(state.draft);
+          const enriched = options.enrichSnapshot
+            ? stamped.pipe(
+                Effect.flatMap(options.enrichSnapshot),
+                Effect.tap((snapshot) =>
+                  Effect.sync(() => {
+                    versionAdvisory = snapshot.versionAdvisory;
+                  }),
+                ),
+              )
+            : stamped;
+          return enriched.pipe(Effect.flatMap(publishSnapshot));
+        }),
       ),
   });
   yield* Deferred.succeed(republish, managed.refresh);

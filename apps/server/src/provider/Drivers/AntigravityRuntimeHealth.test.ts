@@ -7,6 +7,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
@@ -25,7 +26,8 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   prefix: "cox-antigravity-runtime-health-",
 }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-  Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest({ enableProviderUpdateChecks: false })),
+  Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: () => Effect.succeed(false),
@@ -94,7 +96,6 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
 
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
     baseDir: root,
-    releaseAsset: null,
   });
   const instance = yield* AntigravityDriver.create({
     instanceId: ProviderInstanceId.make(path.basename(root)),

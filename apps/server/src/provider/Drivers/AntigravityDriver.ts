@@ -31,6 +31,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { HttpClient } from "effect/http";
 import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
@@ -118,6 +121,8 @@ function refreshFailureDetail(cause: unknown) {
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
+  | ProviderLatestVersions.ProviderLatestVersions
+  | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
   | Digest.Digest
   | SecureRandom.SecureRandom
@@ -155,6 +160,9 @@ export const AntigravityDriver: ProviderDriver<
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
+    const maintenance = AntigravityInstallation.managedAntigravityMaintenance(installation);
+    const http = yield* HttpClient.HttpClient;
+    const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
@@ -595,6 +603,18 @@ export const AntigravityDriver: ProviderDriver<
     );
     const provider = yield* makeAntigravityProvider(settings, {
       stampIdentity: classifyModels,
+      maintenanceCapabilities: maintenance,
+      enrichSnapshot: (snapshot) =>
+        host.settings.get.pipe(
+          Effect.flatMap((serverSettings) =>
+            enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenance, {
+              enableProviderUpdateChecks: serverSettings.enableProviderUpdateChecks,
+            }),
+          ),
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+          Effect.orElseSucceed(() => snapshot),
+        ),
       probe,
       probeUsage: usage.probe,
       usageAccess,

@@ -34,6 +34,8 @@ import {
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { FetchHttpClient } from "effect/http";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -163,7 +165,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
-  } = { selected: first, failResolution: false, beforeAcquire: Effect.void };
+    latestVersion: string | null;
+  } = { selected: first, failResolution: false, beforeAcquire: Effect.void, latestVersion: null };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
   }
@@ -184,6 +187,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    latestVersion: Effect.sync(() => controls.latestVersion),
     resolve: () =>
       Effect.gen(function* () {
         if (controls.failResolution) {
@@ -341,8 +345,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-antigravity-driver-config-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: () => Effect.succeed(false),
@@ -399,6 +404,30 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           message: rejected.detail,
         });
       }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "advertises a newer Antigravity CLI release for the managed runtime",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.selected = yield* h.makeExecutable("1.5.30", { agentVersion: "1.5.30" });
+        h.controls.latestVersion = "1.6.0";
+        yield* (yield* ProviderLatestVersions.ProviderLatestVersions).invalidateAll;
+        const advertised = (snapshot: ServerProvider) =>
+          snapshot.versionAdvisory?.latestVersion === "1.6.0";
+        const pull = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(Stream.filter(advertised)),
+        );
+        yield* h.instance.snapshot.refresh;
+        const current = yield* h.instance.snapshot.getSnapshot;
+        const advised = advertised(current) ? current : (yield* pull)[0];
+        expect(advised?.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.30",
+          latestVersion: "1.6.0",
+        });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refuses an allowlisted-editor runtime before opening a session", () =>
@@ -749,6 +778,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           Effect.provide(
             Layer.mock(AntigravityInstallation.AntigravityInstallation)({
               managedDirectory: config.stateDir,
+              latestVersion: Effect.succeed(null),
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),
             }),

@@ -21,99 +21,145 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as AntigravityInstallation from "./AntigravityInstallation.ts";
-import { type AntigravityReleaseAsset } from "./antigravityRelease.ts";
+import * as NodeZlib from "node:zlib";
 
-const serverContents = "antigravity runtime\n";
-const harnessContents = "local harness\n";
-const previousReleaseId = "1".repeat(64);
-const previousVersion = "fixture-old";
+import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { antigravityCliManifestUrl } from "./antigravityRelease.ts";
+
+const cliContents = "antigravity cli\n";
+const previousVersion = "1.5.30";
+const nextVersion = "1.6.0";
+const downloadRoot = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-1/";
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const zipFixtures = {
-  complete:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABUAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWzLyU9OzFHISCzKSy0u5gIAUEsBAhQDFAAAAAgAAAAiXXMTL+gUAAAAFAAAABIAAAAAAAAAAAAAAO2BAAAAAGFneV9hY3Bfc2VydmVyLnBhclBLAQIUAxQAAAAIAAAAIl1fcgMpEAAAAA4AAAAVAAAAAAAAAAAAAADtgUQAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWxQSwUGAAAAAAIAAgCDAAAAhwAAAAAA",
-  missingHarness:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwECFAMUAAAACAAAACJdcxMv6BQAAAAUAAAAEgAAAAAAAAAAAAAA7YEAAAAAYWd5X2FjcF9zZXJ2ZXIucGFyUEsFBgAAAAABAAEAQAAAAEQAAAAAAA==",
-  duplicate:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXXMTL+gUAAAAFAAAABIAAABhZ3lfYWNwX3NlcnZlci5wYXJLzCvJTC9KLMssqVQoKgVyclO5AFBLAQIUAxQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAAAAAAAAAAADtgQAAAABhZ3lfYWNwX3NlcnZlci5wYXJQSwECFAMUAAAACAAAACJdcxMv6BQAAAAUAAAAEgAAAAAAAAAAAAAA7YFEAAAAYWd5X2FjcF9zZXJ2ZXIucGFyUEsFBgAAAAACAAIAgAAAAIgAAAAAAA==",
-  traversal:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAAVAAAALi5cYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABUAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWzLyU9OzFHISCzKSy0u5gIAUEsBAhQDFAAAAAgAAAAiXXMTL+gUAAAAFAAAABUAAAAAAAAAAAAAAO2BAAAAAC4uXGFneV9hY3Bfc2VydmVyLnBhclBLAQIUAxQAAAAIAAAAIl1fcgMpEAAAAA4AAAAVAAAAAAAAAAAAAADtgUcAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWxQSwUGAAAAAAIAAgCGAAAAigAAAAAA",
-  symlink:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABUAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWzLyU9OzFHISCzKSy0u5gIAUEsBAhQDFAAAAAgAAAAiXXMTL+gUAAAAFAAAABIAAAAAAAAAAAAAAO2BAAAAAGFneV9hY3Bfc2VydmVyLnBhclBLAQIUAxQAAAAIAAAAIl1fcgMpEAAAAA4AAAAVAAAAAAAAAAAAAAD/oUQAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWxQSwUGAAAAAAIAAgCDAAAAhwAAAAAA",
-  oversizedMember:
-    "UEsDBBQAAAAIAAAAIl0WGThFFQAAABUAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuSoAUEsDBBQAAAAIAAAAIl1fcgMpEAAAAA4AAAAVAAAAbG9jYWxoYXJuZXNzX2V4dGVybmFsy8lPTsxRyEgsykstLuYCAFBLAQIUAxQAAAAIAAAAIl0WGThFFQAAABUAAAASAAAAAAAAAAAAAADtgQAAAABhZ3lfYWNwX3NlcnZlci5wYXJQSwECFAMUAAAACAAAACJdX3IDKRAAAAAOAAAAFQAAAAAAAAAAAAAA7YFFAAAAbG9jYWxoYXJuZXNzX2V4dGVybmFsUEsFBgAAAAACAAIAgwAAAIgAAAAAAA==",
-  windows:
-    "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIuZXhlS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABkAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWwuZXhly8lPTsxRyEgsykstLuYCAFBLAQIUAxQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAAAAAAAAAAADtgQAAAABhZ3lfYWNwX3NlcnZlci5leGVQSwECFAMUAAAACAAAACJdX3IDKRAAAAAOAAAAGQAAAAAAAAAAAAAA7YFEAAAAbG9jYWxoYXJuZXNzX2V4dGVybmFsLmV4ZVBLBQYAAAAAAgACAIcAAACLAAAAAAA=",
+interface TarEntry {
+  readonly name: string;
+  readonly contents?: string;
+  readonly type?: "0" | "2";
+  readonly linkName?: string;
+}
+
+function tarHeader({ name, type = "0", linkName = "" }: TarEntry, size: number) {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100, "utf8");
+  header.write("0000755\0", 100);
+  header.write("0000000\0", 108);
+  header.write("0000000\0", 116);
+  header.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
+  header.write("00000000000\0", 136);
+  header.fill(" ", 148, 156);
+  header.write(type, 156);
+  header.write(linkName, 157, 100, "utf8");
+  header.write("ustar\0", 257);
+  header.write("00", 263);
+  const checksum = header.reduce((sum, byte) => sum + byte, 0);
+  header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148);
+  return header;
+}
+
+function tarGz(entries: ReadonlyArray<TarEntry>) {
+  const blocks = entries.flatMap((entry) => {
+    const body = Buffer.from(entry.type === "2" ? "" : (entry.contents ?? ""));
+    return [tarHeader(entry, body.length), body, Buffer.alloc((512 - (body.length % 512)) % 512)];
+  });
+  return NodeZlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
+
+const archives = {
+  complete: tarGz([{ name: "antigravity", contents: cliContents }]),
+  extraEntry: tarGz([
+    { name: "antigravity", contents: cliContents },
+    { name: "README", contents: "extra" },
+  ]),
+  wrongName: tarGz([{ name: "agy", contents: cliContents }]),
+  traversal: tarGz([{ name: "../antigravity", contents: cliContents }]),
+  symlink: tarGz([{ name: "antigravity", type: "2", linkName: "/bin/sh" }]),
 };
 
 // Linux platform mocks cannot enforce POSIX exec bits on NTFS; use the host platform.
 const hostPlatform: NodeJS.Platform =
   HostProcess.Platform.defaultValue() === "win32" ? "win32" : "linux";
-const completeArchive = Buffer.from(
-  hostPlatform === "win32" ? zipFixtures.windows : zipFixtures.complete,
-  "base64",
-);
-const executableName = hostPlatform === "win32" ? "agy_acp_server.exe" : "agy_acp_server.par";
-const harnessName =
-  hostPlatform === "win32" ? "localharness_external.exe" : "localharness_external";
+const windowsHost = hostPlatform === "win32";
+const completeArchive = windowsHost ? Buffer.from(cliContents) : archives.complete;
+const cliName = windowsHost ? "antigravity.exe" : "antigravity";
+const executableName = windowsHost ? "agy_acp_server.exe" : "agy_acp_server.par";
+const harnessName = windowsHost ? "localharness_external.exe" : "localharness_external";
 
-const releaseAsset = Effect.fn("test.antigravityReleaseAsset")(function* (
+const sha512 = Effect.fn("test.sha512")(function* (bytes: Uint8Array) {
+  const digest = yield* Digest.Digest;
+  return Hex.encode(yield* digest.digest(Digest.sha512, bytes).pipe(Effect.orDie));
+});
+
+const manifestFor = Effect.fn("test.antigravityManifest")(function* (
   archive: Uint8Array = completeArchive,
   platform: NodeJS.Platform = hostPlatform,
 ) {
-  const digest = yield* Digest.Digest;
   return {
-    version: "fixture-new",
-    url: "https://dl.google.com/antigravity-test.zip",
-    sha256: Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie)),
-    archiveBytes: archive.byteLength,
-    executable: {
-      name: platform === "win32" ? "agy_acp_server.exe" : "agy_acp_server.par",
-      bytes: Buffer.byteLength(serverContents),
-    },
-    harness: {
-      name: platform === "win32" ? "localharness_external.exe" : "localharness_external",
-      bytes: Buffer.byteLength(harnessContents),
-    },
-  } satisfies AntigravityReleaseAsset;
+    version: nextVersion,
+    url: `${downloadRoot}${platform === "win32" ? "cli_windows_x64.exe" : "cli_linux_x64.tar.gz"}`,
+    sha512: yield* sha512(archive),
+  };
 });
 
 const writeRelease = Effect.fn("test.writeAntigravityRelease")(function* (
   managedDirectory: string,
-  asset: AntigravityReleaseAsset,
+  release: { readonly version: string; readonly sha512: string; readonly name?: string },
   active = true,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = path.join(managedDirectory, "versions", asset.sha256);
+  const name = release.name ?? cliName;
+  const directory = path.join(managedDirectory, "versions", release.version);
   yield* fs.makeDirectory(directory, { recursive: true });
-  yield* fs.writeFileString(path.join(directory, asset.executable.name), serverContents, {
-    mode: 0o755,
-  });
-  yield* fs.writeFileString(path.join(directory, asset.harness.name), harnessContents, {
-    mode: 0o755,
-  });
+  yield* fs.writeFileString(path.join(directory, name), cliContents, { mode: 0o755 });
   yield* fs.writeFileString(
     path.join(directory, ".install-complete.json"),
     encodeJsonString({
-      releaseId: asset.sha256,
-      version: asset.version,
-      executable: asset.executable,
-      harness: asset.harness,
+      version: release.version,
+      sha512: release.sha512,
+      executable: { name, bytes: Buffer.byteLength(cliContents) },
     }),
   );
   if (active) {
     yield* fs.writeFileString(
       path.join(managedDirectory, "active.json"),
-      encodeJsonString({ releaseId: asset.sha256 }),
+      encodeJsonString({ version: release.version }),
     );
   }
 });
 
+const writeLegacyRelease = Effect.fn("test.writeLegacyAntigravityRelease")(function* (
+  managedDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const releaseId = "1".repeat(64);
+  const directory = path.join(managedDirectory, "versions", releaseId);
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.writeFileString(path.join(directory, executableName), "legacy server", {
+    mode: 0o755,
+  });
+  yield* fs.writeFileString(path.join(directory, harnessName), "legacy harness", { mode: 0o755 });
+  yield* fs.writeFileString(
+    path.join(directory, ".install-complete.json"),
+    encodeJsonString({
+      releaseId,
+      version: "1.4.1",
+      executable: { name: executableName, bytes: 13 },
+      harness: { name: harnessName, bytes: 14 },
+    }),
+  );
+  yield* fs.writeFileString(
+    path.join(managedDirectory, "active.json"),
+    encodeJsonString({ releaseId }),
+  );
+  return directory;
+});
+
 interface HarnessOptions {
   readonly baseDir?: string;
-  readonly asset?: AntigravityReleaseAsset | null;
+  readonly manifest?: unknown;
+  readonly manifestStatus?: number;
   readonly archive?: Buffer;
   readonly body?: Stream.Stream<Uint8Array> | undefined;
   readonly contentLength?: number;
@@ -138,10 +184,11 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const platform = options.platform ?? hostPlatform;
   const arch = options.arch ?? "x64";
   const archive = options.archive ?? completeArchive;
-  const asset =
-    options.asset === undefined ? yield* releaseAsset(archive, platform) : options.asset;
+  const manifest =
+    options.manifest === undefined ? yield* manifestFor(archive, platform) : options.manifest;
+  const manifestUrl = antigravityCliManifestUrl(platform, arch);
   const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-${arch}`);
-  if (options.baseDir === undefined && HostProcess.Platform.defaultValue() !== "win32") {
+  if (options.baseDir === undefined && !windowsHost) {
     const versionsDir = path.join(managedDirectory, "versions");
     yield* Effect.addFinalizer(() =>
       fs.readDirectory(versionsDir).pipe(
@@ -156,9 +203,9 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   }
   if (options.previous) {
     yield* writeRelease(managedDirectory, {
-      ...(yield* releaseAsset(archive, platform)),
-      sha256: previousReleaseId,
       version: previousVersion,
+      sha512: yield* sha512(Buffer.from("previous")),
+      name: platform === "win32" ? "antigravity.exe" : "antigravity",
     });
   }
   const stagingReleased = yield* Deferred.make<void>();
@@ -181,7 +228,6 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   });
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
     baseDir,
-    releaseAsset: asset,
     ...(options.useDefaultValidation
       ? {}
       : {
@@ -203,6 +249,15 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
       HttpClient.make((request) =>
         Effect.sync(() => {
           requests.push(request.url);
+          if (request.url === manifestUrl) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify(manifest), {
+                status: options.manifestStatus ?? 200,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          }
           const response = HttpClientResponse.fromWeb(
             request,
             new Response(null, {
@@ -219,17 +274,24 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
           return Object.defineProperty(response, "stream", {
             value:
               options.body ??
-              Stream.make(
-                archive.subarray(0, 31),
-                archive.subarray(31, 149),
-                archive.subarray(149),
-              ),
+              Stream.make(archive.subarray(0, 31), archive.subarray(31, 49), archive.subarray(49)),
           });
         }),
       ),
     ),
   );
-  return { installation, fs, path, baseDir, requests, validations, stagingReleased };
+  const downloads = () => requests.filter((url) => url !== manifestUrl);
+  return {
+    installation,
+    fs,
+    path,
+    baseDir,
+    requests,
+    downloads,
+    manifestUrl,
+    validations,
+    stagingReleased,
+  };
 });
 
 const terminalState = (installation: AntigravityInstallation.AntigravityInstallation["Service"]) =>
@@ -245,112 +307,128 @@ const expectPreviousRelease = Effect.fn("test.expectPreviousAntigravityRelease")
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolved = yield* installation.resolve();
-  expect(resolved.version).toBe(previousVersion);
+  expect(resolved).toMatchObject({ version: previousVersion, harnessPath: null });
   expect(resolved.managedVersionDirectory).toBe(
-    path.join(installation.managedDirectory, "versions", previousReleaseId),
+    path.join(installation.managedDirectory, "versions", previousVersion),
   );
-  expect(yield* fs.readFileString(resolved.executablePath)).toBe(serverContents);
-  expect(yield* fs.readFileString(resolved.harnessPath!)).toBe(harnessContents);
+  expect(yield* fs.readFileString(resolved.executablePath)).toBe(cliContents);
   expect((yield* installation.state).installedVersion).toBe(previousVersion);
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity installation", (it) => {
-  it.effect("reports missing Node before downloading the standalone provider runtime", () =>
+  it.effect("reports missing Node before downloading the CLI", () =>
     Effect.gen(function* () {
-      const { installation, requests, validations } = yield* makeHarness();
+      const { installation, downloads, validations } = yield* makeHarness();
       yield* installation.start;
       expect(yield* terminalState(installation)).toMatchObject({
         phase: "failed",
         message: expect.stringContaining("Install Node.js"),
       });
-      expect(requests).toEqual([]);
+      expect(downloads()).toEqual([]);
       expect(validations).toEqual([]);
     }).pipe(Effect.provideService(HostProcess.IsExecutable, true)),
   );
 
-  it.effect("verifies both files before activating a streamed download", () =>
+  it.effect("installs the manifest release after verifying it and keeps one release", () =>
     Effect.gen(function* () {
       const enteredValidation = yield* Deferred.make<void>();
       const finishValidation = yield* Deferred.make<void>();
-      const { installation, fs, path, validations, requests, stagingReleased } = yield* makeHarness(
-        {
+      const { installation, fs, path, validations, requests, manifestUrl, stagingReleased } =
+        yield* makeHarness({
           previous: true,
           validate: () =>
             Deferred.succeed(enteredValidation, undefined).pipe(
               Effect.andThen(Deferred.await(finishValidation)),
             ),
-        },
-      );
+        });
       const initial = yield* installation.changes.pipe(
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
-      expect(initial).toMatchObject({ phase: "idle", installedVersion: previousVersion });
+      expect(initial).toMatchObject({
+        phase: "idle",
+        installedVersion: previousVersion,
+        source: "managed",
+      });
       const started = yield* installation.start;
       expect(started).toMatchObject({ phase: "downloading", downloadedBytes: 0 });
       yield* Deferred.await(enteredValidation);
       yield* expectPreviousRelease(installation);
+      expect((yield* installation.state).version).toBe(nextVersion);
       const validation = validations[0];
-      expect(validation?.version).toBe("fixture-new");
       if (!validation) return yield* Effect.die("Expected runtime validation.");
-      expect(yield* fs.readFileString(validation.executable.executablePath)).toBe(serverContents);
-      expect(yield* fs.readFileString(validation.executable.harnessPath!)).toBe(harnessContents);
+      expect(validation).toMatchObject({
+        version: nextVersion,
+        executable: { harnessPath: null, version: nextVersion },
+      });
+      expect(yield* fs.readFileString(validation.executable.executablePath)).toBe(cliContents);
 
       yield* Deferred.succeed(finishValidation, undefined);
       expect(yield* terminalState(installation)).toMatchObject({
         phase: "succeeded",
         operationId: started.operationId,
         downloadedBytes: completeArchive.byteLength,
-        installedVersion: "fixture-new",
+        installedVersion: nextVersion,
+        source: "managed",
       });
       yield* Deferred.await(stagingReleased);
       const selected = yield* installation.resolve();
-      expect(selected).toMatchObject({ source: "managed", version: "fixture-new" });
-      expect(path.dirname(selected.harnessPath!)).toBe(path.dirname(selected.executablePath));
-      expect(yield* fs.readFileString(selected.executablePath)).toBe(serverContents);
-      expect(yield* fs.readFileString(selected.harnessPath!)).toBe(harnessContents);
+      expect(selected).toMatchObject({
+        source: "managed",
+        version: nextVersion,
+        harnessPath: null,
+      });
+      expect(path.basename(selected.executablePath)).toBe(cliName);
+      expect(yield* fs.readFileString(selected.executablePath)).toBe(cliContents);
       expect(yield* fs.readDirectory(path.join(installation.managedDirectory, "versions"))).toEqual(
-        [(yield* releaseAsset()).sha256],
+        [nextVersion],
       );
-      expect(requests).toEqual([(yield* releaseAsset()).url]);
+      expect(requests).toEqual([manifestUrl, (yield* manifestFor()).url]);
+    }),
+  );
+
+  it.effect("reports the latest manifest version for update checks", () =>
+    Effect.gen(function* () {
+      const { installation, requests, manifestUrl } = yield* makeHarness({ previous: true });
+      expect(yield* installation.latestVersion).toBe(nextVersion);
+      expect(yield* installation.state).toMatchObject({
+        version: nextVersion,
+        installedVersion: previousVersion,
+      });
+      expect(requests).toEqual([manifestUrl]);
+      const unavailable = yield* makeHarness({ manifestStatus: 503 });
+      expect(yield* unavailable.installation.latestVersion).toBeNull();
     }),
   );
 
   it.effect("accepts an encoded Content-Length when the body is compressed", () =>
     Effect.gen(function* () {
-      // dl.google.com reports the gzip-encoded size; byte and hash checks use the decoded stream.
       const { installation, validations } = yield* makeHarness({
-        contentLength: completeArchive.byteLength - 1_000,
+        contentLength: completeArchive.byteLength - 10,
         contentEncoding: "gzip",
       });
       yield* installation.start;
-      const state = yield* terminalState(installation);
-      expect(state.phase).toBe("succeeded");
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
       expect(validations).toHaveLength(1);
     }),
   );
 
   it.effect.each([
-    { name: "checksum mismatch", completeAsset: { sha256: "2".repeat(64) } },
-    { name: "short download", archive: completeArchive.subarray(0, -1), completeAsset: {} },
+    { name: "checksum mismatch", manifest: { sha512: "2".repeat(128) } },
+    { name: "short download", contentLength: completeArchive.byteLength + 1 },
+    { name: "oversized download", contentLength: completeArchive.byteLength - 1 },
+    { name: "a release older than Cox supports", manifest: { version: "1.5.0" } },
     {
-      name: "oversized download",
-      archive: Buffer.concat([completeArchive, Buffer.from("extra")]),
-      completeAsset: {},
+      name: "a download outside Google's bucket",
+      manifest: { url: "https://example.com/cli_linux_x64.tar.gz" },
     },
-    { name: "wrong Content-Length", contentLength: completeArchive.byteLength + 1 },
-    { name: "missing harness", archive: Buffer.from(zipFixtures.missingHarness, "base64") },
-    { name: "duplicate executable", archive: Buffer.from(zipFixtures.duplicate, "base64") },
-    { name: "path traversal", archive: Buffer.from(zipFixtures.traversal, "base64") },
-    { name: "symbolic link", archive: Buffer.from(zipFixtures.symlink, "base64") },
-    { name: "oversized member", archive: Buffer.from(zipFixtures.oversizedMember, "base64") },
-  ])("rejects $name before runtime validation", ({ completeAsset, ...options }) =>
+    { name: "a malformed manifest", manifest: { sha512: undefined } },
+    { name: "an unavailable manifest", manifestStatus: 404 },
+  ])("rejects $name before runtime validation", ({ name: _name, manifest, ...options }) =>
     Effect.gen(function* () {
-      const asset =
-        completeAsset === undefined ? undefined : { ...(yield* releaseAsset()), ...completeAsset };
-      const { installation, validations, stagingReleased, fs, path } = yield* makeHarness({
+      const { installation, validations, fs, path } = yield* makeHarness({
         ...options,
-        ...(asset === undefined ? {} : { asset }),
+        ...(manifest === undefined ? {} : { manifest: { ...(yield* manifestFor()), ...manifest } }),
         previous: true,
       });
       yield* installation.start;
@@ -358,16 +436,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       expect(state.phase).toBe("failed");
       expect(state.message).toBeTruthy();
       expect(validations).toEqual([]);
-      yield* Deferred.await(stagingReleased);
       yield* expectPreviousRelease(installation);
       expect(yield* fs.readDirectory(path.join(installation.managedDirectory, "versions"))).toEqual(
-        [previousReleaseId],
+        [previousVersion],
       );
     }),
   );
 
-  it.effect.each(["download", "extract", "active pointer"] as const)(
-    "preserves the old runtime after an ENOSPC error during %s",
+  for (const { name, archive } of [
+    { name: "an extra archive entry", archive: archives.extraEntry },
+    { name: "a renamed executable", archive: archives.wrongName },
+    { name: "path traversal", archive: archives.traversal },
+    { name: "a symbolic link", archive: archives.symlink },
+  ]) {
+    it.effect.skipIf(windowsHost)(`rejects ${name} in the archive before runtime validation`, () =>
+      Effect.gen(function* () {
+        const { installation, validations, stagingReleased, fs, path } = yield* makeHarness({
+          archive,
+          previous: true,
+        });
+        yield* installation.start;
+        expect(yield* terminalState(installation)).toMatchObject({
+          phase: "failed",
+          message: expect.stringContaining("Nothing was installed"),
+        });
+        expect(validations).toEqual([]);
+        yield* Deferred.await(stagingReleased);
+        yield* expectPreviousRelease(installation);
+        expect(
+          yield* fs.readDirectory(path.join(installation.managedDirectory, "versions")),
+        ).toEqual([previousVersion]);
+      }),
+    );
+  }
+
+  it.effect("migrates a legacy ACP runtime pointer to the CLI and prunes the old release", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-legacy-test-" });
+      const managedDirectory = path.join(
+        baseDir,
+        "tools",
+        "antigravity-acp",
+        `${hostPlatform}-x64`,
+      );
+      yield* writeLegacyRelease(managedDirectory);
+      const { installation, stagingReleased } = yield* makeHarness({ baseDir });
+      expect(yield* installation.state).toMatchObject({
+        phase: "idle",
+        installedVersion: null,
+        canRemove: true,
+        message: expect.stringContaining("not installed"),
+      });
+      expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
+        operation: "resolve",
+        detail: expect.stringContaining("not installed"),
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: nextVersion,
+      });
+      yield* Deferred.await(stagingReleased);
+      expect(yield* fs.readDirectory(path.join(managedDirectory, "versions"))).toEqual([
+        nextVersion,
+      ]);
+      expect((yield* installation.resolve()).version).toBe(nextVersion);
+      yield* installation.remove();
+      expect(yield* fs.exists(managedDirectory)).toBe(false);
+    }),
+  );
+
+  it.effect.each(["download", "release record", "active pointer"] as const)(
+    "preserves the old runtime after an ENOSPC error writing the %s",
     (stage) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -380,12 +522,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const fileSystem = FileSystem.FileSystem.of({
           ...fs,
           sink: (target, options) =>
-            (stage === "download" && target.endsWith("download.zip")) ||
-            (stage === "extract" && target.endsWith(executableName))
+            stage === "download" && /download\.(?:tar\.gz|exe)$/u.test(target)
               ? fs.sink(target, options).pipe(Sink.mapInputEffect(() => Effect.fail(noSpace)))
               : fs.sink(target, options),
           writeFileString: (target, content, options) =>
-            stage === "active pointer" && target.endsWith("contents.tmp")
+            (stage === "active pointer" && target.endsWith("contents.tmp")) ||
+            (stage === "release record" && target.endsWith(".install-complete.json"))
               ? Effect.fail(noSpace)
               : fs.writeFileString(target, content, options),
         });
@@ -398,10 +540,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* Deferred.await(stagingReleased);
         yield* expectPreviousRelease(installation);
         expect(
-          (yield* fs.readDirectory(path.join(installation.managedDirectory, "versions"))).some(
-            (name) => name.startsWith(".install-"),
-          ),
-        ).toBe(false);
+          yield* fs.readDirectory(path.join(installation.managedDirectory, "versions")),
+        ).toEqual([previousVersion]);
         expect(yield* fs.readDirectory(installation.managedDirectory)).toEqual([
           "active.json",
           "versions",
@@ -414,6 +554,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     (phase) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const interrupted = yield* Deferred.make<void>();
@@ -423,6 +564,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         );
         const { installation, stagingReleased, path, validations } = yield* makeHarness({
           previous: true,
+          platform: phase === "extracting" ? "linux" : hostPlatform,
+          ...(phase === "extracting" ? { archive: archives.complete } : {}),
           body:
             phase === "downloading"
               ? Stream.concat(
@@ -431,17 +574,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
                 )
               : undefined,
           validate: phase === "verifying" ? () => barrier : undefined,
-          fileSystem: FileSystem.FileSystem.of({
-            ...fs,
-            sink: (target, options) =>
-              phase === "extracting" && target.endsWith(executableName)
-                ? fs
-                    .sink(target, options)
-                    .pipe(
-                      Sink.mapInputEffect((chunk: Uint8Array) => barrier.pipe(Effect.as(chunk))),
-                    )
-                : fs.sink(target, options),
-          }),
+          spawner: ChildProcessSpawner.make((command) =>
+            phase === "extracting" &&
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("-xzf")
+              ? barrier.pipe(Effect.andThen(spawner.spawn(command)))
+              : spawner.spawn(command),
+          ),
         });
         const started = yield* installation.start;
         yield* Deferred.await(entered);
@@ -455,7 +594,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(validations).toHaveLength(phase === "verifying" ? 1 : 0);
         expect(
           yield* fs.readDirectory(path.join(installation.managedDirectory, "versions")),
-        ).toEqual([previousReleaseId]);
+        ).toEqual([previousVersion]);
       }),
   );
 
@@ -515,7 +654,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* installation.state).toMatchObject({
           operationId: first.operationId,
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
         const current = testCase.restart ? yield* installation.start : first;
         if (testCase.restart) yield* Deferred.await(nextValidationStarted);
@@ -526,15 +665,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* installation.state).toMatchObject({
           operationId: current.operationId,
           phase: testCase.restart ? "verifying" : "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
-        expect((yield* installation.resolve()).version).toBe("fixture-new");
+        expect((yield* installation.resolve()).version).toBe(nextVersion);
 
         yield* Deferred.succeed(releaseNextValidation, undefined);
         expect(yield* terminalState(installation)).toMatchObject({
           operationId: current.operationId,
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
       }).pipe(
         Effect.ensuring(
@@ -552,7 +691,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const { installation, requests, stagingReleased } = yield* makeHarness({
+        const { installation, downloads, stagingReleased } = yield* makeHarness({
           body: Stream.fromEffect(
             Deferred.succeed(entered, undefined).pipe(
               Effect.andThen(Deferred.await(release)),
@@ -586,18 +725,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             .pipe(Effect.flip),
         ).toMatchObject({ operation: "cancel" });
         expect((yield* terminalState(installation)).phase).toBe("succeeded");
-        expect(requests).toHaveLength(1);
+        expect(downloads()).toHaveLength(1);
       }),
   );
 
-  it.effect("re-signs the Intel Mac runtime ad hoc and records the signed sizes", () =>
+  it.effect("re-signs the Intel Mac CLI ad hoc before validation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const real = yield* ChildProcessSpawner.ChildProcessSpawner;
       const signed: Array<ReadonlyArray<string>> = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
-          if (!ChildProcess.isStandardCommand(command))
-            return yield* Effect.die("Unexpected spawn.");
+          if (!ChildProcess.isStandardCommand(command) || command.command !== "/usr/bin/codesign")
+            return yield* real.spawn(command);
           const args = command.args.map(String);
           signed.push([String(command.command), ...args]);
           for (const file of args.slice(3)) {
@@ -621,23 +761,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       const { installation, validations } = yield* makeHarness({
         platform: "darwin",
         arch: "x64",
+        archive: archives.complete,
         spawner,
       });
       yield* installation.start;
       expect((yield* terminalState(installation)).phase).toBe("succeeded");
-      const validated = validations[0]?.executable;
       expect(signed).toEqual([
-        [
-          "/usr/bin/codesign",
-          "--force",
-          "--sign",
-          "-",
-          validated?.executablePath,
-          validated?.harnessPath,
-        ],
+        ["/usr/bin/codesign", "--force", "--sign", "-", validations[0]?.executable.executablePath],
       ]);
       const selected = yield* installation.resolve();
-      expect(yield* fs.readFileString(selected.executablePath)).toBe(`${serverContents}signature`);
+      expect(yield* fs.readFileString(selected.executablePath)).toBe(`${cliContents}signature`);
     }),
   );
 
@@ -846,9 +979,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       expect((yield* terminalState(installation)).phase).toBe("succeeded");
       yield* Deferred.await(stagingReleased);
       const current = yield* installation.resolve();
-      expect(current.version).toBe("fixture-new");
+      expect(current.version).toBe(nextVersion);
       expect(current.executablePath).not.toBe(oldExecutable.executablePath);
-      expect(yield* fs.readFileString(oldExecutable.executablePath)).toBe(serverContents);
+      expect(yield* fs.readFileString(oldExecutable.executablePath)).toBe(cliContents);
       expect(yield* installation.remove().pipe(Effect.flip)).toMatchObject({ operation: "remove" });
       yield* Scope.close(processScope, Exit.void);
       yield* installation.remove();
@@ -865,7 +998,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         if (hostPlatform !== "win32") {
           yield* fs.chmod(previous.managedVersionDirectory!, 0o700);
         }
-        yield* fs.remove(previous.harnessPath!);
+        yield* fs.remove(previous.executablePath);
         const externalDirectory = path.join(baseDir, "external");
         yield* fs.makeDirectory(externalDirectory);
         yield* fs.writeFileString(path.join(externalDirectory, executableName), "external server", {
@@ -892,7 +1025,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* restarted.installation.start;
         expect(yield* terminalState(restarted.installation)).toMatchObject({
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
           canRemove: true,
         });
         yield* Deferred.await(restarted.stagingReleased);
@@ -949,11 +1082,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const archive = Buffer.from(zipFixtures.windows, "base64");
-        const asset = yield* releaseAsset(archive, "win32");
+        const archive = Buffer.from(cliContents);
         let denyPointerRename = true;
         const renameTargets: string[] = [];
-        const { installation, requests, validations } = yield* makeHarness({
+        const { installation, downloads, validations } = yield* makeHarness({
           previous: true,
           platform: "win32",
           archive,
@@ -975,7 +1107,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             },
           }),
         });
-        yield* writeRelease(installation.managedDirectory, asset, false);
+        yield* writeRelease(
+          installation.managedDirectory,
+          { version: nextVersion, sha512: yield* sha512(archive), name: "antigravity.exe" },
+          false,
+        );
         yield* installation.start;
         expect((yield* terminalState(installation)).phase).toBe("failed");
         yield* expectPreviousRelease(installation);
@@ -984,8 +1120,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         denyPointerRename = false;
         yield* installation.start;
         expect((yield* terminalState(installation)).phase).toBe("succeeded");
-        expect((yield* installation.resolve()).version).toBe("fixture-new");
-        expect(requests).toEqual([]);
+        expect((yield* installation.resolve()).version).toBe(nextVersion);
+        expect(downloads()).toEqual([]);
         expect(validations).toHaveLength(2);
         expect(renameTargets).toEqual([
           path.join(installation.managedDirectory, "active.json"),
@@ -996,7 +1132,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
   it.effect("reports unsupported hosts without downloading or changing state", () =>
     Effect.gen(function* () {
-      const { installation, requests } = yield* makeHarness({ asset: null, platform: "darwin" });
+      const { installation, requests } = yield* makeHarness({ platform: "freebsd" });
       expect(yield* installation.start.pipe(Effect.flip)).toMatchObject({ operation: "start" });
       expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
         operation: "resolve",
@@ -1014,7 +1150,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.start;
         expect(yield* terminalState(installation)).toMatchObject({
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
         yield* Deferred.await(stagingReleased);
 
@@ -1040,7 +1176,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           const relocked = yield* makeHarness({ baseDir });
           expect(yield* relocked.installation.state).toMatchObject({
             phase: "idle",
-            installedVersion: "fixture-new",
+            installedVersion: nextVersion,
           });
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(installed.executablePath)).mode & 0o777).toBe(0o555);
@@ -1052,7 +1188,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           yield* fs.chmod(releaseDir, 0o700);
           yield* fs.chmod(installed.executablePath, 0o755);
         }
-        yield* fs.writeFileString(installed.executablePath, `${serverContents}self-updated\n`, {
+        yield* fs.writeFileString(installed.executablePath, `${cliContents}self-updated\n`, {
           mode: 0o755,
         });
 
@@ -1070,13 +1206,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* restarted.installation.start;
         expect(yield* terminalState(restarted.installation)).toMatchObject({
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
         yield* Deferred.await(restarted.stagingReleased);
 
         const repaired = yield* restarted.installation.resolve();
-        expect(repaired.version).toBe("fixture-new");
-        expect(yield* fs.readFileString(repaired.executablePath)).toBe(serverContents);
+        expect(repaired.version).toBe(nextVersion);
+        expect(yield* fs.readFileString(repaired.executablePath)).toBe(cliContents);
         if (hostPlatform !== "win32") {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(repaired.executablePath)).mode & 0o777).toBe(0o555);
@@ -1099,7 +1235,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const installed = yield* installation.resolve();
         const releaseDir = installed.managedVersionDirectory!;
         const recordPath = path.join(releaseDir, ".install-complete.json");
-        const damagedContents = `${serverContents}damaged\n`;
+        const damagedContents = `${cliContents}damaged\n`;
 
         if (hostPlatform !== "win32") {
           yield* fs.chmod(releaseDir, 0o700);
@@ -1168,7 +1304,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         // A symlinked executable is rejected and startup does not chmod its target.
         if (hostPlatform !== "win32") {
           const outsideTarget = path.join(baseDir, "outside-target");
-          yield* fs.writeFileString(outsideTarget, serverContents, { mode: 0o755 });
+          yield* fs.writeFileString(outsideTarget, cliContents, { mode: 0o755 });
           yield* fs.remove(installed.executablePath);
           yield* fs.symlink(outsideTarget, installed.executablePath);
           const symlinked = yield* makeHarness({ baseDir });
@@ -1181,14 +1317,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           // An unreadable completion record is repairable on reinstall.
           if (process.getuid?.() !== 0) {
             yield* fs.remove(installed.executablePath);
-            yield* fs.writeFileString(installed.executablePath, serverContents, { mode: 0o755 });
+            yield* fs.writeFileString(installed.executablePath, cliContents, { mode: 0o755 });
             yield* fs.chmod(recordPath, 0o000);
             const unreadableRecord = yield* makeHarness({ baseDir });
             expect((yield* unreadableRecord.installation.state).phase).toBe("failed");
             yield* unreadableRecord.installation.start;
             expect(yield* terminalState(unreadableRecord.installation)).toMatchObject({
               phase: "succeeded",
-              installedVersion: "fixture-new",
+              installedVersion: nextVersion,
             });
             yield* Deferred.await(unreadableRecord.stagingReleased);
           }
@@ -1207,10 +1343,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* repairedFromFile.installation.start;
         expect(yield* terminalState(repairedFromFile.installation)).toMatchObject({
           phase: "succeeded",
-          installedVersion: "fixture-new",
+          installedVersion: nextVersion,
         });
         yield* Deferred.await(repairedFromFile.stagingReleased);
-        expect(yield* fs.readFileString(installed.executablePath)).toBe(serverContents);
+        expect(yield* fs.readFileString(installed.executablePath)).toBe(cliContents);
 
         // A second service acquiring a custom binaryPath (or external symlink to it) during a
         // repair swap waits for the managed lock instead of missing the briefly displaced binary.
@@ -1297,16 +1433,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           expect(acquired).toMatchObject({
             source: "override",
             executablePath: installed.executablePath,
-            version: "fixture-new",
+            version: nextVersion,
           });
           if (symlinkResolveFiber !== null) {
             expect(yield* Fiber.join(symlinkResolveFiber)).toMatchObject({
               source: "override",
               executablePath: installed.executablePath,
-              version: "fixture-new",
+              version: nextVersion,
             });
           }
-          expect(yield* fs.readFileString(acquired.executablePath)).toBe(serverContents);
+          expect(yield* fs.readFileString(acquired.executablePath)).toBe(cliContents);
           yield* Deferred.await(pausedRepair.stagingReleased);
         }).pipe(Effect.ensuring(Deferred.succeed(resumeSwap, undefined).pipe(Effect.asVoid)));
 
@@ -1330,13 +1466,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           const outsideReleaseDir = path.join(outsideVersions, path.basename(releaseDir));
           const outsideBinary = path.join(outsideReleaseDir, executableName);
           yield* fs.makeDirectory(outsideReleaseDir, { recursive: true });
-          yield* fs.writeFileString(outsideBinary, serverContents, { mode: 0o755 });
+          yield* fs.writeFileString(outsideBinary, cliContents, { mode: 0o755 });
           yield* fs.writeFileString(
             path.join(outsideReleaseDir, ".install-complete.json"),
             encodeJsonString({
               releaseId: path.basename(releaseDir),
-              version: "fixture-new",
-              executable: { name: executableName, bytes: Buffer.byteLength(serverContents) },
+              version: nextVersion,
+              executable: { name: executableName, bytes: Buffer.byteLength(cliContents) },
             }),
           );
           yield* fs.chmod(releaseDir, 0o700);
@@ -1349,7 +1485,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
           yield* symlinkedRoot.installation.remove();
           expect(yield* fs.exists(managedDir)).toBe(false);
-          expect(yield* fs.readFileString(outsideBinary)).toBe(serverContents);
+          expect(yield* fs.readFileString(outsideBinary)).toBe(cliContents);
 
           yield* fs.symlink(path.join(baseDir, "nonexistent-target"), managedDir);
           const danglingManaged = yield* makeHarness({ baseDir });

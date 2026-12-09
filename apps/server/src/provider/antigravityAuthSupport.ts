@@ -604,7 +604,14 @@ export function buildAntigravityAcpSpawnInput(input: {
     command: input.installation.executablePath,
     args:
       input.installation.harnessPath === null
-        ? ["acp", ...(input.logFile === undefined ? [] : ["--log-file", input.logFile])]
+        ? [
+            "acp",
+            "--gemini-dir",
+            input.profile.geminiHome,
+            "--app-data-dir",
+            "antigravity-acp",
+            ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
+          ]
         : [
             ...(input.profile.platform === "linux" ? ["--uid="] : []),
             "--alsologtostderr",
