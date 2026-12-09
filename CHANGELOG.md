@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.2.85 — 2026-12-09
+
+### Upstream T3 Sync (`d01bf6e2ae7e..590b24ce4dd3`, 293 commits: 215 ported, 78 excluded)
+
+- **Auth & Connections**: Surface specific environment auth failure causes (`session_expired`, `session_revoked`, `missing_credential`, `dpop_proof_rejected`, permission errors) instead of generic credential refusal messages (#49759).
+- **Providers & Orchestration**:
+  - Port Antigravity plugin MCP wait, skipped-plugin filtering, per-model thinking-level learning, and MCP server deduplication while preserving Cox's Antigravity model-services gateway binding and managed `agy` CLI (#51392, #51384, #51783, #51840, #51858).
+  - Port Claude auto-memory rollback cleanup, resume tool-search preservation, and browser tool guidance across providers (#51298, #51746, #31540).
+  - Port OpenCode idle server shutdown before updates (#51876), Codex child-thread updates across restarts (#51835), Pi background tool-call completion tracking (#51590), ACP approval card file-path/command details and skipped HTTP MCP notices (#49833, #47724, #40280), and rollback fresh-session handoff (#51694).
+- **VCS, Git & Server**:
+  - Port merged-worktree cleanup for rebased/cherry-picked branches, detached merged-PR review worktrees, and squash-merged fork PRs (#51445, #51541, #51671).
+  - Port GitHub not-found account access hints (#47720), GitLab allowed-to-fail cancelled checks & external job URLs (#51043, #51985), Windows Explorer reveal without PowerShell (#51346, #51623), stdio MCP server port exclusion (#51796), and worktree checkout diff hang & NFD macOS path fixes (#51904, #51493).
+- **Web UI, Previews & Terminal**:
+  - Port Subagents right-panel routing & non-raw-Markdown subagent previews (#49751, #51946), sidebar reconnect render isolation (#51628), and persisted MCP sign-in dismissal (#51141).
+  - Port Markdown/EPUB/ODT/ODP/RTF/PDF/ZIP preview, footnote, citation, and find fixes (#50867–#51969), Ghostty terminal keyboard-layout/underline/wheel/Kitty-paste fixes (#51759–#51810), and accent-insensitive PR/skill/shortcut/file search (#51603–#51972).
+  - Full 293-commit SHA-for-SHA audit ledger recorded in `docs/upstream-audit-2026-12-09/`.
+
 ## 0.2.84 — 2026-12-09
 
 - Grok Build and fx: instances can be bound to model services. A bound Grok Build instance gets a private `GROK_HOME` whose `config.toml` lists the bound models as custom models on Cox's model gateway (Chat Completions, Responses or Anthropic Messages per model) and needs no Grok or Cursor sign-in; a bound fx instance gets a private `FX_HOME` whose settings select a `cox` custom connection to the gateway. Inherited `GROK_HOME`, `XAI_API_KEY`, Grok endpoint and `FX_*` profile variables no longer redirect a bound instance.
