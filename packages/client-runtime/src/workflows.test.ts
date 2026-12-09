@@ -380,6 +380,17 @@ describe("applyWorkflowRunsUpdate", () => {
   });
 });
 
+describe("workflowChip", () => {
+  it("keeps combining marks and joined emoji whole", () => {
+    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
+    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
+  });
+
+  it("reads only the start of a name with a long run of combining marks", () => {
+    expect([...workflowChip(`a${"\u0301".repeat(12_000)}!`).letters]).toHaveLength(32);
+  });
+});
+
 describe("workflowRunRefreshKey", () => {
   it("reads an ended run again only when it changes, and one under way on any change", () => {
     const snapshot = (runs: ReadonlyArray<WorkflowRun>) => ({ workflows: [], runs, questions: [] });
@@ -810,6 +821,9 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
     expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
     expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
+    expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
+    expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
+    expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");
   });
 
   it("keeps glob asterisks literal and still strips emphasis", () => {

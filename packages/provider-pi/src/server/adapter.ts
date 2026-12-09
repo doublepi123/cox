@@ -670,6 +670,22 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       >();
       const pendingPrompts = new Map<string, PendingPiPrompt>();
       const sessionApprovals = new Set<string>();
+      // In-flight tool calls by toolCallId so updates/completions after their turn settles still
+      // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
+      const openTools = new Map<string, ActivePiTurn>();
+      const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
+        const currentTurn = threadState?.activeTurn ?? null;
+        for (const toolTurn of openTools.values()) {
+          if (toolTurn === currentTurn) continue;
+          if (
+            providerThreadId === undefined ||
+            toolTurn.turnInput.providerThread.id === providerThreadId
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
       let threadState: PiThreadState | null = null;
@@ -1632,7 +1648,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
         if (phase !== "end" && turn.endedToolCalls.has(toolCallId)) return;
-        if (phase === "end") turn.endedToolCalls.add(toolCallId);
+        if (phase === "end") {
+          turn.endedToolCalls.add(toolCallId);
+          openTools.delete(toolCallId);
+        } else if (!openTools.has(toolCallId)) {
+          openTools.set(toolCallId, turn);
+        }
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
           yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
           return;
@@ -2547,13 +2568,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             failure,
             ...(!closed &&
             !stopRequested &&
-            [...(state.nativeSubagents?.values() ?? [])].some(
+            ([...(state.nativeSubagents?.values() ?? [])].some(
               ({ subagent, turnItem }) =>
                 turnItem.providerTurnId === turn.providerTurn.id &&
                 (subagent.status === "pending" ||
                   subagent.status === "running" ||
                   subagent.status === "waiting"),
-            )
+            ) ||
+              [...openTools.values()].some((toolTurn) => toolTurn === turn))
               ? { childTurnsContinue: true }
               : {}),
             ...(turn.activeProviderRetry === null
@@ -2763,9 +2785,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const interactiveUiRequest =
           event["type"] === "extension_ui_request" &&
           ["select", "confirm", "input", "editor", "question"].includes(String(event["method"]));
+        const openToolCallId =
+          event["type"] === "tool_execution_update" || event["type"] === "tool_execution_end"
+            ? recordString(event, "toolCallId")
+            : undefined;
+        const openToolTurn =
+          openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
         if (
           threadState?.activeTurn === null &&
           pendingWake !== null &&
+          openToolTurn === undefined &&
           !interactiveUiRequest &&
           !String(event["type"]).startsWith("t3.") &&
           event["type"] !== "response"
@@ -2968,12 +2997,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               yield* emitToolItem(turn, event, "start");
             }
             return;
-          case "tool_execution_update":
-            if (turn !== null) yield* emitToolItem(turn, event, "update");
+          case "tool_execution_update": {
+            const targetTurn = openToolTurn ?? turn;
+            if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "update");
             return;
-          case "tool_execution_end":
-            if (turn !== null) {
-              yield* emitToolItem(turn, event, "end");
+          }
+          case "tool_execution_end": {
+            const targetTurn = openToolTurn ?? turn;
+            if (targetTurn !== null) {
+              yield* emitToolItem(targetTurn, event, "end");
               if (
                 state !== null &&
                 event.isError !== true &&
@@ -2983,6 +3015,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }
             }
             return;
+          }
           case "compaction_start": {
             if (turn === null) return;
             turn.settleProbeGeneration += 1;
@@ -3384,12 +3417,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 state !== null &&
                 state.activeTurn === null &&
                 pendingWake === null &&
+                openTools.size === 0 &&
                 pendingPrompts.size === 0 &&
                 pendingPromptResponses.length === 0 &&
                 pendingCompactResponses.length === 0 &&
                 !nativeCompacting &&
                 rollbackBarrier === null &&
                 extensionStatusReset === null;
+              openTools.clear();
               if (extensionStatusReset !== null)
                 yield* Deferred.fail(
                   extensionStatusReset.ready,
@@ -4279,10 +4314,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         ...(historyEnabled ? { omoHistory } : {}),
-        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null),
+        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null || hasOutlivedOpenTools()),
         hasPendingBackgroundWorkForThread: (providerThread) =>
           Effect.sync(
-            () => pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id,
+            () =>
+              (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||
+              hasOutlivedOpenTools(providerThread.id),
           ),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;

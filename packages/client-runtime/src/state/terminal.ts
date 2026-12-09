@@ -1,4 +1,5 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -8,6 +9,7 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -424,6 +426,25 @@ export function createTerminalSession(
   let generation: string | null = null;
   let liveLifecycleVersion: number | null = null;
   let initialInputPending = Boolean(options.initialInput);
+
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
+          environmentId,
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+        });
+      }
+      return;
+    }
+  };
   let lastStatus: TerminalBufferState["status"] | null = null;
   let loggedFirstOutput = false;
   let resizeRegistry: AtomRegistry.AtomRegistry | null = null;
@@ -543,10 +564,7 @@ export function createTerminalSession(
 
     if (initialInputPending && buffer.version > 0 && options.initialInput && options.canOperate()) {
       initialInputPending = false;
-      void runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data: options.initialInput },
-      });
+      void writeInitialInput(registry, options.initialInput);
     }
 
     apply({ type: "status", status, version: buffer.version }, registry, input);

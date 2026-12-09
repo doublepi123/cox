@@ -1,6 +1,13 @@
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { AVAILABLE_CONNECTION_STATE, ConnectionTransientError } from "./model.ts";
+import { mapRemoteEnvironmentError } from "./errors.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
+  ConnectionTransientError,
+} from "./model.ts";
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
+
 it("does not diagnose a connected server", () => {
   expect(
     presentConnectionDiagnosis({
@@ -9,6 +16,7 @@ it("does not diagnose a connected server", () => {
     }),
   ).toBeNull();
 });
+
 it("gives local recovery advice", () => {
   const diagnosis = presentConnectionDiagnosis({
     hostLabel: "Local server",
@@ -21,4 +29,59 @@ it("gives local recovery advice", () => {
   expect(diagnosis?.headline).toBe("Connection lost");
   expect(diagnosis?.steps.join(" ")).toContain("Cox server");
   expect(diagnosis?.moreInfoUrl).toBeNull();
+});
+
+it("diagnoses expired, revoked, missing-credential, and permission auth failures specifically", () => {
+  const diagnoseAuth = (error: EnvironmentAuthInvalidError) =>
+    presentConnectionDiagnosis({
+      hostLabel: "Studio",
+      state: {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "blocked",
+        lastFailure: mapRemoteEnvironmentError(error),
+      },
+    });
+
+  const expired = diagnoseAuth(
+    new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_expired",
+      traceId: "trace-expired",
+    }),
+  );
+  expect(expired?.headline).toBe("This device's session on Studio expired");
+
+  const revoked = diagnoseAuth(
+    new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_revoked",
+      traceId: "trace-revoked",
+    }),
+  );
+  expect(revoked?.headline).toBe("This device's access to Studio was revoked");
+
+  const missing = diagnoseAuth(
+    new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "missing_credential",
+      traceId: "trace-missing",
+    }),
+  );
+  expect(missing?.headline).toBe("Cox on Studio did not receive this device's sign-in");
+  expect(missing?.steps.join(" ")).toContain("Authorization header");
+
+  const forbidden = presentConnectionDiagnosis({
+    hostLabel: "Studio",
+    state: {
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "blocked",
+      lastFailure: new ConnectionBlockedError({
+        reason: "permission",
+        detail: "Forbidden",
+      }),
+    },
+  });
+  expect(forbidden?.headline).toBe("This device does not have permission to access Studio");
 });

@@ -131,6 +131,19 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
+/** Whether the thread is at work, so its row shows its environment's connection. */
+export function threadFollowsConnection(
+  thread: Pick<EnvironmentThreadShell, "runtime"> & {
+    readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  },
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    (thread.runtime?.status === "idle" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+  );
+}
+
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
@@ -181,6 +194,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
+  /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;

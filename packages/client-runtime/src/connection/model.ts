@@ -49,6 +49,15 @@ export const ConnectionFailureCause = Schema.Literals([
   "dns",
   "tls",
   "clock_skew",
+  "session_expired",
+  "session_revoked",
+  "missing_credential",
+  "dpop_proof_rejected",
+  "not_linked",
+  "relay_error",
+  "tunnel_pending",
+  "tunnel_not_enabled",
+  "approval_pending",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 

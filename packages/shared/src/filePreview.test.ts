@@ -133,6 +133,12 @@ describe("workspace file previews", () => {
     },
   );
 
+  it("recognizes .jfif photos as image previews and serves them as JPEG", () => {
+    expect(isWorkspaceImagePreviewPath("photo.jfif")).toBe(true);
+    expect(isWorkspacePreviewEntryPath("photo.jfif")).toBe(true);
+    expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
+  });
+
   it("serves audio in place from the host like video and browser documents", () => {
     expect(hostPreviewMimeTypeFromExtension(".m4a")).toBe("audio/mp4");
     expect(hostPreviewMimeTypeFromExtension(".weba")).toBe("audio/webm");
@@ -177,6 +183,9 @@ describe("attachment preview classification", () => {
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
+    ["setup.ps1", "application/x-powershell", "text"],
+    ["build.bat", "application/x-bat", "text"],
+    ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
     ["source-code.otf", "application/vnd.oasis.opendocument.formula-template", "font"],

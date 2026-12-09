@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   COX_DESKTOP_TOOL_ROUTING,
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_SECTIONS,
   OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -137,5 +138,28 @@ describe("local agent instructions", () => {
     });
     assert.notInclude(noTools, T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(t3AcpPromptWithInstructions({ prompt: "/compact", state }), "/compact");
+  });
+
+  it("includes browser tool guidance when preview capabilities are enabled", () => {
+    const system = t3OrchestrationSystemPrompt(true, false, true);
+    assert.include(system ?? "", T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    const withoutBrowser = t3OrchestrationSystemPrompt(true, false, false);
+    assert.notInclude(withoutBrowser ?? "", T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    const prompt = t3OrchestrationPrompt({
+      prompt: "Open the preview.",
+      hasT3Mcp: true,
+      hasBrowserTools: true,
+      orchestrationDelivered: true,
+      browserInstructionsDelivered: false,
+    });
+    assert.include(prompt, T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    const alreadyDelivered = t3OrchestrationPrompt({
+      prompt: "Continue.",
+      hasT3Mcp: true,
+      hasBrowserTools: true,
+      orchestrationDelivered: true,
+      browserInstructionsDelivered: true,
+    });
+    assert.equal(alreadyDelivered, "Continue.");
   });
 });

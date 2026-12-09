@@ -39,6 +39,23 @@ describe("commandProgramName", () => {
     ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
     ["pwsh -Command '& git|Out-Null'", "git"],
     ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
+
+    ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
+    ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    ["cmd /c node_modules\\.bin\\vitest.cmd run", "vitest.cmd"],
+    // cmd strips the outer pair of doubled quotes, leaving the spaced path quoted
+    ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
+    // one quoted pair cannot be told from an inline script: the first word is the program
+    ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
+    // POSIX shells read `\` as an escape, not a path separator
+    ["bash -c 'my\\tool --version'", "mytool"],
+    // fish option values: separate, attached, and long, before the script
+    ["fish -C 'set -x CI 1' -c 'git status'", "git"],
+    ["fish -dcomplete -lc 'git status'", "git"],
+    ["fish --debug-output fish.log -c 'git status'", "git"],
+    // Bash's `-O` takes a shopt name; zsh's is a flag
+    ["bash -O extglob -c 'git status'", "git"],
+    ["zsh -O -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -186,6 +203,11 @@ describe("commandProgramName", () => {
     ["exec -ca <<<'first\nsecond' myname git status", "git"],
     ["exec >out -ca myname git status", "git"],
     ["exec -ca '>out' git status", "git"],
+
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
+    ["script -q -a /dev/null git status", "git"],
+    [`script --quiet --return -c "git status" /dev/null`, "git"],
+    [`script -qc"npm test" /dev/null`, "npm"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -194,6 +216,22 @@ describe("commandProgramName", () => {
     "keeps the timeout label for invalid timeout options: %s",
     (command) => {
       expect(commandProgramName(command)).toBe("timeout");
+    },
+  );
+
+  it.each([
+    ["! git diff --quiet", "git"],
+    ["bash -c '! grep -q x f && npm test'", "grep"],
+    // negation flips which branch runs, so a later branch must not supply the label
+    ["! true || npm test", null],
+  ])("labels a pipeline negated with `!` by its own program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each(["command -v git", "command -v rg || exit 1"])(
+    "does not treat shell lookup and commandless wrapper forms as executions: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBeNull();
     },
   );
 
@@ -245,6 +283,14 @@ describe("commandProgramName", () => {
       expect(commandProgramName(command)).toBe(program);
     },
   );
+
+  it.each([
+    ["command -v pnpm >/dev/null && pnpm install", "pnpm"],
+    ["command -pv node && node build.js", "node"],
+    ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
+  ])("labels the command after a lookup guard: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");

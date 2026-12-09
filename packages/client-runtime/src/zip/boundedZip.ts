@@ -94,12 +94,16 @@ export async function boundedZip(
           internalStream(type: "uint8array"): JSZipType.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
+      let stopped = false;
       const stop = (cause: unknown) => {
+        stopped = true;
         stream.pause();
         reject(cause);
       };
       stream
         .on("data", (chunk) => {
+          if (stopped) return;
+          // JSZip defers resume(), so a pause from an abort listener could be undone; check per chunk.
           if (signal?.aborted) return stop(signal.reason);
           total += chunk.length;
           length += chunk.length;

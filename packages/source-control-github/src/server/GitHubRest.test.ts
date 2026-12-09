@@ -284,23 +284,31 @@ describe("GitHubCredentials", () => {
       expect(calls).toBe(2);
     }).pipe(
       Effect.provide(
-        credentialsWith(() =>
-          ++calls === 1
-            ? Effect.fail(
-                new VcsProcessTimeoutError({
-                  operation: "GitHubCredentials.get",
-                  command: "gh",
-                  cwd: "/",
-                  timeoutMs: 10_000,
-                }),
-              )
-            : Effect.succeed({
+        credentialsWith((input) =>
+          input.args[0] === "config"
+            ? Effect.succeed({
                 exitCode: ChildProcessSpawner.ExitCode(0),
-                stdout: "token\n",
+                stdout: "bilal\n",
                 stderr: "",
                 stdoutTruncated: false,
                 stderrTruncated: false,
-              }),
+              })
+            : ++calls === 1
+              ? Effect.fail(
+                  new VcsProcessTimeoutError({
+                    operation: "GitHubCredentials.get",
+                    command: "gh",
+                    cwd: "/",
+                    timeoutMs: 10_000,
+                  }),
+                )
+              : Effect.succeed({
+                  exitCode: ChildProcessSpawner.ExitCode(0),
+                  stdout: "token\n",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                }),
         ),
       ),
     );

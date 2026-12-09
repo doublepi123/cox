@@ -26,7 +26,13 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
   },
 ) {
   override get message(): string {
-    return "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cox.";
+    if (this.cause.credentialFailureReason === "session_expired") {
+      return "This environment session has expired. Refresh the page or sign in again.";
+    }
+    if (this.cause.credentialFailureReason === "session_revoked") {
+      return "This environment session was revoked. Sign in again to restore access.";
+    }
+    return "This environment session is no longer valid (invalid_credential). Refresh the page or reopen Cox.";
   }
 }
 

@@ -20,3 +20,8 @@ it("matches both Greek sigma forms without changing source offsets", () => {
   expect(findThreadSearchOccurrences("İ ΟΣ", "Σ")).toEqual([3]);
   expect(findThreadSearchOccurrences("İstanbul", "i")).toEqual([0]);
 });
+
+it("matches a leading query space against a whole whitespace run in linear time", () => {
+  expect(findThreadSearchOccurrences("a  z", " z")).toEqual([1]);
+  expect(findThreadSearchOccurrences(`${" ".repeat(100_000)}x`, " z")).toEqual([]);
+});

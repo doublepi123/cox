@@ -129,6 +129,10 @@ it.each([
     ["https://example.com/a_。下一句", `${link("https://example.com/a_")}。下一句`],
     ["https://example.com/a.，下一句", `${link("https://example.com/a")}.，下一句`],
     [
+      "> 见 (https://example.com/a_(b))，下一句",
+      `见 (${link("https://example.com/a_(b)")})，下一句`,
+    ],
+    [
       "https://example.com/search?q=hello，world",
       `${link("https://example.com/search?q=hello")}，world`,
     ],

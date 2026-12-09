@@ -4,9 +4,10 @@ import {
   type TerminalCloseInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
-  type TerminalWriteInput,
+  TerminalWriteInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
@@ -67,6 +68,7 @@ it("leaves the history a viewer was reading when operate is granted", () => {
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("thread");
+const isTerminalWriteInput = Schema.is(TerminalWriteInput);
 
 type CommandInput =
   | TerminalOpenInput
@@ -382,4 +384,27 @@ it("keeps one attached driver, so a remount before release keeps its state", () 
   emit({ status: "exited", version: 2 });
   expect(of("close")).toHaveLength(1);
   expect(exits).toHaveLength(1);
+});
+
+it("splits launch input longer than one write into framed writes", async () => {
+  const command = `printf '%s\\n' '${"a".repeat(70_000)}'\r`;
+  let resolveEnded!: () => void;
+  const ended = new Promise<void>((resolve) => {
+    resolveEnded = resolve;
+  });
+  const { session, attached, emit, mount, of } = setup({
+    initialInput: command,
+    beforeCommand: async (name, input) => {
+      if (name === "write" && (!("plainWrite" in input) || input.plainWrite === "end")) {
+        resolveEnded();
+      }
+    },
+  });
+  mount(attached);
+  emit({ status: "running", version: 1 });
+  await ended;
+  const writes = of("write") as TerminalWriteInput[];
+  expect(writes.map((write) => write.plainWrite)).toEqual(["start", "end"]);
+  expect(writes.every(isTerminalWriteInput)).toBe(true);
+  expect(writes.map((write) => write.data).join("")).toBe(command);
 });

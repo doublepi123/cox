@@ -1,5 +1,8 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -7,6 +10,7 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
@@ -24,6 +28,8 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const BRIDGE_INSTRUCTIONS = "Every Cox tool named in these instructions maps only to mcp__cox__<name>. Use full names such as mcp__cox__orchestrator_capabilities, mcp__cox__delegate_task, and mcp__cox__task_status, never a same-named native tool. mcp__cox__delegate_task takes the work in task, not prompt. Discover optional tools with tool_search using their full mcp__cox__ names (source: extension, not mcp); if search is unavailable, use the declared full names. Prefer an available native subagent extension; Pi without one uses Cox delegation. Never invent native task or silently switch delegation tools after an error, exclusion, or denial.";
@@ -488,7 +494,9 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
   const installGuidance = (reconcile?: (ctx: ExtensionContext) => Promise<void>) => {
     pi.on("before_agent_start", async (event, ctx) => {
       await reconcile?.(ctx);
-      const instructions = (options?.orchestrationInstructions ?? ORCHESTRATION_INSTRUCTIONS) + "\\n\\n" + (options?.bridgeInstructions ?? BRIDGE_INSTRUCTIONS);
+      const baseOrchestration = options?.orchestrationInstructions ?? ORCHESTRATION_INSTRUCTIONS;
+      const withBrowser = env(BROWSER_TOOLS_ENV) === "1" && !baseOrchestration.includes(BROWSER_INSTRUCTIONS) ? baseOrchestration + "\\n\\n" + BROWSER_INSTRUCTIONS : baseOrchestration;
+      const instructions = withBrowser + "\\n\\n" + (options?.bridgeInstructions ?? BRIDGE_INSTRUCTIONS);
       const sections = event.systemPromptOptions?.sections;
       if (!options?.appendSystemPrompt && sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
         sections.cox_orchestration = instructions;

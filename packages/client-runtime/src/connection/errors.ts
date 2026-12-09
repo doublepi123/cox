@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentAuthInvalidError, EnvironmentId } from "@t3tools/contracts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import {
   ConnectionBlockedError,
@@ -16,6 +16,56 @@ export function environmentMismatchError(input: {
   });
 }
 
+function mapEnvironmentAuthInvalidError(
+  error: EnvironmentAuthInvalidError,
+): ConnectionBlockedError {
+  const via = "direct" as const;
+  if (error.reason === "missing_credential") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      detail: "The environment did not receive credentials for this request.",
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "missing_credential",
+    });
+  }
+  if (error.credentialFailureReason === "session_expired") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      detail: "The environment session has expired.",
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_expired",
+    });
+  }
+  if (error.credentialFailureReason === "session_revoked") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      detail: "The environment session was revoked.",
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_revoked",
+    });
+  }
+  const failureCause =
+    error.dpopFailureReason === "time_window"
+      ? ("clock_skew" as const)
+      : error.dpopFailureReason !== undefined
+        ? ("dpop_proof_rejected" as const)
+        : undefined;
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    detail: "The environment credential is invalid.",
+    traceId: error.traceId,
+    hop: "server",
+    via,
+    ...(failureCause === undefined ? {} : { failureCause }),
+  });
+}
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentRequestError,
 ): ConnectionAttemptError {
@@ -23,13 +73,7 @@ export function mapRemoteEnvironmentError(
   const via = "direct";
   switch (error._tag) {
     case "EnvironmentAuthInvalidError":
-      return new ConnectionBlockedError({
-        reason: "authentication",
-        detail: "The environment credential is invalid.",
-        traceId: error.traceId,
-        hop: "server",
-        via,
-      });
+      return mapEnvironmentAuthInvalidError(error);
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({

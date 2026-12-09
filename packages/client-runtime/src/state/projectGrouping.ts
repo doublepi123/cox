@@ -464,12 +464,15 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   };
 }
 
-export function buildProjectGroups<TProject extends EnvironmentProject>(input: {
-  readonly projects: ReadonlyArray<TProject>;
-  readonly settings: ProjectGroupingSettings;
-  readonly preferredEnvironmentId?: EnvironmentId | null;
-  readonly groupScratchProjects?: boolean;
-}): ReadonlyArray<ProjectGroup<TProject>> {
+export function buildProjectGroups<TProject extends EnvironmentProject>(
+  input: {
+    readonly projects: ReadonlyArray<TProject>;
+    readonly settings: ProjectGroupingSettings;
+    readonly preferredEnvironmentId?: EnvironmentId | null;
+    readonly groupScratchProjects?: boolean;
+  },
+  resolve?: (message: string) => string,
+): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,
     input.settings,
@@ -526,8 +529,11 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(input: {
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
-          ? "No project"
+        representative.isScratch &&
+        (input.groupScratchProjects || representative.hasCustomTitle !== true)
+          ? resolve
+            ? resolve("No project")
+            : "No project"
           : members.length > 1
             ? deriveProjectGroupLabel({
                 groupKey: key,

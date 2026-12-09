@@ -1124,6 +1124,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const told = yield* Ref.make<{
           readonly agent: string;
           readonly orchestration: boolean;
+          readonly browser: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -2552,6 +2553,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,
+
+                  browser: false,
                   backgroundWait: false,
                   runtime: undefined,
                 });
@@ -2881,9 +2884,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
+          hasBrowserTools: boolean,
           hasBackgroundWait: boolean,
           delivered: {
             readonly orchestration: boolean;
+            readonly browser: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
@@ -2918,7 +2923,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
             hasT3Mcp: mcpServers !== undefined,
+            hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
+            browserInstructionsDelivered: delivered.browser,
             ...(hasBackgroundWait
               ? { providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS }
               : {}),
@@ -3015,6 +3022,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ? known
                 : {
                     orchestration: turnInput.runOrdinal > 1,
+                    browser: false,
                     backgroundWait: false,
                     runtime: undefined,
                   };
@@ -3030,9 +3038,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ([name]) => !blocked.has(name),
               );
               const mcpServers = allowed.length > 0 ? Object.fromEntries(allowed) : undefined;
+              const hasBrowserTools =
+                mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
               const { message, prompt, runtimeInstructions } = yield* resolveUserMessage(
                 turnInput,
                 mcpServers,
+                hasBrowserTools,
                 hasBackgroundWait,
                 delivered,
                 interrupted?.agent === agent.nativeThreadId ? interrupted.text : undefined,
@@ -3064,46 +3075,46 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                 })
                 .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
-              return { sdkRun, mcpServers, prompt, runtimeInstructions };
+              return { sdkRun, mcpServers, hasBrowserTools, prompt, runtimeInstructions };
             });
             // The SDK names every blocked server at once, so one retry without them is enough.
             let noticeServers: ReadonlyArray<string> = [];
             const skipped = yield* Ref.get(blockedMcpServers);
-            const { sdkRun, mcpServers, prompt, runtimeInstructions } = yield* sendWithout(
-              skipped,
-            ).pipe(
-              Effect.catch((error) => {
-                const servers = CursorAgentSdk.blockedInlineMcpServers(error);
-                if (servers.length === 0) return Effect.fail(error);
-                const blocked = new Set([...skipped, ...servers]);
-                return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
-                  providerSessionId: input.providerSessionId,
-                  servers,
-                }).pipe(
-                  Effect.andThen(sendWithout(blocked)),
-                  // Kept only once a turn starts without them, so a failed retry still warns next time.
-                  Effect.tap(() =>
-                    Ref.set(blockedMcpServers, blocked).pipe(
-                      Effect.andThen(
-                        Effect.sync(() => {
-                          noticeServers = servers;
-                        }),
+            const { sdkRun, mcpServers, hasBrowserTools, prompt, runtimeInstructions } =
+              yield* sendWithout(skipped).pipe(
+                Effect.catch((error) => {
+                  const servers = CursorAgentSdk.blockedInlineMcpServers(error);
+                  if (servers.length === 0) return Effect.fail(error);
+                  const blocked = new Set([...skipped, ...servers]);
+                  return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
+                    providerSessionId: input.providerSessionId,
+                    servers,
+                  }).pipe(
+                    Effect.andThen(sendWithout(blocked)),
+                    // Kept only once a turn starts without them, so a failed retry still warns next time.
+                    Effect.tap(() =>
+                      Ref.set(blockedMcpServers, blocked).pipe(
+                        Effect.andThen(
+                          Effect.sync(() => {
+                            noticeServers = servers;
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }),
-              Effect.ensuring(
-                Effect.suspend(() => {
-                  starting = false;
-                  return emitStartupPhase(undefined);
+                  );
                 }),
-              ),
-            );
+                Effect.ensuring(
+                  Effect.suspend(() => {
+                    starting = false;
+                    return emitStartupPhase(undefined);
+                  }),
+                ),
+              );
             const compacted = prompt === undefined;
             yield* Ref.set(told, {
               agent: agent.nativeThreadId,
               orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
+              browser: !compacted && (delivered.browser || hasBrowserTools),
               backgroundWait: !compacted && hasBackgroundWait,
               runtime: compacted ? undefined : delivered.runtime,
             });
@@ -3636,6 +3647,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Ref.set(told, {
                     agent,
                     orchestration: false,
+
+                    browser: false,
                     backgroundWait: false,
                     runtime: undefined,
                   }),

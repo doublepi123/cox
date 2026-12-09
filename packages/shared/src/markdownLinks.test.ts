@@ -109,12 +109,33 @@ describe("inlineCodeFilePathCandidate", () => {
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
     ["clips/<name>.mp4", null],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["~\\$235/mo", null],
+    ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
 });
 
 describe("parseMarkdownFileLink", () => {
+  it.each([
+    ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
+    ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
+    ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
+    ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+  ])("recognizes %s as a file", (href, path) => {
+    expect(parseMarkdownFileLink(href)?.path).toBe(path);
+  });
+
+  it.each(["pages/posts/[id].tsx", "docs/My File (draft).md"])(
+    "reads back the composer's link to %s",
+    (path) => {
+      const destination = /\]\((.*)\)$/.exec(serializeComposerFileLink(path))?.[1];
+      expect(parseMarkdownFileLink(destination ?? "")?.path).toBe(path);
+    },
+  );
+
   // regression: #41223 names the parser rejects bare; the composer adds `./` to them
   it.each([
     "C#/Program.cs",
@@ -148,6 +169,7 @@ describe("parseMarkdownFileLink", () => {
     "sandbox:/%2Fserver/share/notes.txt",
     "sandbox:/%5Cserver/share/notes.txt",
     "sandbox:/tmp/bad%00name.txt",
+    "~\\$235/mo",
   ])("does not treat %s as a file", (href) => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
@@ -240,7 +262,7 @@ describe("extractInlineCodeSpans", () => {
 
   it.each([
     ['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
-    ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["example", "/tmp/current/main.ts"]],
+    ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["/tmp/current/main.ts"]],
   ])("ignores backticks in accepted link tails: %s", (link, spans) => {
     expect(extractInlineCodeSpans(`${link} and \`/tmp/current/main.ts\``)).toEqual(spans);
   });
@@ -282,6 +304,13 @@ describe("extractInlineCodeSpans", () => {
     ["Example\n    `src/a/index.ts`\n\n    `src/b/index.ts`", ["src/a/index.ts"]],
     ["[^`src/a/index.ts`]: ***\n`src/b/index.ts`", ["src/b/index.ts"]],
   ])("skips code spans inside code blocks in %j", (markdown, spans) => {
+    expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+  });
+
+  it.each([
+    ["[`./a/shared.ts`](https://x.dev) `./b/shared.ts`", ["./b/shared.ts"]],
+    ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
+  ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
   });
 });
@@ -570,5 +599,10 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     }
     expect(nested).toEqual([]);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
+  });
+
+  it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
 });

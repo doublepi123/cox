@@ -399,6 +399,123 @@ describe("splitMarkdown", () => {
     );
   });
 
+  it.each([""])("collects link definitions outside code with fence indent %j", (indent) => {
+    const text = [
+      "[![badge][b]][site]",
+      "",
+      "```md",
+      "[fake]: /not-a-definition",
+      "```",
+      "",
+      "Paragraph",
+      "[inline]: /continues-the-paragraph",
+      "",
+      "[site]: https://example.com",
+      "[b]: https://example.com/badge.svg 'Badge'",
+      "[^note]: a footnote",
+      "",
+      '[x]: /url "title" is paragraph text',
+      "",
+      "# Heading",
+      "[h]: /after-heading",
+      "",
+      "---",
+      "[t]: /after-break",
+      "",
+      "> # Note",
+      "[qh]: /after-a-quoted-heading",
+      "",
+      "> ```sh",
+      "> npm i",
+      "> ```",
+      "[qf]: /after-a-quoted-fence",
+      "",
+      "> ```",
+      "> $$",
+      "> ```",
+      "[qfm]: /after-a-quoted-fence-with-dollars",
+      "",
+      "> ***",
+      "[qt]: /after-a-quoted-break",
+      "",
+      "> Quoted heading",
+      "with a lazy line",
+      "> ===",
+      "[qs]: /after-a-quoted-setext-heading",
+      "",
+      "> - quoted item",
+      "with a lazy line",
+      "> continued",
+      "> ===",
+      "[ql]: /continues-the-quoted-list-item",
+      "",
+      "> [qd]: /a-quoted-definition",
+      "> ===",
+      "[qx]: /continues-the-quoted-paragraph",
+      "",
+      "> Quoted text",
+      "[qp]: /continues-the-quoted-paragraph",
+      "",
+      "> Quoted text",
+      ">\t  # not a heading",
+      "[qtab]: /continues-the-quoted-paragraph",
+      "",
+      "$$",
+      "> # $$ trailing",
+      "[qmath]: /continues-the-math-paragraph",
+      "",
+      "> $$",
+      "> > # Note",
+      "[qdollar]: /continues-the-quoted-math-paragraph",
+      "",
+      "===",
+      "[p]: /paragraph-text",
+      "",
+      `${indent}\`\`\`sh`,
+      "npm install",
+      `${indent}\`\`\``,
+      "[fence]: /after-fence",
+      "~~~",
+      "~~~",
+      "Text after a fence",
+      "[q]: /continues-the-paragraph",
+      "",
+      "$$",
+      "x",
+      "$$ trailing",
+      "[math]: /inside-math",
+      "",
+      "<!-->",
+      "```",
+      "-->",
+      "```",
+      "[comment]: /after-a-closed-comment",
+      "```",
+      "[code]: /inside-a-fence-after-a-comment",
+      "```",
+      "",
+      `${indent}<!-- Links`,
+      `${indent}[hidden]: /inside-a-comment`,
+      `${indent}-->`,
+      "[html]: /after-an-html-block",
+      "",
+      `${indent}<!-- Links -->`,
+      "[one-line]: /after-a-one-line-comment",
+      "",
+      `${indent}<pre></pre>`,
+      "[pre]: /after-a-one-line-html-block",
+      "",
+      "- ```md",
+      "  ~~~",
+      "  ~~~",
+      "  [list]: /inside-a-list-fence",
+      "  ```",
+    ].join("\n");
+    expect(splitMarkdown(text).definitions).toBe(
+      "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[qh]: /after-a-quoted-heading\n[qf]: /after-a-quoted-fence\n[qfm]: /after-a-quoted-fence-with-dollars\n[qt]: /after-a-quoted-break\n[qs]: /after-a-quoted-setext-heading\n[qd]: </a-quoted-definition>\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[one-line]: /after-a-one-line-comment\n[pre]: /after-a-one-line-html-block",
+    );
+  });
+
   it.each([
     ["an ordered item whose content starts farther right", "10. Item\n\n", ""],
     ["an item padded to the next tab stop", "-\tItem\n\n", ""],
@@ -885,6 +1002,28 @@ describe("chunked Markdown footnotes", () => {
     expect(split.footnotes).toBeUndefined();
   });
 
+  it.each([
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", true],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", true],
+  ] as const)(
+    "keeps a quoted footnote line that starts with inline double-dollar math: %j, math %s",
+    (note, math) => {
+      const filler = "Filler words here. ".repeat(300);
+      const { chunks, definitions, footnotes } = splitMarkdown(
+        `Body ref[^1].\n\n${filler}\n\n${note}\n`,
+        undefined,
+        { math },
+      );
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(footnotes!.definitions).toBe(note);
+      expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
+        "$$x = 1$$ continues the note.",
+      );
+    },
+  );
+
   it("collects footnote definitions and per-chunk references across pieces", () => {
     const paragraphs = Array.from(
       { length: 60 },
@@ -893,9 +1032,11 @@ describe("chunked Markdown footnotes", () => {
     );
     const text = [
       "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]), HTML <?x [^1] ?><![CDATA[ [^1] ]]><!X [^1]>.",
+      `[a](/u "See [^1]") [b](/u 'See [^1]') [c](/u (See [^1])) [d](<a b> "[^1]") [e]( /u#[^1] )`,
+      "[f](https://en.wikipedia.org/wiki/Markdown_(markup)#[^1])",
       "",
       ...paragraphs.slice(0, 35).flatMap((p) => [p, ""]),
-      "Second ref[^note] and repeat[^1].",
+      'Second [ref[^note]](/u "[^1]") and repeat[^1].',
       "",
       ...paragraphs.slice(35).flatMap((p) => [p, ""]),
       "```md",
@@ -1111,6 +1252,30 @@ describe("chunked Markdown footnotes", () => {
         `Filler ${"x".repeat(4100)}\n\nParagraph\n\n${indent}code[^a]\n\n[^a]: note`,
       );
       expect(footnotes).toBeUndefined();
+    },
+  );
+
+  it("keeps a footnote line that starts with inline double-dollar math in its definition", () => {
+    const filler = "Filler words here. ".repeat(300);
+    const text = `Body ref[^1].\n\n${filler}\n\n[^1]: Footnote one\n$$x = 1$$ continues the note.\n`;
+
+    const { chunks, definitions, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes!.definitions).toBe("[^1]: Footnote one\n$$x = 1$$ continues the note.");
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
+      "$$x = 1$$ continues the note.",
+    );
+  });
+
+  it.each(["[^1]: # Heading", "[^1]: Footnote one\n    # Heading"])(
+    "leaves an inline double-dollar math paragraph after a footnote ending in a heading in the body: %j",
+    (definition) => {
+      const filler = "Filler words. ".repeat(500);
+      const text = `Body ref[^1].\n\n${filler}\n\n${definition}\n$$x = 1$$ body reference[^2].\n\n[^2]: Second note.\n`;
+
+      const { footnotes } = splitMarkdown(text);
+      expect(footnotes!.chunkRefs).toEqual([["1"], ["2"]]);
+      expect(footnotes!.definitions).toBe(`${definition}\n\n[^2]: Second note.`);
     },
   );
 
@@ -1354,6 +1519,16 @@ describe("chunked Markdown footnotes", () => {
       ["1"],
     ],
     [
+      "footnote after an unclosed angle link destination",
+      "| a | b |\n| --- | --- |\n| [a](<x[^1]) | y |",
+      ["1"],
+    ],
+    [
+      "footnote after an empty angle destination with trailing characters",
+      '| a | b |\n| --- | --- |\n| [a](<>[^1]) [b](<>x "[^1]") [c](<> "[^1]") | y |',
+      ["1", "1"],
+    ],
+    [
       "math pipes inside autolink",
       "| <https://example.com/$|$> | b |\n| --- | --- |\n| y | z | [^1] |",
       ["1"],
@@ -1410,11 +1585,23 @@ describe("chunked Markdown footnotes", () => {
     expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
   });
 
+  // The preview renders these as paragraphs; plain Remark would open display math, so no parity check.
+  it("finds footnotes after a double-dollar opener whose closing line carries text", () => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const notes = "[^1]: note\n[^2]: hidden\n";
+    const inline = `${filler}$$x[^2]\ny$$ z[^1]\n\n${filler}${notes}`;
+    expect(splitMarkdown(inline, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
+    const code = `${filler}$$x\n\n    [^2]\n\n$$ z\n\nSee[^1].\n\n${filler}${notes}`;
+    expect(splitMarkdown(code, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
+  });
+
   it.each([
     ["dollar math", "Tickets cost $5[^1]-$10 and $x[^2]+y$.", ["1", "2"]],
     ["TeX math in prose", "See \\( x[^1] \\) and \\[ y[^2] \\].", ["1", "2"]],
     ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |", ["1", "2"]],
     ["a table pipe inside dollars", "| a | b |\n| --- | --- |\n| $x|y|[^2]z$ |\n\nSee[^1].", ["1"]],
+    ["a self-closed double-dollar line", "$$ x[^1] $$\nthen[^2].", ["1", "2"]],
+    ["prose after an unclosed double-dollar line", "$$ x\n\nthen[^1] and[^2].", ["1", "2"]],
   ])("matches footnotes in %s when math rendering is off", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: other\n`;
