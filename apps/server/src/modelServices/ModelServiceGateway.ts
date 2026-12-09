@@ -114,6 +114,8 @@ const SDK_PACKAGES: Record<ModelServiceProtocol, string> = {
 const FORCED_TOOL_CHOICE_REJECTING_MODEL_ID =
   /^claude-(?:(?:fable|mythos)(?:-|$)|(?:opus|sonnet)-5[.-]5(?:[.-]|$))/i;
 const PREFIX = "/api/model-gateway";
+const CLAUDE_RESPONSE_HEADERS_DEADLINE_MS = 300_000;
+const CLIENT_DEADLINE_MARGIN_MS = 10_000;
 const isModelServiceError = Schema.is(ModelServiceError);
 const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
 const extractRoleModelSlug = (entry: unknown): string | undefined =>
@@ -2058,8 +2060,17 @@ export const make = Effect.gen(function* () {
           )
         );
       });
+    const advertisedTimeout = Number(request.headers["x-stainless-timeout"]) * 1000;
+    const clientTimeoutMs = Math.min(
+      Number.isFinite(advertisedTimeout) && advertisedTimeout > 0 ? advertisedTimeout : Infinity,
+      runtime.driver === "claudeAgent" ? CLAUDE_RESPONSE_HEADERS_DEADLINE_MS : Infinity,
+    );
+    const clientBudgetMs = Math.floor(
+      clientTimeoutMs - Math.min(CLIENT_DEADLINE_MARGIN_MS, clientTimeoutMs / 10),
+    );
     const policy = {
       ...service.recovery,
+      budgetMs: Math.max(1, Math.min(service.recovery.budgetMs, clientBudgetMs)),
       retryEnabled:
         service.recovery.retryEnabled &&
         !stateful &&
@@ -2071,6 +2082,9 @@ export const make = Effect.gen(function* () {
       event: "policy",
       configured: service.recovery,
       effective: policy,
+      ...(Number.isFinite(clientTimeoutMs) ? { clientTimeoutMs } : {}),
+      budgetLimitedBy:
+        policy.budgetMs < service.recovery.budgetMs ? "client_timeout" : "configured",
       reasoning,
       hedgeDelayMs: reasoning ? policy.reasoningHedgeDelayMs : policy.hedgeDelayMs,
       hedgeDisabledReason: !service.recovery.hedgeEnabled

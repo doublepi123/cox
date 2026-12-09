@@ -4744,6 +4744,49 @@ it.layer(layer)("model service gateway", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    { driver: "claudeAgent", headers: {}, budgetMs: 290_000 },
+    { driver: "codex", headers: { "x-stainless-timeout": "120" }, budgetMs: 110_000 },
+    { driver: "claudeAgent", headers: { "x-stainless-timeout": "630" }, budgetMs: 290_000 },
+  ])(
+    "ends recovery before the $driver client deadline with the last upstream error",
+    ({ driver, headers, budgetMs }) =>
+      Effect.gen(function* () {
+        const h = yield* harness({
+          driver,
+          recovery: {
+            retryEnabled: true,
+            retryNonTransientErrors: true,
+            hedgeEnabled: false,
+            maxAttempts: 100,
+            budgetMs: 600_000,
+            responseHeadersTimeoutMs: 300_000,
+          },
+          headersDelayMs: 35_000,
+          respond: () =>
+            Response.json(
+              { error: { code: "server_error", message: "synthetic" } },
+              { status: 500 },
+            ),
+        });
+        const fiber = yield* h
+          .invoke("/v1/chat/completions", { model: "Vendor/Exact", messages: [] }, headers)
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 minutes");
+        const result = yield* Fiber.join(fiber);
+        expect(result.status).toBe(504);
+        const error = JSON.parse(result.text).error;
+        expect(error).toMatchObject({
+          code: "recovery_budget_exhausted",
+          budgetMs,
+          lastAttemptFailure: { code: "server_error", source: "upstream", status: 500 },
+        });
+        expect(error.elapsedMs).toBeLessThanOrEqual(budgetMs);
+        expect(error.message).toContain(`Last attempt: ${error.lastAttemptFailure.detail}`);
+        expect(h.calls.length).toBeGreaterThan(1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "logs effective policy, header timing and terminal causes without request secrets",
     () => {

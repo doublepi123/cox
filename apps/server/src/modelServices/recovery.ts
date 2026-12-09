@@ -466,7 +466,9 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
   const budgetExhausted = terminationReason === "recovery_budget_exhausted";
   return yield* new ModelServiceRequestFailure({
     detail: budgetExhausted
-      ? `The model service did not produce a usable response within its ${policy.budgetMs} ms recovery budget.`
+      ? `The model service did not produce a usable response within its ${policy.budgetMs} ms recovery budget.${
+          lastAttemptFailure ? ` Last attempt: ${lastAttemptFailure.detail}` : ""
+        }`
       : lastFailure.detail,
     status: budgetExhausted ? 504 : lastFailure.status,
     retryable: false,
