@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.86 — 2026-12-09
+
+- OMO: after an edit or branch navigation, Cox falls back to OMO's tree snapshot when the paged history it read does not form a valid conversation, instead of failing with "Invalid OMO conversation ancestry". Native OMO checks now pass on both OMO 5.1.69 and the latest release.
+
 ## 0.2.85 — 2026-12-09
 
 ### Upstream T3 Sync (`d01bf6e2ae7e..590b24ce4dd3`, 293 commits: 215 ported, 78 excluded)
