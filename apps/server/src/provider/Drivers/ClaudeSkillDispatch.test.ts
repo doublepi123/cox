@@ -37,6 +37,16 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
+  it("separates punctuation typed after the last mention from the command name", () => {
+    expect(planClaudeSkillDispatch("ok, run $review, then stop.", SKILLS)).toEqual({
+      leadingText: "ok, run /review, then stop.",
+      commandText: "/review , then stop.",
+    });
+    expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
+      "/implement 。",
+    );
+  });
+
   it("dispatches currency-prefixed mentions and preserves their source boundaries", () => {
     for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
       expect(

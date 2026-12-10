@@ -297,6 +297,7 @@ export const WatchPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   watching: Schema.Boolean,
   wasWatching: Schema.Boolean,
+  snoozedUntil: Schema.optional(Schema.String),
   state: Schema.optional(Schema.Literals(["merged", "closed"])),
   checksState: Schema.optional(PullRequestChecksState),
   next: Schema.optional(Schema.String),

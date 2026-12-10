@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as NodeUtil from "node:util";
 import {
   GitActionProgressEvent,
   GitActionProgressPhase,
@@ -656,7 +657,8 @@ function sanitizeCommitMessage(generated: {
 }
 
 function sanitizeProgressText(value: string): string | null {
-  const trimmed = value.trim();
+  // Hooks often colour their output; the progress line shows plain text.
+  const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
   if (trimmed.length === 0) {
     return null;
   }

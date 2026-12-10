@@ -3,17 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 
 describe("queued run delivery order", () => {
-  it("keeps automatic completion delivery ahead of visible queued messages", () => {
+  it.each([
+    { delegatedCompletion: { generation: 1, parentRunId: "run:parent", taskIds: ["task:child"] } },
+    {
+      notification: { source: { kind: "background_task" }, outcome: "updated", summary: "Updated" },
+    },
+  ])("keeps automatic delivery ahead of visible queued messages", (automatic) => {
     const projection = {
       messages: [
         { id: "message:visible-first" },
         {
           id: "message:automatic",
-          delegatedCompletion: {
-            generation: 1,
-            parentRunId: "run:parent",
-            taskIds: ["task:child"],
-          },
+          ...automatic,
         },
         { id: "message:visible-second" },
       ],

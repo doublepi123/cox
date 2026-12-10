@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import {
+  answerPendingQuestion,
   latestRunError,
   listProjectThreads,
   readLatestMessages,
@@ -64,6 +65,31 @@ const scriptedTools = (script: Record<string, Array<unknown>>) => {
   }) as ThreadTools["call"];
   return { tools: { call } satisfies ThreadTools, calls };
 };
+
+it.effect("thread send answers one question and refuses to reuse its answer for several", () =>
+  Effect.gen(function* () {
+    const thread = ThreadId.make("thread");
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [
+        { requestIds: ["request"] },
+        { questions: [{ id: "choice" }] },
+        { sequence: 7 },
+        { requestIds: ["more"] },
+        { questions: [{ id: "a" }, { id: "b" }] },
+      ],
+    });
+    assert.equal(yield* answerPendingQuestion(tools, thread, "blue"), "request");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId: thread,
+      requestId: "request",
+      answers: { choice: "blue" },
+    });
+    const error = yield* Effect.flip(answerPendingQuestion(tools, thread, "red"));
+    assert.match(error.message, /waiting on 2 questions/);
+    assert.deepEqual(calls.at(-1)?.args, { action: "read", threadId: thread, requestId: "more" });
+  }),
+);
 
 it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
   Effect.gen(function* () {

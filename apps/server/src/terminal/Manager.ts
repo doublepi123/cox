@@ -1861,6 +1861,10 @@ function createTerminalSpawnEnv(
           : value;
     }
   }
+  // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
+  if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
+    spawnEnv.LC_CTYPE = "en_US.UTF-8";
+  }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
   }

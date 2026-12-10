@@ -7,6 +7,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createHmac or timingSafeEqual.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
@@ -173,6 +174,43 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
   };
 
   return normalizeIpAddress(candidate.socket?.remoteAddress ?? candidate.remoteAddress);
+}
+
+const tailnetRanges = new NodeNet.BlockList();
+tailnetRanges.addSubnet("100.64.0.0", 10, "ipv4");
+tailnetRanges.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
+
+function isTailnetAddress(address: string) {
+  const family = NodeNet.isIP(address);
+  return family !== 0 && tailnetRanges.check(address, family === 6 ? "ipv6" : "ipv4");
+}
+
+/**
+ * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
+ * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
+ */
+export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  if (request.headers["cf-ray"] !== undefined) return false;
+  const peer = readRemoteAddressFromSource(request.source);
+  if (peer === undefined || request.headers.forwarded !== undefined) return false;
+  const forwarded = request.headers["x-forwarded-for"];
+  const address =
+    forwarded === undefined || !isLocalLoopbackHost(peer) ? peer : normalizeIpAddress(forwarded);
+  return address !== undefined && (isLocalLoopbackHost(address) || isTailnetAddress(address));
+}
+
+/**
+ * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
+ * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
+ */
+export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    isTailnetAddress(peer) &&
+    request.headers["x-forwarded-for"] === undefined &&
+    request.headers["forwarded"] === undefined
+  );
 }
 
 export function deriveAuthClientMetadata(input: {

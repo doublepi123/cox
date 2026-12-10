@@ -237,6 +237,42 @@ describe("ServerBrowserContexts", () => {
     await pool.close();
   });
 
+  it("close waits for an in-flight profile clear to finish", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    const pool = new ServerBrowserContexts(options());
+    await pool.contextFor("work-team");
+    const removal = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const order: string[] = [];
+    launches.rm.mockImplementationOnce(async () => {
+      entered.resolve();
+      await removal.promise;
+      order.push("removed");
+    });
+    const clearing = pool.clearProfile("work-team");
+    await entered.promise;
+    const closing = pool.close().then(() => order.push("closed"));
+    await Promise.resolve();
+    removal.resolve();
+    await Promise.all([clearing, closing]);
+    expect(order).toEqual(["removed", "closed"]);
+  });
+
+  it("never launches a profile queued behind a clear once the pool is closing", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    const configuration = options();
+    const pool = new ServerBrowserContexts(configuration);
+    await pool.contextFor("work-team");
+    const clearing = pool.clearProfile("work-team");
+    const reopening = pool.contextFor("work-team");
+    const closing = pool.close();
+    await expect(reopening).rejects.toThrow("The preview browser is closed.");
+    await Promise.all([clearing, closing]);
+    expect(configuration.executable).toHaveBeenCalledOnce();
+    expect(launches.mkdir).toHaveBeenCalledOnce();
+    expect(launches.persistent).toHaveBeenCalledOnce();
+  });
+
   it("waits for the context to close when the same profile is cleared concurrently", async () => {
     const human = makeContext();
     const closed = Promise.withResolvers<void>();
@@ -336,9 +372,14 @@ describe("ServerBrowserContexts", () => {
   it("cleans up a browser whose launch finishes during shutdown and rejects future work", async () => {
     const browser = makeBrowser();
     const launch = Promise.withResolvers<Browser>();
-    launches.launch.mockReturnValue(launch.promise);
+    const started = Promise.withResolvers<void>();
+    launches.launch.mockImplementation(() => {
+      started.resolve();
+      return launch.promise;
+    });
     const pool = new ServerBrowserContexts(options());
     const opening = expect(pool.contextFor("default", "agent")).rejects.toThrow("closed");
+    await started.promise;
     const closing = pool.close();
     launch.resolve(browser as unknown as Browser);
     await Promise.all([opening, closing]);

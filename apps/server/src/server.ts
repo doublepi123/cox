@@ -34,6 +34,7 @@ import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgr
 import { withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
+  exemptLongUploadsFromRequestTimeout,
   guardHttpResponseWriteErrors,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
@@ -279,7 +280,9 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          guardHttpResponseWriteErrors(NodeHttp.createServer()),
+          exemptLongUploadsFromRequestTimeout(
+            guardHttpResponseWriteErrors(NodeHttp.createServer()),
+          ),
           () => Ref.getUnsafe(migrations.current),
         );
 

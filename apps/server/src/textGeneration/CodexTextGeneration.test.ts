@@ -51,12 +51,14 @@ interface FakeCodexInput {
   requireReasoningEffort?: string;
   forbidReasoningEffort?: boolean;
   requireArg?: string;
+  requireDaybreakOff?: boolean;
   forbidArg?: string;
   stdinMustContain?: string;
   stdinMustNotContain?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
   requiredCwd?: string;
   requireInstructions?: string;
+  requireCanonicalOutputPath?: boolean;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -66,12 +68,14 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireReasoningEffort: input.requireReasoningEffort ?? null,
     forbidReasoningEffort: input.forbidReasoningEffort ?? false,
     requireArg: input.requireArg ?? null,
+    requireDaybreakOff: input.requireDaybreakOff ?? false,
     forbidArg: input.forbidArg ?? null,
     stdinMustContain: input.stdinMustContain ?? null,
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     mcpServers: input.mcpServers ?? [],
     requiredCwd: input.requiredCwd ?? null,
     requireInstructions: input.requireInstructions ?? null,
+    requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -85,6 +89,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         'import * as NodeFS from "node:fs";',
         `const check = ${check};`,
         "const args = process.argv.slice(2);",
+        'if (args[0] === "--version") { process.stdout.write("codex-cli 0.174.0"); process.exit(0); }',
         'const isMcpList = args.includes("mcp") && args.includes("list");',
         ...(input.lifecycle === undefined
           ? []
@@ -101,6 +106,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.exit(0);",
         "}",
         'const originalArgs = ` ${args.join(" ")} `;',
+        'if (check.requireDaybreakOff && !originalArgs.includes(" --config daybreak=false ")) process.exit(9);',
         "let outputPath = null;",
         "let seenImage = false;",
         'let seenServiceTier = "";',
@@ -129,6 +135,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.exit(code);",
         "}",
         'if (check.requiredCwd !== null && process.cwd() !== check.requiredCwd) fail("cannot inspect checkout", 10);',
+        "if (check.requireCanonicalOutputPath && outputPath !== null && NodeFS.realpathSync(outputPath) !== outputPath) {",
+        '  fail("output path is not canonical: " + outputPath, 16);',
+        "}",
         'if (check.requireInstructions !== null && !instructions.includes(check.requireInstructions)) fail("missing writer task", 11);',
         "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
         '  fail("missing arg: " + check.requireArg, 8);',
@@ -165,6 +174,15 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
       ].join("\n"),
     });
   });
+}
+
+function setTempDirectory(directory: string): () => void {
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = directory;
+  return () => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  };
 }
 
 function withFakeCodexEnv<A, E, R>(
@@ -500,6 +518,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
         launchArgs: "--strict-config --listen off",
         requireArg: "--strict-config",
+        requireDaybreakOff: true,
         forbidArg: "--listen",
       },
       (textGeneration) =>
@@ -537,6 +556,34 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           expect(generated.branch).toBe("feat/background-generation");
         }),
     ),
+  );
+
+  it.effect("passes Codex a canonical output path when the temp directory is a symlink", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-real-" });
+      const linkParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-link-" });
+      const linkedTemp = path.join(linkParent, "tmp");
+      yield* fs.symlink(realTemp, linkedTemp);
+      const restoreTempDirectory = setTempDirectory(linkedTemp);
+      yield* Effect.addFinalizer(() => Effect.sync(restoreTempDirectory));
+      yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Canonical title" }),
+          requireCanonicalOutputPath: true,
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Describe this change",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.title).toBe("Canonical title");
+          }),
+      );
+    }),
   );
 
   it.effect("returns the refinement signal for an unresolved subject", () =>

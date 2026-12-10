@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   CommandId,
   type OrchestrationProjectShell,
@@ -306,14 +307,23 @@ const make = Effect.gen(function* () {
     const thread = yield* requireThread(PullRequestWatchFailedError, input.threadId);
     const project = yield* projectOf(thread, PullRequestWatchFailedError);
     const target = yield* resolveTarget(input, project);
+    const visibleLinks = threadPullRequestsOf(thread).filter(
+      (link) => link.source !== "stack-dismissed",
+    );
+    const before =
+      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
+      visibleLinks.find((link) => {
+        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+        return named !== undefined && threadPullRequestKeysEqual(named, target);
+      });
+    const identity = before ?? target;
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, identity),
       );
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
-    const before = watchedLink(thread);
     const wasWatching = before?.watch !== undefined;
     const alreadyEnded = (state: "merged" | "closed") => ({
       ...target,
@@ -339,7 +349,7 @@ const make = Effect.gen(function* () {
       return alreadyEnded(summary.state);
     }
     const id = yield* commandId("mcp-pr-watch", thread.id);
-    const key = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    const key = `${thread.id}\u0000${threadPullRequestKeyOf(identity)}`;
     const stop = watchStops.get(key);
     if (watching && stop !== undefined && stop.call > call) {
       const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
@@ -358,9 +368,9 @@ const make = Effect.gen(function* () {
         type: "thread.pull-request.watch",
         commandId: id,
         threadId: thread.id,
-        host: target.host,
-        repository: target.repository,
-        number: target.number,
+        host: identity.host,
+        repository: identity.repository,
+        number: identity.number,
         watching,
         ...(watching
           ? { link: { url: target.url, source: "agent" as const }, expectedEndedWatch }
@@ -375,6 +385,12 @@ const make = Effect.gen(function* () {
       url: target.url,
       watching: watchedLink(after)?.watch !== undefined,
       wasWatching,
+      ...(!watching && after.snoozedUntil != null
+        ? {
+            snoozedUntil: DateTime.formatIso(after.snoozedUntil),
+            next: `This thread stays snoozed until ${DateTime.formatIso(after.snoozedUntil)}. If you hand the work back, say the thread is snoozed.`,
+          }
+        : {}),
       ...(summary?.checksState == null ? {} : { checksState: summary.checksState }),
       ...(summary?.checksState === "passing"
         ? {

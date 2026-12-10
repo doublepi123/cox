@@ -1438,6 +1438,7 @@ interface ActiveCodexTurnContext {
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly asyncMessageIds: Set<string>;
+  readonly taggedFinalAnswerIds: Set<string>;
   readonly itemPositions: Map<
     string,
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
@@ -1979,6 +1980,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
+        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
         );
@@ -2850,6 +2852,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             startedAt: input.startedAt,
             itemPositions: new Map(),
             asyncMessageIds: new Set(),
+            taggedFinalAnswerIds: new Set(),
             fileChangeKindsByItem: new Map(),
             runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
@@ -3544,6 +3547,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               startedAt: turn.startedAt,
               itemPositions: new Map(),
               asyncMessageIds: new Set(),
+              taggedFinalAnswerIds: new Set(),
               fileChangeKindsByItem: new Map(),
               runningCompactionItemIds: new Set(),
               runningWebSearchItems: new Map(),
@@ -4384,11 +4388,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(update.turnId) ??
                   new Set<string>();
                 const firstFinalAnswerItemId = finalAnswerItemIds?.values().next().value;
+                // Non-OpenAI models leave every message untagged; only a tagged final answer can be a retry.
+                const taggedFinalAnswer = context.taggedFinalAnswerIds.has(update.itemId);
                 const duplicateCompletion =
                   update.completed &&
                   completedTexts.size > 0 &&
-                  (update.text.length === 0 || completedTexts.has(update.text));
+                  (update.text.length === 0 ||
+                    (taggedFinalAnswer && completedTexts.has(update.text)));
                 const deferredStreamingUpdate =
+                  taggedFinalAnswer &&
                   !update.completed &&
                   (completedTexts.size > 0 || firstFinalAnswerItemId !== update.itemId);
                 if (deferredStreamingUpdate || duplicateCompletion) {
@@ -5970,6 +5978,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.type === "agentMessage") {
+              if (payload.item.phase === "final_answer")
+                context.taggedFinalAnswerIds.add(payload.item.id);
               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
               if (payload.item.phase == null || payload.item.phase === "final_answer") {
                 context.retriedFinalAnswers?.delete(payload.item.id);
@@ -6346,6 +6356,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
+            if (payload.item.phase === "final_answer")
+              context.taggedFinalAnswerIds.add(payload.item.id);
             if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
             if (payload.item.delivery === "async" && payload.item.questions?.length) {
               const artifacts = yield* buildUserInputRequestArtifacts({
@@ -6425,7 +6437,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const emitted =
               !finalAnswer ||
               completedTextsBefore.size === 0 ||
-              (text.length > 0 && !completedTextsBefore.has(text));
+              (text.length > 0 &&
+                (payload.item.phase !== "final_answer" || !completedTextsBefore.has(text)));
             const retried = context.retriedFinalAnswers;
             if (retried) {
               retried.delete(payload.item.id);
@@ -7892,6 +7905,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             startedAt: now,
             itemPositions: new Map(),
             asyncMessageIds: new Set(),
+            taggedFinalAnswerIds: new Set(),
             fileChangeKindsByItem: new Map(),
             runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
