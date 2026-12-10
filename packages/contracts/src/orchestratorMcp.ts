@@ -1,3 +1,4 @@
+import { ModelSelection } from "./modelSelection.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -39,7 +40,11 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
-import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
+import {
+  ProviderOptionSelection,
+  ProviderOptionSelections,
+  ProviderOptionSelectionValue,
+} from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -91,6 +96,19 @@ export const OrchestratorMcpTargetOptions = Schema.Union([
   OrchestratorMcpTargetOptionsFromRecord,
 ]);
 export type OrchestratorMcpTargetOptions = typeof OrchestratorMcpTargetOptions.Type;
+
+const OrchestratorMcpModelSelectionJsonSchema = Schema.toJsonSchemaDocument(
+  Schema.Struct({
+    instanceId: Schema.String,
+    model: Schema.String,
+    options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+  }),
+).schema;
+
+// Advertise the canonical shape, but decode with ModelSelection so legacy `provider` calls still work.
+export const OrchestratorMcpModelSelection = Schema.Any.check(
+  Schema.makeFilter(() => true, { toJsonSchema: () => OrchestratorMcpModelSelectionJsonSchema }),
+).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
@@ -197,6 +215,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
+
+/** Why `cox_thread_send` refused a thread whose turn waits on these live questions. */
+export const orchestratorMcpQuestionBlocksSend = (
+  threadId: string,
+  requestIds: ReadonlyArray<string>,
+): string =>
+  `Nothing was sent: thread ${threadId} is waiting on a question, and a message cannot reach it. Read the question with cox_pending_request action read, threadId ${threadId}, and requestId ${requestIds.join(" or ")}. Answer it with action respond only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer.`;
 
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
@@ -364,6 +389,7 @@ export const OrchestratorMcpThreadPullRequest = Schema.Struct({
 export type OrchestratorMcpThreadPullRequest = typeof OrchestratorMcpThreadPullRequest.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  waitingForInput: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -444,6 +470,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
+  /** Live questions the active turn waits on; answer them with `cox_pending_request`. Absent when none. */
+  pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   archived: Schema.Boolean,
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
@@ -696,7 +724,9 @@ export type OrchestratorMcpSaveScheduledTaskInput =
 export const OrchestratorMcpScheduledTask = Schema.Struct({
   scheduledTaskId: ScheduledTaskId,
   title: Schema.String,
-  prompt: Schema.String,
+  prompt: Schema.optional(Schema.String).annotate({
+    description: "Lists omit it unless `scheduledTaskId` is given.",
+  }),
   enabled: Schema.Boolean,
   projectId: ProjectId,
   boundThreadId: Schema.NullOr(ThreadId),
@@ -721,6 +751,7 @@ export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
       description: "Default: your thread's project, or all outside a thread.",
     }),
   ),
+  scheduledTaskId: Schema.optional(ScheduledTaskId),
 });
 export type OrchestratorMcpListScheduledTasksInput =
   typeof OrchestratorMcpListScheduledTasksInput.Type;

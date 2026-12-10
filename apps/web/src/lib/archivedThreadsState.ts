@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { environmentThreadShells } from "../state/threads";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -18,6 +19,7 @@ function archivedSnapshotAtom(environmentId: EnvironmentId) {
 
 const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   getSnapshotAtom: archivedSnapshotAtom,
+  liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
   labelPrefix: "web:archived-thread-snapshots",
 });
 

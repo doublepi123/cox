@@ -189,6 +189,18 @@ describe("collectComposerInlineTokens", () => {
         end: 33,
       },
     ]);
+    for (const [text, value, start] of [
+      ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
+      ["（看 @AGENTS.md）。 谢谢", "AGENTS.md", 3],
+      ["See @AGENTS.md… then", "AGENTS.md", 4],
+      ["看 @文档（旧）。 谢谢", "文档（旧）", 2],
+      ["(see @foo（1) next", "foo（1", 5],
+    ] as const) {
+      const end = start + 1 + value.length;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        { type: "mention", value, source: `@${value}`, start, end },
+      ]);
+    }
   });
 
   it("keeps a file link chip when sentence punctuation follows it", () => {
@@ -205,6 +217,11 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+    for (const mark of ["…", "’", "”", "»"]) {
+      expect(collectComposerInlineTokens(`See [a.md](a.md)${mark} then`)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 4, end: 16 },
+      ]);
+    }
   });
 
   it("keeps raw full-width punctuation in file link paths", () => {
@@ -258,6 +275,16 @@ describe("collectComposerInlineTokens", () => {
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
     ]);
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
+  });
+
+  it.each(['"', "'", "“”", "‘’", "«»"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
+    const [open = "", close = open] = [...quotes];
+    expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+      `See ${open}a.md${close}`,
+    );
   });
 
   it("leaves a context reference link alone", () => {

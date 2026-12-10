@@ -203,7 +203,9 @@ describe("leadingGrokSkillMention", () => {
     { text: "  €deploy\nship it", mention: { name: "deploy", rest: "\nship it" } },
     { text: "$deploy", mention: { name: "deploy", rest: "" } },
     { text: "$25 off", mention: undefined },
-    { text: "$deploy, then ship", mention: undefined },
+    { text: "$deploy, then ship", mention: { name: "deploy", rest: ", then ship" } },
+    { text: "$ops:deploy。继续", mention: { name: "ops:deploy", rest: "。继续" } },
+    { text: "，$deploy", mention: undefined },
   ])("reads $text", ({ text, mention }) => {
     assert.deepEqual(leadingGrokSkillMention(text), mention);
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeCommitSubject } from "./textGenerationUtils.ts";
+import { sanitizeThreadTitle, sanitizeCommitSubject } from "./textGenerationUtils.ts";
 
 describe("sanitizeCommitSubject", () => {
   // regression: #19181 truncation split grapheme clusters at the subject limit
@@ -13,4 +13,9 @@ describe("sanitizeCommitSubject", () => {
 
     expect(sanitizeCommitSubject(`${prefix}${character} more`)).toBe(prefix);
   });
+});
+
+it("does not split a flag at the truncation point", () => {
+  const prefix = "a".repeat(115);
+  expect(sanitizeThreadTitle(`${prefix}🇺🇸 and more words`)).toBe(`${prefix}...`);
 });

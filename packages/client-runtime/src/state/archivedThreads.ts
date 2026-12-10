@@ -1,4 +1,8 @@
-import { EnvironmentId, type OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ThreadId,
+  type OrchestrationV2ArchivedShellSnapshot,
+} from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
@@ -40,11 +44,20 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly getSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ArchivedShellSnapshot, E>>;
+  readonly liveThreadRefsAtom?: Atom.Atom<
+    ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly threadId: ThreadId }>
+  >;
   readonly labelPrefix: string;
 }) {
   return Atom.family((environmentKey: string) =>
     Atom.make((get): ArchivedThreadSnapshotsState => {
       const snapshots: ArchivedSnapshotEntry[] = [];
+      const live = new Map<EnvironmentId, Set<ThreadId>>();
+      for (const ref of options.liveThreadRefsAtom ? get(options.liveThreadRefsAtom) : []) {
+        const ids = live.get(ref.environmentId) ?? new Set<ThreadId>();
+        ids.add(ref.threadId);
+        live.set(ref.environmentId, ids);
+      }
       let error: string | null = null;
       let isLoading = false;
 
@@ -54,7 +67,15 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
 
         const snapshot = AsyncResult.getOrElse(result, () => null);
         if (snapshot !== null) {
-          snapshots.push({ environmentId, snapshot });
+          const ids = live.get(environmentId);
+          const threads = ids
+            ? snapshot.threads.filter((thread) => !ids.has(thread.id))
+            : snapshot.threads;
+          snapshots.push({
+            environmentId,
+            snapshot:
+              threads.length === snapshot.threads.length ? snapshot : { ...snapshot, threads },
+          });
         }
 
         if (error === null && result._tag === "Failure") {

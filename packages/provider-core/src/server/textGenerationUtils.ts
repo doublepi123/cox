@@ -23,6 +23,17 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function sliceWholeGraphemes(value: string, maxUnits: number): string {
+  let result = "";
+  for (const { segment } of graphemeSegmenter.segment(value)) {
+    if (result.length + segment.length > maxUnits) break;
+    result += segment;
+  }
+  return result;
+}
+
 export function sanitizeCommitSubject(raw: string): string {
   const singleLine = raw.trim().split(/\r?\n/g)[0]?.trim() ?? "";
   const withoutTrailingPeriod = singleLine.replace(/[.]+$/g, "").trim();
@@ -33,15 +44,7 @@ export function sanitizeCommitSubject(raw: string): string {
   if (withoutTrailingPeriod.length <= 72) {
     return withoutTrailingPeriod;
   }
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-    withoutTrailingPeriod,
-  );
-  let subject = "";
-  for (const { segment } of segments) {
-    if (subject.length + segment.length > 72) break;
-    subject += segment;
-  }
-  return subject.trimEnd() || "Update project files";
+  return sliceWholeGraphemes(withoutTrailingPeriod, 72).trimEnd() || "Update project files";
 }
 
 export function sanitizePrTitle(raw: string): string {
@@ -74,7 +77,7 @@ export function sanitizeThreadTitle(raw: string): string {
     return normalized;
   }
 
-  return `${normalized.slice(0, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
+  return `${sliceWholeGraphemes(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
 function cliLabel(cliName: string): string {

@@ -13,6 +13,8 @@ import { icon } from "./icon.ts";
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.
 const CHANGE_REQUEST_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/pullrequest\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
+const HOSTED_CHANGE_REQUEST_REFERENCE =
+  /^https:\/\/(?:dev\.azure\.com\/[^/\s]+(?:\/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:\/DefaultCollection)?(?:\/[^/\s]+)?)\/_git\/[^/\s]+\/pullrequest\/(\d+)(?:[/?#].*)?$/i;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
 function isAzureHostname(hostname: string): boolean {
   return (
@@ -21,9 +23,6 @@ function isAzureHostname(hostname: string): boolean {
     hostname.endsWith(".visualstudio.com")
   );
 }
-
-const CHANGE_REQUEST_REFERENCE =
-  /^https:\/\/(?:dev\.azure\.com\/[^/\s]+(?:\/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:\/DefaultCollection)?(?:\/[^/\s]+)?)\/_git\/[^/\s]+\/pullrequest\/(\d+)(?:[/?#].*)?$/i;
 
 /**
  * Azure alone addresses one repository under two names that share no part: `ssh.dev.azure.com` and
@@ -138,7 +137,11 @@ export const definition = defineSourceControl({
   },
   isChangeRequestReference: (url) => {
     try {
-      return CHANGE_REQUEST_REFERENCE.test(new URL(url).href);
+      const target = new URL(url);
+      if (isAzureHostname(target.hostname) && !HOSTED_CHANGE_REQUEST_REFERENCE.test(target.href)) {
+        return false;
+      }
+      return parseChangeRequestPath(target, CHANGE_REQUEST_PATH) !== null;
     } catch {
       return false;
     }

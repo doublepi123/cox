@@ -1168,10 +1168,10 @@ export function terminalOutputSpans(
   return spans;
 }
 
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last

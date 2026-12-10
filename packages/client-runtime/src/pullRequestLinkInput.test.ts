@@ -198,6 +198,14 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
+  it("accepts Azure DevOps Server pull request URLs on any host", () => {
+    const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
+    expect(parsePullRequestReference(url)).toBe(url);
+    expect(
+      parsePullRequestReference("https://dev.azure.com/acme/project/_git/repo/pullrequest/0"),
+    ).toBeNull();
+  });
+
   it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
     expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
     expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(

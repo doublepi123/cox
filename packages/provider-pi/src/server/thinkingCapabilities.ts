@@ -1,3 +1,4 @@
+import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
 import {
   type ModelCapabilities,
   type ProviderOptionChoice,
@@ -64,7 +65,12 @@ function thinkingDescriptor(
 }
 
 function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undefined {
-  const tiers = recordField(model, "serviceTiers");
+  const tiers =
+    recordField(model, "serviceTiers") ??
+    (recordField(model, "api") === "anthropic-messages" &&
+    PI_ANTHROPIC_FAST_MODE_MODELS.some((id) => id === recordField(model, "id"))
+      ? [{ id: "fast", name: "Fast" }]
+      : undefined);
   if (!Array.isArray(tiers)) return undefined;
   const seen = new Set<string>([PI_STANDARD_SERVICE_TIER]);
   const options: Array<ProviderOptionChoice> = [];

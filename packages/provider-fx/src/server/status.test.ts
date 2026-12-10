@@ -71,7 +71,12 @@ describe("checkFxProviderStatus", () => {
           permission_mode: "ask",
         }),
       );
-      assert.deepEqual(signedIn.invoked, ["--version", "status --json", "models --json"]);
+      assert.deepEqual(signedIn.invoked, [
+        "--version",
+        "status --json",
+        "models --json",
+        "status --json",
+      ]);
       assert.equal(signedIn.draft.status, "ready");
       assert.equal(signedIn.draft.version, "0.0.13");
       assert.deepEqual(signedIn.draft.auth, { status: "authenticated", label: "fx login" });
@@ -83,6 +88,11 @@ describe("checkFxProviderStatus", () => {
       assert.deepEqual(signedIn.draft.models[0]?.aliases, ["anthropic/claude-opus-5.5"]);
       assert.isDefined(signedIn.draft.versionAdvisory);
 
+      const google = yield* check(
+        JSON.stringify({ model_source: "Google", model: "gemini", auth: "fx login google" }),
+      );
+      assert.deepEqual(google.draft.models[0]?.aliases, ["google:gemini"]);
+      assert.equal(google.draft.models[1]?.subProvider, "Google");
       const signedOut = yield* check(
         JSON.stringify({
           kind: "status",

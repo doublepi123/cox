@@ -156,11 +156,11 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
 }
 
-function readRepository(value: string): PromptLinkRepository | null {
+function readRepository(value: string, resolvedRoot = false): PromptLinkRepository | null {
   // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
   const linked = httpUrl(value);
   if (linked !== null && isIssuePage(linked)) return null;
-  const url = httpUrl(repositoryUrlOf(value));
+  const url = resolvedRoot ? linked : httpUrl(repositoryUrlOf(value));
   if (url === null) return null;
   if (url.hostname.toLowerCase() === "www.github.com") url.hostname = "github.com";
   // A link may only clone from a host Cox knows.
@@ -187,7 +187,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
     const { definition, link } = parsed;
-    const repository = readRepository(link.repositoryUrl);
+    const repository = readRepository(link.repositoryUrl, true);
     if (repository === null) return null;
     const url = definition.changeRequestUrl({
       host: link.host,

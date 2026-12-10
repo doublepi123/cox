@@ -29,6 +29,19 @@ describe("parseNewThreadLink", () => {
   const parse = (params: Record<string, string>) =>
     parseNewThreadLink(new URLSearchParams(params).toString());
 
+  it("keeps a mounted Forgejo repository whose path includes a branch route", () => {
+    const path = "a/b/src/branch/owner/repo";
+    const url = `https://codeberg.org/${path}`;
+    const repository = { host: "codeberg.org", path, url };
+    expect(
+      parse({ prompt: "x", repo: `${url}/commit/0123456789abcdef0123456789abcdef01234567` }),
+    ).toMatchObject({ ok: true, value: { repository } });
+    expect(parse({ pr: `${url}/pulls/1` })).toMatchObject({
+      ok: true,
+      value: { pullRequest: { repository, number: 1 } },
+    });
+  });
+
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(
       parseNewThreadLink(

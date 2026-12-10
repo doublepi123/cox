@@ -12,7 +12,7 @@ import { OMO_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/serv
 
 type RequestHook = (
   event: { payload: unknown },
-  ctx: { model: { provider: string } },
+  ctx: { model: { provider: string; id?: string; api?: string } },
 ) => Record<string, unknown> | undefined;
 
 interface SkillCommand {
@@ -847,7 +847,7 @@ describe("Pi tool discovery permissions", () => {
   });
 });
 
-async function loadRequestHook(): Promise<RequestHook> {
+async function loadRequestHook(serviceTier?: string): Promise<RequestHook> {
   const handlers = new Map<string, RequestHook>();
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
@@ -855,10 +855,18 @@ async function loadRequestHook(): Promise<RequestHook> {
       "async function",
     ),
   );
+  const commands = new Map<string, { readonly handler: (args: string) => Promise<void> }>();
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: { env: {} },
-    pi: { on: (name: string, handler: RequestHook) => handlers.set(name, handler) },
+    pi: {
+      on: (name: string, handler: RequestHook) => handlers.set(name, handler),
+      registerCommand: (
+        name: string,
+        command: { readonly handler: (args: string) => Promise<void> },
+      ) => commands.set(name, command),
+    },
   });
+  if (serviceTier !== undefined) await commands.get("t3-service-tier")!.handler(serviceTier);
   const hook = handlers.get("before_provider_request");
   assert.isDefined(hook);
   return hook!;
@@ -915,7 +923,7 @@ describe("Pi skill references", () => {
         { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
       ]);
       const text =
-        "Please use the $alpha philosophy, then $beta and $alpha\n```ts\n  const x = 1;\n```";
+        "Please use the $alpha philosophy，$beta。 And $alpha.\n```ts\n  const x = 1;\n```";
       const images = [{ type: "image", data: "fixture" }];
       const result = await hook({ text, images }, { ui: { notify: assert.fail } });
       assert.equal(result?.action, "transform");
@@ -938,8 +946,8 @@ describe("Pi skill references", () => {
       "/skill:alpha use $alpha",
       "Hello",
       "$missing",
-      "Use $alpha, then continue",
       "Use ($alpha)",
+      "Use the formula $alpha$ here.",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }
@@ -996,5 +1004,14 @@ describe("Pi skill references", () => {
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
+  });
+});
+
+it("sends speed on an Anthropic model with fast mode", async () => {
+  const hook = await loadRequestHook("fast");
+  const model = { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" };
+  assert.deepEqual(hook({ payload: { model: model.id } }, { model }), {
+    model: model.id,
+    speed: "fast",
   });
 });

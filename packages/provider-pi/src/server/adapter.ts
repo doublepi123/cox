@@ -625,6 +625,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
       yield* Effect.addFinalizer(() => stopScope);
       const connection: PiRpcConnection = yield* connect({
+        hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
         command: scopedLaunch.command,
         args: scopedLaunch.args,
         cwd,

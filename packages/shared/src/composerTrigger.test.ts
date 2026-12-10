@@ -84,9 +84,16 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["Use/review", "https://example.com/review", "Use /review "])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each([
+    "Use/review",
+    "https://example.com/review",
+    "Use /review ",
+    "@app/table.tsx:266-271???",
+    "Check @terminal-1:12",
+    "$10/mo",
+    "$10-20",
+  ])("does not trigger for %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
   it.each(["$", "€", "𑿝"])("detects %s skill prefixes and their source range", (prefix) => {

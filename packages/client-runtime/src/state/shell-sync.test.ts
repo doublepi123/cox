@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
   ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -383,6 +384,51 @@ describe("environment shell synchronization", () => {
         [4, v2Project.title],
         [4, "Changed at same sequence"],
       ]);
+    }),
+  );
+
+  it.effect("reuses unchanged thread rows in an authoritative reconnect snapshot", () =>
+    Effect.gen(function* () {
+      const h = yield* makePersistenceHarness(() => Effect.void);
+      const renamed = { ...v2ThreadShell, id: ThreadId.make("renamed-thread") };
+      const linked = {
+        ...v2ThreadShell,
+        id: ThreadId.make("linked-thread"),
+        pullRequests: [{ linked: true }] as never,
+      };
+      const previous = yield* h.send(
+        {
+          kind: "snapshot",
+          snapshot: {
+            ...LIVE_SHELL_SNAPSHOT,
+            snapshotSequence: 2,
+            threads: [v2ThreadShell, renamed, linked],
+          },
+        },
+        (snapshot) => snapshot.snapshotSequence === 2,
+      );
+
+      const replacement = yield* h.send(
+        {
+          kind: "snapshot",
+          snapshot: {
+            ...previous,
+            snapshotSequence: 3,
+            threads: [
+              { ...v2ThreadShell, modelSelection: { ...v2ThreadShell.modelSelection } },
+              { ...renamed, title: "Renamed on reconnect" },
+              { ...linked, pullRequests: undefined },
+            ],
+          },
+        },
+        (snapshot) => snapshot.snapshotSequence === 3,
+      );
+
+      expect(replacement.threads[0]).toBe(previous.threads[0]);
+      expect(replacement.threads[1]).not.toBe(previous.threads[1]);
+      expect(replacement.threads[1]?.title).toBe("Renamed on reconnect");
+      // Socket rows carry their links, so an omitted field is not filled from the old row.
+      expect(replacement.threads[2]?.pullRequests).toBeUndefined();
     }),
   );
 

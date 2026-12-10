@@ -20,7 +20,7 @@ export function leadingGrokSkillMention(
   text: string,
 ): { readonly name: string; readonly rest: string } | undefined {
   const match = LEADING_SKILL_MENTION.exec(text);
-  if (match?.[2] === undefined) return undefined;
+  if (match?.[2] === undefined || match[1]?.trim()) return undefined;
   return { name: match[2], rest: text.slice(match[0].length) };
 }
 

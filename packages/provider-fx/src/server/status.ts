@@ -13,6 +13,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   FX_DEFAULT_MODEL_SLUG,
   FX_DRIVER_KIND,
+  fxModelSlug,
   FX_EFFORT_OPTION_DESCRIPTOR,
   FX_SUPPORTED_RUNTIME_MODES,
 } from "./acpSupport.ts";
@@ -61,7 +62,8 @@ const fxModels = (
         .filter((id, index) => id !== FX_DEFAULT_MODEL_SLUG && listed.indexOf(id) === index)
         .map((id) => ({
           slug: id,
-          name: id,
+          name: id.startsWith("google:") ? id.slice("google:".length) : id,
+          ...(id.startsWith("google:") ? { subProvider: "Google" } : {}),
           isCustom: false,
           capabilities: FX_MODEL_CAPABILITIES,
         })),
@@ -127,6 +129,7 @@ const FxStatus = Schema.fromJsonString(
   Schema.Struct({
     auth: Schema.optional(Schema.String),
     model: Schema.optional(Schema.String),
+    model_source: Schema.optional(Schema.String),
   }),
 );
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
@@ -188,8 +191,8 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     });
   }
 
-  const read = (args: ReadonlyArray<string>) =>
-    runFxCli(settings, args, environment).pipe(
+  const read = (args: ReadonlyArray<string>, env = environment) =>
+    runFxCli(settings, args, env).pipe(
       Effect.timeoutOption(AUTH_PROBE_TIMEOUT_MS),
       Effect.map(Option.filter((output) => output.code === 0)),
       Effect.map(Option.map((output) => output.stdout)),
@@ -200,7 +203,24 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     Option.map((models) => models.ids?.flatMap((id) => nonEmptyTrimmed(id) ?? []) ?? []),
   );
   const auth = fxAuth(Option.getOrUndefined(status)?.auth);
-  const defaultModel = nonEmptyTrimmed(Option.getOrUndefined(status)?.model);
+  const current = Option.getOrUndefined(status);
+  const defaultModel = nonEmptyTrimmed(current?.model);
+  const googleIsDefault = current?.model_source?.toLowerCase() === "google";
+  const googleEnv = { ...environment, FX_PROVIDER: "google", FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const google = googleIsDefault
+    ? current
+    : Option.getOrUndefined(
+        Option.flatMap(yield* read(["status", "--json"], googleEnv), decodeFxStatus),
+      );
+  const googleIds =
+    google?.model_source?.toLowerCase() === "google" &&
+    fxAuth(google.auth).status === "authenticated"
+      ? googleIsDefault
+        ? Option.getOrUndefined(listed)
+        : Option.getOrUndefined(
+            Option.flatMap(yield* read(["models", "--json"], googleEnv), decodeFxModels),
+          )?.ids
+      : undefined;
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
@@ -219,8 +239,11 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     settings,
     checkedAt,
     { installed: true, version, auth, ...probe },
-    defaultModel,
-    Option.getOrUndefined(listed),
+    googleIsDefault && defaultModel ? fxModelSlug("google", defaultModel) : defaultModel,
+    [
+      ...(googleIsDefault ? [] : (Option.getOrUndefined(listed) ?? [])),
+      ...(googleIds ?? []).map((id) => fxModelSlug("google", id)),
+    ],
   );
 });
 
