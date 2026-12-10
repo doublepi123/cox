@@ -97,6 +97,7 @@ describe("V2 preview upgrade", () => {
         [115, "WorkflowRunResultPreviews"],
         [116, "DropCommandReceiptSequenceIndex"],
         [117, "StripStoredToolOutputImageBytes"],
+        [118, "ReadableMessageSearchText"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -237,6 +238,7 @@ describe("V2 preview upgrade", () => {
         [115, "WorkflowRunResultPreviews"],
         [116, "DropCommandReceiptSequenceIndex"],
         [117, "StripStoredToolOutputImageBytes"],
+        [118, "ReadableMessageSearchText"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

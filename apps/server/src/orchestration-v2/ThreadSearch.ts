@@ -38,7 +38,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
-  indexedMessageText,
+  plainSearchText,
   nonPlaceholderMessageCondition,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
@@ -227,7 +227,6 @@ function buildMessageSearch(
 // A thread shows a link as its text, so in-thread find cannot reach a match
 // in the address; messages are matched as they read. A label may hold balanced
 // brackets and an address balanced or backslash-escaped parentheses, as CommonMark allows.
-const MARKDOWN_LINK = /!?\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
@@ -732,7 +731,7 @@ export const make = Effect.gen(function* () {
     const matchMessage = messageMatcher(input.query);
     for (const row of rows) {
       // Webhook URL tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$1"));
+      const text = withoutWebhookUrlToken(plainSearchText(row.text));
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };

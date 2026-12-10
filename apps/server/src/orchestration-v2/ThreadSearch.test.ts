@@ -27,16 +27,19 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
 
-const layerTest = Layer.mergeAll(
+const layerSearch = Layer.mergeAll(
   ThreadSearch.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   ProjectStore.layer,
-).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+);
+const layerTest = layerSearch.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 27, 0, minute));
@@ -1962,4 +1965,69 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([true, false])(
+  "searches escaped labels after reopening a v117 database (FTS: %s)",
+  (indexed) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const database = path.join(yield* fs.makeTempDirectoryScoped(), "existing.sqlite");
+      const project = ProjectId.make("project:upgrade");
+      const threadId = ThreadId.make("thread:upgrade");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 117 });
+        yield* createProject(project);
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply(thread(threadId, project));
+        if (!indexed) {
+          yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+          yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
+          yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
+          yield* sql`DROP TRIGGER orchestration_v2_message_search_thread_exclude`;
+          yield* sql`DROP TRIGGER orchestration_v2_message_search_thread_include`;
+          yield* sql`DROP TABLE orchestration_v2_message_search`;
+        }
+        const previous = message(
+          threadId,
+          "legacy",
+          "user",
+          String.raw`See [v1\.2 \#3](https://internal.example/release)`,
+        );
+        const timestamp = DateTime.formatIso(at(1));
+        yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('legacy',${threadId},'user',0,${timestamp},${timestamp},${JSON.stringify({ text: previous.payload.text })})`;
+      }).pipe(
+        Effect.provide(
+          layerSearch.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: database }))),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const snippets = (query: string) =>
+          search
+            .search({ query })
+            .pipe(Effect.map(({ matches }) => matches.map((hit) => hit.snippet)));
+        assert.deepEqual(yield* snippets("v1.2 #3"), ["See v1.2 #3"]);
+        assert.deepEqual(yield* snippets("internal.example"), []);
+        yield* projections.apply(message(threadId, "legacy", "user", "The release shipped"));
+        assert.deepEqual(yield* snippets("v1.2 #3"), []);
+        assert.deepEqual(yield* snippets("release shipped"), ["The release shipped"]);
+        const text = String.raw`Open [![\_badge\_](https://art.example)](https://docs.example) then [posts.\$postId.tsx](source.ts)`;
+        yield* projections.apply(message(threadId, "new", "assistant", text, { streaming: true }));
+        assert.deepEqual(yield* snippets("posts.$postId.tsx"), []);
+        yield* projections.apply(message(threadId, "new", "assistant", text));
+        assert.deepEqual(yield* snippets("posts.$postId.tsx"), [
+          "Open _badge_ then posts.$postId.tsx",
+        ]);
+        assert.deepEqual(yield* snippets("_badge_"), ["Open _badge_ then posts.$postId.tsx"]);
+        assert.deepEqual(yield* snippets("art.example"), []);
+      }).pipe(
+        Effect.provide(
+          layerSearch.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(database))),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

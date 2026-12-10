@@ -151,6 +151,7 @@ describe("runMigrations", () => {
         [115, "WorkflowRunResultPreviews"],
         [116, "DropCommandReceiptSequenceIndex"],
         [117, "StripStoredToolOutputImageBytes"],
+        [118, "ReadableMessageSearchText"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

@@ -130,6 +130,8 @@ import Migration0115 from "./Migrations/115_WorkflowRunResultPreviews.ts";
 import Migration0116 from "./Migrations/116_DropCommandReceiptSequenceIndex.ts";
 import Migration0117 from "./Migrations/117_StripStoredToolOutputImageBytes.ts";
 
+import Migration0118 from "./Migrations/118_ReadableMessageSearchText.ts";
+
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
   [2, "OrchestrationCommandReceipts", Migration0002],
@@ -249,6 +251,7 @@ const migrationEntries = [
   [115, "WorkflowRunResultPreviews", Migration0115],
   [116, "DropCommandReceiptSequenceIndex", Migration0116],
   [117, "StripStoredToolOutputImageBytes", Migration0117],
+  [118, "ReadableMessageSearchText", Migration0118],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
