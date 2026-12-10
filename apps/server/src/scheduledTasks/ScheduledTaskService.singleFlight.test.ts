@@ -7,6 +7,7 @@ import {
   type ScheduledTask,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -121,8 +122,8 @@ const makeHarness = Effect.fn("SingleFlight.test.makeHarness")(function* (option
     Layer.mock(SecretRequests.SecretRequests)({}),
   );
   const start = () =>
-    ScheduledTaskService.ScheduledTaskService.pipe(
-      Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(dependencies))),
+    Layer.build(ScheduledTaskService.layer.pipe(Layer.provide(dependencies))).pipe(
+      Effect.map((context) => Context.get(context, ScheduledTaskService.ScheduledTaskService)),
     );
   const service = yield* start();
   const save = (
@@ -148,6 +149,7 @@ const makeHarness = Effect.fn("SingleFlight.test.makeHarness")(function* (option
     const tick = (yield* Ref.get(ticks)).get("scheduled-tasks");
     if (!tick) return yield* Effect.die("Missing scheduled-task source");
     yield* tick;
+    yield* TestClock.adjust(0);
   });
   return { service, start, save, tick, calls, putRun, sql };
 });

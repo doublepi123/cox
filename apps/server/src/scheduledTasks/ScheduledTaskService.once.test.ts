@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -95,8 +96,9 @@ const makeHarness = Effect.fn("Once.test.makeHarness")(function* () {
     }),
     Layer.mock(SecretRequests.SecretRequests)({}),
   );
-  const service = yield* ScheduledTaskService.ScheduledTaskService.pipe(
-    Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(dependencies))),
+  const service = Context.get(
+    yield* Layer.build(ScheduledTaskService.layer.pipe(Layer.provide(dependencies))),
+    ScheduledTaskService.ScheduledTaskService,
   );
   const onceInput = (id: string, runAt: string) => ({
     ...baseInput,
@@ -109,6 +111,7 @@ const makeHarness = Effect.fn("Once.test.makeHarness")(function* () {
     const tick = (yield* Ref.get(ticks)).get("scheduled-tasks");
     if (!tick) return yield* Effect.die("Missing scheduled-task source");
     yield* tick;
+    yield* TestClock.adjust(0);
   });
   const listedTask = Effect.gen(function* () {
     return (yield* service.list()).tasks[0]!;
