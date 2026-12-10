@@ -177,6 +177,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
       ? [t("Environment identification")]
       : []),
+    ...(settings.usageLimitsShowUsed ? [t("Show usage consumed")] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [t("Time format")]
       : []),
@@ -356,6 +357,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
+      usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
@@ -732,6 +734,33 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={t("Display")}>
+        <SettingsRow
+          {...searchableSetting("usage-limits-show-used")}
+          description={t(
+            "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+          )}
+          resetAction={
+            settings.usageLimitsShowUsed ? (
+              <SettingResetButton
+                label={t("Show usage consumed")}
+                onClick={() =>
+                  updateSettings({
+                    usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.usageLimitsShowUsed}
+              aria-label={t("Show usage consumed")}
+              onCheckedChange={(checked) =>
+                updateSettings({ usageLimitsShowUsed: Boolean(checked) })
+              }
+            />
+          }
+        />
         <SettingsRow
           {...searchableSetting("time-format")}
           description={t("System default follows your browser or OS clock preference.")}

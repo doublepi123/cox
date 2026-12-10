@@ -1,3 +1,5 @@
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   EnvironmentId,
   NodeId,
@@ -386,4 +388,22 @@ it("stops the native elapsed clock at completion and never ticks retained termin
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.container.querySelector('[aria-label^="Elapsed:"]')).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("opens a child in the panel when that is the preferred target", async () => {
+  using _language = languageScope();
+  const previous = getClientSettings();
+  using _settings = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(previous);
+    },
+  };
+  __setClientSettingsForTests({ ...previous, sideThreadOpenTarget: "panel" });
+  state.subagents = [agent()];
+  using open = vi.spyOn(useRightPanelStore.getState(), "openSideChat");
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await screen.getByRole("link", { name: "Open subagent Review task" }).click();
+  expect(open).toHaveBeenCalledWith({ environmentId, threadId }, ThreadId.make("child"));
 });

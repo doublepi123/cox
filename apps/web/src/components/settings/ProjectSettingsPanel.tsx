@@ -1,3 +1,4 @@
+import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/project-grouping";
 import { useTranslation } from "../../i18n";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -50,7 +51,6 @@ import {
   hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
   scopeProjectSettingsGroup,
-  SCRATCH_PROJECT_TITLE,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";

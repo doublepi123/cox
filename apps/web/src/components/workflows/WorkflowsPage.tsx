@@ -1,3 +1,5 @@
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
@@ -166,7 +168,17 @@ export function WorkflowsPage() {
       })
       .then((picked) => {
         if (picked === null) return;
-        if (picked === COPY_PATH) return void navigator.clipboard.writeText(path);
+        if (picked === COPY_PATH) {
+          return void writeTextToClipboard(path).catch((error: unknown) => {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt("Failed to copy path"),
+                description: error instanceof Error ? error.message : gt("An error occurred."),
+              }),
+            );
+          });
+        }
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };

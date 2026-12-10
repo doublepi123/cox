@@ -331,9 +331,13 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["Use/review", "https://example.com/review", "Use /review "])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each([
+    "Use/review",
+    "https://example.com/review",
+    "Use /review ",
+    "@app/_components/table.tsx:266-271???",
+  ])("does not trigger for %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
   it("does not keep a subcommand trigger active after /model arguments", () => {
@@ -349,6 +353,13 @@ describe("detectComposerTrigger", () => {
     "only $.99",
     "about €20",
     "raise $10k",
+    "$20/month",
+    "$20/",
+    "$5-10",
+    "$5-",
+    "$5–$10",
+    "$1,000+",
+    "$5-$10).",
     "raise $10k.",
     "is it $5?",
   ])("does not detect a skill trigger for the amount in %j", (text) => {

@@ -1,3 +1,4 @@
+import type { ScopedSettingsTarget, SettingField } from "./scopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { translateCurrent, useTranslation } from "../../i18n";
@@ -23,6 +24,7 @@ import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
+  overrideChangesField,
   type ProjectOverrideEntry,
   scopedSettingsAreMixed,
   scopedSettingsSource,
@@ -290,9 +292,10 @@ export function SettingsUnavailableGroup({
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
   scopedKeys: ReadonlyArray<keyof ServerSettings>,
+  field: SettingField | undefined,
 ): SettingOverridingProject[] {
   if (context === null || scopedKeys.length === 0) return [];
-  return listProjectOverrides(context.connectedEnvironments, scopedKeys).flatMap((entry) => {
+  return listProjectOverrides(context.connectedEnvironments, scopedKeys, field).flatMap((entry) => {
     const group = context.groups.find((candidate) =>
       candidate.memberProjects.some(
         (member) => member.environmentId === entry.environmentId && member.id === entry.projectId,
@@ -323,6 +326,7 @@ export function SettingsRow({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
+  settingField,
   mixed: mixedOverride,
   children,
   className,
@@ -337,6 +341,7 @@ export function SettingsRow({
   serverScoped?: boolean;
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
+  settingField?: SettingField;
   mixed?: boolean;
   children?: ReactNode;
 }) {
@@ -363,8 +368,35 @@ export function SettingsRow({
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
   const mixed =
     mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
+  const environmentSettingsById = new Map(
+    (context?.connectedEnvironments ?? []).flatMap((environment) =>
+      environment.serverConfig
+        ? [[environment.environmentId, environment.serverConfig.settings] as const]
+        : [],
+    ),
+  );
+  // A project override that leaves this row's fields alone is inherited for this row.
   const source =
-    context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
+    context && isProjectScope
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
+      : null;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
@@ -375,20 +407,17 @@ export function SettingsRow({
           (environment) => environment.environmentId === context.scope.environmentIds[0],
         )?.label ?? "environment")
       : "environment";
-  const environmentSettingsById = new Map(
-    (context?.connectedEnvironments ?? []).flatMap((environment) =>
-      environment.serverConfig
-        ? [[environment.environmentId, environment.serverConfig.settings] as const]
-        : [],
-    ),
-  );
-  const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
+  const overridingProjects = isProjectScope
+    ? []
+    : projectOverrides(context, scopedKeys, settingField);
   const renderedReset = unavailable ? null : isProjectScope && scopedKeys.length > 0 ? (
     source === "project" || source === "mixed" ? (
       <SettingResetButton
         label={typeof title === "string" ? title : "override"}
         tooltip={t("Reset to inherited value")}
-        onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
+        onClick={() =>
+          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+        }
       />
     ) : null
   ) : (
@@ -441,7 +470,7 @@ export function SettingsRow({
         const environmentSettings = environmentSettingsById.get(candidate.environmentId);
         return (
           environmentSettings !== undefined &&
-          isEnvironmentSettingCustomized(environmentSettings, key)
+          isEnvironmentSettingCustomized(environmentSettings, key, settingField)
         );
       }),
     );
@@ -464,11 +493,12 @@ export function SettingsRow({
         targets={context.targets}
         environments={context.connectedEnvironments}
         keys={settingKeys}
+        field={settingField}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
               onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
-                clearProjectOverrides(entries, scopedKeys),
+                clearProjectOverrides(entries, scopedKeys, settingField),
             }
           : {})}
       />

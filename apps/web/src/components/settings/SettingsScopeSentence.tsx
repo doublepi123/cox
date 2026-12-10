@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { useTranslation } from "../../i18n";
 import { CheckIcon, ChevronDownIcon, GitBranchIcon, GlobeIcon } from "lucide-react";
@@ -48,6 +49,7 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/diffs",
   "/settings/access",
   "/settings/about",
+  "/settings/open-source-licenses",
 ]);
 
 interface SettingsScopeMenuProps {
@@ -149,12 +151,9 @@ function ScopeMenu({
   );
   const choices = allOption ? [allOption, ...options] : options;
   if (options.length > 6) {
-    const needle = query.trim().normalize("NFD").toLowerCase();
+    const needle = foldSearchText(query.trim());
     const filteredItems = choices.filter((option) =>
-      `${option.label} ${option.secondary ?? ""} ${option.value}`
-        .normalize("NFD")
-        .toLowerCase()
-        .includes(needle),
+      foldSearchText(`${option.label} ${option.secondary ?? ""} ${option.value}`).includes(needle),
     );
     return (
       <Combobox

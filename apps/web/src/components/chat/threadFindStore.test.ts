@@ -109,7 +109,14 @@ describe("findForMessageMatch", () => {
         { snippet: "The cafeteria, then the Café", messageId: MessageId.make("message-1") },
         "cafe",
       ),
-    ).toEqual({ query: "Café", start: { entryId: "message-1", occurrence: 0 } });
+    ).toEqual({
+      query: "Café",
+      start: {
+        entryId: "message-1",
+        occurrence: 0,
+        near: { before: "The cafeteria, then the ", after: "" },
+      },
+    });
     expect(findForMessageMatch({ snippet: "fix the sidebar lag" }, "fix sidebar")).toEqual({
       query: "sidebar",
     });
@@ -130,12 +137,31 @@ describe("findForMessageMatch", () => {
     expect(countThreadSearchOccurrences("le cafeteria", find.query)).toBe(0);
     const phrase = "First deploy the test build. Then deploy Café after approval.";
     expect(findForMessageMatch({ snippet: phrase }, "deploy cafe").query).toBe("deploy Café");
+    // The snippet joins paragraphs that find searches apart, so it opens on a word instead.
+    const parted = { snippet: "The alpha bravo update", quality: 1.1 };
+    expect(findForMessageMatch(parted, "alpha bravo").query).toBe("alpha");
   });
 
-  it("opens on the whole word, not an earlier hit inside a word", () => {
+  it("opens on the whole word, else a word start, not an earlier hit inside a word", () => {
     for (const before of ["auto", "e\u0301"]) {
       const find = findForMessageMatch({ snippet: `${before}resume, then Résumé` }, "resume");
       expect(find.query).toBe("Résumé");
     }
+    expect(
+      findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
+    ).toBe("résumé");
+  });
+
+  it("starts at the snippet's hit, which the message can hold earlier too", () => {
+    const messageId = MessageId.make("message-1");
+    const snippet = "…offer décafé, then café with dessert.";
+    expect(findForMessageMatch({ snippet, messageId }, "cafe")).toEqual({
+      query: "café",
+      start: {
+        entryId: messageId,
+        occurrence: 0,
+        near: { before: "…offer décafé, then ", after: " with dessert." },
+      },
+    });
   });
 });

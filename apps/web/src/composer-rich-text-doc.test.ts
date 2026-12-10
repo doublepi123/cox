@@ -839,6 +839,13 @@ describe("serializeSelection", () => {
     expect(copy("- [ ] one\n- [x] two", "one", "two")).toBe("- [ ] one\n- [x] two");
   });
 
+  it.each([
+    ["- one\n  - two\n    - three\n  - four\n- five", "three", "    - three\n  - four\n- five"],
+    ["- [x] one\n  - [ ] two\n- [ ] five", "two", "  - [ ] two\n- [ ] five"],
+  ])("omits the marker of a parent item whose text is not selected: %j", (value, first, copied) => {
+    expect(copy(value, first, "five")).toBe(copied);
+  });
+
   it("keeps the nesting of an item and its children", () => {
     expect(copy("- p\n  - a\n  - b", "p", "a")).toBe("- p\n  - a");
   });

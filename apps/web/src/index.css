@@ -3072,3 +3072,11 @@ code {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
+
+:root[data-pinch-zoomed] :is(#root, #root *) {
+  overscroll-behavior: auto;
+}
+
+input[data-secret-request-field]::-ms-reveal {
+  display: none;
+}

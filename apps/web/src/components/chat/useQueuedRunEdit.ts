@@ -1,3 +1,5 @@
+import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { readPreparedConnection } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
@@ -122,10 +124,13 @@ async function submitQueuedRunEdit(input: {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
       const reason = fileAttachmentCapabilityBlockReason({
         files,
+        environmentId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes:
-          config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+        maxFileAttachmentBytes: environmentFileAttachmentBytes(
+          config?.environment.capabilities.fileAttachments,
+          readPreparedConnection(environmentId),
+        ),
       });
       if (reason !== null) throw new Error(reason);
     };

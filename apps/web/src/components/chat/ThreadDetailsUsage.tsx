@@ -15,10 +15,11 @@ import {
   type LimitPoolWindow,
   paceOf,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { useId, useState, type ReactNode } from "react";
 
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import { type ContextWindowSnapshot, formatContextWindowTokens } from "../../lib/contextWindow";
@@ -242,7 +243,9 @@ function LimitRow({
 }) {
   const { t } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const left = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const pace = paceOf(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   const description = [
@@ -258,15 +261,18 @@ function LimitRow({
   return (
     <UsageRow
       label={window.label}
-      fill={left}
+      fill={displayed}
       tone={left <= 10 ? "error" : left <= 20 ? "warning" : null}
-      value={`${left}%`}
-      ariaValue={t("{left}% left", { left })}
+      value={`${displayed}%`}
+      ariaValue={t(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}
       description={description}
       tooltip={
         <>
           <span className="text-foreground">
-            {t("{label}: {left}% left", { label: window.label, left })}
+            {t(showUsed ? "{label}: {count}% used" : "{label}: {count}% left", {
+              label: window.label,
+              count: displayed,
+            })}
           </span>
           {description.map((detail) => (
             <span key={detail} className="text-muted-foreground">
@@ -282,7 +288,9 @@ function LimitRow({
 function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
   const { t: gt } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const left = window.remainingPercent;
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const accounts = window.members.length;
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt("Signed-in accounts")] : [])];
@@ -307,22 +315,34 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   return (
     <UsageRow
       label={window.label}
-      fill={left}
+      fill={displayed}
       tone={limitTone(left)}
-      tick={window.paceRemainingPercent}
-      value={`${left}%`}
-      ariaValue={gt("{left}% left", { left })}
+      tick={
+        window.paceRemainingPercent === null
+          ? null
+          : usageLimitDisplayPercent(window.paceRemainingPercent, showUsed)
+      }
+      value={`${displayed}%`}
+      ariaValue={gt(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}
       description={description}
       tooltip={
         <>
           <span className="text-foreground">
             {accounts > 1
-              ? gt("{label}: {left}% left across {accounts} accounts", {
+              ? gt(
+                  showUsed
+                    ? "{label}: {count}% used across {accounts} accounts"
+                    : "{label}: {count}% left across {accounts} accounts",
+                  {
+                    label: window.label,
+                    count: displayed,
+                    accounts,
+                  },
+                )
+              : gt(showUsed ? "{label}: {count}% used" : "{label}: {count}% left", {
                   label: window.label,
-                  left,
-                  accounts,
-                })
-              : gt("{label}: {left}% left", { label: window.label, left })}
+                  count: displayed,
+                })}
           </span>
           {description.map((detail) => (
             <span key={detail} className="text-muted-foreground">

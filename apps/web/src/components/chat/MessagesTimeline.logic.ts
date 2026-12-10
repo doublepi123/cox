@@ -2631,7 +2631,10 @@ export function deriveMessagesTimelineRows(input: {
       const waitingOn =
         unsettledRunId === null
           ? 0
-          : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
+          : runningSubagentsAtRunTail(
+              withoutSubagentDelegationRows(input.timelineEntries),
+              unsettledRunId,
+            );
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,

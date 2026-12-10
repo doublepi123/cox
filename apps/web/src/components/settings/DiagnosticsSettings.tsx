@@ -1,7 +1,11 @@
 import { formatCpuPercent } from "./ResourceTelemetryDiagnostics.logic";
-import { formatProcessName, formatShortProcessName } from "./DiagnosticsSettings.logic";
+import {
+  formatDiagnosticsDuration,
+  formatProcessName,
+  formatShortProcessName,
+} from "./DiagnosticsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { translateCurrent, useTranslation } from "../../i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "../../i18n";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import { environmentSession } from "../../state/session";
@@ -44,17 +48,6 @@ import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
-
-const NUMBER_FORMAT = new Intl.NumberFormat();
-
-function formatCount(value: number): string {
-  return NUMBER_FORMAT.format(value);
-}
-
-function formatDuration(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} ms`;
-  return `${(value / 1_000).toFixed(value >= 10_000 ? 1 : 2).replace(/\.0+$/, "")} s`;
-}
 
 function RelativeTimeNoWrap(props: { value: DateTime.Utc }) {
   const { t, language } = useTranslation();
@@ -693,6 +686,7 @@ export function DiagnosticsSettingsPanel() {
 }
 
 function DiagnosticsSettingsBody() {
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const { t } = useTranslation();
   const { environment } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
@@ -924,7 +918,7 @@ function DiagnosticsSettingsBody() {
         <StatsGrid>
           <StatBlock
             label={t("Child Processes")}
-            value={processData ? formatCount(processData.processCount) : "..."}
+            value={processData ? countFormat.format(processData.processCount) : "..."}
           />
           <StatBlock
             label="CPU"
@@ -1001,7 +995,7 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label={t("Samples")}
-            value={resourceData ? formatCount(resourceData.retainedSampleCount) : "..."}
+            value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : "..."}
             tooltip={t(
               "In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.",
             )}
@@ -1012,13 +1006,13 @@ function DiagnosticsSettingsBody() {
               resourceData
                 ? resourceData.sampleIntervalMs === 0
                   ? "On demand"
-                  : formatDuration(resourceData.sampleIntervalMs)
+                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
                 : "..."
             }
           />
           <StatBlock
             label={t("Processes")}
-            value={resourceData ? formatCount(resourceData.topProcesses.length) : "..."}
+            value={resourceData ? countFormat.format(resourceData.topProcesses.length) : "..."}
           />
         </StatsGrid>
         {processResourceError || resourceError ? (
@@ -1081,19 +1075,22 @@ function DiagnosticsSettingsBody() {
         }
       >
         <StatsGrid>
-          <StatBlock label={t("Spans")} value={data ? formatCount(data.recordCount) : "..."} />
+          <StatBlock
+            label={t("Spans")}
+            value={data ? countFormat.format(data.recordCount) : "..."}
+          />
           <StatBlock
             label={t("Failures")}
-            value={data ? formatCount(data.failureCount) : "..."}
+            value={data ? countFormat.format(data.failureCount) : "..."}
             tone={data && data.failureCount > 0 ? "danger" : "default"}
           />
           <StatBlock
             label={t("Slow Spans")}
-            value={data ? formatCount(data.slowSpanCount) : "..."}
+            value={data ? countFormat.format(data.slowSpanCount) : "..."}
             tooltip={
               data
                 ? t("Spans with a duration of {duration} or longer.", {
-                    duration: formatDuration(data.slowSpanThresholdMs),
+                    duration: formatDiagnosticsDuration(data.slowSpanThresholdMs),
                   })
                 : t("Spans at or above the configured slow-span threshold.")
             }
@@ -1101,7 +1098,7 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label={t("Parse Errors")}
-            value={data ? formatCount(data.parseErrorCount) : "..."}
+            value={data ? countFormat.format(data.parseErrorCount) : "..."}
             tone={data && data.parseErrorCount > 0 ? "warning" : "default"}
           />
         </StatsGrid>
@@ -1153,7 +1150,7 @@ function DiagnosticsSettingsBody() {
                   <ExpandableText text={failure.cause} />
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDuration(failure.durationMs)}
+                  {formatDiagnosticsDuration(failure.durationMs)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
                   <RelativeTimeNoWrap value={failure.endedAt} />
@@ -1180,7 +1177,7 @@ function DiagnosticsSettingsBody() {
                   {failure.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatCount(failure.count)}
+                  {countFormat.format(failure.count)}
                 </td>
                 <td className="max-w-[360px] px-4 py-3 align-top text-muted-foreground">
                   <ExpandableText text={failure.cause} />
@@ -1213,7 +1210,7 @@ function DiagnosticsSettingsBody() {
                   {span.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDuration(span.durationMs)}
+                  {formatDiagnosticsDuration(span.durationMs)}
                 </td>
                 <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground">
                   <RelativeTimeNoWrap value={span.endedAt} />
@@ -1307,16 +1304,16 @@ function DiagnosticsSettingsBody() {
                   {span.name}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatCount(span.count)}
+                  {countFormat.format(span.count)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatCount(span.failureCount)}
+                  {countFormat.format(span.failureCount)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDuration(span.averageDurationMs)}
+                  {formatDiagnosticsDuration(span.averageDurationMs)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5">
-                  {formatDuration(span.maxDurationMs)}
+                  {formatDiagnosticsDuration(span.maxDurationMs)}
                 </td>
               </tr>
             ))}

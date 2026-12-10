@@ -369,6 +369,7 @@ function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
+        data-secret-request-field
         placeholder={input.placeholder}
         value={props.value}
         disabled={props.disabled}

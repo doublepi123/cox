@@ -61,6 +61,7 @@ function Launcher(props: { keys: string; received: string[] }) {
 // later registers after it. Tests mount the chat first and add the launcher by rerendering.
 function Chat(props: {
   composerKeys: string[];
+  readContext?: () => void;
   launcher?: { keys: string; received: string[] };
   finds?: string[];
   scriptKeybindings?: ResolvedKeybindingsConfig;
@@ -70,7 +71,10 @@ function Chat(props: {
     enabled: true,
     keybindings: [ctrl("f", "chat.find")],
     scriptKeybindings: props.scriptKeybindings ?? [],
-    getShortcutContext: () => shortcutContext,
+    getShortcutContext: () => {
+      props.readContext?.();
+      return shortcutContext;
+    },
     threadFindActive: false,
     // Type-to-focus only calls insertTextAtEnd, so the stand-in composer implements just that.
     composerRef: {
@@ -609,4 +613,18 @@ it("closes an open menu when modelPicker.toggle opens and toggles the picker off
 
   await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
   await expect.element(searchInput).not.toBeInTheDocument();
+});
+
+it("skips reading shortcut context when typing in a normal input", async () => {
+  const readContext = vi.fn();
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} readContext={readContext} />
+      <input aria-label="typing" />
+    </>,
+    options,
+  );
+  await screen.getByRole("textbox", { name: "typing" }).click();
+  await userEvent.keyboard("a");
+  expect(readContext).not.toHaveBeenCalled();
 });

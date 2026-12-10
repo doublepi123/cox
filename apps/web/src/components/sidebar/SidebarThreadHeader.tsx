@@ -61,7 +61,7 @@ export function SidebarThreadHeader({
     : "New thread";
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="isolate flex items-center gap-1">
       <div
         ref={searchFieldRef}
         className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70 md:h-8"
@@ -186,7 +186,7 @@ export function SidebarHeaderIconButton({
       {children}
       <span
         aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/2 hidden size-[max(100%,3rem)] -translate-1/2 md:pointer-coarse:block"
+        className="absolute left-1/2 top-1/2 -z-10 hidden size-[max(100%,3rem)] -translate-1/2 md:pointer-coarse:block"
       />
     </SharedTooltipTrigger>
   );

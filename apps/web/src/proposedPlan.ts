@@ -1,4 +1,8 @@
-import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import {
+  displayedPlanMarkdown,
+  proposedPlanTitle,
+  proposedPlanTitleMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   planMarkdown: string,
@@ -45,7 +49,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (previewLines.length === 0) {
-    return proposedPlanTitle(planMarkdown) ?? "Plan preview unavailable.";
+    return proposedPlanTitleMarkdown(planMarkdown) ?? "Plan preview unavailable.";
   }
 
   if (openFence !== null) {

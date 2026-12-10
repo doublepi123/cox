@@ -1093,3 +1093,23 @@ it("shows the running subagents badge on a Working thread with no pending backgr
   expect(badge?.textContent).toBe("4");
   expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
 });
+
+it("mounts a bounded number of options for 200 projects and searches the entire list", async () => {
+  vi.mocked(useServerConfigs).mockReturnValue(new Map());
+  vi.mocked(useProjects).mockReturnValue(
+    Array.from({ length: 200 }, (_, index) => project(`project-${index}`)),
+  );
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  const options = () => document.querySelectorAll('[data-slot="combobox-item"]');
+  await vi.waitFor(() => {
+    expect(options().length).toBeGreaterThan(0);
+    expect(options().length).toBeLessThan(45);
+  });
+  await page.getByPlaceholder("Search projects...").fill("project-195");
+  await expect.element(page.getByRole("option", { name: /project-195/ })).toBeVisible();
+});

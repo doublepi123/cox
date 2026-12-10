@@ -534,3 +534,22 @@ it("seeds duplicated theme names in the current UI language", async () => {
 
   expect(useThemeEditorStore.getState().session?.seedName).toBe("Dawn 副本");
 });
+
+it("leaves quotes in JSONC comments unstyled", async () => {
+  await using screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const json = '{\n// Tuned for 16" MacBook\n"name": "Night", /* "night" */ "colors": {}\n}';
+  await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
+  expect(
+    Array.from(
+      screen.container.ownerDocument.querySelectorAll("pre code span"),
+      (token) => token.textContent,
+    ),
+  ).toEqual(['"name"', '"Night"', '"colors"']);
+});

@@ -921,7 +921,7 @@ const sidebarMenuButtonVariants = cva(
           "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm",
         icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
         "touch-icon":
-          "relative size-11 shrink-0 justify-center rounded-[var(--control-radius)] p-0 md:size-7",
+          "relative size-11 shrink-0 justify-center rounded-[var(--control-radius)] p-0 md:size-7 not-pointer-fine:overflow-visible",
         utility:
           "h-14 flex-col justify-center gap-1 rounded-[var(--control-radius)] px-2 py-2 text-xs md:size-8 md:flex-row md:gap-0 md:p-0",
         lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",

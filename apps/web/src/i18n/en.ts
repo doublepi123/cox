@@ -1,4 +1,31 @@
 export const en = {
+  "Stashed thread mentions belong to another environment":
+    "Stashed thread mentions belong to another environment",
+  "Restore this prompt in an environment that can read those threads.":
+    "Restore this prompt in an environment that can read those threads.",
+  "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.":
+    "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "Show usage consumed": "Show usage consumed",
+  "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.":
+    "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+  "{count}% used": "{count}% used",
+  "{label}: {count}% used": "{label}: {count}% used",
+  "{label}: {count}% left": "{label}: {count}% left",
+  "{label}: {count}% used across {accounts} accounts":
+    "{label}: {count}% used across {accounts} accounts",
+  "{label}: {count}% left across {accounts} accounts":
+    "{label}: {count}% left across {accounts} accounts",
+  Used: "Used",
+  used: "used",
+  left: "left",
+  "{count}% used by now": "{count}% used by now",
+  "{count}% left by now": "{count}% left by now",
+  "usage limits bars direction used remaining quota percent":
+    "usage limits bars direction used remaining quota percent",
+  "Comments must be anchored to a line within the diff.":
+    "Comments must be anchored to a line within the diff.",
+  "This MCP server no longer exists.": "This MCP server no longer exists.",
+  "Script not found.": "Script not found.",
   "Could not send the files to the page": "Could not send the files to the page",
   "{additions} additions, {deletions} deletions": "{additions} additions, {deletions} deletions",
   "Open subagents, pull requests, and changes panels proactively":

@@ -1,10 +1,33 @@
 export const zh = {
+  "Stashed thread mentions belong to another environment": "暂存的对话引用来自其他环境",
+  "Restore this prompt in an environment that can read those threads.":
+    "请在可以读取这些对话的环境中恢复此提示词。",
+  "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.":
+    "Cox 无法显示 ChatGPT 连接的限额。你可以在 ChatGPT 中查看用量，或使用 Codex CLI 订阅账号登录以在此处查看限额。",
+  "Show usage consumed": "显示已用额度",
+  "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.":
+    "用量条从 0% 增长到 100%，显示已用额度。",
+  "{count}% used": "已用 {count}%",
+  "{label}: {count}% used": "{label}：已用 {count}%",
+  "{label}: {count}% left": "{label}：剩余 {count}%",
+  "{label}: {count}% used across {accounts} accounts": "{label}：{accounts} 个账号共用去 {count}%",
+  "{label}: {count}% left across {accounts} accounts": "{label}：{accounts} 个账号共剩余 {count}%",
+  Used: "已用",
+  used: "已用",
+  left: "剩余",
+  "{count}% used by now": "截至现在已用 {count}%",
+  "{count}% left by now": "截至现在剩余 {count}%",
+  "usage limits bars direction used remaining quota percent":
+    "用量 限额 进度条 方向 已用 剩余 配额 百分比",
+  "Comments must be anchored to a line within the diff.": "评论必须定位到差异中的某一行。",
+  "This MCP server no longer exists.": "该 MCP 服务器已不存在。",
+  "Script not found.": "未找到脚本。",
   "Could not send the files to the page": "无法将文件发送到页面",
   "{additions} additions, {deletions} deletions": "新增 {additions} 行，删除 {deletions} 行",
   "Open subagents, pull requests, and changes panels proactively":
-    "自动打开子 Agent、拉取请求和变更面板",
+    "自动打开子智能体、PR 与更改面板",
   "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.":
-    "优先打开活跃的子 Agent 和关联的拉取请求。否则，当编辑至少 3 个文件或 50 行时打开变更面板。",
+    "优先打开运行中的子智能体和关联的 pull request；否则在更改至少 3 个文件或 50 行时打开“更改”面板。",
   "Show subagents": "显示子 Agent",
   "Ask in side chat": "在侧边聊天中提问",
   "Discard your comment?": "放弃这条评论？",
@@ -1194,7 +1217,7 @@ export const zh = {
   "Failed to save project actions": "无法保存项目操作",
   "Project action no longer exists.": "该项目操作已不存在。",
   "No available machine, or another action change is saving.":
-    "没有可用的本机环境，或正在保存其他操作更改。",
+    "没有可用的机器，或另一处操作更改正在保存。",
   "Actions not saved": "操作未保存",
   "This connection cannot change environment settings.": "当前连接无权修改环境设置。",
   "{role} · {count} use": "{role} · {count} 处使用",
@@ -2634,7 +2657,7 @@ export const zh = {
   "Keeps edits and untracked files. Deletes ignored files, including .env.":
     "保留修改与未跟踪文件，删除被忽略的文件，包括 .env。",
   "Any local files": "任何本地文件",
-  "Uncommitted changes": "未提交的变更",
+  "Uncommitted changes": "未提交的更改",
   "Edited tracked files": "已修改的已跟踪文件",
   Traces: "追踪",
   Metrics: "指标",
@@ -3156,12 +3179,12 @@ export const zh = {
   "Close side chat": "关闭侧边对话",
   "This side chat was deleted.": "此侧边对话已删除。",
   "You have uncommitted changes. They'll carry over to the other branch, or block the switch if they conflict.":
-    "你有尚未提交的更改。它们会带到另一个分支；若存在冲突，则无法切换。",
+    "你有未提交的更改。它们会带到另一个分支；如果有冲突，则无法切换。",
   "Edit from here?": "从这里编辑？",
   "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.":
-    "将对话回退到此消息之前，提示词和附件会返回输入框。“同时还原文件”也会撤销你自己的编辑。",
+    "聊天将回退到这条消息之前，你的提示词和附件会回到输入框。选择“同时还原文件”还会撤销你自己做的修改。",
   "Revert files too": "同时还原文件",
-  "Revert and keep changes": "回退并保留文件更改",
+  "Revert and keep changes": "回退并保留更改",
   "Code block actions": "代码块操作",
   "Open provider setup": "打开提供商设置",
   "What went wrong?": "遇到了什么问题？",
@@ -3873,7 +3896,7 @@ export const zh = {
   "Word wrap": "自动换行",
   "Composer context": "输入框上下文",
   "Default diff file state": "默认差异文件状态",
-  "Diff whitespace changes": "显示空白差异",
+  "Diff whitespace changes": "差异空白字符更改",
   "Proactive panels": "主动面板",
   "Show skills in slash menu": "在斜杠菜单中显示技能",
   "Text generation model": "文本生成模型",
@@ -4055,7 +4078,7 @@ export const zh = {
   "Auto-settle merged threads": "合并后自动将对话标为已搞定",
   "Days of inactivity before auto-settle": "标为已搞定前的闲置天数",
   "Time format": "时间格式",
-  "Hide whitespace changes": "隐藏空白更改",
+  "Hide whitespace changes": "隐藏空白字符更改",
   "Rich text composer": "富文本输入框",
   "Send shortcut": "发送快捷键",
   "Follow-up behavior": "后续消息行为",
@@ -4197,7 +4220,7 @@ export const zh = {
   "Show device toolbar": "显示设备工具栏",
   "Hide device toolbar": "隐藏设备工具栏",
   "Close floating preview": "关闭浮动预览",
-  "Float preview over chat": "在聊天上方浮动预览",
+  "Float preview over chat": "让预览悬浮在聊天上方",
   "Hard reload": "强制重新加载",
   "Preview menu": "预览菜单",
   "Applying settings for": "设置应用于",
@@ -4321,9 +4344,9 @@ export const zh = {
   Repositories: "仓库",
   "Automatically pull": "自动拉取",
   "Keeps this project's default branch current when the checkout has no local changes or commits.":
-    "检出目录没有本地更改或提交时，自动更新此项目的默认分支。",
+    "工作副本没有本地更改或未推送的提交时，自动更新此项目的默认分支。",
   "Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.":
-    "检出目录没有本地更改或提交时，自动更新默认分支。各项目可单独覆盖此设置。",
+    "工作副本没有本地更改或未推送的提交时，自动更新默认分支。项目可以覆盖此设置。",
   "Default automatic pull": "默认自动拉取",
   "default automatic pull": "默认自动拉取",
   "Reset automatic pull to off": "关闭自动拉取",
@@ -4428,7 +4451,7 @@ export const zh = {
   "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.":
     "设置所有稍后处理菜单中的选项，按时间由近到远排列。星期几指今天之后的下一个对应日期。",
   "Choose colors for additions and deletions, including change counts.":
-    "选择新增和删除内容的颜色，包括变更数量。",
+    "选择新增和删除内容（包括更改计数）的颜色。",
   "Choose how new worktree branches are named from your first message.":
     "选择如何根据首条消息为新工作树分支命名。",
   "Choose one environment to edit its list. Adding an action here adds it on every selected environment.":
@@ -4476,7 +4499,7 @@ export const zh = {
   "Everything outside code blocks and the terminal.": "用于代码块和终端之外的界面内容。",
   "Fallback model": "备用模型",
   "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.":
-    "将工作中和监控中的对话折叠到工作中分区。需要你处理时，它们会返回收件箱顶部。实验室的极简侧栏不显示工作中分区。",
+    "将正在执行和监控的会话折叠到“工作中”分组。需要你处理时，它们会回到收件箱顶部。实验功能中的简洁侧边栏不显示此分组。",
   "Follow-ups": "后续操作",
   "For example, cox or cox/ produces cox/add-search. Leave empty for no prefix.":
     "例如，cox 或 cox/ 会生成 cox/add-search。留空则不添加前缀。",
@@ -4623,7 +4646,7 @@ export const zh = {
   "Refresh provider status, versions, and models in the background. Set to 0 to disable.":
     "在后台刷新提供商状态、版本和模型。设为 0 可禁用。",
   "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.":
-    "删除活跃或已归档对话时，移除不再使用的工作树。保留包含本地更改的工作树。",
+    "删除活跃或已归档会话时，移除不再使用的工作树。保留有本地更改的工作树。",
   "Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.":
     "对话闲置达到指定天数后移除工作树，保留分支和对话历史。",
   "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.":
@@ -4792,11 +4815,11 @@ export const zh = {
   "Enter your server password to continue.": "输入服务器密码以继续。",
   "Authentication failed.": "认证失败。",
   "Signing in…": "正在登录…",
-  "Open context transfer in this chat": "在此处打开上下文转移的对话",
+  "Open context transfer in this chat": "在此聊天中打开上下文转移",
   "Open subagent in this chat": "在此处打开子代理",
-  "Open parent agent in this chat": "在此处打开父代理",
-  "Open fork in this chat": "在此处打开分叉对话",
-  "Open parent thread in this chat": "在此处打开父对话",
+  "Open parent agent in this chat": "在此聊天中打开父智能体",
+  "Open fork in this chat": "在此聊天中打开分叉",
+  "Open parent thread in this chat": "在此聊天中打开父会话",
   "Open side chat in this chat": "在此处打开旁支对话",
   Tasks: "任务",
   "{completed} of {total} tasks completed": "已完成 {completed}/{total} 项任务",
@@ -5014,10 +5037,9 @@ export const zh = {
   "Plain HTTP": "未加密的 HTTP",
   "Uses headers": "使用请求标头",
   "No sign-in": "无需登录",
-  "Needs no sign-in. Every agent gets it.": "无需登录。所有 Agent 均可使用。",
-  "Uses the headers set here. Every agent gets it.":
-    "使用此处设置的请求标头。所有 Agent 均可使用。",
-  "Runs on this machine; agents start it themselves.": "在此设备上运行；由 Agent 自行启动。",
+  "Needs no sign-in. Every agent gets it.": "无需登录。每个智能体都会获取它。",
+  "Uses the headers set here. Every agent gets it.": "使用此处设置的标头。每个智能体都会获取它。",
+  "Runs on this machine; agents start it themselves.": "在本机运行，由智能体自行启动。",
   "Couldn't reach it to check for a sign-in.": "无法连接，因此无法检查登录状态。",
   "Turned off in settings. Cox still holds its sign-in.": "已在设置中关闭。Cox 仍保留其登录状态。",
   "Runs on this machine. Cox still holds its sign-in.": "在此设备上运行。Cox 仍保留其登录状态。",
@@ -5066,7 +5088,7 @@ export const zh = {
   "Signs in with OAuth. Sign in once and every agent can use it.":
     "使用 OAuth 登录。登录一次后，所有 Agent 均可使用。",
   "The MCP gateway is off, so agents don't use these sign-ins.":
-    "MCP 网关已关闭，因此 Agent 无法使用这些登录凭据。",
+    "MCP 网关已关闭，因此智能体不会使用这些登录信息。",
   "The MCP gateway is off, so you can't sign in here.": "MCP 网关已关闭，因此无法在此登录。",
   "The MCP gateway is off. Turn it on in Labs to use sign-ins here.":
     "MCP 网关已关闭。请在 Labs 中开启后再使用此处的登录凭据。",

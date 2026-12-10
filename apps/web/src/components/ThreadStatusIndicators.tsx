@@ -354,6 +354,7 @@ function PullRequestBadge({
       side={side}
       {...(side === "right" ? { align: "start" as const } : {})}
       sideOffset={0}
+      holdPositionOnExit={side === "right"}
       variant="glass"
       width="card"
       textFormat="left"

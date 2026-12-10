@@ -1,3 +1,4 @@
+import { formatFixed } from "../../lib/formatBytes";
 import { useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -45,7 +46,7 @@ export function DatabaseStorageNotice({
         <SettingsRow
           key={environmentId}
           title={t("{size} GiB on {environment}", {
-            size: (status.reclaimableBytes / 1024 ** 3).toFixed(1),
+            size: formatFixed(status.reclaimableBytes / 1024 ** 3, 1),
             environment:
               environments.find((environment) => environment.environmentId === environmentId)
                 ?.label ?? environmentId,

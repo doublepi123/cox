@@ -16,10 +16,11 @@ import {
   type LimitPoolWindow,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import { AlertTriangleIcon, InfoIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -33,7 +34,7 @@ import {
 
 import { ensureLocalApi } from "../../localApi";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -188,7 +189,9 @@ function SegmentPopover({
   const { t } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const now = Date.parse(`${useNowMinute()}Z`);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now);
   const where =
@@ -221,14 +224,20 @@ function SegmentPopover({
         ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        <Row label={t("Left")}>{remaining}%</Row>
+        <Row label={t(showUsed ? "Used" : "Left")}>{displayed}%</Row>
         {window.resetsAt ? (
           <Row label={t("Resets")}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
             {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
           </Row>
         ) : null}
-        {timeLeft !== null ? <Row label={t("Even pace")}>{timeLeft}% left by now</Row> : null}
+        {timeLeft !== null ? (
+          <Row label={t("Even pace")}>
+            {t(showUsed ? "{count}% used by now" : "{count}% left by now", {
+              count: usageLimitDisplayPercent(timeLeft, showUsed),
+            })}
+          </Row>
+        ) : null}
         {reset && reset.restoresPercent > 0 ? (
           <Row label={t("Restores")}>+{reset.restoresPercent}% of pool</Row>
         ) : null}
@@ -389,10 +398,15 @@ function SegmentTriggers({
   readonly showAccountName: boolean;
 }) {
   const popover = use(SegmentPopoverContext) ?? undefined;
+  const { t } = useTranslation();
   const payload: SegmentPayload = { account, accountName, window, reset, redeem };
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(timeLeft);
+  const [segmentRef, paceMark] = usePaceMark(
+    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+  );
   const resetsIn = formatResetsIn(window, now);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   return (
@@ -406,7 +420,7 @@ function SegmentTriggers({
             ref={segmentRef}
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
-            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
+            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${t(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
             className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
@@ -417,13 +431,14 @@ function SegmentTriggers({
             <div
               aria-hidden
               className="absolute inset-y-0 left-0 rounded-md opacity-35"
-              style={{ width: `${remaining}%`, backgroundColor: color }}
+              style={{ width: `${displayed}%`, backgroundColor: color }}
             />
             {remaining < 100 && reset && refillPercent > 0 ? (
               <div
                 aria-hidden
-                className="absolute inset-y-0 right-0 opacity-20"
+                className="absolute inset-y-0 opacity-20"
                 style={{
+                  right: showUsed ? `${100 - displayed}%` : 0,
                   width: `${Math.min(100 - remaining, refillPercent)}%`,
                   // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
                   backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
@@ -456,7 +471,7 @@ function SegmentTriggers({
           {/* A single-account bar repeats the headline percentage. */}
           {showAccountName ? (
             <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {remaining}%
+              {displayed}%
             </span>
           ) : null}
           {resetsIn || credits ? (
@@ -498,7 +513,9 @@ function LegendRow({
   const { t: translateUi } = useTranslation();
   const popover = use(SegmentPopoverContext) ?? undefined;
   const { account, window } = payload;
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const resetsIn = formatResetsIn(window, now);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   return (
@@ -519,7 +536,7 @@ function LegendRow({
           <span className="relative">{index}</span>
         </span>
         <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-        <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
+        <span className="shrink-0 font-semibold text-foreground tabular-nums">{displayed}%</span>
         <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
           {resetsIn?.replace("resets in ", "↻ ") ?? ""}
           {credits ? (
@@ -594,6 +611,7 @@ function PoolWindowCard({
   readonly label?: string | undefined;
   readonly description?: string | undefined;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const { t } = useTranslation();
   return (
@@ -602,10 +620,10 @@ function PoolWindowCard({
         <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
         <span className="flex items-baseline gap-2">
           <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {pool.remainingPercent}%
+            {usageLimitDisplayPercent(pool.remainingPercent, showUsed)}%
           </span>
           <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>left</span>
+            <span>{t(showUsed ? "used" : "left")}</span>
             {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
           </span>
         </span>
@@ -626,7 +644,18 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
+function PoolSection({
+  pool,
+  now,
+  links,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly links: readonly ExternalUsageLink[];
+}) {
+  const { t } = useTranslation();
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -641,6 +670,34 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           iconClassName="size-4 text-foreground/80"
         />
         {label}
+        {links.map((link) => (
+          <Popover key={link.url}>
+            <PopoverTrigger
+              openOnHover
+              render={<Button size="icon-micro" variant="ghost-muted" aria-label={t(link.label)} />}
+            >
+              <InfoIcon className="size-3.5" />
+            </PopoverTrigger>
+            <PopoverPopup side="bottom" align="start">
+              <p>
+                {link.url === CHATGPT_USAGE_URL
+                  ? t(
+                      "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+                    )
+                  : link.message && t(link.message)}
+              </p>
+              <p>{link.accounts.join(", ")}</p>
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+              >
+                {t("Manage usage")}
+                <ExternalLinkIcon className="size-3.5" />
+              </Button>
+            </PopoverPopup>
+          </Popover>
+        ))}
       </h2>
       {windows.map((window) => {
         const details = pool.driver === "cursor" ? cursorUsageWindowDetails(window.id) : undefined;
@@ -668,6 +725,7 @@ export function UsageLimitsPooled({
   readonly now: number;
   readonly cursorPrompt?: ReactNode;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const { t } = useTranslation();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
@@ -695,7 +753,11 @@ export function UsageLimitsPooled({
         {pools.map((pool, index) => (
           <Fragment key={pool.driver}>
             {index === cursorPromptAt ? cursorPrompt : null}
-            <PoolSection pool={pool} now={now} />
+            <PoolSection
+              pool={pool}
+              now={now}
+              links={externalLinks.filter((link) => link.driver === pool.driver)}
+            />
           </Fragment>
         ))}
       </SegmentPopoverContext>
@@ -726,7 +788,9 @@ export function UsageLimitsPooled({
                   >
                     <span>{window.label}</span>
                     <span>
-                      {t("{remaining}% left", { remaining: remainingPercent(window) })}
+                      {t(showUsed ? "{count}% used" : "{count}% left", {
+                        count: usageLimitDisplayPercent(remainingPercent(window), showUsed),
+                      })}
                       {reset ? ` · ${reset}` : ""}
                     </span>
                   </div>
@@ -736,43 +800,47 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
-      {externalLinks.map((link) => (
-        <section
-          key={link.url}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {link.url === CHATGPT_USAGE_URL ? (
-              <OpenAI className="size-5 shrink-0" aria-hidden="true" />
-            ) : null}
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-medium">{t(link.label)}</h2>
-              <p className="text-xs break-words text-muted-foreground">
-                {link.accounts.join(", ")}
-              </p>
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("Remaining allowance unavailable")}
-              </p>
-              {link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{t(link.message)}</p>
-              ) : null}
-              {link.url === CHATGPT_USAGE_URL ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("View usage in ChatGPT with your connected account.")}
-                </p>
-              ) : null}
-            </div>
-          </div>
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+      {externalLinks
+        .filter((link) => !pools.some((pool) => pool.driver === link.driver))
+        .map((link) => (
+          <section
+            key={link.url}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
           >
-            {t("Manage usage")}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </Button>
-        </section>
-      ))}
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              {link.url === CHATGPT_USAGE_URL ? (
+                <OpenAI className="size-5 shrink-0" aria-hidden="true" />
+              ) : null}
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-sm font-medium">{t(link.label)}</h2>
+                <p className="text-xs break-words text-muted-foreground">
+                  {link.accounts.join(", ")}
+                </p>
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("Remaining allowance unavailable")}
+                </p>
+                {link.message ? (
+                  <p className="max-w-xl text-xs text-muted-foreground">{t(link.message)}</p>
+                ) : null}
+                {link.url === CHATGPT_USAGE_URL ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t(
+                      "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+                    )}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+            >
+              {t("Manage usage")}
+              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+            </Button>
+          </section>
+        ))}
       <LimitNotices notices={notices} />
     </div>
   );

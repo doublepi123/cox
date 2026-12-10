@@ -1,3 +1,4 @@
+import { VirtualizedComboboxList, useVirtualizedCombobox } from "./VirtualizedComboboxList";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { getLanguage, useTranslation } from "../i18n";
@@ -122,7 +123,7 @@ import {
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
-  resolveSidebarProjectScopeKeys,
+  resolveSidebarProjectScope,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -256,7 +257,6 @@ import {
   ComboboxEmpty,
   ComboboxSearchInput,
   ComboboxItem,
-  ComboboxList,
   ComboboxPopup,
   ComboboxTrigger,
   useComboboxFilter,
@@ -1064,6 +1064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     { open: false, query: "" },
   );
   const projectScopeFilter = useComboboxFilter();
+  const projectPickerList = useVirtualizedCombobox();
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   const headerSearchRef = useRef<HTMLDivElement | null>(null);
@@ -1143,28 +1144,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const archivedProjectKeys = new Set(
-    projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
-  );
-  const chosenProjectScopeKeys = resolveSidebarProjectScopeKeys({
+  const {
+    projectScopeKeys: chosenProjectScopeKeys,
+    projectGroups: chosenProjectGroups,
+    scopedProjectKeys: chosenScopeProjectKeys,
+  } = resolveSidebarProjectScope({
     groups: projectGroups,
     keys: persistedProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
-  }).filter((key) => !archivedProjectKeys.has(key));
-  const chosenProjectGroups = scopeGroups.filter((project) =>
-    chosenProjectScopeKeys.includes(project.projectKey),
-  );
-  const chosenScopeProjectKeys =
-    chosenProjectGroups.length === 0
-      ? null
-      : new Set(
-          chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
-          ),
-        );
+  });
   const threads = useQuietThreadShells();
   const routeRowThreadKey =
     routeThreadRef === null
@@ -1233,12 +1222,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? null
       : (projectScopeItems.find((item) => item.value === (projectScopeKeys[0] ?? "all")) ??
         projectScopeItems.find((item) => item.value === "all")!);
-  const filteredProjectScopeItems = filterSidebarProjectScopeItems({
-    items: projectScopeItems,
-    query: projectScopeMenuState.query,
-    matches: (item, query) =>
-      projectScopeFilter.contains(item, query, (candidate) => candidate.label),
-  });
+  const filteredProjectScopeItems = !projectScopeMenuState.open
+    ? []
+    : filterSidebarProjectScopeItems({
+        items: projectScopeItems,
+        query: projectScopeMenuState.query,
+        matches: (item, query) =>
+          projectScopeFilter.contains(item, query, (candidate) => candidate.label),
+      });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3282,6 +3273,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <Combobox
+                  virtualized
                   items={projectScopeItems}
                   filteredItems={filteredProjectScopeItems}
                   autoHighlight
@@ -3293,7 +3285,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     if (open) suppressNextScopeChangeRef.current = false;
                     dispatchProjectScopeMenu({ type: "open-changed", open });
                   }}
-                  onItemHighlighted={(item) => {
+                  onItemHighlighted={(item, details) => {
+                    projectPickerList.onItemHighlighted(
+                      projectScopeMenuState.open,
+                      item?.value,
+                      details,
+                    );
                     highlightedProjectScopeKeyRef.current = item?.value ?? null;
                   }}
                   value={selectedProjectScopeItem}
@@ -3407,11 +3404,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                     />
                     <ComboboxEmpty>{t("No matching projects.")}</ComboboxEmpty>
-                    <ComboboxList aria-multiselectable>
-                      {(item: (typeof projectScopeItems)[number]) => {
+                    <VirtualizedComboboxList
+                      controller={projectPickerList}
+                      items={filteredProjectScopeItems.map((item) => item.value)}
+                      initialSelectedIndex={filteredProjectScopeItems.findIndex(
+                        (item) => item.value === selectedProjectScopeItem?.value,
+                      )}
+                      searchQuery={projectScopeMenuState.query}
+                      aria-multiselectable
+                      renderItem={(_key, index) => {
+                        const item = filteredProjectScopeItems[index]!;
                         if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
                           return (
-                            <ComboboxItem key={item.value} hideIndicator value={item}>
+                            <ComboboxItem key={item.value} index={index} hideIndicator value={item}>
                               <FolderPlusIcon className="size-4 shrink-0" />
                               <span className="min-w-0 truncate text-sm">{t(item.label)}</span>
                               {/* Keeps "Add project" as tall as the project rows. */}
@@ -3426,6 +3431,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         return (
                           <ComboboxItem
                             key={item.value}
+                            index={index}
                             hideIndicator
                             value={item}
                             aria-selected={isSelected}
@@ -3492,7 +3498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           </ComboboxItem>
                         );
                       }}
-                    </ComboboxList>
+                    />
                   </ComboboxPopup>
                 </Combobox>
               }
@@ -3677,6 +3683,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             thread={thread}
                             variant={rowVariant}
                             layout={rowLayout}
+                            section={section}
                             navigationParent={
                               folderRow ??
                               (section === "working" ||

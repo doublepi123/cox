@@ -43,6 +43,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjects,
   readThreadShell,
   readThreadShells,
   waitForThreadShell,
@@ -543,7 +544,11 @@ export function useThreadActions() {
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
-      const worktreePath = getOrphanedWorktreePathForThread(candidates, threadRef.threadId);
+      const worktreePath = getOrphanedWorktreePathForThread(
+        candidates,
+        threadRef.threadId,
+        readProjects().filter((project) => project.environmentId === threadRef.environmentId),
+      );
       if (worktreePath === null || environmentConfig?.shellThreadFamilies !== true) {
         return worktreePath;
       }

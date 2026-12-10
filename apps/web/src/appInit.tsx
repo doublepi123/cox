@@ -1,3 +1,4 @@
+import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -226,6 +227,7 @@ export function startAppServices(): AppRouter {
   startProviderAuthDelivery();
   startClientSettingsSynchronization();
   const router = getRouter(createBrowserHistory());
+  syncDocumentPinchZoomAttribute();
   guardDomAgainstPageTranslation();
   startClientAppearance();
   startDocumentTitle(router);

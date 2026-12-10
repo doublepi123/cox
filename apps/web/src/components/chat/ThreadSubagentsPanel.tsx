@@ -1,4 +1,12 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  resolveSideThreadOpenTarget,
+  sideThreadOpenIntentOf,
+} from "@t3tools/client-runtime/side-thread";
+import { getClientSettings } from "../../hooks/useSettings";
+import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { isMacPlatform } from "../../lib/utils";
+import type { MouseEvent } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   deriveVisibleSubagentInstances,
@@ -101,6 +109,20 @@ function SubagentInstanceRow({
   readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
+  const navigate = useNavigate();
+  const openChild = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!agent.childThreadId || (event.button !== 0 && event.button !== 1)) return;
+    event.preventDefault();
+    const ref = scopeThreadRef(environmentId, ThreadId.make(agent.childThreadId));
+    const host = rightPanelHostRef(scopeThreadRef(environmentId, threadId));
+    const target = resolveSideThreadOpenTarget({
+      preference: getClientSettings().sideThreadOpenTarget,
+      intent: sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
+      panelAvailable: host.threadId !== ref.threadId,
+    });
+    if (target === "panel") useRightPanelStore.getState().openSideChat(host, ref.threadId);
+    else void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  };
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -223,6 +245,8 @@ function SubagentInstanceRow({
           params={buildThreadRouteParams(
             scopeThreadRef(environmentId, ThreadId.make(agent.childThreadId)),
           )}
+          onClick={openChild}
+          onAuxClick={openChild}
           aria-label={t("Open subagent {title}", { title })}
           className={className}
         >

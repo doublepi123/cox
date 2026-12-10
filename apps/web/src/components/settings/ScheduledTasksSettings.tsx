@@ -1,3 +1,4 @@
+import { markdownProseDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -1770,6 +1771,7 @@ function ScheduledTaskEditorForm({
           <Field label={t("Prompt")} htmlFor="scheduled-task-prompt">
             <Textarea
               id="scheduled-task-prompt"
+              dir={markdownProseDirection(draft.prompt)}
               scrollable
               placeholder={t("What should the agent do each time this runs?")}
               value={draft.prompt}

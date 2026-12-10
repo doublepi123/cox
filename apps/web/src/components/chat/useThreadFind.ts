@@ -58,6 +58,12 @@ export function useThreadFind({
   const isOpen = useThreadFindOpen(thread, enabled);
   const stored = useThreadFindStore();
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const theme = useRenderedAppearance();
+  const stepped = state.localSelection;
+  const restart =
+    stepped && stepped.theme !== theme && stepped.navigationId > state.requestId
+      ? { entryId: stepped.match.entryId, occurrence: stepped.match.occurrence }
+      : null;
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
     useThreadFindStore.setState((previous) =>
       previous.threadKey === threadKey ? update(previous) : previous,
@@ -66,9 +72,9 @@ export function useThreadFind({
   const remote = useServerResults(
     isOpen ? thread : null,
     state.query,
-    state.offset,
-    state.requestId,
-    state.start,
+    restart ? 0 : state.offset,
+    stepped && stepped.theme !== theme ? state.navigationId : state.requestId,
+    restart ?? state.start,
     skills,
     serverSkills,
     providerInstanceId,
@@ -145,6 +151,7 @@ export function useThreadFind({
           ...previous,
           navigationId: nextNavigationId,
           localSelection: {
+            theme,
             base: remote.data,
             baseNavigationId: remote.navigationId,
             activeIndex: nextIndex,

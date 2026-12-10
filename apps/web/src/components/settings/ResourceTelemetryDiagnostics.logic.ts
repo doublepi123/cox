@@ -66,20 +66,30 @@ export function formatCpuPercent(value: number, locale?: string): string {
   return formatFixed(Number(value.toFixed(1)), 1, locale);
 }
 
-export function formatCpuTime(seconds: number): string {
-  const format = (value: number) => value.toFixed(value >= 10 ? 1 : 2).replace(/\.0+$/, "");
-  // Pick the unit after rounding so 59.97 seconds never renders as "60s".
-  const shortSeconds = format(seconds);
-  if (Number(shortSeconds) < 60) {
-    return translateCurrent("{value}s", { value: shortSeconds });
-  }
-  const shortMinutes = format(seconds / 60);
-  if (Number(shortMinutes) < 60) {
-    return translateCurrent("{value}m", { value: shortMinutes });
-  }
-  return translateCurrent("{value}h", {
-    value: (seconds / 3_600).toFixed(2).replace(/\.0+$/, ""),
-  });
+export function formatDurationSeconds(value: number, locale?: string): string {
+  const rounded = Number(value.toFixed(2));
+  return formatFixed(rounded, Number.isInteger(rounded) ? 0 : 2, locale);
+}
+
+export function formatDurationMicros(value: number, locale?: string): string {
+  if (value < 1_000) return `${Math.round(value)} µs`;
+  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000, locale)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000, locale)} s`;
+}
+
+export function formatCpuTime(seconds: number, locale?: string): string {
+  const format = (value: number, digits: number) =>
+    formatFixed(value, Number.isInteger(value) ? 0 : digits, locale);
+  const secondDigits = seconds >= 10 ? 1 : 2;
+  const shortSeconds = Number(seconds.toFixed(secondDigits));
+  if (shortSeconds < 60)
+    return translateCurrent("{value}s", { value: format(shortSeconds, secondDigits) });
+  const minutes = seconds / 60;
+  const minuteDigits = minutes >= 10 ? 1 : 2;
+  const shortMinutes = Number(minutes.toFixed(minuteDigits));
+  if (shortMinutes < 60)
+    return translateCurrent("{value}m", { value: format(shortMinutes, minuteDigits) });
+  return translateCurrent("{value}h", { value: format(Number((seconds / 3600).toFixed(2)), 2) });
 }
 
 export function formatSamplingStatus(intervalMs: number): string {

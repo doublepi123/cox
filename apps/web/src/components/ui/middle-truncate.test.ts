@@ -68,4 +68,16 @@ describe("splitForMiddleTruncate", () => {
       tail: "b".repeat(10),
     });
   });
+
+  it("never cuts inside a grapheme cluster", () => {
+    expect(splitForMiddleTruncate("readme-file-👨‍👩‍👧", 2)).toEqual({
+      head: "readme-file-",
+      tail: "👨‍👩‍👧",
+    });
+    expect(splitForMiddleTruncate("thumbs-up-👍🏽", 1)).toEqual({
+      head: "thumbs-up-",
+      tail: "👍🏽",
+    });
+    expect(splitForMiddleTruncate("👨‍👩‍👧‍👦", 2)).toBeNull();
+  });
 });

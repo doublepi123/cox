@@ -269,9 +269,6 @@ export function SettingsSidebarNav({
           onKeyDown={handleSearchKeyDown}
           autoComplete="off"
           onFocus={() => setCompactSearchOpen(true)}
-          onBlur={() => {
-            if (!isSearching && !isMenuLayout) setCompactSearchOpen(false);
-          }}
           placeholder={t("Search")}
           aria-label={t("Search settings")}
           role="combobox"
@@ -308,6 +305,26 @@ export function SettingsSidebarNav({
     <nav
       {...(isMenuLayout ? {} : navArea)}
       role="navigation"
+      onBlur={(event) => {
+        if (!isMenuLayout && !isSearching && !event.currentTarget.contains(event.relatedTarget)) {
+          setCompactSearchOpen(false);
+        }
+      }}
+      // Safari and macOS Firefox do not focus clicked buttons, so a blur would collapse the
+      // overlay before the click lands; keep focus on the search input instead.
+      onMouseDown={(event) => {
+        if (!isMenuLayout && compactSearchOpen && event.target !== searchInputRef.current)
+          event.preventDefault();
+      }}
+      onClick={(event) => {
+        if (
+          !isSearching &&
+          event.target instanceof Element &&
+          !event.target.closest("button, input")
+        ) {
+          setCompactSearchOpen(false);
+        }
+      }}
       aria-label={t("Settings sections")}
       className={cn(
         "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",

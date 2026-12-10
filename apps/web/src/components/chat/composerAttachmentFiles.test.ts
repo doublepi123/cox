@@ -1,3 +1,5 @@
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
 import {
   EnvironmentId,
   getProviderAttachmentLimitError,
@@ -181,6 +183,30 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
   });
 
+  it("lets a file already stored on this environment pass a smaller route limit", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const stored = {
+      name: "big.zip",
+      sizeBytes: 60,
+      uploadedAttachmentId: "attachment-1",
+      uploadEnvironmentId: environmentId,
+    };
+    const reason = (file: typeof stored | { name: string; sizeBytes: number }) =>
+      fileAttachmentCapabilityBlockReason({
+        files: [file],
+        environmentId,
+        attachmentUploadsCapabilityKnown: true,
+        supportsAttachmentUploads: true,
+        maxFileAttachmentBytes: 50,
+      });
+
+    expect(reason(stored)).toBeNull();
+    expect(reason({ name: "big.zip", sizeBytes: 60 })).toContain("big.zip");
+    expect(reason({ ...stored, uploadEnvironmentId: EnvironmentId.make("env-2") })).toContain(
+      "big.zip",
+    );
+  });
+
   it("reports a Universal Clipboard photo that has not arrived yet", () => {
     const photo = new File(["png"], "image.png", { type: "image/png" });
     const empty = new File([], "image.png", { type: "image/png" });
@@ -221,6 +247,7 @@ describe("composer attachment files", () => {
     ).toBe(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
     expect(
       fileAttachmentCapabilityBlockReason({
+        environmentId: EnvironmentId.make("env-1"),
         files: [{ name: "pending.zip", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES }],
         attachmentUploadsCapabilityKnown: false,
         supportsAttachmentUploads: false,
@@ -274,4 +301,24 @@ describe("composer attachment files", () => {
 
     expect(released.map((attachment) => attachment.id)).toEqual(["image-1", "file-uploading"]);
   });
+});
+
+it("negotiates up to 2 GiB only on a direct route", () => {
+  const bytes = 2 * 1024 ** 3;
+  const route = (httpBaseUrl: string) => ({
+    httpBaseUrl,
+    target: new PrimaryConnectionTarget({
+      environmentId: EnvironmentId.make("primary"),
+      label: "Primary",
+      httpBaseUrl,
+      wsBaseUrl: "wss://local/ws",
+    }),
+  });
+  const caps = { maxUploadBytes: bytes };
+  expect(environmentFileAttachmentBytes(caps, route("http://127.0.0.1"))).toBe(bytes);
+  expect(environmentFileAttachmentBytes(caps, route("https://host.ts.net"))).toBe(bytes);
+  expect(environmentFileAttachmentBytes(caps, route("https://remote.example"))).toBe(
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+  expect(environmentFileAttachmentBytes(undefined, route("http://127.0.0.1"))).toBeNull();
 });

@@ -399,7 +399,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Environment identification",
     to: "/settings/appearance",
     searchTerms: ["dev nightly latest channel artwork pill label hide none"],
-    targetId: "appearance-interface",
   },
   {
     id: "interface-font",
@@ -593,6 +592,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/notifications",
     targetId: "web-push",
     searchTerms: ["web push webhook bark telegram ntfy json mobile lan https"],
+  },
+  {
+    id: "usage-limits-show-used",
+    title: "Show usage consumed",
+    to: "/settings/general",
+    searchTerms: ["usage limits bars direction used remaining quota percent"],
   },
   {
     id: "time-format",

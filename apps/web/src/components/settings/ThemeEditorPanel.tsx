@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
@@ -1032,17 +1033,19 @@ export function ThemeEditorPanel({
   );
 
   const renderColorFields = () => {
-    const query = roleQuery.trim().normalize("NFC").toLowerCase();
+    const query = foldSearchText(roleQuery.trim());
     const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
       ...group,
       families: group.families.filter(
         (family) =>
           !query ||
-          [family.label, t(family.label), ...family.roles.map((role) => getThemeRoleLabel(role))]
-            .join(" ")
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(query),
+          foldSearchText(
+            [
+              family.label,
+              t(family.label),
+              ...family.roles.map((role) => getThemeRoleLabel(role)),
+            ].join(" "),
+          ).includes(query),
       ),
     })).filter((group) => group.families.length > 0);
     return isAdvanced ? (

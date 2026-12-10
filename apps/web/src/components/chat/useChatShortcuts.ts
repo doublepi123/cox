@@ -126,12 +126,16 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
-    const shortcutContext = {
-      ...input.getShortcutContext(event.target),
-      rightPanelOpen: input.composerRef.current?.isRightPanelOpen?.() ?? false,
+    const getShortcutContext = () => {
+      const cached = composerKeyShortcutContexts.get(event);
+      if (cached) return cached;
+      const context = {
+        ...input.getShortcutContext(event.target),
+        rightPanelOpen: input.composerRef.current?.isRightPanelOpen?.() ?? false,
+      };
+      composerKeyShortcutContexts.set(event, context);
+      return context;
     };
-    composerKeyShortcutContexts.set(event, shortcutContext);
-    const getShortcutContext = () => shortcutContext;
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
@@ -227,13 +231,20 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
-    const context = {
-      ...input.getShortcutContext(event.target),
-      rightPanelOpen: input.composerRef.current?.isRightPanelOpen?.() ?? false,
+    const readContext = () => {
+      const cached = composerKeyShortcutContexts.get(event);
+      if (cached) return cached;
+      const context = {
+        ...input.getShortcutContext(event.target),
+        rightPanelOpen: input.composerRef.current?.isRightPanelOpen?.() ?? false,
+      };
+      composerKeyShortcutContexts.set(event, context);
+      return context;
     };
-    composerKeyShortcutContexts.set(event, context);
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
-      context,
+      matchCommand: (candidate) =>
+        SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
+      readContext,
     });
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];

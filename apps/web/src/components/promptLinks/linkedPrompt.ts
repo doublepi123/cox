@@ -1,6 +1,14 @@
+import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
+import { countPreparingComposerImages } from "../chat/preparingComposerImages";
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
 
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  resolveComposerDraftKey,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 
 import { toastManager } from "../ui/toast";
 
@@ -28,8 +36,18 @@ export function placeLinkedPrompt(
       description: ["Read it before you send.", ...notes].join(" "),
     });
   };
-  const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  if (existing.trim().length === 0 || existing === prompt.text) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
+  const existing = draft?.prompt ?? "";
+  const key = resolveComposerDraftKey(store, target);
+  const preparing =
+    countPreparingComposerImages(composerTargetKey(target)) +
+    (key === null ? 0 : countPreparingComposerImages(key));
+  if (
+    (existing.trim().length === 0 || existing === prompt.text) &&
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
+    preparing === 0
+  ) {
     place();
     return;
   }
@@ -42,6 +60,7 @@ export function placeLinkedPrompt(
       children: "Replace draft",
       onClick: () => {
         toastManager.close(id);
+        discardComposerDraftContent(target);
         place();
       },
     },

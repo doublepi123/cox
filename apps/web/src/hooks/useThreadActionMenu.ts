@@ -1,3 +1,4 @@
+import { settleAndAdvance } from "../settleAndAdvance";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import {
@@ -243,6 +244,7 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "settle":
+          if (settleAndAdvance(threadRef)) return;
           await reportFailure("Failed to settle thread", () => settleThread(threadRef));
           return;
         case "unsettle":

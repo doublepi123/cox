@@ -1,3 +1,4 @@
+import { asKnownContextRecord } from "../../lib/composerContextRecords";
 import { translateCurrent } from "../../i18n";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -202,6 +203,21 @@ export function useComposerStash(input: {
       toastManager.add({
         type: "info",
         title: translateCurrent("Restore this prompt once its images are saved."),
+      });
+      return;
+    }
+    if (
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return record?.kind === "thread" && record.environmentId !== environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: translateCurrent("Stashed thread mentions belong to another environment"),
+        description: translateCurrent(
+          "Restore this prompt in an environment that can read those threads.",
+        ),
       });
       return;
     }

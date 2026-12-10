@@ -1,3 +1,5 @@
+import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { translateCurrent } from "../../i18n";
 import { useTranslation } from "../../i18n";
@@ -1066,10 +1068,13 @@ export function useComposerSend(input: ComposerSendInput) {
         supportsAttachmentUploads: liveSupportsAttachmentUploads,
         fileBlockReason: fileAttachmentCapabilityBlockReason({
           files: composerFilesSnapshot,
+          environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: liveSupportsAttachmentUploads,
-          maxFileAttachmentBytes:
-            config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+            config?.environment.capabilities.fileAttachments,
+            readPreparedConnection(environmentId),
+          ),
         }),
       };
     };

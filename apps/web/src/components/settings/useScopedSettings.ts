@@ -1,3 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { readEnvironment } from "../../state/environments";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -21,7 +24,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
-  persistScopedSettingsPatch,
+  createScopedSettingsWriter,
+  pendingScopedWritesAtom,
+  settlePendingScopedWrites,
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
@@ -29,7 +34,12 @@ import {
   scopedSettingsSource,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
+  type SettingField,
 } from "./scopedSettings";
+
+const readSettings = (environmentId: EnvironmentId) =>
+  readEnvironment(environmentId)?.serverConfig?.settings ?? null;
+const writeScopedSettings = createScopedSettingsWriter(readSettings);
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -51,7 +61,12 @@ export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) 
 function useRunScopedPlan() {
   const { t } = useTranslation();
   const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  return (plan: ReturnType<typeof planScopedSettingsPatch>, onFailed?: () => void) => {
+  return (
+    environments: Parameters<typeof writeScopedSettings>[0],
+    planner: Parameters<typeof writeScopedSettings>[1],
+    onFailed?: () => void,
+  ) => {
+    const plan = planner(environments);
     if (plan.unavailableReason) {
       toastManager.add({
         type: "warning",
@@ -61,22 +76,49 @@ function useRunScopedPlan() {
       onFailed?.();
       return;
     }
-    void persistScopedSettingsPatch(
-      plan,
+    const save = {};
+    const settle = (environmentId: EnvironmentId, saved?: ServerSettings) =>
+      appAtomRegistry.update(pendingScopedWritesAtom, (writes) =>
+        settlePendingScopedWrites(
+          writes,
+          { save, environmentId },
+          (id) => readSettings(id) ?? undefined,
+          saved,
+        ),
+      );
+    appAtomRegistry.update(pendingScopedWritesAtom, (writes) => [
+      ...writes,
+      ...plan.serverWrites.map((write) => ({ ...write, save, plan: planner })),
+    ]);
+    void writeScopedSettings(
+      environments,
+      planner,
       async (request) => {
+        appAtomRegistry.update(pendingScopedWritesAtom, (writes) =>
+          writes.map((write) =>
+            write.save === save && write.environmentId === request.environmentId
+              ? { ...write, patch: request.input.patch, plan: undefined }
+              : write,
+          ),
+        );
         const missing = requiredScopesForServerSettingsPatch(request.input.patch).find(
           (scope) => !readEnvironmentScope(request.environmentId, scope),
         );
-        if (missing)
-          return AsyncResult.failure(
-            Cause.fail(
-              new EnvironmentAuthorizationError({
-                requiredScope: missing,
-                message: t("This connection lacks permission to change these settings."),
-              }),
-            ),
-          );
-        return persistServer(request);
+        const result = missing
+          ? AsyncResult.failure(
+              Cause.fail(
+                new EnvironmentAuthorizationError({
+                  requiredScope: missing,
+                  message: t("This connection lacks permission to change these settings."),
+                }),
+              ),
+            )
+          : await persistServer(request).catch((error: unknown) => {
+              settle(request.environmentId);
+              throw error;
+            });
+        settle(request.environmentId, result._tag === "Success" ? result.value : undefined);
+        return result;
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
@@ -110,15 +152,21 @@ export function useUpdateScopedSettings() {
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
-    run(planScopedSettingsPatch(scope, environments, patch, t), options?.onFailed);
+    run(
+      environments,
+      (current) => planScopedSettingsPatch(scope, current, patch, t),
+      options?.onFailed,
+    );
 }
 
 export function useClearScopedSettings() {
   const context = useOptionalSettingsScope();
   const run = useRunScopedPlan();
-  return (keys: readonly ProjectScopedServerSettingKey[]) => {
+  return (keys: readonly ProjectScopedServerSettingKey[], field?: SettingField) => {
     if (context === null) return;
-    run(planScopedSettingsClear(context.scope, context.environments, keys));
+    run(context.environments, (current) =>
+      planScopedSettingsClear(context.scope, current, keys, field),
+    );
   };
 }
 
@@ -128,9 +176,12 @@ export function useClearProjectOverrides() {
   return (
     entries: readonly ProjectOverrideEntry[],
     keys: readonly ProjectScopedServerSettingKey[],
+    field?: SettingField,
   ) => {
     if (context === null) return;
-    run(planProjectOverridesClear(context.environments, entries, keys));
+    run(context.environments, (current) =>
+      planProjectOverridesClear(current, entries, keys, field),
+    );
   };
 }
 

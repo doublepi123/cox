@@ -5,6 +5,8 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL, CURSOR_USAGE_URL } from "@t3tools/shared/usageLimits";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
@@ -80,7 +82,11 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
       .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
       .toBeVisible();
     await expect
-      .element(screen.getByText("View usage in ChatGPT with your connected account."))
+      .element(
+        screen.getByText(
+          "Cox cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+        ),
+      )
       .toBeVisible();
     await expect.element(screen.getByText("Track usage in ChatGPT.")).toBeVisible();
     await expect.element(screen.getByText("Remaining allowance unavailable")).toBeVisible();
@@ -146,6 +152,16 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
     );
 
     await expect.element(screen.getByText("58%", { exact: true }).first()).toBeVisible();
+    using _settings = {
+      [Symbol.dispose]() {
+        __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      },
+    };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, usageLimitsShowUsed: true });
+    await screen.rerender(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+    await expect.element(screen.getByText("42%", { exact: true }).first()).toBeVisible();
     await expect
       .element(screen.getByText("Remaining allowance unavailable"))
       .not.toBeInTheDocument();

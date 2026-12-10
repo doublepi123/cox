@@ -100,6 +100,18 @@ describe("revealServerTabs", () => {
     // A user action moves keyboard focus into the panel; an agent reveal must not.
     expect(useRightPanelStore.getState().getUserActionRevision(ref)).toBe(userActionRevision);
   });
+
+  it("ends the float of a tab a forced reveal docks in the panel", () => {
+    setup();
+    useRightPanelStore.getState().openBrowser(ref, "tab_a");
+    useRightPanelStore.getState().openBrowser(ref, "tab_b");
+    usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_a"));
+    revealServerTabs(ref, [tab("tab_a", true)], { autoShowFloatingPreview: true });
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "browser:tab_a",
+    );
+    expect(floatingTabId()).toBeNull();
+  });
 });
 
 describe("followPreviewSessions", () => {
@@ -141,6 +153,16 @@ describe("followPreviewSessions", () => {
 
     followPreviewSessions(ref, previewState([]));
     expect(browserTabs()).toEqual([]);
+    expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("ends the float of a tab the open panel falls back to when its tab closes", () => {
+    setup();
+    useRightPanelStore.getState().openBrowser(ref, "tab_b");
+    useRightPanelStore.getState().openBrowser(ref, "tab_a");
+    usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_b"));
+    followPreviewSessions(ref, previewState([snapshot("tab_b")]));
+    expect(browserTabs()).toEqual(["browser:tab_b"]);
     expect(miniPlayerSource()).toBeUndefined();
   });
 });
@@ -306,6 +328,20 @@ describe("startAgentOpenedPreviews", () => {
 
       popupClosed();
       expect(floatingTabId()).toBe("tab_b");
+    });
+
+    it("floats nothing when the open panel already shows its opener tab", () => {
+      using _following = following();
+      reconcilePreviewServerSessions(ref, {
+        sessions: [tabA, tabB, popup],
+        serverEpoch,
+        revision: 1,
+      });
+      useRightPanelStore.getState().openBrowser(ref, tabB.tabId);
+      usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource(popup.tabId));
+
+      popupClosed();
+      expect(floatingTabId()).toBeNull();
     });
   });
 });
