@@ -454,6 +454,121 @@ describe("watchAntigravityPromptOutcome", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("fails a turn that ends on an empty model reply", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "6e2139e2-dd50-4acf-8157-95bc11e4e932";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      const logs = path.join(
+        profileDirectory,
+        "antigravity-acp",
+        "brain",
+        sessionId,
+        ".system_generated",
+        "logs",
+      );
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      yield* fs.makeDirectory(logs, { recursive: true });
+      const transcript: Array<string> = [];
+      let nextIndex = 0;
+      const turn = (
+        steps: ReadonlyArray<readonly [number, Record<string, unknown> | undefined]>,
+        result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
+      ) =>
+        Effect.gen(function* () {
+          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            );
+            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+            for (const [type, entry] of steps) {
+              const index = nextIndex++;
+              insert.run(index, type, Buffer.from("step"));
+              if (entry !== undefined)
+                transcript.push(JSON.stringify({ step_index: index, ...entry }));
+            }
+          } finally {
+            database.close();
+          }
+          yield* fs.writeFileString(
+            path.join(logs, "transcript.jsonl"),
+            `${transcript.join("\n")}\n`,
+          );
+          return failureOf(yield* check(result));
+        });
+      const user = {
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        content: "Run it.",
+      };
+      const planner = (fields: Record<string, unknown>) => ({
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        output_tokens: 0,
+        ...fields,
+      });
+      const empty = planner({});
+
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, user],
+          [PLANNER_RESPONSE, planner({ content: "Done." })],
+        ]),
+      );
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, user],
+          [PLANNER_RESPONSE, planner({ tool_calls: [{ name: "run_command", args: {} }] })],
+        ]),
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, user],
+          [PLANNER_RESPONSE, empty],
+          [PLANNER_RESPONSE, planner({ content: " " })],
+        ]),
+        reusable({
+          class: "provider_error",
+          message:
+            "The model returned no text or tool calls, so Antigravity stopped this turn. Retry it, or choose another model or model service.",
+          code: "EMPTY_MODEL_RESPONSE",
+          retryable: true,
+        }),
+      );
+      assert.equal(
+        (yield* turn([
+          [USER_INPUT, user],
+          [PLANNER_RESPONSE, planner({ content: "Running it." })],
+          [TOOL, { source: "MODEL", type: "RUN_COMMAND", status: "DONE" }],
+          [PLANNER_RESPONSE, empty],
+        ]))?.failure.code,
+        "EMPTY_MODEL_RESPONSE",
+      );
+      // A cancelled turn and a planner step missing from the transcript give no evidence.
+      assert.isUndefined(
+        yield* turn(
+          [
+            [USER_INPUT, user],
+            [PLANNER_RESPONSE, empty],
+          ],
+          { stopReason: "cancelled" },
+        ),
+      );
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, user],
+          [PLANNER_RESPONSE, undefined],
+        ]),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reads only this session's own unlinked log, and keeps a typed refusal", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

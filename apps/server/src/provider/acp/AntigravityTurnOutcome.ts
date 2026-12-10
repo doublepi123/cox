@@ -80,6 +80,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -128,17 +129,18 @@ const lastStepAfter =
       undefined;
     const row = database
       .prepare(
-        `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
+        `SELECT idx AS idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.type !== "number" || typeof row.idx !== "number") return undefined;
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      index: row.idx,
       type: row.type,
       status: typeof row.status === "number" ? row.status : null,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -288,14 +290,39 @@ function turnFailure(
     : reusable(failure);
 }
 
-const decodeExecutedModelStep = Schema.decodeUnknownOption(
+const decodeTranscriptStep = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
+      step_index: Schema.optionalKey(Schema.Number),
       type: Schema.String,
       model: Schema.optionalKey(Schema.String),
+      content: Schema.optionalKey(Schema.String),
+      tool_calls: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     }),
   ),
 );
+
+const readTranscriptTail = async (root: string, sessionId: string) => {
+  const file = await antigravityManagedPath(
+    root,
+    ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
+    "file",
+  );
+  if (file === undefined) return undefined;
+  const handle = await NodeFSP.open(file.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.dev !== file.info.dev || info.ino !== file.info.ino)
+      return undefined;
+    const buffer = Buffer.alloc(Math.min(info.size, 256 * 1024));
+    const offset = info.size - buffer.length;
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+    const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+    return offset > 0 ? lines.slice(1) : lines;
+  } finally {
+    await handle.close();
+  }
+};
 
 export const readAntigravityExecutedModel = Effect.fn("AntigravityTurnOutcome.executedModel")(
   function* (profileDirectory: string, sessionId: string) {
@@ -304,39 +331,46 @@ export const readAntigravityExecutedModel = Effect.fn("AntigravityTurnOutcome.ex
       try: async () => {
         const root = await antigravityProfileRoot(profileDirectory);
         if (root === undefined) return undefined;
-        const file = await antigravityManagedPath(
-          root,
-          ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
-          "file",
-        );
-        if (file === undefined) return undefined;
-        const handle = await NodeFSP.open(
-          file.path,
-          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
-        );
-        try {
-          const info = await handle.stat();
-          if (!info.isFile() || info.dev !== file.info.dev || info.ino !== file.info.ino)
-            return undefined;
-          const buffer = Buffer.alloc(Math.min(info.size, 256 * 1024));
-          const offset = info.size - buffer.length;
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-          const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
-          for (let index = lines.length - 1; index >= (offset > 0 ? 1 : 0); index--) {
-            const step = Option.getOrUndefined(decodeExecutedModelStep(lines[index]!));
-            if (step?.type === "USER_INPUT") return undefined;
-            const model = step?.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
-            if (model) return model;
-          }
-          return undefined;
-        } finally {
-          await handle.close();
+        const lines = await readTranscriptTail(root, sessionId);
+        if (lines === undefined) return undefined;
+        for (let index = lines.length - 1; index >= 0; index--) {
+          const step = Option.getOrUndefined(decodeTranscriptStep(lines[index]!));
+          if (step?.type === "USER_INPUT") return undefined;
+          const model = step?.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
+          if (model) return model;
         }
+        return undefined;
       },
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
   },
 );
+
+const emptyModelResponse = makeProviderFailure({
+  class: "provider_error",
+  message:
+    "The model returned no text or tool calls, so Antigravity stopped this turn. Retry it, or choose another model or model service.",
+  code: "EMPTY_MODEL_RESPONSE",
+  retryable: true,
+});
+
+const isEmptyPlannerResponse = (root: string, sessionId: string, stepIndex: number) =>
+  Effect.tryPromise({
+    try: async () => {
+      const lines = (await readTranscriptTail(root, sessionId)) ?? [];
+      for (let index = lines.length - 1; index >= 0; index--) {
+        const step = Option.getOrUndefined(decodeTranscriptStep(lines[index]!));
+        if (step?.step_index !== stepIndex) continue;
+        return (
+          step.type === "PLANNER_RESPONSE" &&
+          !step.content?.trim() &&
+          (step.tool_calls?.length ?? 0) === 0
+        );
+      }
+      return false;
+    },
+    catch: sessionLogError,
+  }).pipe(Effect.orElseSucceed(() => false));
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
@@ -437,7 +471,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : undefined;
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    const emptyReply =
+      result.stopReason === "end_turn" &&
+      step?.type === PLANNER_RESPONSE_STEP_TYPE &&
+      (yield* isEmptyPlannerResponse(before.root, sessionId, step.index));
+    const failure =
+      turnFailure(result.stopReason, step, now) ??
+      (emptyReply
+        ? ({ failure: emptyModelResponse, threadDisposition: "reusable" } as const)
+        : undefined);
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&
