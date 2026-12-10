@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.88 — 2026-12-10
+
+- Files with names ending in a colon and digits open correctly from file previews, commit dialogs and diffs.
+- Thread search matches the visible text of Markdown links in both existing and new conversations. An open archive also updates when a thread is restored.
+- Direct local and Tailscale connections support file attachments up to 2 GiB. The Web UI uses the upload limit negotiated for the connection.
+- The project picker searches the full project list with bounded rendering. Settings, provider usage, terminal links and document previews also include upstream fixes.
+
 ## 0.2.87 — 2026-12-10
 
 - Model Services: a Gemini client such as Antigravity no longer gets an empty reply when a Responses or Anthropic upstream returns a tool call followed by reasoning, or several tool calls in one reply. The protocol converter marked each tool call as a finished candidate, so the next part failed the stream lifecycle check and the gateway returned 502. Cox now sends the finish reason once, after the upstream reply has ended.
