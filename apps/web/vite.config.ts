@@ -151,7 +151,15 @@ const browserTestProject = {
       enabled: true,
       headless: true,
       provider: playwright(),
-      instances: [{ browser: "chromium" }],
+      instances: [
+        { browser: "chromium", exclude: ["src/components/Sidebar.header.touch.browser.test.tsx"] },
+        {
+          browser: "chromium",
+          name: "browser (touch)",
+          include: ["src/components/Sidebar.header.touch.browser.test.tsx"],
+          provider: playwright({ contextOptions: { hasTouch: true } }),
+        },
+      ],
       screenshotFailures: false,
       commands: {
         startAnswerImageResources: async ({ page }, image: string) => {
