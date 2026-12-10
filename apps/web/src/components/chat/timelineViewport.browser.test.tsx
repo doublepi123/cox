@@ -48,9 +48,16 @@ describe("attachTimelineViewport", () => {
     const timeline = screen.getByTestId("timeline").element() as HTMLElement;
     const link = screen.getByTestId("link").element() as HTMLAnchorElement;
     const button = screen.getByTestId("button").element() as HTMLButtonElement;
+    let activations = 0;
+    const recordActivation = () => {
+      activations += 1;
+    };
+    button.addEventListener("click", recordActivation);
     const viewport = attachTimelineViewport(timeline);
     const navigations: unknown[] = [];
-    viewport.subscribe((navigation) => navigations.push(navigation));
+    viewport.subscribe((navigation) => {
+      if (navigation.source !== "scroll") navigations.push(navigation);
+    });
 
     timeline.scrollTop = timeline.scrollHeight;
     link.focus();
@@ -63,6 +70,8 @@ describe("attachTimelineViewport", () => {
     await userEvent.keyboard(" ");
     await userEvent.keyboard("{Shift>} {/Shift}");
 
+    expect(activations).toBe(2);
+    button.removeEventListener("click", recordActivation);
     expect(navigations).toEqual([
       { source: "key", key: " ", direction: "up" },
       { source: "key", key: " ", direction: "down" },
