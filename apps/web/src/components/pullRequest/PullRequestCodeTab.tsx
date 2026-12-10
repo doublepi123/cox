@@ -129,6 +129,7 @@ import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   ReviewThreadCard,
@@ -1021,6 +1022,7 @@ function PullRequestCodeTab({
   const beginComment = (
     range: SelectedLineRange | null,
     context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    explainInvalidSelection = false,
   ) => {
     if (!range || !canSelectLines) return;
     const item = context.item;
@@ -1037,7 +1039,10 @@ function PullRequestCodeTab({
     const anchor =
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
-    if (anchor === null) return;
+    if (anchor === null) {
+      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      return;
+    }
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),
@@ -1146,7 +1151,10 @@ function PullRequestCodeTab({
     enableGutterUtility: canSelectLines && draft === null,
     enableLineSelection: canSelectLines && draft === null,
     onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onLineSelectionEnd: (
+      range: SelectedLineRange | null,
+      context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    ) => beginComment(range, context, true),
     onPostRender: () => {
       codeViewScroll.flush();
       codeViewReveal.flush();

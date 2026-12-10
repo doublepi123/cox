@@ -142,8 +142,8 @@ export function confirmProjectFileQueryData(
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, { data: optimisticFile.data, saved: true, confirmingQuery: queryAtom });
-  releaseUnsavedFile(atom);
   appAtomRegistry.refresh(queryAtom);
+  releaseUnsavedFile(atom);
   return true;
 }
 

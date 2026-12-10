@@ -27,6 +27,7 @@ import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   toViewerSide,
@@ -240,10 +241,13 @@ function ExcerptDiff({
     return [...groups.values()];
   })();
 
-  const beginComment = (range: SelectedLineRange | null) => {
+  const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     if (range === null) return;
     const anchor = resolveDiffReviewAnchor(file, range, commenting?.rangeComments === true);
-    if (anchor === null) return;
+    if (anchor === null) {
+      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      return;
+    }
     setDraft({ range, ...anchor });
   };
   const interactive = commenting !== null && draft === null;
@@ -273,8 +277,8 @@ function ExcerptDiff({
     unsafeCSS: EXCERPT_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
+    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     ...(loadExcerptFiles === null
       ? { hunkSeparators: "simple" as const }
       : { loadDiffFiles: loadExcerptFiles }),

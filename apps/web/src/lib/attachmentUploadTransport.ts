@@ -1,4 +1,4 @@
-const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 export class AttachmentUploadRejectedError extends Error {
   constructor(readonly status: number) {
@@ -20,9 +20,11 @@ export function uploadBytes(input: {
   const xhr = new XMLHttpRequest();
   const done = new Promise<void>((resolve, reject) => {
     xhr.open("POST", input.url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    xhr.timeout = UPLOAD_STALL_TIMEOUT_MS;
+    const startedAt = performance.now();
     xhr.setRequestHeader("Content-Type", input.mimeType);
     xhr.upload.addEventListener("progress", (event) => {
+      xhr.timeout = Math.ceil(performance.now() - startedAt) + UPLOAD_STALL_TIMEOUT_MS;
       if (event.lengthComputable && event.total > 0) {
         input.onProgress(event.loaded / event.total);
       }

@@ -20,6 +20,7 @@ import {
   createYrsSession,
   type YrsPositionProjection,
 } from "@betteroffice/docx/yrs";
+import { withWholeMissingGlyphs } from "./word-glyphs";
 import { wordFonts } from "./fonts";
 import { createBitmapImageResolver } from "./word-images";
 import { layerFont, type WordMethods, type WordPageSize, type WordSpan } from "./word-protocol";
@@ -314,7 +315,7 @@ async function open(bytes: Uint8Array) {
 
       await rasterizeDisplayPageToBackBuffer(
         surface,
-        page,
+        context ? withWholeMissingGlyphs(page, context) : page,
         { glyphCache, resolveImage: images.resolve },
         ratio,
         scale,

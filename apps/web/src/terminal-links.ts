@@ -39,13 +39,14 @@ export interface WrappedTerminalLinkLine {
   segments: ReadonlyArray<WrappedTerminalLinkLineSegment>;
 }
 
-const URL_PATTERN = /https?:\/\/[^\s"'`<>]+/giu;
+// Curly quotes and guillemets wrap a link in prose like straight quotes do.
+const URL_PATTERN = /https?:\/\/[^\s"'`<>“”‘’«»„‟‹›]+/giu;
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 const FILE_PATH_PATTERN =
-  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._-])[\p{L}\p{M}\p{N}._-]+(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+(?:\(\d+,\d+\)(?=:\s+(?:error|warning) CS\d+:)|(?::\d+){0,2})/gu;
+  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>“”‘’«»„‟‹›]+|(?<![\p{L}\p{M}\p{N}._-])[\p{L}\p{M}\p{N}._-]+(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+(?:\(\d+,\d+\)(?=:\s+(?:error|warning) CS\d+:)|(?::\d+){0,2})/gu;
 const BASH_SCRIPT_DIAGNOSTIC_PATTERN =
   /^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
 const QUOTED_PATH_CONTENT_PATTERN =
@@ -62,15 +63,16 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
-const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
-const TRAILING_PUNCTUATION_WITH_COLON_PATTERN = /(?<![.,;:!?])[.,;:!?]+$/;
+const TRAILING_PUNCTUATION_PATTERN = /[.,;!?…]+$/;
+const TRAILING_PUNCTUATION_WITH_COLON_PATTERN = /(?<![.,;:!?…])[.,;:!?…]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
 const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
 
-const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^\s"'`<>]+/gu;
+const SCHEME_URL_PATTERN =
+  /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^\s"'`<>“”‘’«»„‟‹›]+/gu;
 
-const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
+const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>“”‘’«»„‟‹›]+/gu;
 
 function trimClosingDelimiters(rawValue: string, punctuation: RegExp, emphasis: string): string {
   const stop = scriptPunctuationAfterAscii(rawValue);
@@ -170,19 +172,22 @@ function separateMarkdownLinkDestinations(line: string): string {
   if (!line.includes("](")) return line;
   const labelOpeners: boolean[] = [];
   let inUrl = false;
-  return line.replace(/\\[\\[\]]|\[|\]\(?|(?:https?|file):\/\/|[\s"'`<>]+/giu, (token) => {
-    if (token === "[") {
-      labelOpeners.push(!inUrl);
-    } else if (token.startsWith("]")) {
-      if (labelOpeners.pop() && token === "](") {
-        inUrl = false;
-        return "  ";
+  return line.replace(
+    /\\[\\[\]]|\[|\]\(?|(?:https?|file):\/\/|[\s"'`<>“”‘’«»„‟‹›]+/giu,
+    (token) => {
+      if (token === "[") {
+        labelOpeners.push(!inUrl);
+      } else if (token.startsWith("]")) {
+        if (labelOpeners.pop() && token === "](") {
+          inUrl = false;
+          return "  ";
+        }
+      } else if (!token.startsWith("\\")) {
+        inUrl = token.includes("://");
       }
-    } else if (!token.startsWith("\\")) {
-      inUrl = token.includes("://");
-    }
-    return token;
-  });
+      return token;
+    },
+  );
 }
 
 function collectMatches(

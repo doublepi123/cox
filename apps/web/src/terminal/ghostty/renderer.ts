@@ -261,6 +261,12 @@ export function renderGhosttySnapshot(options: {
   const focused = options.focused ?? true;
   const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
+  const inHoveredLink = (row: number, column: number) =>
+    hoveredLinkRange !== null &&
+    row >= hoveredLinkRange.start.y &&
+    row <= hoveredLinkRange.end.y &&
+    (row > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
+    (row < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
   const originY = options.originY ?? padding;
   const rowsToDraw = forceFull
     ? Array.from({ length: snapshot.rows }, (_, index) => index)
@@ -385,12 +391,7 @@ export function renderGhosttySnapshot(options: {
 
     for (let column = 0; column < row.cells.length; column += 1) {
       const cell = row.cells[column];
-      const hoveredLink =
-        hoveredLinkRange !== null &&
-        rowIndex >= hoveredLinkRange.start.y &&
-        rowIndex <= hoveredLinkRange.end.y &&
-        (rowIndex > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
-        (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
+      const hoveredLink = inHoveredLink(rowIndex, column);
       if (!cell || cell.invisible) continue;
       if (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink) continue;
       const left = padding + column * metrics.width;
@@ -444,6 +445,10 @@ export function renderGhosttySnapshot(options: {
             0,
           );
         } else if (cell.text) {
+          context.save();
+          context.beginPath();
+          context.rect(left, top, width, metrics.height);
+          context.clip();
           context.font = fontForCell(cell, fontSize, fontFamily);
           if (wide) context.textAlign = "center";
           context.fillText(
@@ -452,9 +457,10 @@ export function renderGhosttySnapshot(options: {
             top + metrics.baseline,
             width,
           );
-          if (wide) context.textAlign = "start";
+          context.restore();
         }
-        fillCellDecorations(context, cell, cell.underline, left, top, metrics.width, metrics);
+        const underline = cell.underline || inHoveredLink(snapshot.cursorY, snapshot.cursorX);
+        fillCellDecorations(context, cell, underline, left, top, width, metrics);
       }
     }
   }

@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
@@ -52,10 +53,12 @@ import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/re
 const LINK_EXCERPT_LENGTH = 280;
 
 /** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string): string | null {
+function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
-  const visit = (node: Nodes) => {
-    if (node.type === "text") words.push(node.value);
+  const visit = (node: Nodes, inCode = false) => {
+    if (node.type === "text") {
+      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+    }
     if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
       words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
@@ -74,7 +77,8 @@ function markdownExcerpt(body: string): string | null {
         }
       }
     }
-    if ("children" in node) for (const child of node.children) visit(child);
+    const code = inCode || (node.type === "element" && node.tagName === "code");
+    if ("children" in node) for (const child of node.children) visit(child, code);
   };
   visit(markdownTree(body, { skipHtml: true }));
   const text = words.join("").replace(/\s+/gu, " ").trim();
@@ -96,7 +100,13 @@ export function pullRequestLinkedCommentExcerpt(
     activity.reviewThreads
       .flatMap((thread) => thread.comments)
       .find((candidate) => pullRequestAnchorMatchesUrl(target, candidate.url));
-  return comment === undefined ? null : markdownExcerpt(comment.body);
+  return comment === undefined
+    ? null
+    : markdownExcerpt(
+        comment.body,
+        comment.url !== null &&
+          sourceControlClients.parseChangeRequestUrl(comment.url)?.definition.kind === "github",
+      );
 }
 
 export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string> = {

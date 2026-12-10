@@ -3,6 +3,15 @@ import { getDiffLineStat, getRenderablePatch, resolveFileDiffPath } from "./diff
 import { toolCallDiff } from "./toolCallDiff";
 
 describe("toolCallDiff", () => {
+  it("relativizes every workspace header of an ACP patch", () => {
+    const hunk = "@@ -1 +1 @@\n-a\n+b\n";
+    const diffStr = `--- /root/a.ts\n+++ /root/a.ts\n${hunk}\n--- /root/b.ts\n+++ /root/b.ts\n${hunk}`;
+    const rendered = getRenderablePatch(
+      toolCallDiff({ fileName: "/root/a.ts", diffStr }, "/root").patch,
+    );
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["a.ts", "b.ts"]);
+  });
   it("builds a diff from the before and after snippets of a completed edit", () => {
     const { patch, content } = toolCallDiff(
       {

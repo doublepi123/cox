@@ -1,4 +1,5 @@
-import { useTranslation } from "../../i18n";
+import { toastManager } from "../ui/toast";
+import { translateCurrent, useTranslation } from "../../i18n";
 import type {
   EnvironmentId,
   PullRequestDiffSide,
@@ -83,6 +84,13 @@ function submitKeys(input: {
       input.onSubmit();
     }
   };
+}
+
+export function explainUnanchoredReviewSelection() {
+  toastManager.add({
+    type: "info",
+    title: translateCurrent("Comments must be anchored to a line within the diff."),
+  });
 }
 
 export function toViewerSide(side: PullRequestDiffSide) {

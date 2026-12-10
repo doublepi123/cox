@@ -17,6 +17,15 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it.each([
+    ["See “https://example.com/docs” for details", "https://example.com/docs"],
+    ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
+    ["voir «https://example.com/docs» ici", "https://example.com/docs"],
+    ["More at https://example.com/docs… soon", "https://example.com/docs"],
+  ])("ends a link at a typographic quote or ellipsis in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
   it("ignores SCP-style Git remotes while preserving paths containing @", () => {
     expect(extractTerminalLinks("git clone git@github.com:acme/widgets.git")).toEqual([]);
     expect(extractTerminalLinks("remote: git@gitlab.com:group/sub/project.git")).toEqual([]);
