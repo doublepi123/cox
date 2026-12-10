@@ -1,5 +1,7 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   run: OrchestrationV2Run,
@@ -18,7 +20,8 @@ export function queuedRunsInDeliveryOrder(
     projection.messages
       .filter(
         (message) =>
-          message.delegatedCompletion !== undefined || message.notification !== undefined,
+          message.delegatedCompletion !== undefined ||
+          (message.notification !== undefined && !isBufferedProviderNotification(message)),
       )
       .map((message) => message.id),
   );
