@@ -88,12 +88,7 @@ fragment PullRequestRowStack on PullRequest {
 # Every repository of a host in one read, which is what makes a listing one request rather than
 # one per repository. `$first` is at most 100: `search` refuses anything larger with
 # EXCESSIVE_PAGINATION.
-query PullRequestSearch(
-  $q: String!
-  $first: Int!
-  $after: String
-  $stats: Boolean!
-) {
+query PullRequestSearch($q: String!, $first: Int!, $after: String, $stats: Boolean!) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
       hasNextPage
@@ -133,12 +128,7 @@ query PullRequestList(
   }
 }
 
-query PullRequestSearchWithStacks(
-  $q: String!
-  $first: Int!
-  $after: String
-  $stats: Boolean!
-) {
+query PullRequestSearchWithStacks($q: String!, $first: Int!, $after: String, $stats: Boolean!) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
       hasNextPage

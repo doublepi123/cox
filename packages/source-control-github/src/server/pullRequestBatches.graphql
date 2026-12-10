@@ -53,11 +53,7 @@ query PullRequestSummary($owner: String!, $name: String!, $number: Int!) {
 }
 
 # github.com only: Enterprise Server has no pull request stacks.
-query PullRequestSummaryWithStacks(
-  $owner: String!
-  $name: String!
-  $number: Int!
-) {
+query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
@@ -82,11 +78,7 @@ query PullRequestStats($owner: String!, $name: String!, $number: Int!) {
   }
 }
 
-query PullRequestStackMembership(
-  $owner: String!
-  $name: String!
-  $number: Int!
-) {
+query PullRequestStackMembership($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       stack {
@@ -105,11 +97,7 @@ query PullRequestStackMembership(
 # edit moves `updatedAt`, so an edit to an old comment on a long pull request is still in the page.
 # Reviews have no such order: an edit to a review older than the last hundred waits for the
 # watch's periodic full read, as do edits to comments inside review threads.
-query PullRequestWatchFingerprint(
-  $owner: String!
-  $name: String!
-  $number: Int!
-) {
+query PullRequestWatchFingerprint($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state
