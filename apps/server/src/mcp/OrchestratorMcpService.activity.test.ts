@@ -952,6 +952,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
         projectId: foreignProjectId,
       },
       runs: [],
+      providerTurns: [],
       visibleTurnItems: [
         {
           position: 0,
