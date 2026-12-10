@@ -124,6 +124,8 @@ const settleProbeIsClean = (data: unknown) =>
   recordField(data, "isStreaming") !== true &&
   recordField(data, "isCompacting") !== true &&
   (recordNumber(data, "pendingMessageCount") ?? 0) === 0;
+const nativeSessionRestoring = (data: unknown) =>
+  recordField(recordField(data, "lifecycle"), "restoring") === true;
 const encodeTodoSteps = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(OrchestrationV2PlanStep)),
 );
@@ -929,6 +931,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const request = (record: PiRpcRecord, timeoutMs = PI_REQUEST_TIMEOUT_MS) =>
         connection.request(record, timeoutMs);
+
+      const restoredNativeState = Effect.fnUntraced(function* () {
+        let state = yield* request({ type: "get_state" });
+        for (
+          let attempt = 1;
+          attempt < SETTLE_PROBE_BUSY_MAX_ATTEMPTS && nativeSessionRestoring(state);
+          attempt++
+        ) {
+          yield* Effect.sleep(settleProbeBusyDelay(attempt));
+          state = yield* request({ type: "get_state" });
+        }
+        return state;
+      });
 
       const historyError = (code: string, detail: string) =>
         protocolError("[" + code + "] " + detail, { errorCode: code });
@@ -3771,6 +3786,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ? existing.nativeConversationHeadRef?.nativeId
               : undefined;
           if (resumeId != null && historyHead != null) {
+            yield* restoredNativeState();
             const current = yield* readHistory();
             const conversationTip = (leafId: string | null) =>
               projectOmoHistory(current.entries, leafId)?.messages.at(-1)?.id;
@@ -4054,7 +4070,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ),
             () =>
               Effect.gen(function* () {
-                const nativeState = yield* request({ type: "get_state" });
+                const nativeState = yield* restoredNativeState();
                 if (!settleProbeIsClean(nativeState))
                   return yield* historyError("streaming", "The native OMO session is busy");
                 if (recordString(nativeState, "sessionFile") !== currentFile)
@@ -4175,7 +4191,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     if (recordField(switched, "cancelled") === true)
                       return snapshot("cancelled", before.leafId, observed, archive);
                     needsRecovery = true;
-                    const switchedState = yield* request({ type: "get_state" });
+                    const switchedState = yield* restoredNativeState();
                     if (recordString(switchedState, "sessionFile") !== archived.file)
                       return yield* protocolError("OMO did not attach the archived session");
                     expectedLeafId = (yield* readHistory()).leafId;
@@ -4274,6 +4290,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                         });
                         if (recordField(restored, "cancelled") === true)
                           return yield* connection.terminate;
+                        yield* restoredNativeState();
                         const current = yield* readHistory();
                         if (current.leafId === before.leafId) return;
                         if (before.leafId === null) return yield* connection.terminate;
