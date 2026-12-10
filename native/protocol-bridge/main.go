@@ -223,7 +223,11 @@ func (s *session) handle(in input) (out output) {
 			framed = append(framed, chunk)
 		}
 		framed = s.streamStopCompat(framed, in.Chunk)
-		framed, err := s.normalizeResponseTerminal(framed)
+		framed, err := s.holdGeminiFinish(framed)
+		if err != nil {
+			return output{Error: err.Error()}
+		}
+		framed, err = s.normalizeResponseTerminal(framed)
 		if err != nil {
 			return output{Error: err.Error()}
 		}

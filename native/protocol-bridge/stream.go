@@ -30,6 +30,8 @@ type streamCompletion struct {
 	usage              map[string]json.RawMessage
 	itemBytes          int
 	stopReason         string
+	geminiFinish       map[int]string
+	geminiTail         map[string]json.RawMessage
 }
 
 type streamState struct {
