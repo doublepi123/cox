@@ -1,0 +1,8 @@
+sha	short	date	subject
+c370da614f8c42e535c24625541b40e9628eda9f	c370da614f	2026-12-10	fix(muse): expose spawned host pid for Windows session cleanup
+f65921362dd980d4690b2cdac31dec45fd4ef048	f65921362d	2026-12-10	feat(packages): port T3 shared, runtime and provider updates
+cae9182fa68c81df259f80fdd90ac5938b1fc1ff	cae9182fa6	2026-12-10	fix(editor): preserve literal filenames across external editor actions
+414a5699d270cb9ca136f0f5e90c8ed230e4b453	414a5699d2	2026-12-10	fix(search): index rendered message text and migrate existing histories
+10f8b622edb827fea5f928d3b0f2484c5675cbb0	10f8b622ed	2026-12-10	feat(web): port file preview, markdown and terminal updates
+de5a247dac68e4691e7864e2468d12624ce0a787	de5a247dac	2026-12-10	feat(server): port thread lifecycle, workspace and attachment updates
+39650f63b7e7e9ad40fa49fb0d5ebdede3dd4339	39650f63b7	2026-12-10	feat(web): adapt chat, sidebar and settings updates to Cox
