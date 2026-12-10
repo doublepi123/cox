@@ -120,10 +120,12 @@ it("closes a popup left open when the card switches inline, and reopens from the
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false));
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(false);
+  const inlineCard = page.getByRole("region", { name: "Thread details" });
+  await expect.element(inlineCard.getByText("Details for thread-b")).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(popoverOpen(threadB)).toBe(false);
 
   await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
@@ -137,9 +139,12 @@ it("does not reopen the popover when the card returns from inline mode", async (
   await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false));
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+  const inlineCard = page.getByRole("region", { name: "Thread details" });
+  await expect.element(inlineCard.getByText("Details for thread-b")).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(popoverOpen(threadB)).toBe(false);
 
   await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
