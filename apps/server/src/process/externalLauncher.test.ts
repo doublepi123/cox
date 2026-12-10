@@ -12,12 +12,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { EDITORS } from "@t3tools/contracts";
+import { EDITORS, LaunchEditorInput } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -298,6 +299,77 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
     const windowsRouter = yield* resolve("win32", `${home}/r`);
     assert.equal(windowsRouter?.command.toLowerCase(), routerCmd.toLowerCase());
     assert.deepEqual(windowsRouter?.baseArgs, ["ide"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("launches the wire target with the editor's exact argv", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "cox-editor-argv-" });
+    const plain = bin + "/report file";
+    const literal = plain + ":12";
+    yield* fs.writeFileString(literal, "");
+    yield* fs.writeFileString(plain, "");
+    yield* fs.writeFileString(plain + ":7", "");
+    for (const name of ["code", "zeditor", "idea"]) {
+      yield* fs.writeFileString(bin + "/" + name, `#!/bin/sh\nprintf '%s\\0' "$@" > "$0.argv"\n`);
+      yield* fs.chmod(bin + "/" + name, 0o755);
+    }
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const launcher = yield* ExternalLauncher.make.pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command))
+            throw new Error("Expected a standard command");
+          assert.isTrue(
+            command.command.startsWith(bin + "/") ||
+              (["code", "zeditor", "idea"].includes(command.command) &&
+                command.options.env?.PATH === bin),
+            command.command,
+          );
+          return spawner.spawn(command).pipe(Effect.tap((handle) => handle.exitCode));
+        }),
+      ),
+    );
+    const wire = Schema.fromJsonString(LaunchEditorInput);
+    const check = (input: LaunchEditorInput, executable: string, argv: readonly string[]) =>
+      Effect.gen(function* () {
+        const decoded = yield* Schema.decodeEffect(wire)(yield* Schema.encodeEffect(wire)(input));
+        assert.deepEqual(decoded, input);
+        yield* launcher.launchEditor(decoded);
+        assert.deepEqual((yield* fs.readFileString(bin + "/" + executable + ".argv")).split("\0"), [
+          ...argv,
+          "",
+        ]);
+      });
+    yield* Effect.gen(function* () {
+      yield* check({ editor: "vscode", cwd: literal, position: {} }, "code", [literal]);
+      yield* check({ editor: "vscode", cwd: literal, position: { line: 5, column: 3 } }, "code", [
+        literal,
+      ]);
+      yield* check({ editor: "vscode", cwd: plain, position: { line: 5, column: 3 } }, "code", [
+        "--goto",
+        plain + ":5:3",
+      ]);
+      yield* check({ editor: "vscode", cwd: literal }, "code", ["--goto", literal]);
+      yield* check({ editor: "zed", cwd: literal, position: { line: 5 } }, "zeditor", [literal]);
+      yield* check({ editor: "zed", cwd: plain, position: { line: 7 } }, "zeditor", [plain]);
+      yield* check({ editor: "zed", cwd: plain, position: { line: 5, column: 3 } }, "zeditor", [
+        plain + ":5:3",
+      ]);
+      yield* check(
+        { editor: "idea", cwd: literal, projectRoot: bin, position: { line: 5, column: 3 } },
+        "idea",
+        [bin, "--line", "5", "--column", "2", literal],
+      );
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PATH: bin, HOME: bin } })),
+      ),
+      Effect.provideService(HostProcess.Environment, { PATH: bin, DISPLAY: ":0" }),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -1365,4 +1437,28 @@ it.effect.skipIf(windowsHost)(
         })),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
+// per-line pipes open one console window each when it runs detached.
+it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PATH", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-win-" });
+    const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");
+    yield* fs.writeFileString(path.join(bin, "idea64.exe"), "");
+    const editor = EDITORS.find((editor) => editor.id === "idea")!;
+    const resolved = yield* resolveEditorCommand(editor, {
+      LOCALAPPDATA: home,
+      PATH: bin,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+    assert.deepEqual(
+      Option.map(resolved, ({ command }) => command),
+      Option.some(path.join(bin, "idea64.exe")),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

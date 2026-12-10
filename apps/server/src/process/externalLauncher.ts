@@ -147,15 +147,34 @@ function resolveCommandEditorArgs(
   target: string,
   isDirectory: boolean,
   projectRoot: string | undefined,
+  position: LaunchEditorInput["position"],
 ): ReadonlyArray<string> {
-  const parsedTarget = parseTargetPathAndPosition(target);
+  const parsedTarget =
+    position === undefined
+      ? parseTargetPathAndPosition(target)
+      : Option.fromUndefinedOr(position.line).pipe(
+          Option.map((line) => ({
+            path: target,
+            line: String(line),
+            column: Option.fromUndefinedOr(position.column).pipe(Option.map(String)),
+          })),
+        );
+  const positionedTarget = Option.match(parsedTarget, {
+    onNone: () => target,
+    onSome: ({ path, line, column }) => [path, line, ...Option.toArray(column)].join(":"),
+  });
 
   switch (editor.launchStyle) {
     case "direct-path":
-      return [target];
+      return [positionedTarget];
     case "goto":
       if (isDirectory) return ["--new-window", target];
-      return Option.isSome(parsedTarget) ? ["--goto", target] : [target];
+      if (
+        position !== undefined &&
+        target.split(":").some((segment) => !Number.isNaN(Number(segment)))
+      )
+        return [target];
+      return Option.isSome(parsedTarget) ? ["--goto", positionedTarget] : [target];
     case "line-column":
       return Option.match(parsedTarget, {
         onNone: () => [target],
@@ -520,6 +539,19 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       }),
     );
     const fileSystem = yield* FileSystem.FileSystem;
+    let position = input.position;
+    if (editorDef.id === "zed" && position?.line !== undefined) {
+      const positionedPath = [
+        input.cwd,
+        position.line,
+        ...(position.column === undefined ? [] : [position.column]),
+      ].join(":");
+      if (
+        /:\d+(?=:|$)/.test(input.cwd) ||
+        (yield* fileSystem.exists(positionedPath).pipe(Effect.orElseSucceed(() => true)))
+      )
+        position = {};
+    }
     const isDirectory =
       editorDef.launchStyle === "goto" &&
       (yield* fileSystem.stat(input.cwd).pipe(
@@ -532,7 +564,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       command,
       args: [
         ...baseArgs,
-        ...resolveCommandEditorArgs(editorDef, input.cwd, isDirectory, input.projectRoot),
+        ...resolveCommandEditorArgs(editorDef, input.cwd, isDirectory, input.projectRoot, position),
       ],
     };
   }

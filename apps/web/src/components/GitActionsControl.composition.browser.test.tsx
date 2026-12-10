@@ -19,6 +19,7 @@ const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
   publish: vi.fn(),
+  open: vi.fn(),
   publishing: false,
   publishProviders: [
     ["github", "GitHub"],
@@ -31,6 +32,8 @@ vi.mock("../state/session", async (original) => ({
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
+
+vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => commit.open }));
 
 vi.mock("../state/query", () => ({
   useEnvironmentQuery: () => ({
@@ -69,6 +72,7 @@ vi.mock("../state/sourceControlActions", () => ({
 
 function setup() {
   commit.status = undefined;
+  commit.open.mockReset().mockResolvedValue(AsyncResult.success("vscode"));
   commit.publish.mockReset();
   commit.publishing = false;
   commit.publishProviders = [
@@ -179,6 +183,27 @@ it.each(["steps", "summary"] as const)(
     await expect.element(dialog.getByRole("button", { name: "Open on GitLab" })).toBeVisible();
   },
 );
+
+it("opens the exact filename from the commit dialog", async () => {
+  const ui = publishHarness();
+  const path = "report.txt:12";
+  commit.status = {
+    ...commit.status!,
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      rootPath: "/repo",
+      files: [{ path, insertions: 1, deletions: 0 }],
+      insertions: 1,
+      deletions: 0,
+    },
+  };
+  await using screen = await render(ui());
+  await screen.getByRole("button", { name: "Git action options" }).click();
+  await screen.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await screen.getByRole("button", { name: "Edit", exact: true }).click();
+  await screen.getByRole("button", { name: "Open report.txt:12 in editor" }).click();
+  expect(commit.open).toHaveBeenCalledExactlyOnceWith("/repo/report.txt:12", { exactPath: true });
+});
 
 it("binds a confirmed push to the branch shown in the dialog", async () => {
   setup();

@@ -59,7 +59,10 @@ const state = vi.hoisted(() => ({
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
   taskFolder: null as unknown as ResultAtom<unknown>,
-  editorOpens: [] as string[],
+  editorOpens: [] as Array<{
+    target: string;
+    options: { readonly exactPath?: boolean } | undefined;
+  }>,
   checkpointDiffReads: 0,
   turnItemDetailReads: 0,
 }));
@@ -136,10 +139,11 @@ vi.mock("~/state/queries", () => ({
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
 vi.mock("~/editorPreferences", () => ({
-  useOpenInPreferredEditor: () => async (target: string) => {
-    state.editorOpens.push(target);
-    return { _tag: "Success" };
-  },
+  useOpenInPreferredEditor:
+    () => async (target: string, options?: { readonly exactPath?: boolean }) => {
+      state.editorOpens.push({ target, options });
+      return { _tag: "Success" };
+    },
 }));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => state.fileContextMenu }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
@@ -1214,7 +1218,7 @@ it("explains a branch diff whose only changes are hidden test files", async () =
 });
 
 it.each([
-  { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
+  { repository: `${cwd}/api`, surface: "file:api/report.txt:12" },
   { repository: `${cwd}/~`, surface: null },
   { repository: `${cwd}/api\\..`, surface: null },
   { repository: `${cwd}/a:repo`, surface: null },
@@ -1222,13 +1226,13 @@ it.each([
 ])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
   await using _viewport = await viewportScope(1280, 800);
   using context = setup(null);
-  const path = "notes.txt";
+  const path = "report.txt:12";
   const metadata = preview();
   const source = {
     ...metadata.sources[0]!,
     kind: "working-tree" as const,
     patchesDeferred: false,
-    diff: "diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,1 +1,2 @@\n base\n+note\n",
+    diff: "diff --git a/report.txt:12 b/report.txt:12\n--- a/report.txt:12\n+++ b/report.txt:12\n@@ -1,1 +1,2 @@\n base\n+note\n",
     files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
   };
   state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
@@ -1264,7 +1268,9 @@ it.each([
     context.threadRef,
   );
   expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
-  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
+  expect(state.editorOpens).toEqual(
+    surface === null ? [{ target: `${repository}/${path}`, options: { exactPath: true } }] : [],
+  );
 });
 
 it("opens a repository-relative file from a nested project without a remote", async () => {

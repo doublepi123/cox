@@ -245,6 +245,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       input: {
         cwd: openInCwd,
         editor,
+        position: {},
         ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
       },
     });
@@ -362,12 +363,12 @@ export const OpenInPicker = memo(function OpenInPicker({
               getOpenInIconClass(primaryOption.kind),
             )}
           />
-        ) : isPanel ? (
+        ) : (
           <SquareArrowOutUpRightIcon
             aria-hidden="true"
-            className={THREAD_DETAILS_PANEL_ICON_CLASS}
+            className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5"}
           />
-        ) : null}
+        )}
         <span
           className={cn(
             compact
