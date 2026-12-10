@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.87 — 2026-12-10
+
+- Model Services: a Gemini client such as Antigravity no longer gets an empty reply when a Responses or Anthropic upstream returns a tool call followed by reasoning, or several tool calls in one reply. The protocol converter marked each tool call as a finished candidate, so the next part failed the stream lifecycle check and the gateway returned 502. Cox now sends the finish reason once, after the upstream reply has ended.
+- Antigravity: a turn now fails with "The model returned no text or tool calls" when the model keeps returning empty replies and agy stops after its retries. Previously Cox showed these turns as completed with no output.
+
 ## 0.2.86 — 2026-12-09
 
 - OMO: after an edit or branch navigation, Cox falls back to OMO's tree snapshot when the paged history it read does not form a valid conversation, instead of failing with "Invalid OMO conversation ancestry". Native OMO checks now pass on both OMO 5.1.69 and the latest release.
