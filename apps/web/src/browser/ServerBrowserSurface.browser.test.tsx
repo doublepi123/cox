@@ -266,7 +266,7 @@ describe("ServerBrowserSurface history", () => {
         new PointerEvent(type, {
           button,
           buttons: type === "pointerdown" ? 1 << button : 0,
-          clientX: left + 10,
+          clientX: left + 100,
           clientY: top + 10,
           pointerType: "mouse",
           bubbles: true,

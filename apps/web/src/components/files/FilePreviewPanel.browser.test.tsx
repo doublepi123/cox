@@ -15,7 +15,7 @@ import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { setLanguagePreference } from "~/i18n";
 import { isMacPlatform } from "~/lib/utils";
@@ -1436,9 +1436,10 @@ describe("rendered Markdown scroll position", () => {
     }
     return null;
   };
-  const scrollDown = async () => {
-    scroller().scrollTop = 3000;
-    scroller().dispatchEvent(new Event("scroll"));
+  const scrollDown = async (screen: Screen) => {
+    await userEvent.wheel(screen.getByRole("heading", { name: "Section 0" }), {
+      delta: { y: 3000 },
+    });
     await vi.waitFor(() => expect(readingPosition()?.heading).not.toBe("Section 0"));
     return readingPosition();
   };
@@ -1458,7 +1459,7 @@ describe("rendered Markdown scroll position", () => {
     {
       await using screen = await render(preview("long.md"));
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-      saved = await scrollDown();
+      saved = await scrollDown(screen);
     }
     {
       await using screen = await render(preview("other.md"));
@@ -1490,7 +1491,7 @@ describe("rendered Markdown scroll position", () => {
     {
       await using screen = await render(preview(chunks.length, false));
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-      saved = await scrollDown();
+      saved = await scrollDown(screen);
     }
     await using screen = await render(preview(3, true));
     expect(document.querySelector(".scrollbar-gutter-both"), "no list before the chunk").toBeNull();
@@ -1516,7 +1517,7 @@ describe("rendered Markdown scroll position", () => {
 
     await using screen = await render(preview("first"));
     await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-    const saved = await scrollDown();
+    const saved = await scrollDown(screen);
     await screen.rerender(preview("second"));
     await vi.waitFor(() => expect(readingPosition()?.heading).toBe("Section 0"));
     await screen.rerender(preview("first"));
