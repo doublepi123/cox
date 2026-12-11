@@ -3,7 +3,7 @@ import {
   onThreadRequestsResolved,
   resolvedQuestionDraftKeys,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 import {
   type ComposerThreadTarget,
@@ -185,25 +185,27 @@ function countDraftAttachments(draft: ComposerThreadTarget): number {
  * Images still compressing land, under the ids returned, in the thread's own draft. A
  * destination without room for all of them would release the rest, so nothing moves: null.
  */
-export function setQuestionAttachmentsAside(key: DraftId, thread: ScopedThreadRef): string[] {
-  const store = useComposerDraftStore.getState();
-  const attachments = store.getComposerDraft(key);
-  if (countPreparingComposerImages(key) > 0) {
-    movePreparingComposerImagesToThread(key, thread);
+export function setQuestionAttachmentsAside(
+  key: DraftId,
+  target: ComposerThreadTarget,
+  thread: ScopedThreadRef,
+): string[] | null {
+  const moving = countDraftAttachments(key);
+  const preparing = countPreparingComposerImages(key);
+  const { getComposerDraft } = useComposerDraftStore.getState();
+  const sameDraft = getComposerDraft(target) === getComposerDraft(thread);
+  const max = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+  if (
+    countDraftAttachments(target) + (sameDraft ? moving : moving - preparing) > max ||
+    countDraftAttachments(thread) + (sameDraft ? moving : preparing) > max
+  ) {
+    return null;
   }
+  const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
+  if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
   // Downloads in flight hold this slot too; ending it keeps them off the question.
   endQuestionAttachmentPreparation(key);
-  if (!attachments) return [];
-  store.recoverQuestionAttachments(key, thread);
-  const moved = new Set(
-    [
-      ...(store.getComposerDraft(thread)?.images ?? []),
-      ...(store.getComposerDraft(thread)?.files ?? []),
-    ].map(({ id }) => id),
-  );
-  return [...attachments.images, ...attachments.files]
-    .filter(({ id }) => moved.has(id))
-    .map(({ id }) => id);
+  return [...moveDraftAttachments(key, target), ...preparingIds];
 }
 
 /** Clears the thread's question attachment drafts for every request outside `pendingRequestIds`. */

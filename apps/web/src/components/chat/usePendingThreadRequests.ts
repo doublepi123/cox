@@ -439,11 +439,19 @@ export function usePendingThreadRequests(input: {
     // The answer can be attachments alone, so they leave the question with or without text.
     const attachmentIds =
       activeThreadId && questionTarget
-        ? setQuestionAttachmentsAside(questionTarget, {
+        ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
             environmentId,
             threadId: activeThreadId,
           })
         : [];
+    if (attachmentIds === null) {
+      toastManager.add({
+        type: "error",
+        title: "The attachment limit has been reached.",
+        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+      });
+      return false;
+    }
     if (nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       displacedAnswers.current.push({
