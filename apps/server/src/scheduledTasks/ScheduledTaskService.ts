@@ -35,11 +35,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ProcessRunner from "../processRunner.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -91,6 +94,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -225,6 +229,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly run_count: number;
+  readonly gate_script: string | null;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
 }
@@ -259,6 +264,7 @@ export class ScheduledTaskService extends Context.Service<
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
+      authority?: "operator",
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
@@ -420,6 +426,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
       runCount: row.run_count,
+      ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -479,6 +486,7 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
@@ -564,6 +572,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -602,6 +611,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -662,6 +672,8 @@ export const layer = Layer.effect(
     const saveTask = (
       task: ScheduledTask,
       requireExisting: boolean,
+      canEditGate: boolean,
+      gateChanged: boolean,
       webhook: {
         readonly token: string | null;
         readonly secret: string | null;
@@ -692,6 +704,7 @@ export const layer = Layer.effect(
           last_run_status,
           last_run_error,
           run_count,
+          gate_script,
           webhook_token,
           webhook_secret
         )
@@ -717,6 +730,7 @@ export const layer = Layer.effect(
           ${task.lastRunStatus},
           ${task.lastRunError},
           ${task.runCount},
+          ${task.gateScript ?? null},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -739,6 +753,7 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
+          gate_script = CASE WHEN ${gateChanged ? 1 : 0} = 1 THEN excluded.gate_script ELSE scheduled_tasks.gate_script END,
           updated_at = excluded.updated_at,
           next_run_at = excluded.next_run_at,
           -- Only rotate changes a live token, so a save racing a rotation
@@ -751,6 +766,7 @@ export const layer = Layer.effect(
             WHEN ${webhook.secretChanged ? 1 : 0} = 1 THEN excluded.webhook_secret
             ELSE scheduled_tasks.webhook_secret
           END
+        WHERE ${canEditGate ? 1 : 0} = 1 OR scheduled_tasks.gate_script IS NULL
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -1047,6 +1063,74 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.
+    const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
+      task: ScheduledTask,
+      script: string,
+    ) {
+      if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
+      // A bound run works in its thread's folder, whatever strategy the task saved.
+      const thread =
+        task.threadId === null
+          ? null
+          : yield* threadManagement
+              .getThreadShell(ThreadId.make(task.threadId))
+              .pipe(Effect.orElseSucceed(() => null));
+      if (
+        task.threadId !== null &&
+        (thread === null ||
+          thread.projectId !== task.projectId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null)
+      ) {
+        return "Could not find the thread for the gate script.";
+      }
+      const [project] = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${thread?.projectId ?? task.projectId} AND deleted_at IS NULL
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => []),
+      );
+      const root = project?.workspace_root;
+      if (!root) return "Could not find the project folder for the gate script.";
+      const worktreePath =
+        thread !== null
+          ? thread.worktreePath
+          : task.workspaceStrategy.type === "existing_worktree"
+            ? task.workspaceStrategy.worktreePath
+            : null;
+      const cwd = worktreePath ?? root;
+      const shell = (yield* HostProcess.isWindows)
+        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+        : { command: "/bin/sh", args: ["-c", script] };
+      const runIn = (folder: string) =>
+        processRunner.value.run({
+          ...shell,
+          cwd: folder,
+          timeout: GATE_TIMEOUT,
+          timeoutBehavior: "timedOutResult",
+          maxOutputBytes: 4096,
+          outputMode: "truncate",
+        });
+      const result = yield* runIn(cwd).pipe(
+        // Storage cleanup removes a thread's worktree but keeps its path; only the run recreates it.
+        Effect.catchTags({
+          ProcessSpawnError: (error) =>
+            thread !== null &&
+            root !== cwd &&
+            PlatformError.isPlatformError(error.cause) &&
+            error.cause.reason._tag === "NotFound"
+              ? runIn(root)
+              : Effect.fail(error),
+        }),
+        Effect.result,
+      );
+      if (Result.isFailure(result)) return `Gate script could not run: ${result.failure.message}`;
+      if (result.success.timedOut) return `Gate script timed out after ${GATE_TIMEOUT}.`;
+      return result.success.code === 0 ? "passed" : "skipped";
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1107,6 +1191,20 @@ export const layer = Layer.effect(
                   ? "The task was paused before this delivery ran."
                   : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
+        }
+        if (trigger === "scheduled" && active.gateScript !== undefined) {
+          const gate = yield* checkGate(active, active.gateScript);
+          if (gate !== "passed") {
+            yield* rescheduleMissedRun(
+              active,
+              yield* localNow,
+              gate === "skipped" ? undefined : `Gate script failed: ${gate}`,
+            );
+            return { task: active, threadId: null };
+          }
+          if ((yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
+            return { task: active, threadId: null };
+          }
         }
 
         if (webhook === undefined) {
@@ -1373,7 +1471,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       runError?: string,
     ) {
-      const next = nextRunAt(task, now);
+      const next = nextRunAt(task, now, true);
       yield* Effect.logInfo("Skipping missed schedule task run", {
         taskId: task.id,
         missedRunAt: task.nextRunAt,
@@ -1383,8 +1481,10 @@ export const layer = Layer.effect(
         UPDATE scheduled_tasks
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
+            ${task.schedule.type === "once" ? sql`, enabled = 0` : sql``}
             ${runError === undefined ? sql`` : sql`, last_run_status = 'failed', last_run_error = ${runError}`}
         WHERE task_id = ${task.id}
+          AND created_at = ${task.createdAt} AND updated_at = ${task.updatedAt} AND enabled = 1
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
         RETURNING task_id
@@ -1628,7 +1728,7 @@ export const layer = Layer.effect(
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (input, authority) {
       const now = yield* localNow;
       const uuid =
         input.commandId === undefined
@@ -1649,6 +1749,16 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      if (
+        authority !== "operator" &&
+        (input.gateScript !== undefined || existingTask?.gateScript !== undefined)
+      ) {
+        return yield* taskError("Only an operator can edit a scheduled task with a gate script.", {
+          taskId: id,
+        });
+      }
+      const gateScript =
+        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1713,42 +1823,39 @@ export const layer = Layer.effect(
           DateTime.toEpochMillis(runAt.value) > DateTime.toEpochMillis(now) ? runAt.value : now,
         );
       }
-      const webhook =
-        input.schedule.type === "webhook"
-          ? yield* Effect.gen(function* () {
-              const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
-              const token = existing?.token ?? (yield* newWebhookToken);
-              const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
-              // A secretRef is a value the user entered for an agent; this
-              // save consumes it, so it cannot be used again. A replay of a
-              // save that already used it keeps the secret that save stored.
-              const replay = input.commandId !== undefined && existing?.secret != null;
-              const fromRef =
-                signature?.secretRef === undefined
-                  ? undefined
-                  : yield* secretRequests
-                      .consume({ ref: signature.secretRef, projectId: input.projectId })
-                      .pipe(
-                        Effect.catch((error) =>
-                          replay
-                            ? Effect.void
-                            : Effect.fail(taskError(error.message, { taskId: id })),
-                        ),
-                      );
-              // A ref, when given, is the only source: a plain secret sent
-              // alongside it must not replace what a replayed save stored.
-              const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-              const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
-              const secretChanged =
-                signature == null || provided !== undefined || existing === null;
-              if (signature != null && secret === null) {
-                return yield* taskError("A webhook signature check needs a signing secret.", {
-                  taskId: id,
-                });
-              }
-              return { token, secret, secretChanged };
-            })
-          : { token: null, secret: null, secretChanged: true };
+      let webhook;
+      if (input.schedule.type === "webhook") {
+        const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
+        const token = existing?.token ?? (yield* newWebhookToken);
+        const signature = input.schedule.signature;
+        // A secretRef is a value the user entered for an agent; this
+        // save consumes it, so it cannot be used again. A replay of a
+        // save that already used it keeps the secret that save stored.
+        const replay = input.commandId !== undefined && existing?.secret != null;
+        const fromRef =
+          signature?.secretRef === undefined
+            ? undefined
+            : yield* secretRequests
+                .consume({ ref: signature.secretRef, projectId: input.projectId })
+                .pipe(
+                  Effect.catch((error) =>
+                    replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
+                  ),
+                );
+        // A ref, when given, is the only source: a plain secret sent
+        // alongside it must not replace what a replayed save stored.
+        const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
+        const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
+        const secretChanged = signature == null || provided !== undefined || existing === null;
+        if (signature != null && secret === null) {
+          return yield* taskError("A webhook signature check needs a signing secret.", {
+            taskId: id,
+          });
+        }
+        webhook = { token, secret, secretChanged };
+      } else {
+        webhook = { token: null, secret: null, secretChanged: true };
+      }
       const workspaceStrategy = yield* resolveWorkspaceStrategy(
         input.projectId,
         input.workspaceStrategy,
@@ -1781,10 +1888,13 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...(gateScript == null ? {} : { gateScript }),
       };
       yield* saveTask(
         task,
         input.requireExisting === true,
+        authority === "operator",
+        input.gateScript !== undefined,
         webhook,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
       );

@@ -16,8 +16,9 @@ export function verifyWebhookSignature(input: {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Uint8Array;
 }): boolean {
-  const received = input.headers[input.signature.header.toLowerCase()];
-  if (received === undefined) return false;
+  const header = input.signature.header.toLowerCase();
+  const received = Object.hasOwn(input.headers, header) ? input.headers[header] : undefined;
+  if (typeof received !== "string") return false;
   const value = received.trim();
   const prefix = input.signature.prefix;
   if (prefix !== "" && !value.toLowerCase().startsWith(prefix.toLowerCase())) return false;
