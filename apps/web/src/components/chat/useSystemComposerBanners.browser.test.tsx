@@ -56,7 +56,7 @@ it("does not mislabel the initial connection as an unavailable server", async ()
   await using screen = await render(<Harness phase="connecting" />, { router: false });
   await expect.element(screen.getByText("Connecting to the server...")).toBeVisible();
   expect(screen.container.querySelector("section")?.dataset.variant).toBe("info");
-  expect(screen.container.querySelector("button")).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Reconnect" })).toBeDisabled();
 });
 
 it("localizes automatic reconnection, exposes the failure and retries the right environment", async () => {

@@ -58,7 +58,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               void retry(environmentId);
             }}
           >
-            {t(reconnecting ? "Retry now" : "Reconnect")}
+            {t("Reconnect")}
           </Button>
         </>
       ),
