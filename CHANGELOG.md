@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.89 — 2026-12-11
+
+- Scheduled tasks: support operator-configured gate scripts (`gateScript`) with Migration 119 and `terminal:operate` authorization, so zero-token checks decide whether a scheduled run starts an agent turn.
+- Git and attachments: serialize manual and automatic pulls per checkout, omit binary file contents and line counts from diffs/checkpoints, keep streaming unclosed bracket math from crashing, and improve EPUB/PPTX/OpenDocument text extraction.
+- Web UI and terminal: improve terminal link recognition for quoted names, apostrophes, dashes, and nested paths under the pointer; preserve Markdown when copying rendered content; move Suggest next prompt to Settings > Threads and improve Settings search, project icon picker, project actions scope wording, and queued-edit question attachment capacity.
+- Providers and orchestration: gate Antigravity account email on usage access, scrub AppImage runtime variables from provider updaters, redact malformed Claude gateway settings errors, and port Story test infrastructure and Effect lint rules.
+
 ## 0.2.88 — 2026-12-10
 
 - Files with names ending in a colon and digits open correctly from file previews, commit dialogs and diffs.
