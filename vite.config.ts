@@ -150,22 +150,11 @@ export default defineConfig({
       "t3code/no-real-time-wait-in-tests": "error",
       "t3code/no-wall-clock-in-tests": "error",
       "t3code/no-test-timeout-or-unreasoned-skip": "error",
+      "t3code/no-unbounded-retry": "error",
+      "t3code/prefer-redacted-config": "error",
+      "t3code/require-error-cause": "error",
     },
     overrides: [
-      {
-        files: [
-          "apps/desktop/**",
-          "apps/mobile/**",
-          "apps/web/**",
-          "scripts/**",
-          "oxlint-plugin-t3code/**",
-        ],
-        rules: {
-          "t3code/no-unbounded-retry": "error",
-          "t3code/prefer-redacted-config": "error",
-          "t3code/require-error-cause": "error",
-        },
-      },
       {
         files: [
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",

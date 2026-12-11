@@ -277,8 +277,7 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
       layerThreadManagementProvided,
       layerCommandReceiptStoreProvided,
       IdAllocator.layer,
-      ProjectionStore.layer,
-    ).pipe(Layer.provideMerge(layerProjectService)),
+    ).pipe(Layer.provideMerge(ProjectionStore.layer), Layer.provideMerge(layerProjectService)),
   ),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(

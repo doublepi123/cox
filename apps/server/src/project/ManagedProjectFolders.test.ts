@@ -235,9 +235,7 @@ it.effect("returns no scratch root after five failed Git retries", () => {
   return withScratch(
     () =>
       Effect.gen(function* () {
-        checkSignals = yield* Effect.all(
-          Array.from({ length: 7 }, () => Deferred.make<void>()),
-        );
+        checkSignals = yield* Effect.all(Array.from({ length: 7 }, () => Deferred.make<void>()));
         const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
         assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
         yield* Deferred.await(checkSignals[0]!);

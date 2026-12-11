@@ -765,8 +765,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           ),
           Effect.onError((cause) =>
             SubscriptionRef.update(state, (value) => {
-              if (value.operationId !== operationId || value.phase === "succeeded")
-                return value;
+              if (value.operationId !== operationId || value.phase === "succeeded") return value;
               const error = Cause.findErrorOption(cause);
               const cancelled = Cause.hasInterruptsOnly(cause);
               return {

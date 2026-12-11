@@ -267,8 +267,7 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
     }).pipe(Effect.provide(gatedLayer));
   }).pipe(
     Effect.scoped,
-    Effect.provide(SqlitePersistence.layerMemory),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(SqlitePersistence.layerMemory.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 );
 

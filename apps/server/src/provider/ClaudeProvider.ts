@@ -50,7 +50,11 @@ import {
   makeClaudeEnvironment,
 } from "./Drivers/ClaudeHome.ts";
 import { materializeClaudeGatewaySettings } from "./ClaudeGatewaySettings.ts";
-import { discoverClaudeSkills, readClaudeSettingsBaseUrl, readClaudeSettingsEnv } from "./Drivers/ClaudeSkills.ts";
+import {
+  discoverClaudeSkills,
+  readClaudeSettingsBaseUrl,
+  readClaudeSettingsEnv,
+} from "./Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
@@ -277,9 +281,7 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
   claudeSettings: ClaudeSettings,
 ): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
-  const value =
-    parseCliArgs(claudeSettings.launchArgs).flags.settings?.trim() ??
-    "";
+  const value = parseCliArgs(claudeSettings.launchArgs).flags.settings?.trim() ?? "";
   const machineWide =
     value.startsWith("{") ||
     (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)));
@@ -516,9 +518,10 @@ const probeClaudeCapabilities = (
         const usageResult = includeUsage
           ? yield* Effect.tryPromise({
               try: () =>
-                q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
-              catch: (cause) =>
-                new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
+                q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+                  skipBehaviors: true,
+                }),
+              catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
             }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
           : undefined;
         const usage =

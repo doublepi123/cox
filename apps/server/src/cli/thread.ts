@@ -779,8 +779,8 @@ const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
-    Effect.mapError((cause) =>
-      new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
     ),
   );
 
@@ -878,9 +878,7 @@ const threadStartCommand = Command.make("start", {
       }
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
-        Effect.mapError(
-          (cause) => new ThreadUsageError({ detail: "The title is empty.", cause }),
-        ),
+        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
       );
       yield* withThreadTools(
         flags,

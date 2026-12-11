@@ -127,7 +127,9 @@ function layerTestFor(state: {
     ),
     Layer.provide(
       Layer.mock(GitWorkflowService.GitWorkflowService)({
-        ...(state.autoPullDefaultBranch ? { autoPullDefaultBranch: state.autoPullDefaultBranch } : {}),
+        ...(state.autoPullDefaultBranch
+          ? { autoPullDefaultBranch: state.autoPullDefaultBranch }
+          : {}),
         localStatus: (_input, options) =>
           Effect.suspend(() => {
             state.localStatusCalls += 1;
