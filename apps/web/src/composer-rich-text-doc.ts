@@ -929,7 +929,13 @@ export function buildTiptapContent(
   const atomSources: string[] = [];
   const literal = value.slice(0, options?.literalLength ?? 0);
   const remainder = value.slice(literal.length);
-  const formulas = composerMathRanges(remainder);
+  // A ```math fence is a code block when block syntax is on; leave it to the fence loop.
+  const formulas = composerMathRanges(remainder).filter((formula) => {
+    const start = literal.length + formula.start;
+    if (!blockSyntax || (start > 0 && value[start - 1] !== "\n")) return true;
+    const lineEnd = remainder.indexOf("\n", formula.start);
+    return !parseOpeningFence(remainder.slice(formula.start, lineEnd < 0 ? undefined : lineEnd));
+  });
   let offset = 0;
   const chunks: Array<{ text: string } | { source: string }> = [];
   for (const formula of formulas) {
@@ -1672,7 +1678,14 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
   let depth = $from.sharedDepth(to);
   let content: Fragment | ProseMirrorNode = slice.content;
   if (slice.content.firstChild?.isInline) {
-    content = doc.type.schema.nodes.paragraph!.create(null, slice.content);
+    const shared = $from.node(depth);
+    content =
+      shared.type.name === "codeBlock" &&
+      shared.attrs.language === "math" &&
+      from === $from.start(depth) &&
+      to === $from.end(depth)
+        ? shared
+        : doc.type.schema.nodes.paragraph!.create(null, slice.content);
   } else {
     while (depth > 0) {
       const shared = $from.node(depth);

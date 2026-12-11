@@ -46,6 +46,7 @@ class FakeText {
 
 class FakeElement {
   readonly nodeType = ELEMENT_NODE;
+  nextSibling: FakeElement | FakeText | null = null;
   checked = false;
   readonly childNodes: Array<FakeElement | FakeText> = [];
   readonly classList = {
@@ -71,6 +72,11 @@ class FakeElement {
   }
 
   append(...children: Array<FakeElement | FakeText>): this {
+    const previous = this.childNodes.at(-1);
+    if (previous instanceof FakeElement) previous.nextSibling = children[0] ?? null;
+    children.forEach((child, index) => {
+      if (child instanceof FakeElement) child.nextSibling = children[index + 1] ?? null;
+    });
     this.childNodes.push(...children);
     return this;
   }
@@ -164,6 +170,55 @@ function renderedCodeBlock(lines: ReadonlyArray<string>): FakeElement {
 }
 
 describe("serializeRenderedMarkdownFragment", () => {
+  it("keeps an exclamation before a copied file chip as prose", () => {
+    const chip = new FakeElement("BUTTON", [], {
+      "data-markdown-copy": "[file](src/file.ts)",
+    }).append(new FakeText("file"));
+    const paragraph = new FakeElement("P").append(new FakeText("Look!"), chip);
+    const pasted = readUserBack(serializeRenderedMarkdownFragment(asNode(paragraph)));
+    expect(elementsOf(pasted).map((child) => [child.tagName, child.properties.href])).toEqual([
+      ["a", "src/file.ts"],
+    ]);
+    expect(textOf(pasted)).toBe("Look!file");
+  });
+
+  it.each(["Setup", "#setup"])("retains a same-message heading link labelled %s", (label) => {
+    const anchor = new FakeElement("A", [], { href: "#setup" }).append(new FakeText(label));
+    const paragraph = readUserBack(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(anchor))),
+    );
+    expect(elementsOf(paragraph)[0]?.properties.href).toBe("#setup");
+    expect(textOf(paragraph)).toBe(label);
+  });
+
+  it.each([
+    "Wrap formulas in $...$ to render them",
+    "Expand $HOME/$USER first",
+    "Café 🙂 costs $a$ or $b$",
+    "C:\\work\\file$a$.txt",
+    "$x C:\\a\\b$ and $y$",
+  ])("copies literal dollar signs that do not read back as math: %s", (value) => {
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    for (const math of [true, false]) {
+      expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
+    }
+  });
+
+  it("keeps a copied bare URL separate from a following wildcard", () => {
+    const url = "https://example.com/api/";
+    const anchor = new FakeElement("A", [], { href: url }).append(new FakeText(url));
+    const container = new FakeElement("DIV").append(
+      new FakeText("CORS allows "),
+      anchor,
+      new FakeText("* only"),
+    );
+
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(elementsOf(paragraph)[0]?.properties.href).toBe(url);
+    expect(textOf(paragraph)).toBe(`CORS allows ${url}* only`);
+  });
+
   it.each(["Type &copy; for the sign", "Use &#35; or &amp; here"])(
     "copies a literal character reference that the chat shows as text: %s",
     (value) => {
@@ -879,6 +934,23 @@ describe("copying a table as CSV", () => {
 
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
       'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"',
+    );
+  });
+
+  it("keeps each column's left, centre and right alignment in copied Markdown", () => {
+    // The chat renders a GFM column alignment as the cell's text-align style.
+    const th = (value: string, textAlign: string) =>
+      Object.assign(new FakeElement("TH").append(new FakeText(value)), { style: { textAlign } });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(th("الاسم", "left"), th("الوسط", "center"), th("المجموع", "right"), th("ملاحظة", "")),
+      ),
+      new FakeElement("TBODY").append(row(td(new FakeText("أحمد")), td(new FakeText("نعم")))),
+    );
+
+    // An RTL table moves an unmarked column to the right, so an explicit left must survive.
+    expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
+      "| :--- | :---: | ---: | --- |",
     );
   });
 
