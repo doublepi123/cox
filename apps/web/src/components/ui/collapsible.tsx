@@ -26,7 +26,7 @@ const collapsibleTriggerVariants = {
   "review-summary":
     "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
   "review-preview":
-    "mt-2 block w-full truncate text-left text-xs text-muted-foreground hover:text-foreground",
+    "mt-2 block w-full truncate text-start text-xs text-muted-foreground hover:text-foreground",
   "review-heading":
     "flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground",
   "settings-outside":

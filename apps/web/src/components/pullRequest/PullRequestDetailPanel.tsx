@@ -115,6 +115,7 @@ import {
 } from "./usePullRequestDetail";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import {
+  PullRequestApproveAction,
   PullRequestApproveWorkflowsButton,
   PullRequestCheckoutMenu,
   PullRequestPrimaryAction,
@@ -161,6 +162,7 @@ import {
   pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
+  resolvePullRequestViewerReview,
   allowedPullRequestMergeMethods,
   allowsSinglePullRequestMerge,
   canDeletePullRequestBranch,
@@ -1466,12 +1468,25 @@ export function PullRequestDetailPanel({
     : detail
       ? summarizePullRequestChecks(detail.checks)
       : null;
+  const reviewOutcomes =
+    detail && activity !== null && !detail.commentsTruncated
+      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits)
+      : null;
+  const viewerReview =
+    detail && reviewOutcomes !== null && !hostClient?.omitsReviewVerdicts
+      ? resolvePullRequestViewerReview({
+          viewer: detail.viewer,
+          author: detail.author,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          canApprove:
+            detail.capabilities.review.verdicts.includes("approve") &&
+            detail.viewerPermissions.verdicts.includes("approve"),
+          outcomes: reviewOutcomes,
+        })
+      : null;
   const approvalCount =
-    detail && !detail.commentsTruncated
-      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits).filter(
-          (entry) => entry.outcome === "approved" && !entry.stale,
-        ).length
-      : 0;
+    reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
 
   const checkoutControl =
     context === "page" ? (
@@ -1605,6 +1620,23 @@ export function PullRequestDetailPanel({
                       refreshDetail();
                       onActed?.();
                     }}
+                  />
+                ) : null}
+                {viewerReview !== null ? (
+                  <PullRequestApproveAction
+                    key={pullRequestKey}
+                    environmentId={environmentId}
+                    reference={reference}
+                    pullRequestKey={pullRequestKey}
+                    headSha={shownHeadSha}
+                    viewerReview={viewerReview}
+                    emphasized={
+                      !stackOwnsMerge &&
+                      primaryAction !== "merge" &&
+                      primaryAction !== "enable-auto-merge"
+                    }
+                    onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
+                    onApproved={refreshDetail}
                   />
                 ) : null}
                 <PullRequestPrimaryAction

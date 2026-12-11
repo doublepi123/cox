@@ -1,6 +1,7 @@
 import {
   pullRequestLinkedCommentExcerpt,
   samePullRequestReadExceptStamps,
+  visibleBody,
 } from "./pullRequestDetail.logic";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
@@ -51,6 +52,7 @@ import {
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
   latestPullRequestReviewOutcomes,
+  resolvePullRequestViewerReview,
   newestPullRequestCommitAt,
   mergePullRequestThreadComments,
   orderPullRequestComments,
@@ -272,6 +274,41 @@ describe("review verdicts", () => {
     ]);
   });
 
+  it("offers approval only to an eligible viewer without a current approval", () => {
+    const reviewer: PullRequestComment = {
+      ...TIMELINE_SOURCE.comments[0]!,
+      id: "viewer-review",
+      kind: "review",
+      author: { login: "octocat", name: null, avatarUrl: null },
+      reviewState: "APPROVED",
+      createdAt: "2026-07-04T00:00:00Z",
+    };
+    const outcomes = latestPullRequestReviewOutcomes([reviewer]);
+    const input = {
+      viewer: "OCTOCAT",
+      author: { login: "maintainer", name: null, avatarUrl: null },
+      state: "open" as const,
+      isDraft: false,
+      canApprove: true,
+      outcomes,
+    };
+    expect(resolvePullRequestViewerReview(input)).toBe("approved");
+    expect(
+      resolvePullRequestViewerReview({ ...input, author: { ...input.author, login: "octocat" } }),
+    ).toBeNull();
+    expect(resolvePullRequestViewerReview({ ...input, state: "closed" })).toBeNull();
+    expect(resolvePullRequestViewerReview({ ...input, canApprove: false })).toBeNull();
+    expect(
+      resolvePullRequestViewerReview({
+        ...input,
+        outcomes: latestPullRequestReviewOutcomes(
+          [reviewer],
+          [{ oid: "new", messageHeadline: "new changes", committedDate: "2026-07-05T00:00:00Z" }],
+        ),
+      }),
+    ).toBe("approve");
+  });
+
   it("calls a verdict stale once commits land after it, and current before that", () => {
     const commits = [
       { oid: "c0ffee", messageHeadline: "later work", committedDate: "2026-07-05T00:00:00Z" },
@@ -456,6 +493,11 @@ describe("pull request timeline", () => {
       ["event", "1baf7bdcafe"],
       ["event", "created"],
     ]);
+  });
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 

@@ -16,6 +16,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 
 import { Button } from "../ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -141,7 +142,12 @@ export function PendingReviewCommentCard({
           </Button>
         </span>
       </div>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+      <p
+        className="mt-2 whitespace-pre-wrap leading-relaxed"
+        dir={markdownProseDirection(comment.body)}
+      >
+        {comment.body}
+      </p>
     </div>
   );
 }

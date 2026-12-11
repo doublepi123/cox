@@ -9,12 +9,14 @@ import {
   applyPreviewServerEvent,
   applyPreviewServerSnapshot,
   readThreadPreviewState,
+  setActivePreviewTab,
   reconcilePreviewServerSessions,
 } from "../../previewStateStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   floatPanelSurfaceOnClose,
   followPreviewSessions,
+  panelBrowserTabId,
   revealServerTabs,
   startAgentOpenedPreviews,
 } from "./agentOpenedPreviews";
@@ -156,6 +158,21 @@ describe("followPreviewSessions", () => {
     expect(miniPlayerSource()).toBeUndefined();
   });
 
+  it("chooses a visible panel tab when the active preview is an agent background tab", () => {
+    setup();
+    const sessions = [snapshot("tab_a"), snapshot("tab_b"), snapshot("tab_agent", false)];
+    const pick = (activeTabId: string, panelTabId: string | null, closing: string[] = []) =>
+      panelBrowserTabId(
+        { ...previewState(sessions), activeTabId, closingTabIds: new Set(closing) },
+        panelTabId,
+      );
+    expect(pick("tab_agent", "tab_a")).toBe("tab_a");
+    expect(pick("tab_agent", null)).toBe("tab_b");
+    expect(pick("tab_agent", null, ["tab_b"])).toBe("tab_a");
+    expect(pick("tab_agent", null, ["tab_a", "tab_b"])).toBeNull();
+    expect(pick("tab_a", "tab_b")).toBe("tab_a");
+  });
+
   it("ends the float of a tab the open panel falls back to when its tab closes", () => {
     setup();
     useRightPanelStore.getState().openBrowser(ref, "tab_b");
@@ -243,6 +260,28 @@ describe("startAgentOpenedPreviews", () => {
     expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
       "browser:tab_a",
     );
+  });
+
+  it("aligns the preview tab with the panel fallback after its active server tab closes", () => {
+    using _following = following();
+    const tabA = serverTab({ tabId: "tab_a", updatedAt: "2026-01-01T00:00:00.000Z" });
+    const tabB = serverTab({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:02.000Z" });
+    const tabC = serverTab({ tabId: "tab_c", updatedAt: "2026-01-01T00:00:01.000Z" });
+    reconcilePreviewServerSessions(ref, { sessions: [tabA, tabB, tabC], serverEpoch, revision: 1 });
+    useRightPanelStore.getState().openBrowser(ref, tabC.tabId);
+    setActivePreviewTab(ref, tabC.tabId);
+    applyPreviewServerEvent(ref, {
+      type: "closed",
+      threadId: "thread-1",
+      tabId: tabC.tabId,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      serverEpoch,
+      revision: 2,
+    });
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "browser:tab_a",
+    );
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
   });
 
   it("follows background threads and closes the floating browser when its session ends", () => {

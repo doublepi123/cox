@@ -6,7 +6,20 @@ import { setLanguagePreference } from "~/i18n";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
-import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { Collapsible, CollapsibleTrigger } from "../ui/collapsible";
+import "~/index.css";
+
+it("sets RTL direction on a pending review comment", async () => {
+  const body = "שלום review";
+  await using screen = await render(
+    <PendingReviewCommentCard
+      comment={{ id: "pending", path: "a.ts", position: { kind: "added", newLine: 1 }, body }}
+      onRemove={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText(body)).toHaveAttribute("dir", "rtl");
+});
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -25,6 +38,20 @@ const thread: PullRequestReviewThread = {
     },
   ],
 };
+
+it("aligns an RTL review preview with the collapsible primitive", async () => {
+  const body = "שלום review";
+  await using screen = await render(
+    <Collapsible>
+      <CollapsibleTrigger dir="rtl" variant="review-preview">
+        {body}
+      </CollapsibleTrigger>
+    </Collapsible>,
+  );
+  const trigger = screen.getByRole("button", { name: body });
+  expect(trigger.element().getAttribute("dir")).toBe("rtl");
+  expect(getComputedStyle(trigger.element()).textAlign).toBe("start");
+});
 
 it("leaves IME keys in a review reply to the composition", async () => {
   const onReply = vi.fn(async () => true);

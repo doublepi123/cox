@@ -40,6 +40,7 @@ import { observeResize } from "~/lib/observeResize";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -341,6 +342,7 @@ function CollapsedComment({
           <CommentLocation comment={comment} thread={thread} />
           {!open && body ? (
             <CollapsibleTrigger
+              dir={markdownProseDirection(body)}
               variant="review-preview"
               onClick={() => statusTriggerRef.current?.focus({ preventScroll: true })}
             >

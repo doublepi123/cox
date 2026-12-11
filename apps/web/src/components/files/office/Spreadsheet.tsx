@@ -19,6 +19,7 @@ import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./s
 import {
   coverMerges,
   contains,
+  extendSelection,
   lastCell,
   selectCell,
   settleMerges,
@@ -277,6 +278,7 @@ function SpreadsheetGrid(props: {
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const at = (cell: { row: number; col: number }) =>
       selectCell(cell, layout.merges, layout.hidden);
+    const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
       raf = requestAnimationFrame(() => {
@@ -470,6 +472,12 @@ function SpreadsheetGrid(props: {
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      const rect = target.getBoundingClientRect();
+      if (
+        event.clientX >= rect.left + root.clientWidth ||
+        event.clientY >= rect.top + root.clientHeight
+      )
+        return;
       const found = hit(event);
       if (!found) return;
       root.focus({ preventScroll: true });
@@ -490,14 +498,14 @@ function SpreadsheetGrid(props: {
           anchor: { row: lastCell.row, col: found.cell.col },
           focus: { row: 0, col: found.cell.col },
         });
-      else select(event.shiftKey ? extendTo(selection, found.cell) : at(found.cell));
+      else select(event.shiftKey ? extend(selection, found.cell) : at(found.cell));
     };
     const pointerMove = (event: PointerEvent) => {
       if (!drag) return;
       const found = hit(event);
       if (found && header !== "all")
         select(
-          extendTo(selection, {
+          (header ? extendTo : extend)(selection, {
             row: header === "column" ? 0 : found.cell.row,
             col: header === "row" ? 0 : found.cell.col,
           }),
@@ -506,9 +514,10 @@ function SpreadsheetGrid(props: {
     const pointerUp = (event: PointerEvent) => {
       drag = false;
       dragPointerId = undefined;
+      const start = pressed;
+      pressed = undefined;
       const found = hit(event);
-      if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
-        return;
+      if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
       const merge = layout.merges.find((item) => contains(item, found.cell));
       const cell = merge ? { row: merge.top, col: merge.left } : found.cell;
       const list = painted?.frame;

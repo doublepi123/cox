@@ -17,6 +17,7 @@ import { useTranslation } from "~/i18n";
 import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useEnvironmentQuery } from "~/state/query";
+import { textDirection } from "~/textDirection";
 
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -156,7 +157,12 @@ export function PullRequestLinkPreview({
                   {card.title}
                 </p>
                 {excerpt === null ? null : (
-                  <p className="mt-1 break-words text-xs text-muted-foreground">{excerpt}</p>
+                  <p
+                    dir={textDirection(excerpt)}
+                    className="mt-1 break-words text-xs text-muted-foreground"
+                  >
+                    {excerpt}
+                  </p>
                 )}
                 {card.author === undefined ? null : (
                   <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">

@@ -4,13 +4,31 @@ import type {
   EnvironmentId,
   PullRequestAction,
   PullRequestMergeMethod,
+  PullRequestRef,
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, GitBranchIcon, PlayIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  MessageSquareIcon,
+  PlayIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
 import { cn } from "~/lib/utils";
+import { readableFailure } from "./pullRequestDetail.logic";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
+import { toastManager } from "../ui/toast";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -447,6 +465,120 @@ export function PullRequestApproveWorkflowsButton({
             ? "Confirm approve?"
             : "Approve workflows to run"
       }
+    />
+  );
+}
+
+export function PullRequestApproveAction({
+  environmentId,
+  reference,
+  pullRequestKey,
+  headSha,
+  viewerReview,
+  emphasized,
+  onFinishReview,
+  onApproved,
+}: {
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+  pullRequestKey: string;
+  headSha: string | undefined;
+  viewerReview: "approve" | "approved";
+  emphasized: boolean;
+  onFinishReview: () => void;
+  onApproved: () => void;
+}) {
+  const { t } = useTranslation();
+  const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const [pending, setPending] = useState(false);
+  const [approvedFor, setApprovedFor] = useState<{ headSha: string | undefined } | null>(null);
+  const pendingComments = usePendingReviewComments(reference);
+  const reviewKey = pullRequestReviewKey(reference);
+  const summaryStarted = usePullRequestReviewStore(
+    (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
+  );
+  const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
+    reportFailure: false,
+  });
+  const variant = emphasized ? "default" : "outline";
+  if (pendingComments.length > 0 || summaryStarted)
+    return (
+      <SharedTooltipTrigger
+        render={
+          <span className="inline-flex shrink-0">
+            <Button size="xs" variant={variant} onClick={onFinishReview}>
+              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <span className="@max-[30rem]/pr-header:sr-only">{t("Finish review")}</span>
+            </Button>
+          </span>
+        }
+        side="top"
+        label={t("Finish review")}
+      />
+    );
+  const label = t("Approved");
+  if (viewerReview === "approved" || (approvedFor !== null && approvedFor.headSha === headSha))
+    return (
+      <SharedTooltipTrigger
+        render={
+          <Badge size="control" variant="success" role="img" aria-label={label}>
+            <CheckIcon aria-hidden className="size-3.5" />
+            <span className="@max-[30rem]/pr-header:hidden">{label}</span>
+          </Badge>
+        }
+        side="top"
+        label={label}
+      />
+    );
+  const armed = inlineConfirm.isArmed("approve-review");
+  const buttonLabel = pending ? t("Approving...") : armed ? t("Confirm approve?") : t("Approve");
+  const approve = async () => {
+    if (pending) return;
+    setPending(true);
+    const result = await submitReview({
+      environmentId,
+      input: {
+        ...reference,
+        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
+        verdict: "approve",
+        body: "",
+        comments: [],
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: t("The review could not be submitted"),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          t("Something went wrong. Try again."),
+        ),
+      });
+      return;
+    }
+    setApprovedFor({ headSha });
+    toastManager.add({ type: "success", title: t("Pull request approved") });
+    onApproved();
+  };
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex shrink-0">
+          <Button
+            size="xs"
+            variant={variant}
+            disabled={pending}
+            {...inlineConfirm.props("approve-review", () => void approve())}
+            aria-label={buttonLabel}
+          >
+            <CheckIcon aria-hidden className="size-3.5" />
+            <span className="@max-[30rem]/pr-header:hidden">{buttonLabel}</span>
+          </Button>
+        </span>
+      }
+      side="top"
+      label={buttonLabel}
     />
   );
 }
