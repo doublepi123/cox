@@ -64,9 +64,6 @@ const resolveInstance = (
     ),
   );
 
-// Review guides investigate the checkout read-only; the other drivers reject that request.
-const INVESTIGATING_DRIVERS = new Set(["codex", "claudeAgent"]);
-
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -81,11 +78,12 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
-    const snapshots = yield* registry.listInstances.pipe(
-      Effect.flatMap((instances) =>
-        Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
-      ),
-    );
+    const instances = yield* registry.listInstances;
+    const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
+    const investigates = (instanceId: string) =>
+      instances.some(
+        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
+      );
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
         (cause) =>
@@ -136,7 +134,7 @@ export const make = Effect.gen(function* () {
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings,
-          (instanceId, driver, candidate) => {
+          (instanceId, _driver, candidate) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance
@@ -151,7 +149,7 @@ export const make = Effect.gen(function* () {
               isProviderTextGenerationCapable(provider) &&
               provider.models.find((model) => model.slug === candidate.model)
                 ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
+              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
               !exhaustedUsageWindow(provider, now, candidate.model)
             );
           },

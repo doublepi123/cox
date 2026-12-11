@@ -1279,8 +1279,12 @@ export const make = Effect.gen(function* () {
       yield* request.json.pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(16 * 1024 * 1024)),
         Effect.mapError(
-          () =>
-            new ModelServiceError({ detail: "Invalid model service request body.", status: 400 }),
+          (cause) =>
+            new ModelServiceError({
+              detail: "Invalid model service request body.",
+              status: 400,
+              cause,
+            }),
         ),
       ),
     );

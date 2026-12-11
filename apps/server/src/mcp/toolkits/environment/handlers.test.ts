@@ -318,6 +318,26 @@ it.effect("cox_mcp_server_update with projectId switches the environment's serve
   );
 });
 
+it("truncates writing-style instructions at a whole grapheme", () => {
+  const view = (customInstructions: string) =>
+    EnvironmentHandlers.preferences({
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        customInstructions,
+      },
+    }).sourceControlWritingStyle;
+
+  expect(view(`${"a".repeat(3999)}🇺🇸`)).toMatchObject({
+    customInstructions: "a".repeat(3999),
+    truncated: true,
+  });
+  expect(view(`${"a".repeat(3999)}ကါ`)).toMatchObject({
+    customInstructions: "a".repeat(3999),
+    truncated: true,
+  });
+});
+
 it.effect("cox_environment_read tells agents how loaded the machine is", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;

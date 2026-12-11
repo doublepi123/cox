@@ -45,10 +45,11 @@ export const layer = McpToolAccess.toLayer(LocalFeedbackToolkit, {
         process.env.USER ?? process.env.USERNAME ?? "",
       ]).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new OrchestratorMcpFailure({
               code: "orchestration_error",
               message: "Could not save the local Cox feedback report.",
+              cause,
             }),
         ),
       );

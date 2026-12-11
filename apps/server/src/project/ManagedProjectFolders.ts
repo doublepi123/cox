@@ -98,7 +98,7 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
-    /** Like scratchRoot, but waits out failed Git checks until Git answers. */
+    /** Like scratchRoot, but retries failed Git checks five times with backoff. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
@@ -242,7 +242,7 @@ const make = Effect.gen(function* () {
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
   ) {
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 1; attempt <= MAX_NAMED_FOLDER_ATTEMPTS; attempt++) {
       const folder = yield* folderFor(attempt);
       if (Option.isNone(folder)) return folder;
       const claimed = yield* fileSystem.makeDirectory(folder.value).pipe(
@@ -255,6 +255,7 @@ const make = Effect.gen(function* () {
       );
       if (claimed) return folder;
     }
+    return Option.none();
   });
 
   // Scratch inside a checkout would inherit its git status and checkpoints; require a data dir outside work trees.
@@ -277,7 +278,7 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
   );
   const settledScratchRoot = probe.pipe(
-    Effect.retry({ schedule: settledProbeRetry }),
+    Effect.retry({ schedule: settledProbeRetry, times: 5 }),
     Effect.catchCause(handleProbeFailure),
     Effect.onInterrupt(() => invalidate),
   );
@@ -469,7 +470,7 @@ const make = Effect.gen(function* () {
       random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
-    ]).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : removeFolder)));
+    ]).pipe(Effect.onError(() => removeFolder));
     const [commitError, id] = prepared;
     const project = yield* projects
       .create({

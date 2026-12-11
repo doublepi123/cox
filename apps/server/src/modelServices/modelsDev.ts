@@ -282,9 +282,10 @@ export const fetchModelsDevCatalog = Effect.gen(function* () {
   Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
   Effect.timeout("8 seconds"),
   Effect.mapError(
-    () =>
+    (cause) =>
       new ModelServiceError({
         detail: "Could not fetch model metadata from models.dev. Try again later.",
+        cause,
       }),
   ),
 );

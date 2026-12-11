@@ -204,11 +204,12 @@ export const CodexDriver: ProviderDriver<
       codexGatewayRuntime(config, baseEnvironment),
     ).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
             detail: "Invalid gateway API URL.",
+            cause,
           }),
       ),
     );

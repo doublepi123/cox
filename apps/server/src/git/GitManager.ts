@@ -703,7 +703,11 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 
   return {
     subject,
-    body: rest.join("\n").trim(),
+    // Drop blank lines around the body, but keep its first line's indentation (indented code).
+    body: rest
+      .join("\n")
+      .replace(/^(?:[ \t]*\n)+/, "")
+      .trimEnd(),
   };
 }
 
@@ -2098,34 +2102,32 @@ export const make = Effect.gen(function* () {
     preferredRemoteName: string | null,
   ) {
     if (branch.length === 0) return null;
-    return yield* Effect.gen(function* () {
-      const remoteNames = yield* readLookupRemotes(
+    const remoteNames = yield* readLookupRemotes(
+      cwd,
+      "GitManager.findRemoteTrackingRemote.remotes",
+    );
+    if (remoteNames.length === 0) return null;
+    const refs = new Set(
+      (yield* gitCore.execute({
+        operation: "GitManager.findRemoteTrackingRemote.refs",
         cwd,
-        "GitManager.findRemoteTrackingRemote.remotes",
-      );
-      if (remoteNames.length === 0) return null;
-      const refs = new Set(
-        (yield* gitCore.execute({
-          operation: "GitManager.findRemoteTrackingRemote.refs",
-          cwd,
-          args: [
-            "for-each-ref",
-            "--format=%(refname)",
-            ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
-          ],
-          timeoutMs: 5_000,
-        })).stdout
-          .split("\n")
-          .map(trimAsciiWhitespace)
-          .filter((ref) => ref.length > 0),
-      );
-      const matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
-      if (preferredRemoteName !== null && matching.includes(preferredRemoteName)) {
-        return preferredRemoteName;
-      }
-      if (matching.includes("origin")) return "origin";
-      return matching[0] ?? null;
-    });
+        args: [
+          "for-each-ref",
+          "--format=%(refname)",
+          ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
+        ],
+        timeoutMs: 5_000,
+      })).stdout
+        .split("\n")
+        .map(trimAsciiWhitespace)
+        .filter((ref) => ref.length > 0),
+    );
+    const matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
+    if (preferredRemoteName !== null && matching.includes(preferredRemoteName)) {
+      return preferredRemoteName;
+    }
+    if (matching.includes("origin")) return "origin";
+    return matching[0] ?? null;
   });
 
   const findPublishedBranchRemote = Effect.fn("findPublishedBranchRemote")(function* (
@@ -3865,6 +3867,7 @@ export const make = Effect.gen(function* () {
                   operation: "preparePullRequestThread",
                   cwd: worktreePath,
                   detail: "The pull request head could not be resolved for this checkout.",
+                  cause: upstreamLine,
                 });
               }
               const target = yield* gitCore.resolveCommit({

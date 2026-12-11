@@ -210,6 +210,51 @@ it.effect("waits out timed-out Git checks until Git answers", () =>
   }),
 );
 
+it.effect("returns no scratch root after five failed Git retries", () => {
+  let checks = 0;
+  let checkSignals: ReadonlyArray<Deferred.Deferred<void>> = [];
+  const timedOut = Layer.succeed(VcsProcess.VcsProcess, {
+    run: (input) => {
+      const attempt = checks++;
+      return Effect.fail(
+        new VcsProcessTimeoutError({
+          operation: input.operation,
+          command: input.command,
+          cwd: input.cwd,
+          timeoutMs: 5_000,
+        }),
+      ).pipe(
+        Effect.ensuring(
+          checkSignals[attempt] === undefined
+            ? Effect.void
+            : Deferred.succeed(checkSignals[attempt]!, undefined),
+        ),
+      );
+    },
+  });
+  return withScratch(
+    () =>
+      Effect.gen(function* () {
+        checkSignals = yield* Effect.all(
+          Array.from({ length: 7 }, () => Deferred.make<void>()),
+        );
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
+        yield* Deferred.await(checkSignals[0]!);
+        const settled = yield* Effect.forkChild(scratch.settledScratchRoot);
+        for (let attempt = 1; attempt < checkSignals.length; attempt++) {
+          yield* Deferred.await(checkSignals[attempt]!);
+          if (attempt < checkSignals.length - 1) {
+            yield* TestClock.adjust(`${2 ** (attempt - 1)} seconds`);
+          }
+        }
+        assert.isTrue(Option.isNone(yield* Fiber.join(settled)));
+        assert.equal(checks, checkSignals.length);
+      }),
+    { vcsProcess: timedOut },
+  );
+});
+
 it.effect("offers the Scratch folder once a Git check that timed out is asked again", () => {
   let checks = 0;
   return withScratch(

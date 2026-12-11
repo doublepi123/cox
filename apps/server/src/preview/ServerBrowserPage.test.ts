@@ -832,6 +832,7 @@ describe("server browser recording encoder", () => {
         };
       },
       MediaRecorder: StubRecorder,
+      performance: { now: () => 0 },
       document: {
         createElement: () => ({
           width: 8,

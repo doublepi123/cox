@@ -213,12 +213,13 @@ export const makeGatewayModels = Effect.fn("makeGatewayModels")(function* (input
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.timeout("20 seconds"),
     Effect.mapError(
-      () =>
+      (cause) =>
         new ProviderDriverError({
           driver: input.driver,
           instanceId: input.instanceId,
           detail:
             "Could not refresh gateway models. Check the API URL, API key, and gateway model-list support.",
+          cause,
         }),
     ),
     Effect.provideService(HttpClient.HttpClient, http),

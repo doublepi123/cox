@@ -13,6 +13,7 @@ const { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes } =
 
 export class WebPushCryptoError extends Data.TaggedError("WebPushCryptoError")<{
   readonly reason: "keypair" | "subscription" | "payload" | "encryption" | "subject";
+  readonly cause?: unknown;
 }> {}
 
 export type VapidKeyPair = {
@@ -35,7 +36,7 @@ export const getVapidKeyPair = Effect.gen(function* () {
           key.generateKeys();
           return Buffer.from(key.getPrivateKey().toString("hex").padStart(64, "0"), "hex");
         },
-        catch: () => new WebPushCryptoError({ reason: "keypair" }),
+        catch: (cause) => new WebPushCryptoError({ reason: "keypair", cause }),
       }).pipe(
         Effect.flatMap((generated) =>
           store.create(secretName, generated).pipe(
@@ -74,9 +75,15 @@ export const getVapidKeyPair = Effect.gen(function* () {
         }),
       };
     },
-    catch: () => new WebPushCryptoError({ reason: "keypair" }),
+    catch: (cause) => new WebPushCryptoError({ reason: "keypair", cause }),
   });
-}).pipe(Effect.mapError(() => new WebPushCryptoError({ reason: "keypair" })));
+}).pipe(
+  Effect.mapError((cause) =>
+    cause instanceof WebPushCryptoError
+      ? cause
+      : new WebPushCryptoError({ reason: "keypair", cause }),
+  ),
+);
 
 export const createVapidAuthorization = async (
   keys: VapidKeyPair,
