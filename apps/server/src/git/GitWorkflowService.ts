@@ -78,6 +78,13 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly autoPullDefaultBranch: (
+      cwd: string,
+      expectedBranch: string,
+    ) => Effect.Effect<
+      VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
+      GitCommandError
+    >;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -255,6 +262,11 @@ export const make = Effect.gen(function* () {
     );
     return handle;
   });
+
+  const withPullCheckoutLease = <A, E>(operation: string, cwd: string, pull: Effect.Effect<A, E>) =>
+    ensureGitCommand(operation, cwd).pipe(
+      Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
+    );
 
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
@@ -445,10 +457,34 @@ export const make = Effect.gen(function* () {
     invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
     invalidateStatus: gitManager.invalidateStatus,
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
-        Effect.andThen(git.pullCurrentBranch(cwd)),
+      return withPullCheckoutLease(
+        "GitWorkflowService.pullCurrentBranch",
+        cwd,
+        git.pullCurrentBranch(cwd),
       );
     }),
+    autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
+      function (cwd, expectedBranch) {
+        return withPullCheckoutLease(
+          "GitWorkflowService.autoPullDefaultBranch",
+          cwd,
+          Effect.gen(function* () {
+            const local = yield* git.statusDetailsLocal(cwd);
+            if (
+              !local.isRepo ||
+              local.branch !== expectedBranch ||
+              !local.hasUpstream ||
+              local.aheadCount > 0 ||
+              local.behindCount <= 0
+            )
+              return "checkout-changed" as const;
+            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+            return yield* git.pullCurrentBranch(cwd);
+          }),
+        );
+      },
+    ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
         Effect.flatMap((handle) =>
