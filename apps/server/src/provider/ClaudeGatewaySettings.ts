@@ -13,6 +13,7 @@ const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 
 class ClaudeGatewaySettingsError extends Data.TaggedError("ClaudeGatewaySettingsError")<{
   readonly message: string;
+  readonly reason: "settings-format" | "filesystem";
 }> {}
 
 export const materializeClaudeGatewaySettings = Effect.fn("materializeClaudeGatewaySettings")(
@@ -50,6 +51,10 @@ export const materializeClaudeGatewaySettings = Effect.fn("materializeClaudeGate
     return file;
   },
   Effect.mapError(
-    () => new ClaudeGatewaySettingsError({ message: "Failed to prepare Claude gateway settings." }),
+    (cause) =>
+      new ClaudeGatewaySettingsError({
+        message: "Failed to prepare Claude gateway settings.",
+        reason: cause._tag === "SchemaError" ? "settings-format" : "filesystem",
+      }),
   ),
 );

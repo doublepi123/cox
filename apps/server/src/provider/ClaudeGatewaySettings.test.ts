@@ -100,6 +100,7 @@ it.layer(NodeServices.layer)("Claude gateway settings", (it) => {
           file,
         ).pipe(Effect.flip);
         expect(error.message).toBe("Failed to prepare Claude gateway settings.");
+        expect(error.reason).toBe("settings-format");
         expect(String(error)).not.toContain("sensitive-key");
         expect(error).not.toHaveProperty("cause");
       }).pipe(Effect.scoped),
