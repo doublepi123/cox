@@ -1,0 +1,27 @@
+sha	short	date	subject
+36b203b1e2eed3ef84129fd3aa284356dfa32074	36b203b1e2	2026-12-11	fix(markdown): preserve unclosed bracket math during streaming
+a1a0306b21220703a4f91dbdb20068d911db6583	a1a0306b21	2026-12-11	feat(tooling): discover story tests and check Effect usage
+15f5efc753fb5eb2b93e464d594d4c87647fa4bb	15f5efc753	2026-12-11	feat(packages): adapt upstream runtime, provider and protocol updates
+75c8ad18e407956bb1b66b19752eccf5fccfd11c	75c8ad18e4	2026-12-11	fix(antigravity): honor usage access when reporting account identity
+7722e320060d7dc3fc2004e7d16e27dcf4333bb4	7722e32006	2026-12-11	fix(git): serialize manual and automatic pulls per checkout
+99a2108b1cb662f1e196734072b9b188cf698421	99a2108b1c	2026-12-11	feat(scheduling): gate scheduled runs with operator-configured checks
+f9d2ced78ed47191346e1c271caa68f0e9d2a01f	f9d2ced78e	2026-12-11	fix(auth): require terminal access to change scheduled gate scripts
+8dcf1e5649fee5c88ef8bf60803441859301d30f	8dcf1e5649	2026-12-11	fix(git): omit binary contents and line counts from changes
+92a64a72259c42a4960c6ee6262e2a6676e88c93	92a64a7225	2026-12-11	fix(provider): scrub AppImage environment from update commands
+76e04069ce5b4a19e953d640a94ce29dbdf99bcb	76e04069ce	2026-12-11	test(db): verify the scheduled gate migration from version 80
+90d6ef54d860461285acaa74d9624d710032d94e	90d6ef54d8	2026-12-11	feat(orchestration): port runtime and replay behavior with Story coverage
+90d76d67f9c5e441a27fee050527aded31045ece	90d76d67f9	2026-12-11	feat(web): port document previews, terminal links and PR updates
+089f54bfdc078c7436804cb85f6ab08768298ea4	089f54bfdc	2026-12-11	fix(provider): redact gateway settings failures and verify auth guidance
+d86f48af35eed0ed2728589790ee2181d81bd27d	d86f48af35	2026-12-11	test(orchestration): align Grok and MCP replay fixtures with delivery semantics
+5d9b3e8463c309a15b077e0ce5664cfebb6ddb65	5d9b3e8463	2026-12-11	fix(attachments): preserve document text across EPUB and office formats
+df5ee3e6e526cbb349bcf937a66633e32de1e1cb	df5ee3e6e5	2026-12-11	test(git): exercise startup fetch through the real workflow layer
+dee6b17a1d9fb383d241a5995fcb130fb9de7573	dee6b17a1d	2026-12-11	feat(server): integrate audited workspace, scheduling and provider changes
+5c18365473f7f1a5a1557b378e34516611ed4f23	5c18365473	2026-12-11	fix(web): preserve Markdown when copying rendered chat content
+87829e0bc4660a3214f7e42ad76d23fe31183916	87829e0bc4	2026-12-11	fix(tooling): enforce workspace rules and wire layer dependencies
+7e81991ea017fd2357715f894f92a313b8aaf009	7e81991ea0	2026-12-11	fix(git): apply hardened config to review diffs
+7f63c55f3b0d700996e17145b21a23d15610edd8	7f63c55f3b	2026-12-11	feat(settings): improve search, icon selection and prompt suggestions
+83f57bd0e9fd1b1892529da17e28262ec1d3c066	83f57bd0e9	2026-12-11	test(web): exercise preview scroll restoration and pointer controls
+6e934b7629812a2aca1c744a75f84b267a659cee	6e934b7629	2026-12-11	fix(terminal): open quoted paths and resolve nested links under the pointer
+9aedb6bdaa1b0378bd3316ca9eacf34825131453	9aedb6bdaa	2026-12-11	fix(contracts): include optional cause on ModelServiceError and OrchestratorMcpFailure
+1d0411cdffa2f626368db9a49f78d38c87093841	1d0411cdff	2026-12-11	fix(web): keep question options under the attachment limit while editing a queued run
+bec0f738514357008313b64e9504e6b46ee6c2e6	bec0f73851	2026-12-11	feat(web): adapt upstream chat, sidebar, palette, and settings updates to Cox
