@@ -11,6 +11,7 @@ import noLayoutCommandApprovalWrites from "./rules/no-layout-command-approval-wr
 import noLowValueComments from "./rules/no-low-value-comments.ts";
 import noManualMemo from "./rules/no-manual-memo.ts";
 import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-tests.ts";
+import noMockSoupInTests from "./rules/no-mock-soup-in-tests.ts";
 import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noUnreasonedStateSync from "./rules/no-unreasoned-state-sync.ts";
 import noOutsetStateIndicators from "./rules/no-outset-state-indicators.ts";
@@ -21,12 +22,15 @@ import noRealTimeWaitInTests from "./rules/no-real-time-wait-in-tests.ts";
 import noTestInLoop from "./rules/no-test-in-loop.ts";
 import noTestTimeoutOrUnreasonedSkip from "./rules/no-test-timeout-or-unreasoned-skip.ts";
 import noRpcPermissionBypass from "./rules/no-rpc-permission-bypass.ts";
+import noUnboundedRetry from "./rules/no-unbounded-retry.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
+import preferRedactedConfig from "./rules/prefer-redacted-config.ts";
 import requireCenteredScrollGutter from "./rules/require-centered-scroll-gutter.ts";
 import requireDisposableRender from "./rules/require-disposable-render.ts";
+import requireErrorCause from "./rules/require-error-cause.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 
 export default definePlugin({
@@ -45,6 +49,7 @@ export default definePlugin({
     "no-low-value-comments": noLowValueComments,
     "no-manual-effect-runtime-in-tests": noManualEffectRuntimeInTests,
     "no-manual-memo": noManualMemo,
+    "no-mock-soup-in-tests": noMockSoupInTests,
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-unreasoned-state-sync": noUnreasonedStateSync,
     "no-outset-state-indicators": noOutsetStateIndicators,
@@ -55,12 +60,15 @@ export default definePlugin({
     "no-test-in-loop": noTestInLoop,
     "no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkip,
     "no-rpc-permission-bypass": noRpcPermissionBypass,
+    "no-unbounded-retry": noUnboundedRetry,
     "no-unscoped-has": noUnscopedHas,
     "no-wall-clock-in-tests": noWallClockInTests,
     "prefer-catch-tags": preferCatchTags,
     "prefer-effect-fn": preferEffectFn,
+    "prefer-redacted-config": preferRedactedConfig,
     "require-centered-scroll-gutter": requireCenteredScrollGutter,
     "require-disposable-render": requireDisposableRender,
+    "require-error-cause": requireErrorCause,
     "require-suppression-reason": requireSuppressionReason,
   },
 });

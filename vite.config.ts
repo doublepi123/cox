@@ -2,6 +2,7 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const excluded = ["**/.cox/**", "**/node_modules/**", "**/dist/**", "**/.git/**", "**/release/**"];
 const packageProjects = ["apps/server", "apps/web", "packages/client-runtime"];
@@ -18,6 +19,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: excluded,
     hookTimeout: 60_000,
     testTimeout: 60_000,
@@ -150,6 +152,28 @@ export default defineConfig({
       "t3code/no-test-timeout-or-unreasoned-skip": "error",
     },
     overrides: [
+      {
+        files: [
+          "apps/desktop/**",
+          "apps/mobile/**",
+          "apps/web/**",
+          "scripts/**",
+          "oxlint-plugin-t3code/**",
+        ],
+        rules: {
+          "t3code/no-unbounded-retry": "error",
+          "t3code/prefer-redacted-config": "error",
+          "t3code/require-error-cause": "error",
+        },
+      },
+      {
+        files: [
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
+        ],
+        excludeFiles: legacyMockSoupAllowlist,
+        rules: { "t3code/no-mock-soup-in-tests": "error" },
+      },
       {
         files: [
           "apps/server/src/ws.ts",

@@ -1,7 +1,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(test|spec|story)\.[cm]?[jt]sx?$/;
 
 async function existingTestFiles(filter: ReadonlyArray<string>, cwd: string) {
   const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
