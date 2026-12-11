@@ -180,6 +180,7 @@ export class ModelServiceError extends Schema.TaggedError<ModelServiceError>()(
   {
     detail: Schema.String,
     status: Schema.optionalKey(Schema.Literals([400, 422, 501, 502, 503])),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
