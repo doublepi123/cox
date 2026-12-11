@@ -202,7 +202,10 @@ export function DraftHeroHeadline({
   useEffect(() => {
     if (!isScratchDraft || !focusProjectTriggerOnScratch) return;
     focusProjectTriggerOnScratch = false;
-    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+    const frame = window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [isScratchDraft]);
 
   const projectSelector = shouldShowProjectMenu ? (
@@ -240,6 +243,7 @@ export function DraftHeroHeadline({
           render={
             <ComboboxTrigger
               render={<InlineButton tone="picker" interactive fit align="baseline" />}
+              aria-label={isScratchDraft ? t("No project") : undefined}
               data-draft-project-trigger=""
             />
           }
@@ -337,6 +341,7 @@ export function DraftHeroHeadline({
               tone="muted"
               interactive
               onClick={() => {
+                console.info("DraftHero scratch click");
                 focusProjectTriggerOnScratch = true;
                 void startScratch().then((started) => {
                   if (!started) focusProjectTriggerOnScratch = false;

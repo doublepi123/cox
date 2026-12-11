@@ -322,6 +322,7 @@ export function SettingsRow({
   status,
   resetAction,
   onResetOverride,
+  hideResetAction = false,
   control,
   serverScoped = false,
   devicePreference = false,
@@ -337,6 +338,7 @@ export function SettingsRow({
   status?: ReactNode;
   resetAction?: ReactNode;
   onResetOverride?: () => void;
+  hideResetAction?: boolean;
   control?: ReactNode;
   serverScoped?: boolean;
   devicePreference?: boolean;
@@ -410,19 +412,20 @@ export function SettingsRow({
   const overridingProjects = isProjectScope
     ? []
     : projectOverrides(context, scopedKeys, settingField);
-  const renderedReset = unavailable ? null : isProjectScope && scopedKeys.length > 0 ? (
-    source === "project" || source === "mixed" ? (
-      <SettingResetButton
-        label={typeof title === "string" ? title : "override"}
-        tooltip={t("Reset to inherited value")}
-        onClick={() =>
-          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
-        }
-      />
-    ) : null
-  ) : (
-    resetAction
-  );
+  const renderedReset =
+    hideResetAction || unavailable ? null : isProjectScope && scopedKeys.length > 0 ? (
+      source === "project" || source === "mixed" ? (
+        <SettingResetButton
+          label={typeof title === "string" ? title : "override"}
+          tooltip={t("Reset to inherited value")}
+          onClick={() =>
+            onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+          }
+        />
+      ) : null
+    ) : (
+      resetAction
+    );
   const inertControl = (message: string) => (
     <SharedTooltipTrigger
       render={

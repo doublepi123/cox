@@ -33,6 +33,7 @@ import type {
   ChatFileAttachment,
   EnvironmentId,
   ModelSelection,
+  OrchestrationV2Run,
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -151,6 +152,7 @@ import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
+  retryAttachmentUpload,
   startAttachmentUpload,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
@@ -420,6 +422,7 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadShell: ThreadShell | null;
+  threadRuns?: ReadonlyArray<OrchestrationV2Run> | undefined;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -849,6 +852,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )?.attachment;
       if (queuedFile && isQueuedFileAttachment(queuedFile)) onFileOpen(queuedFile);
     },
+    // Without it a failed file's name keeps opening its preview, as it did before the retry.
+    ...(canOperateThread
+      ? {
+          retryFileUpload: (fileId: string) => {
+            const file = composerFiles.find((candidate) => candidate.id === fileId);
+            if (!file) return;
+            retryAttachmentUpload({
+              environmentId,
+              image: file,
+              draftTarget: attachmentDraftTarget,
+            });
+          },
+        }
+      : {}),
     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
     expandVideo: (fileId: string) => {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
@@ -1017,6 +1034,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeProjectId,
     threadRef: composerDraftTarget,
     threadModelSelection: activeThreadModelSelection,
+    threadStarted: threadShellHasStarted(props.activeThreadShell),
     projectModelSelection: activeProjectDefaultModelSelection,
     promptInjectionState: getComposerPromptInjectionState(prompt),
     cwd: gitCwd,
@@ -1106,6 +1124,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
+        // The composer only resolves to a hidden model when a started thread keeps its own.
+        { keepHiddenSelection: threadShellHasStarted(props.activeThreadShell) },
       ),
     );
   }
@@ -1396,9 +1416,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addComposerDraftImages(attachmentDraftTarget, [image]);
   const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
     addComposerDraftImages(attachmentDraftTarget, images);
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
+  const addComposerFilesToDraft = (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       appendReference: questionAttachmentTarget === null,
+      ...options,
     });
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
@@ -2406,6 +2430,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
     environmentId,
     activeThread,
+    props.threadRuns ?? [],
   );
   const offeredPromptSuggestion =
     phase !== "running" &&
@@ -2431,8 +2456,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEditorRef.current?.isCaretOnVisualEdge(edge) === true,
   );
 
-  const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) =>
-    composerCommandKeyHandler({
+  const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
+    const acceptedPromptSuggestion = promptSuggestionToAccept(
+      offeredPromptSuggestion,
+      promptRef.current,
+    );
+    if (
+      key === " " &&
+      acceptedPromptSuggestion !== null &&
+      resolveActiveComposerTrigger().trigger === null &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !event.repeat &&
+      applyPromptReplacement(0, 0, acceptedPromptSuggestion)
+    ) {
+      return true;
+    }
+    return composerCommandKeyHandler({
       keybindings,
       sendShortcut: settings.sendShortcut,
       composerRichTextEnabled: settings.composerRichTextEnabled,
@@ -2472,6 +2516,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
+  };
   const {
     stashQueue,
     isStashMenuOpen,

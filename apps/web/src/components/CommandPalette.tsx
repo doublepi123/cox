@@ -33,7 +33,6 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   canPreloadBrowsePath,
   createBrowseNavigationCoordinator,
@@ -96,8 +95,10 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
-import { copyThreadReference } from "../lib/copyThreadReference";
+import {
+  copyActiveReference,
+  useActiveCopyReferenceTarget,
+} from "../hooks/useActiveCopyReferenceTarget";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -478,7 +479,30 @@ function OpenCommandPaletteDialog(props: {
       : activeThread
         ? scopeThreadRef(activeThread.environmentId, activeThread.id)
         : null;
-  const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
+  const activeCopyTarget = useActiveCopyReferenceTarget({
+    panelRef: referenceThreadRef,
+    workspaceRoot:
+      activeThread?.worktreePath ??
+      (activeThread
+        ? projects.find(
+            (project) =>
+              project.environmentId === activeThread.environmentId &&
+              project.id === activeThread.projectId,
+          )?.workspaceRoot
+        : undefined),
+    thread: activeThread
+      ? {
+          threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
+          title: activeThread.title,
+          pullRequests: activeThread.pullRequests,
+          linkedPullRequestUrl:
+            activeThread.linkedPullRequest?.url ?? activeThread.branchPullRequest?.url ?? null,
+        }
+      : null,
+  });
+  const copyActiveThreadReference = async () => {
+    if (activeCopyTarget !== null) await copyActiveReference(activeCopyTarget);
+  };
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -487,21 +511,6 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const activeThreadReferenceCopyTarget =
-    referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
-      ? null
-      : resolveThreadReferenceCopyTarget({
-          threadRef: referenceThreadRef,
-          title: activeThread?.title ?? "",
-          openPanelPullRequestUrl,
-          pullRequests: activeThread?.pullRequests,
-          linkedPullRequestUrl:
-            activeThread?.linkedPullRequest?.url ?? activeThread?.branchPullRequest?.url ?? null,
-        });
-  const copyActiveThreadReference = async () => {
-    if (activeThreadReferenceCopyTarget === null) return;
-    await copyThreadReference(activeThreadReferenceCopyTarget);
-  };
   // Side chats and subagents open inside their parent, so opening a project never lands on one.
   const threads = filterSearchableThreads(useThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1363,17 +1372,13 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  if (activeThreadReferenceCopyTarget !== null) {
+  if (activeCopyTarget !== null) {
     actionItems.push({
       kind: "action",
-      value: "action:copy-thread-reference",
-      searchTerms:
-        activeThreadReferenceCopyTarget.kind === "pull-request"
-          ? ["copy", "pull request", "link", "reference"]
-          : ["copy", "thread", "thread id", "reference"],
-      title:
-        activeThreadReferenceCopyTarget.kind === "pull-request" ? "Copy PR link" : "Copy thread",
-      description: activeThreadReferenceCopyTarget.description,
+      value: "action:copy-active-reference",
+      searchTerms: activeCopyTarget.paletteSearchTerms,
+      title: activeCopyTarget.paletteTitle,
+      description: activeCopyTarget.description,
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "thread.copyReference",
       run: copyActiveThreadReference,
@@ -2494,7 +2499,7 @@ function OpenCommandPaletteDialog(props: {
     if (command === "thread.copyReference") {
       event.preventDefault();
       event.stopPropagation();
-      if (activeThreadReferenceCopyTarget === null) return;
+      if (activeCopyTarget === null) return;
       setOpen(false);
       void copyActiveThreadReference();
       return;
@@ -2547,6 +2552,12 @@ function OpenCommandPaletteDialog(props: {
       } else {
         void handleAddProject(resolvedAddProjectPath);
       }
+      return;
+    }
+
+    if (event.shiftKey && (event.key === "Home" || event.key === "End")) {
+      // Base UI's list navigation would cancel these; they extend the text selection.
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       return;
     }
 

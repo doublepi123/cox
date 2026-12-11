@@ -38,26 +38,37 @@ const CHARACTER_REFERENCE = /&(?=#?[A-Za-z0-9]+;)/g;
 
 export function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
   const escapedAlt = alt
-    .replaceAll("\\", "\\\\")
-    .replaceAll("[", "\\[")
-    .replaceAll("]", "\\]")
-    // Alt text is plain, so its emphasis and code marks were literal.
-    .replace(/[*_`~]/g, "\\$&")
-    .replace(CHARACTER_REFERENCE, "\\&");
+    .replaceAll("&", "&#38;")
+    .replaceAll("\\", "&#92;")
+    .replaceAll("[", "&#91;")
+    .replaceAll("]", "&#93;")
+    .replaceAll("<", "&#60;")
+    .replaceAll(">", "&#62;")
+    .replaceAll("*", "&#42;")
+    .replaceAll("_", "&#95;")
+    .replaceAll("`", "&#96;")
+    .replaceAll("~", "&#126;")
+    .replaceAll("$", "&#36;");
   const titleSuffix =
     title === undefined
       ? ""
       : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
-  return markdownImageSource(escapedAlt, src, titleSuffix);
+  // A raw line break in alt or title would end the paragraph or start a new block once pasted back.
+  return markdownImageSource(escapedAlt, src, titleSuffix).replace(
+    /[\r\n]/g,
+    (lineBreak) => `&#${lineBreak.charCodeAt(0)};`,
+  );
 }
 
 /** Builds an image from alt that is already Markdown source, such as a link's label. */
 export function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
-  return `![${altSource}](${markdownDestination(src)}${titleSuffix})`;
+  // A title needs a destination before it, and an empty one is only written as `<>`.
+  const destination = src === "" && titleSuffix ? "<>" : markdownDestination(src);
+  return `![${altSource}](${destination}${titleSuffix})`;
 }
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
-function markdownDestination(src: string): string {
+export function markdownDestination(src: string): string {
   // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
   const windowsPath = isWindowsAbsolutePath(src);
   // A literal character reference would be decoded once the copy is pasted back, and `&amp;`

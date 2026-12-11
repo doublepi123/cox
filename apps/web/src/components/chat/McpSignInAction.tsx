@@ -5,6 +5,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { type KeyboardEvent } from "react";
 
 import { useTranslation } from "../../i18n";
@@ -37,15 +39,18 @@ export function McpSignInAction({
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const signedIn = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(environmentId),
-  )?.dismissedMcpSignIns;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  const ownServer = settings !== null && !isT3McpServer(settings, server) && !server.includes(".");
+  const turnedOff = settings !== null && isAgentMcpServerOff(settings, server);
+  const disableServerLabel =
+    language === "zh" ? `为 Cox 代理停用 ${server}` : `Disable ${server} for Cox agents`;
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
@@ -71,6 +76,8 @@ export function McpSignInAction({
     <>
       {signedIn ? (
         <span className="shrink-0 text-sm text-success-foreground">{t("Signed in")}</span>
+      ) : turnedOff ? (
+        <span className="shrink-0 text-sm text-muted-foreground">{t("Turned off")}</span>
       ) : (
         <>
           <InlineButton
@@ -83,7 +90,27 @@ export function McpSignInAction({
           >
             {t("Sign in")}
           </InlineButton>
-          {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+          {canDismiss && settings !== null && ownServer ? (
+            <InlineButton
+              aria-label={disableServerLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                void writeAgentMcpServerOff(
+                  environmentId,
+                  settings.disabledAgentMcpServers,
+                  { server, off: true },
+                  (disabledAgentMcpServers) =>
+                    updateSettings({
+                      environmentId,
+                      input: { patch: { disabledAgentMcpServers } },
+                    }),
+                );
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              {t("Disable")}
+            </InlineButton>
+          ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
             <InlineButton
               aria-label={t("Don't ask to sign in to {server} again", { server })}
               onClick={(event) => {

@@ -1,8 +1,20 @@
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ApprovalRequestId, EnvironmentId, ProjectId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  ApprovalRequestId,
+  EnvironmentId,
+  ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { composerTargetKey, DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
+import {
+  composerTargetKey,
+  DraftId,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+} from "./composerDraftStore";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -128,7 +140,9 @@ it("counts files, images, and pending preparation across the shared question bud
 it("keeps a download held before its attachments were set aside out of the next answer", () => {
   const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const stale = holdQuestionAttachmentPreparation(key);
-  expect(setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId })).toEqual([]);
+  expect(
+    setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId }),
+  ).toEqual([]);
   const current = holdQuestionAttachmentPreparation(key);
 
   expect(stale.owns()).toBe(false);

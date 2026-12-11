@@ -3,7 +3,12 @@ import {
   onThreadRequestsResolved,
   resolvedQuestionDraftKeys,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import {
   type ComposerThreadTarget,

@@ -90,6 +90,7 @@ interface ButtonProps extends useRender.ComponentProps<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   fill?: boolean;
+  shrink?: boolean;
   align?: "center" | "start" | "between";
   motion?: "default" | "none";
   flexible?: boolean;
@@ -105,6 +106,7 @@ function Button({
   size,
   render,
   fill = false,
+  shrink = false,
   align = "center",
   motion = "default",
   flexible = false,
@@ -122,6 +124,7 @@ function Button({
     className: cn(
       buttonVariants({ size, variant }),
       fill && "w-full min-w-0",
+      shrink && "min-w-0 max-w-full shrink",
       align === "start" && "justify-start text-left",
       align === "between" && "justify-between",
       motion === "none" && "active:scale-100",

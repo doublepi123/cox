@@ -105,7 +105,12 @@ function ComboboxSearchInput({
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 left-3 size-4 shrink-0 -translate-y-1/2 text-muted-foreground/70"
           />
-          <ComboboxInput {...props} showTrigger={false} unstyled />
+          <ComboboxInput
+            {...props}
+            aria-label={props["aria-label"] ?? props.placeholder}
+            showTrigger={false}
+            unstyled
+          />
         </div>
       </label>
     );
@@ -117,7 +122,14 @@ function ComboboxSearchInput({
           aria-hidden="true"
           className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"
         />
-        <ComboboxInput {...props} search showTrigger={false} size="sm" unstyled />
+        <ComboboxInput
+          {...props}
+          aria-label={props["aria-label"] ?? props.placeholder}
+          search
+          showTrigger={false}
+          size="sm"
+          unstyled
+        />
       </div>
     </label>
   );
@@ -240,6 +252,7 @@ function ComboboxItem({
         density === "comfortable" &&
           "min-h-12 gap-3 rounded-lg px-3 sm:min-h-12 data-selected:bg-primary/10 [&[data-highlighted][data-selected]]:bg-primary/14",
         className,
+        "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_*]:bg-transparent! forced-colors:data-highlighted:[&_*]:border-[ButtonText]!",
       )}
       data-slot="combobox-item"
       {...props}

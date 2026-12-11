@@ -75,7 +75,11 @@ import {
 
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -1061,7 +1065,7 @@ function RightPanelTab(
   );
 }
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
@@ -1208,6 +1212,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
+  const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
+    context: { rightPanelOpen: true, terminalFocus: false },
+  });
+  const addSurfaceLabel = language === "zh" ? "添加面板" : t("Add panel surface");
+  const addSurfaceTooltip = addSurfaceShortcutLabel
+    ? language === "zh"
+      ? `${addSurfaceLabel}（${addSurfaceShortcutLabel}）`
+      : `${addSurfaceLabel} (${addSurfaceShortcutLabel})`
+    : addSurfaceLabel;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (
@@ -1473,14 +1486,25 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               </SortableTabList>
               {props.open !== false && canAddSurface ? (
                 <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-                  <MenuTrigger
-                    ref={addSurfaceTriggerRef}
+                  <SharedTooltipTrigger
                     render={
-                      <Button aria-label="Add panel surface" size="icon-xs" variant="ghost-muted" />
+                      <MenuTrigger
+                        ref={addSurfaceTriggerRef}
+                        render={
+                          <Button
+                            aria-label={addSurfaceLabel}
+                            size="icon-xs"
+                            variant="ghost-muted"
+                          />
+                        }
+                      />
                     }
+                    label={addSurfaceTooltip}
+                    side="bottom"
+                    disabled={addSurfaceMenuOpen}
                   >
                     <Plus className="size-3.5" />
-                  </MenuTrigger>
+                  </SharedTooltipTrigger>
                   <MenuPopup
                     align="start"
                     side="bottom"

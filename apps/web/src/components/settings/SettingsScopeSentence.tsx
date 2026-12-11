@@ -134,10 +134,10 @@ function ScopeMenu({
   const [query, setQuery] = useState("");
   const Trigger = options.length > 6 ? ComboboxTrigger : MenuTrigger;
   const trigger = (
-    <span className="inline-flex min-w-0 max-w-[min(100%,18rem)]">
+    <span className="inline-flex min-w-0 max-w-72 shrink">
       <Trigger
         aria-label={`${ariaLabel}: ${label}`}
-        render={<Button variant="outline" size="sm" />}
+        render={<Button variant="outline" size="sm" shrink />}
       >
         {icon}
         <span className="min-w-0 truncate">{label}</span>

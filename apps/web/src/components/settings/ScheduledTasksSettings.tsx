@@ -86,8 +86,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { readEnvironmentScope } from "~/state/session";
+import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
@@ -181,6 +181,7 @@ const EMPTY_DRAFT: DraftState = {
   modelSelection: null,
   runtimeMode: "full-access",
   interactionMode: "default",
+  gateScript: "",
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
@@ -378,6 +379,7 @@ export function ScheduledTasksSettings(target: {
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
+    template?: Partial<DraftState>;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
     setEditor({ environmentId, task });
@@ -434,6 +436,10 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
+  const openCreationTemplate = creationEnvironment
+    ? (template: Partial<DraftState>) =>
+        setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
+    : undefined;
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -475,6 +481,7 @@ export function ScheduledTasksSettings(target: {
             environmentId={linkedEnvironmentId}
             taskId={target.taskId}
             onEdit={openForEdit}
+            onUseTemplate={openCreationTemplate}
           />
         ) : (
           <div className="space-y-8">
@@ -484,6 +491,7 @@ export function ScheduledTasksSettings(target: {
                 environment={entry}
                 taskId={linkedEnvironmentId === entry.environmentId ? target.taskId : undefined}
                 onEdit={openForEdit}
+                onUseTemplate={openCreationTemplate}
               />
             ))}
           </div>
@@ -494,6 +502,7 @@ export function ScheduledTasksSettings(target: {
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
           task={editor.task}
+          template={editor.template}
           onClose={closeEditor}
         />
       ) : null}
@@ -514,10 +523,12 @@ function ScheduledTaskEnvironmentList({
   environmentId,
   taskId,
   onEdit,
+  onUseTemplate,
 }: {
   readonly environmentId: EnvironmentId | undefined;
   readonly taskId: ScheduledTaskId | undefined;
   readonly onEdit: (environmentId: EnvironmentId, task: ScheduledTask) => void;
+  readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const { scope, environments } = useSettingsScope();
@@ -535,6 +546,7 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
+      hasAnyTask: (data?.tasks.length ?? 0) > 0,
       tasks: data?.tasks.filter((task) =>
         matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
@@ -548,6 +560,8 @@ function ScheduledTaskEnvironmentList({
   const populated = loaded.filter((state) => state.tasks && state.tasks.length > 0);
   const loading = states.some((state) => state.connected && state.error === null && !state.tasks);
   const placeholder = loading && populated.length === 0;
+  const empty = populated.length === 0 && loaded.length > 0 && !loading;
+  const hiddenBySelection = loaded.some((state) => state.hasAnyTask);
   const summaries: Record<string, string[]> = {
     "Not connected:": [],
     "Loading scheduled tasks on": [],
@@ -605,11 +619,15 @@ function ScheduledTaskEnvironmentList({
         />
       ) : null}
       {placeholder ? <ScheduledTaskRowsSkeleton /> : null}
-      {populated.length === 0 && loaded.length > 0 && !loading ? (
-        <SettingsRow
-          title={t("No scheduled tasks")}
-          description={t("No tasks match this environment and project selection.")}
-        />
+      {empty ? (
+        hiddenBySelection ? (
+          <SettingsRow
+            title={t("No scheduled tasks")}
+            description={t("No tasks match this environment and project selection.")}
+          />
+        ) : (
+          <ScheduledTaskEmptyState onUseTemplate={onUseTemplate} />
+        )
       ) : null}
       {Object.entries(summaries).map(([label, entries]) => {
         if (entries.length === 0) return null;
@@ -637,10 +655,12 @@ function ScheduledTaskEnvironmentSection({
   environment,
   taskId,
   onEdit,
+  onUseTemplate,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly taskId?: ScheduledTaskId | undefined;
   readonly onEdit: (environmentId: EnvironmentId, task: ScheduledTask) => void;
+  readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const { scope } = useSettingsScope();
@@ -657,6 +677,7 @@ function ScheduledTaskEnvironmentSection({
   const tasks = tasksQuery.data?.tasks.filter((task) =>
     matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
   );
+  const hasAnyTask = (tasksQuery.data?.tasks.length ?? 0) > 0;
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (
     <SettingsSection
@@ -692,10 +713,14 @@ function ScheduledTaskEnvironmentSection({
             />
           ) : null}
           {tasks.length === 0 ? (
-            <SettingsRow
-              title={t("No scheduled tasks")}
-              description={t("No tasks match this environment and project selection.")}
-            />
+            hasAnyTask ? (
+              <SettingsRow
+                title={t("No scheduled tasks")}
+                description={t("No tasks match this environment and project selection.")}
+              />
+            ) : (
+              <ScheduledTaskEmptyState onUseTemplate={onUseTemplate} />
+            )
           ) : (
             tasks.map((task) => (
               <ScheduledTaskRow
@@ -710,6 +735,141 @@ function ScheduledTaskEnvironmentSection({
         </>
       )}
     </SettingsSection>
+  );
+}
+
+function ScheduledTaskEmptyState({
+  onUseTemplate,
+}: {
+  readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
+}) {
+  const { t, language } = useTranslation();
+  const weekdayTasks: ReadonlyArray<{
+    title: string;
+    badge: string;
+    description: string;
+    draft: Partial<DraftState>;
+  }> =
+    language === "zh"
+      ? [
+          {
+            title: "夜间依赖检查",
+            badge: "每天 02:00",
+            description: "检查过期依赖，并在测试通过后创建拉取请求。",
+            draft: {
+              title: "夜间依赖检查",
+              prompt: "检查过期依赖，并在测试通过后创建拉取请求。",
+              scheduleMode: "fixed",
+              timeOfDay: "02:00",
+              weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
+            },
+          },
+          {
+            title: "整理新问题",
+            badge: "工作日 09:30",
+            description: "为昨天以来创建的问题添加标签并总结。",
+            draft: {
+              title: "整理新问题",
+              prompt: "为昨天以来创建的问题添加标签并总结。",
+              scheduleMode: "fixed",
+              timeOfDay: "09:30",
+              weekdays: new Set([1, 2, 3, 4, 5]),
+            },
+          },
+        ]
+      : [
+          {
+            title: "Nightly dependency check",
+            badge: "Daily at 02:00",
+            description: "Check for outdated dependencies and open a pull request when tests pass.",
+            draft: {
+              title: "Nightly dependency check",
+              prompt: "Check for outdated dependencies and open a pull request when tests pass.",
+              scheduleMode: "fixed",
+              timeOfDay: "02:00",
+              weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
+            },
+          },
+          {
+            title: "Triage new issues",
+            badge: "Weekdays at 09:30",
+            description: "Label and summarize issues opened since yesterday.",
+            draft: {
+              title: "Triage new issues",
+              prompt: "Label and summarize issues opened since yesterday.",
+              scheduleMode: "fixed",
+              timeOfDay: "09:30",
+              weekdays: new Set([1, 2, 3, 4, 5]),
+            },
+          },
+        ];
+  const intervalTask =
+    language === "zh"
+      ? {
+          title: "监控不稳定的测试",
+          badge: "每 6 小时",
+          description: "重新运行不稳定的测试套件，并汇报重复失败的项。",
+          draft: {
+            title: "监控不稳定的测试",
+            prompt: "重新运行不稳定的测试套件，并汇报重复失败的项。",
+            scheduleMode: "interval" as const,
+            intervalMinutes: "360",
+          },
+        }
+      : {
+          title: "Watch flaky tests",
+          badge: "Every 6 hours",
+          description: "Rerun flaky tests and report failures that happen twice.",
+          draft: {
+            title: "Watch flaky tests",
+            prompt: "Rerun flaky tests and report failures that happen twice.",
+            scheduleMode: "interval" as const,
+            intervalMinutes: "360",
+          },
+        };
+  const templates = [...weekdayTasks, intervalTask];
+  return (
+    <div className="space-y-4">
+      <Empty size="compact">
+        <EmptyMedia variant="icon">
+          <Clock3Icon />
+        </EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle>{t("No scheduled tasks")}</EmptyTitle>
+          <EmptyDescription>
+            {t(
+              "Run a prompt automatically on an interval, at a fixed time, once, or when a webhook is called.",
+            )}
+            <br />
+            {t("Each run starts a new thread with the workspace and model below.")}
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+      {onUseTemplate ? (
+        <div className="space-y-2">
+          <p className="px-3 text-sm font-medium">
+            {language === "zh" ? "从示例开始" : "Start from an example"}
+          </p>
+          {templates.map((template) => (
+            <SettingsRow
+              key={template.title}
+              title={template.title}
+              description={
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="shrink-0 font-medium">{template.badge}</span>
+                  <span className="min-w-0 text-muted-foreground">{template.description}</span>
+                </span>
+              }
+              control={
+                <Button size="sm" variant="outline" onClick={() => onUseTemplate(template.draft)}>
+                  {language === "zh" ? "使用模板" : "Use template"}
+                </Button>
+              }
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1155,10 +1315,12 @@ function WebhookEndpointField({
 function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
+  template,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  readonly template?: Partial<DraftState> | undefined;
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -1176,6 +1338,7 @@ function ScheduledTaskEditorDialog({
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
+          template={template}
           saving={saving}
           onSavingChange={setSaving}
           onClose={onClose}
@@ -1346,12 +1509,14 @@ function ScheduledTaskDestination({
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
+  template,
   saving,
   onSavingChange: setSaving,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  readonly template?: Partial<DraftState> | undefined;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
@@ -1360,8 +1525,11 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities?.scheduledTaskThreadModes === true;
+  const offersGateScripts =
+    environment?.serverConfig?.environment.capabilities?.scheduledTaskGateScripts === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1379,6 +1547,7 @@ function ScheduledTaskEditorForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  const canEditGateScript = offersGateScripts && canOperate && canOperateTerminal;
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -1387,6 +1556,7 @@ function ScheduledTaskEditorForm({
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
+          ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
@@ -1527,6 +1697,19 @@ function ScheduledTaskEditorForm({
               baseRef: trimAsciiWhitespace(draft.baseRef) || "main",
               startFromOrigin: draft.startFromOrigin,
             };
+    const gateScriptChanged = draft.gateScript !== (task?.gateScript ?? "");
+    if (
+      gateScriptChanged &&
+      (!offersGateScripts ||
+        !readEnvironmentScope(environmentId, AuthTerminalOperateScope) ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    ) {
+      reportFailure(
+        t("Could not save scheduled task"),
+        t("This connection cannot approve commands. Use a client that can use the terminal."),
+      );
+      return;
+    }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -1541,6 +1724,9 @@ function ScheduledTaskEditorForm({
       modelSelection: selection,
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      ...(gateScriptChanged && offersGateScripts
+        ? { gateScript: draft.gateScript.trim() || null }
+        : {}),
       creationSource: "web",
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
@@ -1763,6 +1949,19 @@ function ScheduledTaskEditorForm({
                     ...current,
                     existingWorktreePath: event.target.value,
                   }))
+                }
+              />
+            </Field>
+          ) : null}
+
+          {canEditGateScript && draft.scheduleMode !== "webhook" ? (
+            <Field label={t("Command")} hint={t("Optional")} htmlFor="scheduled-task-gate">
+              <Input
+                id="scheduled-task-gate"
+                placeholder='test -n "$(git status --porcelain)"'
+                value={draft.gateScript}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, gateScript: event.target.value }))
                 }
               />
             </Field>

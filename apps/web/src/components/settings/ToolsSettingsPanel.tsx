@@ -7,8 +7,11 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
@@ -153,6 +156,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <AgentMcpServerRows
           environmentId={environmentId}
           configs={configs}
+          serversOff={settings?.disabledAgentMcpServers ?? []}
+          projectOverrides={settings?.projectSettingsOverrides ?? {}}
+          canSwitch={canWriteSettings && settings !== null && !projectScoped}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
           editDisabledReason={editDisabledReason}
@@ -729,6 +735,9 @@ function EditControl({
 function AgentMcpServerRows({
   environmentId,
   configs,
+  serversOff,
+  projectOverrides,
+  canSwitch,
   canAdd,
   addLockedReason,
   editDisabledReason,
@@ -736,16 +745,53 @@ function AgentMcpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly serversOff: ReadonlyArray<string>;
+  readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
+  readonly canSwitch: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const isOff = (name: string) =>
+    isAgentMcpServerOff(
+      {
+        disabledAgentMcpServers: serversOff,
+        mcpServers: configs,
+        projectSettingsOverrides: projectOverrides,
+      },
+      name,
+    );
+  const turnOnLabel = language === "zh" ? "启用" : "Turn on";
+  const turnOnAriaLabel = (name: string) =>
+    language === "zh" ? `为 Cox 代理重新启用 ${name}` : `Turn ${name} back on for Cox agents`;
+  const turnedOff = (name: string) => (
+    <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={turnOnAriaLabel(name)}
+        disabled={!canSwitch}
+        onClick={() =>
+          void writeAgentMcpServerOff(
+            environmentId,
+            serversOff,
+            { server: name, off: false },
+            (disabledAgentMcpServers) =>
+              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+          )
+        }
+      >
+        {turnOnLabel}
+      </Button>
+    </EditControl>
+  );
   const section = (children: ReactNode, filter?: ReactNode) => (
     <SettingsSection
       id="agent-mcp-servers"
@@ -800,7 +846,10 @@ function AgentMcpServerRows({
     ),
     configs,
   );
-  if (servers.length === 0) {
+  const found = new Set(query.data.servers.map((server) => server.name));
+  const unlisted =
+    shown === "all" ? serversOff.filter((name) => isOff(name) && !found.has(name)) : [];
+  if (servers.length === 0 && unlisted.length === 0) {
     return section(
       <SettingsRow
         title={<>{t("No MCP servers found")}</>}
@@ -852,6 +901,8 @@ function AgentMcpServerRows({
       )
       .join(", ");
     const added = isAgentMcpServerInT3(server, configs);
+    const off = isOff(server.name);
+    const unsupported = server.transport === undefined;
     return (
       <SettingsRow
         key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
@@ -860,23 +911,28 @@ function AgentMcpServerRows({
             name={server.name}
             icon={server.icon}
             command={server.transport?.type === "stdio"}
+            dimmed={off}
           />
         }
         description={
           server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport)
         }
         status={
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <AgentIcons sources={server.sources} />
-            {added
-              ? t("Already in Cox. From {agents}.", { agents: sources })
-              : server.unsupported === "sse"
-                ? t("Uses SSE, which Cox doesn't support. From {agents}.", { agents: sources })
-                : t("From {agents}.", { agents: sources })}
-          </span>
+          off ? undefined : (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <AgentIcons sources={server.sources} />
+              {added
+                ? t("Already in Cox. From {agents}.", { agents: sources })
+                : unsupported
+                  ? t("Uses SSE, which Cox doesn't support. From {agents}.", { agents: sources })
+                  : t("From {agents}.", { agents: sources })}
+            </span>
+          )
         }
         control={
-          added || server.transport === undefined ? null : (
+          off ? (
+            turnedOff(server.name)
+          ) : added || unsupported ? null : (
             <Button
               size="sm"
               variant="outline"
@@ -892,7 +948,20 @@ function AgentMcpServerRows({
       />
     );
   });
-  return section(rows, filter);
+  return section(
+    [
+      ...rows,
+      ...unlisted.map((name) => (
+        <SettingsRow
+          key={`off:${name}`}
+          title={<McpServerTitle name={name} icon={undefined} command={false} dimmed />}
+          control={turnedOff(name)}
+          serverScoped
+        />
+      )),
+    ],
+    filter,
+  );
 }
 
 /** A server's name with its icon: the one it advertises or its site's, else what kind it is. */

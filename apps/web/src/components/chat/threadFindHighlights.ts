@@ -205,14 +205,20 @@ export function useThreadFindHighlights(input: {
   readonly query: string;
   readonly activeRowId: string | null;
   readonly activeOccurrence: number;
+  readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
 }): void {
-  const { container, query, activeRowId, activeOccurrence, onActiveRange } = input;
+  const { container, query, activeRowId, activeOccurrence, navigationId, onActiveRange } = input;
 
   const rangesRef = useRef<readonly ThreadFindRange[]>([]);
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
-  const readSelection = useEffectEvent(() => ({ activeRowId, activeOccurrence, onActiveRange }));
+  const readSelection = useEffectEvent(() => ({
+    activeRowId,
+    activeOccurrence,
+    navigationId,
+    onActiveRange,
+  }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
   useEffect(() => {
@@ -306,9 +312,10 @@ export function useThreadFindHighlights(input: {
     paintRef.current?.(rangesRef.current, {
       activeRowId,
       activeOccurrence,
+      navigationId,
       onActiveRange: readSelection().onActiveRange,
     });
-  }, [activeOccurrence, activeRowId]);
+  }, [activeOccurrence, activeRowId, navigationId]);
 }
 
 function makeThreadFindHighlightPainter(container: HTMLElement) {
@@ -316,6 +323,8 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
   const rangesByRow = new Map<string, Range[]>();
   const inactive = new Highlight();
   const active = new Highlight();
+  const opened = new WeakSet<Element>();
+  let shownKey: string | null = null;
   let previousActive: Range | null = null;
   CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
   CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
@@ -323,7 +332,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     ranges: readonly ThreadFindRange[],
     selection: Pick<
       Parameters<typeof useThreadFindHighlights>[0],
-      "activeRowId" | "activeOccurrence" | "onActiveRange"
+      "activeRowId" | "activeOccurrence" | "navigationId" | "onActiveRange"
     >,
   ) => {
     if (previousRanges !== ranges) {
@@ -347,10 +356,20 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     active.clear();
     if (selected) inactive.delete(selected);
     previousActive = selected;
-    if (selected && revealFolded(selected, container)) {
+    const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
+    const folds = selected ? foldsHiding(selected, container) : [];
+    for (const fold of folds) {
+      if (shownKey === key && opened.has(fold)) continue;
+      opened.add(fold);
+      fold.dispatchEvent(new Event("beforematch"));
+    }
+    if (folds.length > 0) {
       selection.onActiveRange(null);
     } else {
-      if (selected) active.add(selected);
+      if (selected) {
+        active.add(selected);
+        shownKey = key;
+      }
       selection.onActiveRange(selected);
     }
   };

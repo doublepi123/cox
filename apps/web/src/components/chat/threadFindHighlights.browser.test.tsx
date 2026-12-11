@@ -96,10 +96,52 @@ it("paints every match when one row has more matches than a call can take as arg
       query="e"
       activeRowId="row"
       activeOccurrence={count - 1}
+      navigationId={0}
       onActiveRange={onActiveRange}
     />,
   );
   expect(CSS.highlights.get("t3-thread-find")?.size).toBe(count - 1);
   expect(CSS.highlights.get("t3-thread-find-active")?.size).toBe(1);
   expect(onActiveRange.mock.lastCall?.[0]?.startOffset).toBe((count - 1) * 3);
+});
+
+it("opens a folded match on navigation but leaves user-collapsed folds closed", async () => {
+  const container = row('<div hidden="until-found">needle needle</div>');
+  const fold = container.querySelector("[hidden]")!;
+  let reveals = 0;
+  fold.addEventListener("beforematch", () => {
+    reveals += 1;
+    fold.removeAttribute("hidden");
+  });
+  const onActiveRange = vi.fn<(range: Range | null) => void>();
+  const highlights = (navigationId: number, activeOccurrence: number) => (
+    <Highlights
+      container={container}
+      query="needle"
+      activeRowId="row"
+      activeOccurrence={activeOccurrence}
+      navigationId={navigationId}
+      onActiveRange={onActiveRange}
+    />
+  );
+  const shown = () => vi.waitFor(() => expect(onActiveRange.mock.lastCall?.[0]).toBeTruthy());
+  const collapseStaysClosed = async () => {
+    const calls = onActiveRange.mock.calls.length;
+    fold.setAttribute("hidden", "until-found");
+    await vi.waitFor(() => expect(onActiveRange.mock.calls.length).toBeGreaterThan(calls));
+    expect(fold.hasAttribute("hidden")).toBe(true);
+  };
+  await using screen = await render(highlights(0, 0));
+  await shown();
+  await collapseStaysClosed();
+
+  await screen.rerender(highlights(1, 1));
+  await shown();
+  await screen.rerender(highlights(2, 0));
+  await shown();
+  await collapseStaysClosed();
+
+  await screen.rerender(highlights(3, 0));
+  await shown();
+  expect(reveals).toBe(3);
 });

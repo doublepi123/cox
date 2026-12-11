@@ -7,6 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -243,27 +244,29 @@ export function ArchivedThreadsPanel() {
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={t(searchableSetting("archive").title)}
         >
-          <SettingsRow
-            title={
-              <span className="inline-flex items-center gap-2">
-                {isLoadingArchive ? (
+          {isLoadingArchive ? (
+            <SettingsRow
+              title={
+                <span className="inline-flex items-center gap-2">
                   <Spinner size="sm" tone="muted" />
-                ) : (
-                  <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {isLoadingArchive
-                  ? t("Loading archived threads")
-                  : archiveError
-                    ? t("Could not load archived threads")
-                    : t("No archived threads")}
-              </span>
-            }
-            description={
-              isLoadingArchive
-                ? t("Checking connected environments.")
-                : (archiveError ?? t("Archived threads will appear here."))
-            }
-          />
+                  {t("Loading archived threads")}
+                </span>
+              }
+              description={t("Checking connected environments.")}
+            />
+          ) : archiveError ? (
+            <SettingsRow title={t("Could not load archived threads")} description={archiveError} />
+          ) : (
+            <Empty size="compact">
+              <EmptyMedia variant="icon">
+                <ArchiveIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>{t("No archived threads")}</EmptyTitle>
+                <EmptyDescription>{t("Archived threads will appear here.")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
         </SettingsSection>
       ) : (
         archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (

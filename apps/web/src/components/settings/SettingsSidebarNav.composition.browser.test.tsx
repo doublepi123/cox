@@ -1,10 +1,3 @@
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import type { EnvironmentPresentation } from "../../state/environments";
-import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
 import "../../index.css";
 import { ProjectIconPickerDialog } from "./ProjectIconPickerDialog";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,79 +10,6 @@ import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
-const environmentId = EnvironmentId.make("settings-activity");
-const config = Schema.decodeSync(ServerConfig)({
-  environment: {
-    environmentId,
-    label: "Desk",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "1.0.0",
-    orchestrationProtocolVersion: 2,
-    capabilities: {},
-  },
-  auth: {
-    policy: "loopback-browser",
-    loginMode: "local",
-    sessionMethods: ["browser-session-cookie"],
-    sessionCookieName: "cox_session",
-  },
-  cwd: "/workspace/labs",
-  keybindingsConfigPath: "/workspace/keybindings.json",
-  keybindings: [],
-  issues: [],
-  providers: [],
-  availableEditors: [],
-  observability: {
-    logsDirectoryPath: "/workspace/logs",
-    localTracingEnabled: false,
-    otlpTracesEnabled: false,
-    otlpMetricsEnabled: false,
-  },
-  settings: {
-    backgroundActivity: {
-      schemaVersion: 1,
-      profile: "custom",
-      baseProfile: "balanced",
-      overrides: { providerHealthRefreshInterval: 1000 },
-    },
-  },
-});
-const environments: EnvironmentPresentation[] = [
-  {
-    environmentId,
-    label: "Desk",
-    displayUrl: "http://localhost:12345",
-    entry: {
-      target: new PrimaryConnectionTarget({
-        environmentId,
-        label: "Desk",
-        httpBaseUrl: "http://localhost:12345",
-        wsBaseUrl: "ws://localhost:12345/ws",
-      }),
-      profile: Option.none(),
-      enabled: true,
-    },
-    connection: { phase: "connected", error: null, traceId: null },
-    serverConfig: config,
-  },
-];
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: () => ({
-    isReady: true,
-    networkStatus: "online" as const,
-    environments,
-    presentationById: new Map(),
-  }),
-  usePrimaryEnvironmentId: () => environmentId,
-  usePrimaryEnvironment: () => environments[0]!,
-  readEnvironment: () => environments[0]!,
-}));
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScope: () => true,
-  useEnvironmentsWithScope: () => new Set([environmentId]),
-}));
 it("ignores / and Mod+F while a fallback context menu is open", async () => {
   await page.viewport(1280, 800);
   await using _screen = await render(
@@ -361,27 +281,4 @@ it("shows a saved custom emoji, rejects invalid input, and clears the field on p
   await expect.element(field).toHaveValue("");
   await save.click();
   expect(onSelect).toHaveBeenCalledWith({ kind: "emoji", emoji: "🚀" });
-});
-
-it("shows the singular provider interval and one bottom edge around the last toggle row", async () => {
-  await page.viewport(1100, 800);
-  await using _screen = await render(
-    <SettingsScopeProvider search={{ machine: environmentId }} onChange={() => {}}>
-      <BackgroundActivitySettingsRow />
-    </SettingsScopeProvider>,
-    { router: "/settings/general" },
-  );
-  await page.getByRole("button", { name: "Configure advanced background activity" }).click();
-  const interval = page
-    .getByLabelText("Provider health interval in seconds", { exact: true })
-    .element();
-  const group = interval.closest('[data-slot="number-field"]')!;
-  expect(group.parentElement!.nextElementSibling?.textContent).toBe("second");
-  const label = page
-    .getByText("Pause on client low power", { exact: true })
-    .element()
-    .closest("label")!;
-  expect(getComputedStyle(label).borderBottomWidth).toBe("0px");
-  await page.viewport(600, 800);
-  await expect.poll(() => getComputedStyle(label).borderBottomWidth).toBe("1px");
 });

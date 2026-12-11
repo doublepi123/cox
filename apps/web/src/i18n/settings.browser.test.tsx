@@ -1,11 +1,15 @@
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import type { ReactNode } from "react";
 
 import { act, render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
-import { BackgroundActivitySettingsRow } from "../components/settings/BackgroundActivitySettings";
+import {
+  BackgroundActivityAdvancedDialog,
+  BackgroundActivitySettingsRow,
+} from "../components/settings/BackgroundActivitySettings";
 import { BranchNamingSettings } from "../components/settings/BranchNamingSettings";
 import { ChatSettingsPanel, CompactIdleThreadsRow } from "../components/settings/SettingsPanels";
 import { SettingsScopeProvider } from "../components/settings/SettingsScopeContext";
@@ -21,6 +25,7 @@ vi.mock(import("../components/settings/useScopedSettings"), async (original) => 
   ): Selected => (selector ? selector(state.settings) : (state.settings as Selected)),
   useScopedSettingsMixed: () => state.mixed,
   useUpdateScopedSettings: () => vi.fn(),
+  useScopedSettingsWriteAllowed: () => true,
 }));
 
 vi.mock(import("../components/settings/settingsLayout"), async (original) => {
@@ -144,4 +149,35 @@ it("translates mixed branch naming and background profile selections", async () 
   await expect
     .element(screen.getByRole("combobox", { name: "后台活动配置" }))
     .toHaveTextContent("不一致");
+});
+
+it("shows the singular provider interval and one bottom edge around the last toggle row", async () => {
+  state.mixed = false;
+  state.settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    backgroundActivity: {
+      schemaVersion: 1,
+      profile: "custom",
+      baseProfile: "balanced",
+      overrides: { providerHealthRefreshInterval: Duration.seconds(1) },
+    },
+  };
+  await page.viewport(1100, 800);
+  await using _screen = await render(
+    <SettingsFixture>
+      <BackgroundActivityAdvancedDialog open onOpenChange={() => undefined} />
+    </SettingsFixture>,
+  );
+  const interval = page
+    .getByLabelText("Provider health interval in seconds", { exact: true })
+    .element();
+  const group = interval.closest('[data-slot="number-field"]')!;
+  expect(group.parentElement!.nextElementSibling?.textContent).toBe("second");
+  const label = page
+    .getByText("Pause on client low power", { exact: true })
+    .element()
+    .closest("label")!;
+  expect(getComputedStyle(label).borderBottomWidth).toBe("0px");
+  await page.viewport(600, 800);
+  await expect.poll(() => getComputedStyle(label).borderBottomWidth).toBe("1px");
 });

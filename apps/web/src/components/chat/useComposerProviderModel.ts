@@ -34,6 +34,7 @@ export function useComposerProviderModel(
     readonly activeProjectId: ProjectId | null;
     readonly threadRef: ScopedThreadRef | DraftId;
     readonly threadModelSelection: ModelSelection | null | undefined;
+    readonly threadStarted?: boolean;
     readonly projectModelSelection: ModelSelection | null | undefined;
     readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
     readonly cwd: string | null;
@@ -45,6 +46,7 @@ export function useComposerProviderModel(
     activeProjectId,
     threadRef,
     threadModelSelection,
+    threadStarted,
     projectModelSelection,
     promptInjectionState,
     cwd,
@@ -75,6 +77,7 @@ export function useComposerProviderModel(
     selectedInstanceId,
     requestedInstanceId: selection.requestedInstanceId,
     threadModelSelection,
+    threadStarted: threadStarted === true,
     projectModelSelection,
     settings,
   });

@@ -17,6 +17,7 @@ import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -190,7 +191,10 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             {props.project ? (
               <ProjectFavicon project={props.project} className="size-4 shrink-0" />
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
+            <span
+              className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label"
+              dir={props.projectDisplayName ? textDirection(props.projectDisplayName) : undefined}
+            >
               {props.projectDisplayName}
             </span>
             <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end">

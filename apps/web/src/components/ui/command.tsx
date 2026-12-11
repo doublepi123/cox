@@ -18,6 +18,7 @@ import {
 } from "~/components/ui/autocomplete";
 import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
+import { Kbd, KbdGroup } from "./kbd";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 
 const CommandDialog = CommandDialogPrimitive.Root;
@@ -254,16 +255,16 @@ function CommandItem({
   );
 }
 
-function CommandShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
+function CommandShortcut({ className, children, ...props }: React.ComponentProps<"kbd">) {
+  const keys = typeof children === "string" ? children.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/) : null;
   return (
-    <kbd
-      className={cn(
-        "ms-auto font-medium font-sans text-secondary-label text-xs tracking-widest",
-        className,
-      )}
-      data-slot="command-shortcut"
-      {...props}
-    />
+    <span className="ms-auto inline-flex">
+      <KbdGroup className={className} data-slot="command-shortcut" {...props}>
+        {keys
+          ? keys.map((key, index) => <Kbd key={index === keys.length - 1 ? "key" : key}>{key}</Kbd>)
+          : children}
+      </KbdGroup>
+    </span>
   );
 }
 

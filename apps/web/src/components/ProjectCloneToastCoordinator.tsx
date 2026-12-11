@@ -81,6 +81,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   });
   const removeClonedProject = useRemoveClonedProject();
   const toasts = useRef(new Map<ProjectId, TrackedToast>());
+  const liveClones = useRef<ReadonlySet<ProjectId>>(new Set());
 
   const isViewingProjectDraft = (projectId: ProjectId) => {
     if (!routeDraftId) return false;
@@ -95,6 +96,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes imperative toastManager toasts to match the current project clones
   useEffect(() => {
     const seen = new Set<ProjectId>();
+    liveClones.current = seen;
     for (const clone of clones) {
       seen.add(clone.projectId);
       const key = renderKey(clone);
@@ -142,8 +144,11 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           // Updates to a closing toast are ignored, even before it has been removed.
           onClose: () => {
             const current = toasts.current.get(clone.projectId);
-            if (current?.toastId === toastId) {
+            if (current?.toastId !== toastId) return;
+            if (liveClones.current.has(clone.projectId)) {
               toasts.current.set(clone.projectId, { ...current, closed: true });
+            } else {
+              toasts.current.delete(clone.projectId);
             }
           },
         });
@@ -179,6 +184,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           actionProps: {
             children: "Open project",
             onClick: () => {
+              silenceProjectCloneToasts(ref);
               closeToast();
               openProject(clone.projectId);
             },
@@ -218,6 +224,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
 
     for (const [projectId, tracked] of toasts.current) {
       if (seen.has(projectId)) continue;
+      if (tracked.phase === "done" && !tracked.closed) continue;
       if (tracked.phase !== "done") toastManager.close(tracked.toastId);
       toasts.current.delete(projectId);
     }

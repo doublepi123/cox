@@ -50,17 +50,16 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       title: (
         <>
           <span>{t(message)}</span>{" "}
-          {!connecting && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                void retry(environmentId);
-              }}
-            >
-              {t("Reconnect")}
-            </Button>
-          )}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={connecting}
+            onClick={() => {
+              void retry(environmentId);
+            }}
+          >
+            {t(reconnecting ? "Retry now" : "Reconnect")}
+          </Button>
         </>
       ),
       description: connection?.error ?? undefined,

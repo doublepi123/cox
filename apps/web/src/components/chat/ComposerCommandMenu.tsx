@@ -115,6 +115,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
+  const previousListIdRef = useRef<string | null>(props.listId);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
   if (highlightedItemId !== props.activeItemId) {
@@ -144,8 +145,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
 
   useEffect(() => {
     const list = listRef.current;
-    const arrived = previousActiveItemIdRef.current === null;
+    const arrived =
+      previousActiveItemIdRef.current === null || previousListIdRef.current !== props.listId;
     previousActiveItemIdRef.current = props.activeItemId;
+    previousListIdRef.current = props.listId;
     if (!arrived || !props.activeItemId || !list) return;
     if (!isOwnFocusTarget(list, props.listId, list.ownerDocument.activeElement)) {
       setDescriptionDismissed(true);

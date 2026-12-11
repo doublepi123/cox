@@ -104,6 +104,12 @@ function MenuPopup({
 }
 
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
+const forcedColorsHighlightClassName =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!";
+
+const forcedColorsOpenSubmenuClassName =
+  "forced-colors:data-popup-open:bg-[Highlight]! forced-colors:data-popup-open:text-[HighlightText]! forced-colors:data-popup-open:forced-color-adjust-none forced-colors:data-popup-open:[&_*]:text-[HighlightText]! forced-colors:data-popup-open:[&_[data-slot=kbd]]:bg-transparent!";
+
 function MenuSearchInput({
   busy = false,
   onKeyDown,
@@ -182,6 +188,7 @@ function MenuItem({
         disabledHover && "data-disabled:pointer-events-auto",
         align === "between" && "justify-between",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-density={density}
       data-inset={inset}
@@ -229,6 +236,7 @@ function MenuCheckboxItem({
             : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
         variant === "icon" && !trailingIndicator && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-checkbox-item"
       {...props}
@@ -298,6 +306,7 @@ function MenuRadioItem({
         flexible && "min-w-0 flex-1",
         disabledHover && "data-disabled:pointer-events-auto",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-radio-item"
       {...props}
@@ -403,6 +412,8 @@ function MenuSubTrigger({
         "[&>svg:not(:last-child)]:-mx-0.5 flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:cursor-not-allowed data-disabled:pointer-events-none data-highlighted:bg-accent data-popup-open:bg-accent data-inset:ps-8 data-highlighted:text-accent-foreground data-popup-open:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&>svg:not(:last-child):not([class*='opacity-'])]:opacity-80 [&_svg]:pointer-events-none [&>svg]:shrink-0",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
+        forcedColorsOpenSubmenuClassName,
       )}
       data-density={density}
       data-inset={inset}

@@ -12,6 +12,7 @@ import {
 import {
   createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
@@ -263,6 +264,8 @@ export function resolveShortcutCommand(
   return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
 }
 
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
+
 function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -283,7 +286,15 @@ function matchShortcutCommand(
     if (indexes) candidates.push(...indexes);
   }
   if (candidates.length === 0) return null;
-  candidates.sort((left, right) => right - left);
+  candidates.sort((left, right) => {
+    const normalizedKey = normalizeEventKey(event.key);
+    const typedKey = event.shiftKey
+      ? (US_SHIFTED_TO_UNSHIFTED_KEYS.get(normalizedKey) ?? normalizedKey)
+      : normalizedKey;
+    const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) ? typedKey : undefined;
+    const typedRank = (index: number) => (keybindings[index]?.shortcut.key === typedSymbol ? 1 : 0);
+    return typedRank(right) - typedRank(left) || right - left;
+  });
   const matchesKey = (binding: ResolvedKeybindingRule) => {
     const modifierShortcut = resolveShortcutForComposerModifier(binding, true);
     return (

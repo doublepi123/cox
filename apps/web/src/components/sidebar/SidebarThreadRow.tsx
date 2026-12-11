@@ -1133,7 +1133,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
-      className={variant === "card" ? undefined : "-mx-1"}
+      className={cn(
+        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
+        variant !== "card" && "-mx-1",
+      )}
     />
   ) : (
     <span
@@ -1251,6 +1254,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const hasStatusSlotControls =
+    props.settlementSupported ||
+    showSnoozeButton ||
+    hasUnsentDraft ||
+    deleteButton !== null ||
+    unpinButton !== null;
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
@@ -1334,18 +1343,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : (
     <span
       className={cn(
-        "group/sidebar-status-slot relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end text-xs",
+        "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
+        hasStatusSlotControls && "min-w-8",
         props.sweepAction !== null && "hidden",
       )}
     >
       <span
         className={cn(
-          isWokeStatus
-            ? "pointer-events-auto"
-            : cn(
-                "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                snoozeMenuOpen && "absolute right-0 opacity-0",
-              ),
+          !hasStatusSlotControls
+            ? undefined
+            : isWokeStatus
+              ? "pointer-events-auto"
+              : cn(
+                  "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                  snoozeMenuOpen && "absolute right-0 opacity-0",
+                ),
           "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
           snoozeMenuOpen && !isWokeStatus && "pointer-events-none absolute right-0 opacity-0",
         )}
@@ -1395,11 +1407,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
         )}
       </span>
-      {props.settlementSupported ||
-      showSnoozeButton ||
-      hasUnsentDraft ||
-      deleteButton ||
-      unpinButton ? (
+      {hasStatusSlotControls ? (
         <span
           className={cn(
             // Mouse clicks leave Settle focused; focus-within would pin controls over
@@ -1570,7 +1578,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span
                     key={token.key}
                     data-sidebar-layout-item={token.id}
-                    className={sidebarRowItemFlexClassName(token, lines[line]?.length === 1)}
+                    className={cn(
+                      sidebarRowItemFlexClassName(token, lines[line]?.length === 1),
+                      variant === "card" && "-ml-1.5",
+                    )}
                   >
                     {item}
                   </span>

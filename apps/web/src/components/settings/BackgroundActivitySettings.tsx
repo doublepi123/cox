@@ -97,7 +97,7 @@ function backgroundActivityProfileSettings(profile: BackgroundActivityProfile) {
   };
 }
 
-function BackgroundActivityAdvancedDialog({
+export function BackgroundActivityAdvancedDialog({
   open,
   onOpenChange,
 }: {

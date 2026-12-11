@@ -1,10 +1,10 @@
-import type { EnvironmentId, RunId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { announcedRun } from "./threadActivityAnnouncement";
 import { useEnvironmentQuery } from "../../state/query";
 
 let dismissedKeys: ReadonlySet<string> = new Set();
@@ -23,11 +23,11 @@ export function promptSuggestionToAccept(suggestion: string | null, draft: strin
 export function usePromptSuggestion(
   environmentId: EnvironmentId,
   thread: Thread | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
-  const hasFinePointer = useMediaQuery("(any-pointer: fine)");
   const { data } = useEnvironmentQuery(
-    enabled && hasFinePointer && thread?.latestRun
+    enabled && thread?.latestRun
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId,
           input: { threadId: thread.id },
@@ -36,8 +36,20 @@ export function usePromptSuggestion(
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const latestRun = thread?.latestRun;
+  const announced = announcedRun(latestRun ?? null, runs);
+  const skippedUnseenRun =
+    latestRun != null &&
+    announced?.runId !== latestRun.runId &&
+    !runs.some(
+      (candidate) =>
+        candidate.id === latestRun.runId &&
+        candidate.status === "cancelled" &&
+        candidate.startedAt === null,
+    );
   const offered =
-    data && latestRun?.runId === data.runId && latestRun.status === "completed" ? data : null;
+    data && !skippedUnseenRun && announced?.runId === data.runId && announced.status === "completed"
+      ? data
+      : null;
   return {
     suggestion:
       offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,

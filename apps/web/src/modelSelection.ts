@@ -215,6 +215,7 @@ export function getAppModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
+  modelSelectionOptions?: { readonly keepHiddenSelection?: boolean },
 ): AppModelOption[] {
   const binding = settings.providerInstances?.[entry.instanceId]?.modelService;
   const bound = entry.snapshot.modelCatalogSource === "model-service" || binding !== undefined;
@@ -311,6 +312,15 @@ export function getAppModelOptionsForInstance(
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   const ordered = applyInstanceModelPreferences(options, preferences);
+  if (
+    modelSelectionOptions?.keepHiddenSelection &&
+    selectedModel !== undefined &&
+    selectedModel !== null &&
+    preferences.hiddenModels.includes(selectedModel)
+  ) {
+    const selectedHiddenModel = entry.models.find((model) => model.slug === selectedModel);
+    if (selectedHiddenModel) ordered.push(toAppModelOption(selectedHiddenModel, entry.driverKind));
+  }
   if (mixed) {
     const sourceOrder = new Map<string, number>(
       modelServiceSources(binding).map((source, index) => [source.serviceId, index] as const),
@@ -347,16 +357,21 @@ export function resolveAppModelSelectionForInstance(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
   selectedModel: string | null | undefined,
-  resolutionOptions?: { readonly preserveUnavailableSelection?: boolean },
+  resolutionOptions?: {
+    readonly preserveUnavailableSelection?: boolean;
+    readonly preserveHiddenSelection?: boolean;
+  },
 ): string | null {
   const entry = deriveProviderInstanceEntries(providers).find(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  const keepHiddenSelection = resolutionOptions?.preserveHiddenSelection === true;
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection ? selectedModel : null,
+    resolutionOptions?.preserveUnavailableSelection || keepHiddenSelection ? selectedModel : null,
+    { keepHiddenSelection },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {

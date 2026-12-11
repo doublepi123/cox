@@ -50,6 +50,21 @@ describe("FileSearchResults", () => {
     ]);
   });
 
+  it("highlights every case once a line shows the search ignored case", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="todo"
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 3, preview: "// TODO: rename the todo list" },
+          { fileName: "src/b.ts", line: 7, preview: "// Todo: drop this" },
+        ]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["TODO", "todo", "Todo"]);
+  });
+
   it("falls back to a case-insensitive highlight and skips patterns JavaScript can't run safely", async () => {
     await using screen = await render(
       <div>
@@ -84,5 +99,20 @@ describe("FileSearchResults", () => {
     expect(marks(screen.container)).toEqual(["NEEDLE"]);
     expect(screen.container.textContent).toContain("const needle = 2;");
     expect(screen.container.textContent).toContain(`${"a".repeat(100)}!needle`);
+  });
+
+  it("highlights the way ripgrep reads Unicode in the pattern", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={"[🚀✨]|\\p{Emoji_Presentation}"}
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 2, preview: 'label: "🚀 Launch"' },
+          { fileName: "src/b.ts", line: 5, preview: 'done: "🎉"' },
+        ]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
   });
 });

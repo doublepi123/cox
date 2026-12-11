@@ -11,7 +11,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { KeyRoundIcon, TypeIcon } from "lucide-react";
-import { useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -137,6 +137,7 @@ export function SecretSourceInput({
   // A provider picked here applies once a reference for it is committed.
   const [pendingProvider, setPendingProvider] = useState<SecretProviderId | null>(null);
   const [rejectedReference, setRejectedReference] = useState<string | null>(null);
+  const rejectedReferenceErrorId = useId();
   const secret = typeof value === "string" ? undefined : value;
   const input = { ...rest, value: typeof value === "string" ? value : "" };
   const provider = pendingProvider ?? secret?.provider ?? null;
@@ -195,9 +196,17 @@ export function SecretSourceInput({
           spellCheck={false}
           aria-label={t("{label} reference", { label: label })}
           aria-invalid={rejectedReference !== null}
+          aria-describedby={
+            [
+              input["aria-describedby"],
+              rejectedReference !== null ? rejectedReferenceErrorId : null,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
         />
         {rejectedReference !== null ? (
-          <p className="text-2xs text-destructive">
+          <p id={rejectedReferenceErrorId} role="alert" className="text-2xs text-destructive">
             {t(definition?.invalidReferenceMessage ?? "Enter a valid secret reference.")}
           </p>
         ) : null}

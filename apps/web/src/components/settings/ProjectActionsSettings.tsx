@@ -36,7 +36,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function ProjectActionsSettings() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const representativeConfig = target
@@ -50,6 +50,7 @@ export function ProjectActionsSettings() {
       JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
+  const isEnvironmentScope = scope.kind === "all" || scope.kind === "environment";
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
@@ -111,19 +112,41 @@ export function ProjectActionsSettings() {
   };
 
   return (
-    <SettingsSection id="project-actions" title={t("Actions")}>
+    <SettingsSection
+      id="project-actions"
+      title={
+        isEnvironmentScope ? (language === "zh" ? "默认操作" : "Default actions") : t("Actions")
+      }
+      description={
+        isEnvironmentScope
+          ? scope.kind === "all"
+            ? language === "zh"
+              ? "除非项目另行覆盖，否则每个环境上的所有项目都会继承这些操作。"
+              : "Inherited by every project on each environment unless overridden."
+            : language === "zh"
+              ? "此环境上的所有项目都会继承这些操作，除非项目另行覆盖。"
+              : "Inherited by every project on this environment unless overridden."
+          : undefined
+      }
+    >
       <SettingsRow
         serverScoped
         settingKeys={["defaultProjectScripts"]}
         mixed={mixed}
+        hideResetAction
         title={t("Actions")}
-        description={t(
-          "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-        )}
-        onResetOverride={() => void persist(() => null)}
+        description={
+          isEnvironmentScope
+            ? language === "zh"
+              ? "这些操作会在此环境每个项目的检出或工作树中运行。"
+              : "These actions run in each project's checkout or worktree."
+            : t(
+                "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
+              )
+        }
         control={
-          <div className="flex flex-wrap items-center gap-1.5">
-            {importableScripts.length > 0 ? (
+          importableScripts.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
               <Menu>
                 <MenuTrigger
                   render={
@@ -163,17 +186,8 @@ export function ProjectActionsSettings() {
                   ))}
                 </MenuPopup>
               </Menu>
-            ) : null}
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={saving || !canWriteSettings || targets.length === 0}
-              onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
-            >
-              <PlusIcon className="size-3.5" />
-              {t("Add action")}
-            </Button>
-          </div>
+            </div>
+          ) : null
         }
       />
       {mixed ? (
@@ -200,6 +214,39 @@ export function ProjectActionsSettings() {
           className="text-warning"
         />
       ) : null}
+      <SettingsRow
+        serverScoped
+        settingKeys={["defaultProjectScripts"]}
+        mixed={mixed}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <PlusIcon className="size-3.5 text-muted-foreground" />
+            {t("Add action")}
+          </span>
+        }
+        description={
+          isEnvironmentScope
+            ? language === "zh"
+              ? "在此环境中每个项目的检出或工作树中运行，可设置快捷键。"
+              : "Runs in each project's checkout or worktree, with an optional shortcut."
+            : language === "zh"
+              ? "在此检出或其工作树中运行，可设置快捷键。"
+              : "Runs in this checkout or its worktree, with an optional shortcut."
+        }
+        onResetOverride={() => void persist(() => null)}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={t("Add action")}
+            disabled={saving || !canWriteSettings || targets.length === 0}
+            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+          >
+            <PlusIcon className="size-3.5" />
+            {language === "zh" ? "添加" : t("Add")}
+          </Button>
+        }
+      />
       {target && (
         <ProjectScriptEditorDialog
           environmentId={target.environmentId}

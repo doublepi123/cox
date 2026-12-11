@@ -1217,6 +1217,7 @@ export function deriveEffectiveComposerModelState(input: {
   /** The instance the draft, thread or project asked for; differs from the selection on fallback. */
   requestedInstanceId?: ProviderInstanceId | null | undefined;
   threadModelSelection: ModelSelection | null | undefined;
+  threadStarted?: boolean;
   projectModelSelection: ModelSelection | null | undefined;
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
@@ -1233,7 +1234,10 @@ export function deriveEffectiveComposerModelState(input: {
           input.settings,
           input.providers,
           baseModelCandidate,
-          { preserveUnavailableSelection: preserveThreadModel },
+          {
+            preserveUnavailableSelection: preserveThreadModel,
+            preserveHiddenSelection: preserveThreadModel && input.threadStarted === true,
+          },
         )
       : null) ??
     // Antigravity has no static model or cross-account catalog fallback.

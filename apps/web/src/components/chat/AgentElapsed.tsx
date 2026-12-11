@@ -2,7 +2,7 @@ import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRunt
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { useFormattingLocale, useTranslation } from "../../i18n";
+import { useTranslation } from "../../i18n";
 
 function formatElapsedSeconds(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
@@ -17,13 +17,12 @@ function formatElapsedSeconds(totalSeconds: number): string {
   return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-function formatCompactElapsedSeconds(totalSeconds: number, decimal: Intl.NumberFormat): string {
+function formatCompactElapsedSeconds(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
-  if (minutes >= 600) return `${Math.floor(minutes / 60)}h`;
-  return `${decimal.format(Math.floor(minutes / 6) / 10)}h`;
+  return formatElapsedSeconds(seconds);
 }
 
 export function AgentElapsed({
@@ -34,11 +33,8 @@ export function AgentElapsed({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
-  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
   const format = (totalSeconds: number) =>
-    compact
-      ? formatCompactElapsedSeconds(totalSeconds, decimal)
-      : formatElapsedSeconds(totalSeconds);
+    compact ? formatCompactElapsedSeconds(totalSeconds) : formatElapsedSeconds(totalSeconds);
   if (agent.cached) {
     const elapsedMs = deriveSubagentElapsedMs(agent, 0);
     return (

@@ -78,6 +78,19 @@ export function normalizeComposerImageFileMimeType(file: File): File {
   });
 }
 
+export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  try {
+    const [leftBuffer, rightBuffer] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]);
+    const leftBytes = new Uint8Array(leftBuffer);
+    const rightBytes = new Uint8Array(rightBuffer);
+    return leftBytes.every((byte, index) => byte === rightBytes[index]);
+  } catch {
+    return false;
+  }
+}
+
 function isDngFile(file: Pick<File, "name" | "type">): boolean {
   const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase();
   return (

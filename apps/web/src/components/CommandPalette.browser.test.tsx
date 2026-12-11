@@ -1,11 +1,13 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { makeThreadFixture } from "../test-fixtures";
+import { useRightPanelStore } from "../rightPanelStore";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
 
@@ -285,7 +287,7 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({ open: "new-thread-in" });
     await userEvent.fill(page.getByPlaceholder("Search..."), "li");
     await expect.element(page.getByRole("option", { name: /server/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl+1");
+    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl1");
     await userEvent.keyboard("{Control>}1{/Control}");
 
     await vi.waitFor(() =>
@@ -503,5 +505,42 @@ describe("CommandPalette open intents", () => {
     const option = page.getByRole("option", { name: /Scratchpad investigation/ });
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
+  });
+
+  it("copies the active file surface from the command palette", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const thread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("active-copy-thread"),
+      title: "Active copy thread",
+    });
+    setup({ projects: [makeProject(thread.projectId)], threads: [thread] });
+    entities.activeThread = thread;
+    const threadRef = scopeThreadRef(environmentId, thread.id);
+    useRightPanelStore.getState().openFile(threadRef, "src/changed.ts");
+    using _panel = {
+      [Symbol.dispose]: () => useRightPanelStore.getState().removeThread(threadRef),
+    };
+    using _activeThread = {
+      [Symbol.dispose]: () => {
+        entities.activeThread = null;
+      },
+    };
+    const writeText = vi.fn(async (_value: string) => undefined);
+    const navigatorWithClipboard = new Proxy(navigator, {
+      get(target, property) {
+        return property === "clipboard" ? { writeText } : Reflect.get(target, property, target);
+      },
+    });
+    using _clipboard = stubGlobal("navigator", navigatorWithClipboard);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "copy" });
+    const option = page.getByRole("option", { name: /changed\.ts/ });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]?.[0]).toContain("changed.ts");
   });
 });

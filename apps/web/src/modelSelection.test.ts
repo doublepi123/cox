@@ -503,6 +503,53 @@ describe("instance-scoped model selection", () => {
     });
   });
 
+  it("keeps a hidden model for a started thread and falls back in a new thread", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const hiddenModel = "gpt-6.2-sol";
+    const availableModel = "gpt-6-astra";
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: [hiddenModel], modelOrder: [] },
+      },
+    };
+    const providers = [
+      provider({ provider: driver, instanceId, models: [hiddenModel, availableModel] }),
+    ];
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    expect(
+      getAppModelOptionsForInstance(settings, entry, hiddenModel, {
+        keepHiddenSelection: true,
+      }).map((model) => model.slug),
+    ).toContain(hiddenModel);
+
+    const threadModelSelection = createModelSelection(instanceId, hiddenModel);
+    const state = deriveEffectiveComposerModelState({
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection,
+      threadStarted: true,
+      projectModelSelection: null,
+      settings,
+    });
+    const draftState = deriveEffectiveComposerModelState({
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection,
+      threadStarted: false,
+      projectModelSelection: null,
+      settings,
+    });
+
+    expect(state.selectedModel).toBe(hiddenModel);
+    expect(draftState.selectedModel).toBe(availableModel);
+  });
+
   it("falls back from an explicit draft with a missing model on a static catalog", () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const driver = ProviderDriverKind.make("claudeAgent");
