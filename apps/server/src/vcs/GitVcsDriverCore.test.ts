@@ -54,9 +54,7 @@ import {
   windowsLongPathConfigEnv,
 } from "./GitVcsDriverCore.ts";
 import { autoPullProjects } from "../serverRuntimeStartup.ts";
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as GitManager from "../git/GitManager.ts";
-import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
+import { layerRealGit } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
@@ -1525,24 +1523,13 @@ describe("pullCurrentBranch", () => {
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        const workflow = GitWorkflowService.layer.pipe(
-          Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, driver)),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
-          Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () =>
-                Effect.succeed({
-                  repository: { rootPath: cwd },
-                } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-          ),
-        );
+        const workflow = layerRealGit;
         const startup = yield* autoPullProjects(
           [{ id: ProjectId.make("behind"), workspaceRoot: cwd, autoPull: true }],
           { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
         ).pipe(
-          Effect.provide(workflow),
           Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+          Effect.provide(workflow),
           Effect.forkChild,
         );
         yield* Deferred.await(fetchHeld);
