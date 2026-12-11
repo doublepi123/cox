@@ -42,7 +42,7 @@ const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const BRIDGE_INSTRUCTIONS = "Every Cox tool named in these instructions maps only to mcp__cox__<name>. Use full names such as mcp__cox__orchestrator_capabilities, mcp__cox__delegate_task, and mcp__cox__task_status, never a same-named native tool. mcp__cox__delegate_task takes the work in task, not prompt. Discover optional tools with tool_search using their full mcp__cox__ names (source: extension, not mcp); if search is unavailable, use the declared full names. Prefer an available native subagent extension; Pi without one uses Cox delegation. Never invent native task or silently switch delegation tools after an error, exclusion, or denial.";
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
-const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
@@ -347,7 +347,7 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+    if (!/\\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);

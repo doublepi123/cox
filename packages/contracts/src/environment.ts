@@ -137,6 +137,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   triage: Schema.optionalKey(Schema.Boolean),
   freshContext: Schema.optionalKey(Schema.Boolean),
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
+  /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */
+  scheduledTaskGateScripts: Schema.optionalKey(Schema.Boolean),
   localServiceUpdate: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */

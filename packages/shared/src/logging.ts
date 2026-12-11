@@ -102,7 +102,14 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
     for (let index = maxFiles; index >= 1; index--) {
       const source = backup(index);
       if (!(yield* fs.exists(source))) continue;
-      if (index === maxFiles && (yield* fs.isDirectory(source))) yield* fs.remove(source);
+      if (index === maxFiles && (yield* fs.isDirectory(source))) {
+        let displaced = `${source}.displaced`;
+        for (let suffix = 1; yield* fs.exists(displaced); suffix += 1) {
+          displaced = `${source}.displaced.${suffix}`;
+        }
+        yield* fs.rename(source, displaced);
+        continue;
+      }
       backups.push(index);
     }
     yield* fs.write(draft, yield* encodeRotationPlan({ oldest: maxFiles, backups }));

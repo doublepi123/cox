@@ -1,3 +1,4 @@
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import type { ProviderInstanceEnvironment, ProviderSessionId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -42,13 +43,14 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ) {
+  const inherited = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return baseEnv;
+    return inherited;
   }
 
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
-  const next: NodeJS.ProcessEnv = { ...baseEnv };
+  const next: NodeJS.ProcessEnv = { ...inherited };
   for (const variable of environment) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the

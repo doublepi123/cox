@@ -235,6 +235,7 @@ export function withOptionalChoices(
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
+  { allowOther = false }: { readonly allowOther?: boolean } = {},
 ): ElicitationForm | undefined {
   const schema = unknownRecord(requestedSchema);
   const required = requiredIds(schema);
@@ -269,7 +270,10 @@ export function parseElicitationForm(
       header: text(property.title) ?? `Question ${questions.length + 1}`,
       question: text(property.description) ?? message,
       options,
-      ...(field.kind === "text" || field.kind === "number" || companions.has(id)
+      ...(field.kind === "text" ||
+      field.kind === "number" ||
+      companions.has(id) ||
+      (allowOther && field.kind === "choice")
         ? {}
         : { allowCustomAnswer: false }),
       ...(field.kind === "multiChoice" ? { multiSelect: true } : {}),
@@ -297,6 +301,13 @@ export function parseElicitationForm(
         else if (companionId !== undefined && companion !== undefined) {
           const companionAnswer = typedAnswer(companion, answer);
           if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
+        } else if (
+          allowOther &&
+          field.kind === "choice" &&
+          typeof answer === "string" &&
+          answer.trim() !== ""
+        ) {
+          entries.push([id, answer]);
         } else if (required.has(id)) return undefined;
       }
       return Object.fromEntries(entries);

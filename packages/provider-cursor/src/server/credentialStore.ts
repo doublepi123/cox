@@ -76,6 +76,9 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
           ...(email === undefined ? {} : { email }),
           ...(apiKeyExpiresAtMs === undefined ? {} : { apiKeyExpiresAtMs }),
         }).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("Cursor credential encoding failed", { reason: cause._tag }),
+          ),
           Effect.mapError(
             () =>
               new ProviderSetupError({

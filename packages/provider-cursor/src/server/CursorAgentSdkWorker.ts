@@ -1,3 +1,4 @@
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -591,6 +592,12 @@ export async function runCursorSdkWorker(
 ): Promise<void> {
   // Electron has already booted in Node mode; strip the flag so agent shells do not inherit it.
   delete process.env.ELECTRON_RUN_AS_NODE;
+  if (process.env.APPIMAGE !== undefined || process.env.APPDIR !== undefined) {
+    for (const [key, value] of Object.entries(stripAppImageRuntimeEnv(process.env))) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 
   // Reserve fd 1 exclusively for NDJSON frames; redirect stray SDK logs to stderr.
   const rawStdoutWrite = process.stdout.write.bind(process.stdout);

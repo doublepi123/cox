@@ -21,6 +21,7 @@ import {
   makeThreadSearchKey,
   threadSearchMatchKey,
   threadSearchSubject,
+  threadTitleMatchesQuery,
   visibleThreadSearch,
 } from "./threadSearch.ts";
 
@@ -468,4 +469,13 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
       "Laptop",
     ).untouchedAutomated,
   ).toBeUndefined();
+});
+
+it("matches scheduled task destination title words and quoted phrases", () => {
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"mobile  sidebar"')).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"fix scroll"')).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Julius\u2019s PR", "julius's")).toBe(true);
 });

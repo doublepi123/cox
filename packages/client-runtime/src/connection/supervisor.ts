@@ -406,7 +406,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* traceLocalEstablishment(dial, 1, generation + 1, Option.none()).pipe(
       Scope.provide(scope),
       Effect.map((established) => ({ ...established, scope })),
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its

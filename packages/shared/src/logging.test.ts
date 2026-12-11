@@ -162,7 +162,8 @@ describe("RotatingFileSink", () => {
   it("restores the active log when rotating the oldest backup fails", () => {
     const directory = makeTempDirectory();
     const filePath = NodePath.join(directory, "log.ndjson");
-    NodeFS.mkdirSync(`${filePath}.1`);
+    NodeFS.writeFileSync(`${filePath}.1`, "old backup");
+    NodeFS.mkdirSync(`${filePath}.rotating.oldest`);
     const sink = new RotatingFileSink({
       filePath,
       maxBytes: 1,

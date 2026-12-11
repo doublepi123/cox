@@ -684,7 +684,7 @@ class Terminal {
   }
 
   private control(code: number): boolean {
-    if (code === 0x0a) this.newline();
+    if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
     else return code === 0x07 || code === 0x00;
@@ -720,7 +720,7 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });
@@ -1239,7 +1239,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
 
   const erase = (mode: number): boolean => {
     plainParts = undefined;
-    base = undefined;
+    if (mode !== 0) base = undefined;
     wrotePrefix = false;
     if (mode === 2) {
       eraseBudget -= length;

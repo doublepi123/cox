@@ -123,6 +123,23 @@ describe("parseElicitationForm", () => {
     );
   });
 
+  // With allowOther, typed text still goes to the folded companion, not the choice.
+  const allowOther = parseElicitationForm(
+    {
+      type: "object",
+      properties: {
+        framework: { type: "string", enum: ["react", "vue"] },
+        framework_other: { type: "string" },
+      },
+    },
+    "Pick a framework",
+    { allowOther: true },
+  );
+  assert(allowOther !== undefined);
+  assert.deepStrictEqual(allowOther.content({ framework: "svelte" }), {
+    framework_other: "svelte",
+  });
+
   it.each(["q0_other", "q0__other"])("routes a custom single-choice answer through %s", (id) => {
     const form = parseElicitationForm(
       {

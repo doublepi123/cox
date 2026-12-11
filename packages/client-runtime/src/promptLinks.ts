@@ -153,7 +153,9 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   const parsed = changeRequestUrl
     ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
     : null;
-  return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
+  return (
+    parsed?.definition.kind === kind && parsed.link.repository === canonicalRepositoryPath(path)
+  );
 }
 
 function readRepository(value: string, resolvedRoot = false): PromptLinkRepository | null {
@@ -240,6 +242,7 @@ export function findPromptLinkPullRequestThread<
     host: pullRequest.repository.host,
     repository: pullRequest.repository.path,
     number: pullRequest.number,
+    url: pullRequest.url,
   });
   let latest: T | undefined;
   for (const thread of threads) {

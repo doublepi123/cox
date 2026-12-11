@@ -204,7 +204,9 @@ const layer = it.layer(
         get: (host) =>
           mockedCredential(host).pipe(
             Effect.map((held) => ({ source: "gh" as const, ...held, host })),
-            Effect.mapError(() => new GitHubCredentials.GitHubCliMissingError({ host })),
+            Effect.mapError(
+              (cause) => new GitHubCredentials.GitHubCliMissingError({ host, cause }),
+            ),
           ),
         saved: () => Effect.succeedNone,
         fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
