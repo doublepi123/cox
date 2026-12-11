@@ -2,16 +2,16 @@ import "../../index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../../test/render";
-import { UsageFrame, UsageWindowClose } from "./UsageFrame";
+import { UsageFrame, UsageModalClose } from "./UsageFrame";
 
 describe("desktop usage window", () => {
-  it("renders a full window without a modal and closes only through its bridge", async () => {
+  it("renders a full window without a modal or in-page close button and closes on Escape", async () => {
     const closeUsage = vi.fn();
     using _bridge = stubGlobal("coxDesktop", { windowKind: "usage", closeUsage });
     await using screen = await render(
       <UsageFrame>
         <header>Usage</header>
-        <UsageWindowClose />
+        <UsageModalClose />
         <div>Usage content</div>
       </UsageFrame>,
       { router: "/usage" },
@@ -19,10 +19,9 @@ describe("desktop usage window", () => {
     expect(screen.container.querySelector("main")).not.toBeNull();
     expect(document.querySelector("[data-app-modal]")).toBeNull();
     await expect.element(page.getByText("Usage content")).toBeVisible();
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-    expect(closeUsage).toHaveBeenCalledOnce();
+    expect(screen.container.querySelector("button")).toBeNull();
     await userEvent.keyboard("{Escape}");
-    expect(closeUsage).toHaveBeenCalledTimes(2);
+    expect(closeUsage).toHaveBeenCalledOnce();
     expect(screen.router?.state.location.pathname).toBe("/usage");
   });
 
@@ -72,12 +71,13 @@ describe("desktop usage window", () => {
     using _bridge = stubGlobal("coxDesktop", undefined);
     await using _screen = await render(
       <UsageFrame>
-        <UsageWindowClose />
+        <UsageModalClose />
         <div>Browser usage</div>
       </UsageFrame>,
       { router: "/usage" },
     );
     expect(document.querySelector("[data-app-modal]")).not.toBeNull();
     await expect.element(page.getByRole("dialog", { name: "Usage", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
   });
 });

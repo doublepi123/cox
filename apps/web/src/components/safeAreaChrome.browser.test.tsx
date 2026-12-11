@@ -5,7 +5,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { SettingsContentLayout } from "../routes/_chat.settings";
-import { UsageFrame, UsageWindowClose } from "./usage/UsageFrame";
+import { UsageFrame, UsageModalClose } from "./usage/UsageFrame";
 import { SettingsScopeProvider } from "./settings/SettingsScopeContext";
 import { SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
 import { WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
@@ -70,7 +70,7 @@ function RouteChrome({ path }: { path: (typeof ROUTES)[number] }) {
       <UsageFrame>
         <header className="flex h-12 items-center gap-2 px-2">
           <span className="min-w-0 flex-1 truncate text-sm font-medium">Usage</span>
-          <UsageWindowClose />
+          <UsageModalClose />
         </header>
         <Button type="button">Refresh usage</Button>
       </UsageFrame>

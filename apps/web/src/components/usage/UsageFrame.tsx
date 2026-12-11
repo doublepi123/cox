@@ -2,8 +2,6 @@ import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useEffect, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "../../i18n";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
-import { Button } from "../ui/button";
-import { XIcon } from "lucide-react";
 
 export function UsageFrame({
   children,
@@ -41,18 +39,6 @@ export function UsageFrame({
   );
 }
 
-export function UsageWindowClose() {
-  const { t } = useTranslation();
-  return window.coxDesktop?.windowKind === "usage" ? (
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      aria-label={t("Close")}
-      onClick={() => window.coxDesktop?.closeUsage?.()}
-    >
-      <XIcon />
-    </Button>
-  ) : (
-    <AppRouteModalClose />
-  );
+export function UsageModalClose() {
+  return window.coxDesktop?.windowKind === "usage" ? null : <AppRouteModalClose />;
 }
