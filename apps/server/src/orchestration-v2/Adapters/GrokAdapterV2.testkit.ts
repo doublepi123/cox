@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { GrokSettings } from "@t3tools/provider-grok/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +32,8 @@ import {
   makeGrokAdapterV2,
 } from "@t3tools/provider-grok/testing";
 
+// The local replay driver preserves the retired Grok protocol in native events.
+const GROK_REPLAY_DRIVER = ProviderDriverKind.make("grok-acp-replay");
 const DEFAULT_GROK_SETTINGS = Schema.decodeSync(GrokSettings)({});
 
 function layerGrokProviderAdapterRegistryReplay(
@@ -86,7 +89,7 @@ function layerGrokProviderAdapterRegistryReplay(
               },
             }),
       });
-      return [adapter];
+      return [{ ...adapter, driver: GROK_REPLAY_DRIVER }];
     }),
   ).pipe(
     Layer.provide(
@@ -105,7 +108,7 @@ export const GrokOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   AcpReplayTranscript,
   AcpReplayTranscriptDecodeError
 > = {
-  driver: GROK_PROVIDER,
+  driver: GROK_REPLAY_DRIVER,
   decodeTranscript: (transcript) => decodeAcpReplayTranscript(transcript, GROK_PROVIDER),
   makeProviderAdapterRegistryLayer: layerGrokProviderAdapterRegistryReplay,
 };

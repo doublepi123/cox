@@ -149,7 +149,10 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   };
 
   const result = yield* runOrchestratorV2ProviderReplayScenario(scenario, input.harness, {
-    settings: enabledInstanceSettings(input.driver),
+    settings: enabledInstanceSettings({
+      driver: input.harness.driver,
+      modelSelection: input.driver.modelSelection,
+    }),
     ...(input.providerInstances === undefined
       ? {}
       : { providerInstances: input.providerInstances }),

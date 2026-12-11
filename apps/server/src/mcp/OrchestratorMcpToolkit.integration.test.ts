@@ -18,6 +18,7 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -213,6 +214,13 @@ describe("orchestrator MCP toolkit", () => {
             runtimePolicyOverride: { cwd },
           },
           CodexOrchestratorReplayHarness,
+          // The transcript ends before the parent's wake, so wakes are dropped.
+          {
+            continuationRequests: Layer.succeed(
+              ProviderContinuationRequests.ProviderContinuationRequests,
+              { offer: () => Effect.void, take: Effect.never },
+            ),
+          },
         );
         const threadRecordReads: Array<{
           readonly threadId: ThreadId;
