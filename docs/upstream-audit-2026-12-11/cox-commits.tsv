@@ -25,3 +25,5 @@ dee6b17a1d9fb383d241a5995fcb130fb9de7573	dee6b17a1d	2026-12-11	feat(server): int
 9aedb6bdaa1b0378bd3316ca9eacf34825131453	9aedb6bdaa	2026-12-11	fix(contracts): include optional cause on ModelServiceError and OrchestratorMcpFailure
 1d0411cdffa2f626368db9a49f78d38c87093841	1d0411cdff	2026-12-11	fix(web): keep question options under the attachment limit while editing a queued run
 bec0f738514357008313b64e9504e6b46ee6c2e6	bec0f73851	2026-12-11	feat(web): adapt upstream chat, sidebar, palette, and settings updates to Cox
+7d01e5585ffa297031c4fab3b6faf8823f01c823	7d01e5585f	2026-12-11	docs: reconcile 374 upstream commits against Cox
+3289e9018e8a6459959634a0d260c05c2794ddb8	3289e9018e	2026-12-11	fix(web): keep offline reconnect button mounted, disabled while connecting, and localized
