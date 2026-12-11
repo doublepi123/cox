@@ -1272,6 +1272,32 @@ function ScopedCompactIdleThreadsRow() {
     />
   );
 }
+function PromptSuggestionsRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["promptSuggestionsEnabled"]}
+      {...searchableSetting("prompt-suggestions")}
+      description={t(
+        "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each suggestion makes an extra model request. Requires a compatible provider version.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["promptSuggestionsEnabled"]}
+          checked={settings.promptSuggestionsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+          }
+          aria-label={t("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
 export function ThreadsSettingsPanel() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
@@ -1542,6 +1568,7 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="text-generation" title={t("Text generation")}>
+        <PromptSuggestionsRow />
         <SettingsRow
           serverScoped
           settingKeys={["textGenerationModelSelection"]}

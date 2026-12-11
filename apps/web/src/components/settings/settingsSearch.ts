@@ -256,6 +256,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/worktrees",
     scope: "project-defaults",
     searchTerms: [
+      "Delete inactive worktrees",
+      "Delete settled worktrees",
+      "Delete unchanged worktrees",
       "Automatic worktree cleanup",
       "Delete worktrees with deleted threads",
       "Delete merged worktrees",
@@ -267,7 +270,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Worktree location",
     to: "/settings/worktrees",
     scope: "environment-defaults",
-    searchTerms: ["worktree location folder directory path drive external disk"],
+    searchTerms: ["Creation", "worktree location folder directory path drive external disk"],
   },
   {
     id: "storage-artifacts",
@@ -505,10 +508,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["beta boring sidebar folder rows multiline branch pull request details"],
   },
   {
-    id: "prompt-suggestions-beta",
+    id: "prompt-suggestions",
     title: "Suggest next prompt",
-    to: "/settings/labs",
-    searchTerms: ["beta claude codex next message suggestion predicted prompt tab"],
+    to: "/settings/threads",
+    searchTerms: [
+      "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+    ],
   },
   {
     id: "workflows-beta",
@@ -671,7 +676,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "follow-up-behavior",
     title: "Follow-up behavior",
     to: "/settings/chat",
-    searchTerms: ["queue steer running turn send default behavior composer"],
+    searchTerms: ["Follow-ups", "queue steer running turn send default behavior composer"],
   },
   {
     id: "provider-update-checks",
@@ -710,46 +715,46 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Submodules",
     to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: ["git submodule init recursive top-level none worktree t3.json"],
+    searchTerms: ["Creation", "git submodule init recursive top-level none worktree t3.json"],
   },
   {
     id: "start-from-origin",
     title: "Start from remote",
     to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: ["new worktrees start remote origin latest fetched branch local"],
+    searchTerms: ["Creation", "new worktrees start remote origin latest fetched branch local"],
   },
   {
     id: "add-project-starts-in",
     title: "Add project starts in",
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: ["base directory folder browser path home"],
+    searchTerms: ["New projects", "base directory folder browser path home"],
   },
   {
     id: "ghq-clone-layout",
     title: "Clone into host folders",
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: ["ghq clone destination host owner repository root layout"],
+    searchTerms: ["New projects", "ghq clone destination host owner repository root layout"],
   },
   {
     id: "unpin-confirmation",
     title: "Unpin confirmation",
     to: "/settings/general",
-    searchTerms: ["ask before thread pinned section"],
+    searchTerms: ["Confirmations", "ask before thread pinned section"],
   },
   {
     id: "archive-confirmation",
     title: "Archive confirmation",
     to: "/settings/general",
-    searchTerms: ["ask before thread second click inline action"],
+    searchTerms: ["Confirmations", "ask before thread second click inline action"],
   },
   {
     id: "delete-confirmation",
     title: "Delete confirmation",
     to: "/settings/general",
-    searchTerms: ["ask before thread chat history"],
+    searchTerms: ["Confirmations", "ask before thread chat history"],
   },
 
   {
@@ -805,6 +810,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Diagnostics",
     to: "/settings/maintenance",
     searchTerms: [
+      "Resource monitor",
+      "Host & collection",
+      "Resource timeline",
+      "Live process tree",
+      "Instrumented application I/O",
       "logs traces processes resource history failures spans cpu memory",
       "Live Processes",
       "Latest Failures",
@@ -1026,7 +1036,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "worktree-branch-naming",
     title: "Worktree branch naming",
     to: "/settings/worktrees",
-    searchTerms: ["static semantic prefix custom prompt instructions feat fix refactor chore"],
+    searchTerms: [
+      "Branches",
+      "static semantic prefix custom prompt instructions feat fix refactor chore",
+    ],
     environmentOnly: true,
     scope: "project-defaults",
   },
@@ -1036,6 +1049,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Source control writing style",
     to: "/settings/source-control",
     searchTerms: [
+      "Writing & review",
       "repository conventions conventional commits custom instructions change descriptions request titles",
     ],
     environmentOnly: true,
@@ -1045,7 +1059,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "follow-change-request-templates",
     title: "Follow change request templates",
     to: "/settings/source-control",
-    searchTerms: ["repository pr pull request description structure"],
+    searchTerms: ["Writing & review", "repository pr pull request description structure"],
     environmentOnly: true,
     scope: "project-defaults",
   },
@@ -1054,6 +1068,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Source control writer model",
     to: "/settings/source-control",
     searchTerms: [
+      "Writing & review",
       "override generated commit change request pr titles descriptions branch bookmark",
     ],
     environmentOnly: true,
@@ -1063,7 +1078,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "review-guides",
     title: "Review guides (beta)",
     to: "/settings/source-control",
-    searchTerms: ["pull request pr guided review guide tour beta experimental"],
+    searchTerms: ["Writing & review", "pull request pr guided review guide tour beta experimental"],
     environmentOnly: true,
   },
   {
@@ -1319,7 +1334,10 @@ export function searchSettings(
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
         displayedTitle,
         normalizeSearchText(translate(language, SETTINGS_SECTION_LABELS[item.to])),
-        ...(item.searchTerms ?? []).map(normalizeSearchText),
+        ...(item.searchTerms ?? []).flatMap((term) => [
+          normalizeSearchText(term),
+          normalizeSearchText(translate(language, term)),
+        ]),
       ];
       if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) return [];
       const rank = Math.max(

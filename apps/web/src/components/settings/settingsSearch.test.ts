@@ -364,6 +364,9 @@ describe("source control host search items", () => {
     "Automatic worktree cleanup",
     "Delete worktrees with deleted threads",
     "Delete merged worktrees",
+    "Delete inactive worktrees",
+    "Delete settled worktrees",
+    "Delete unchanged worktrees",
   ])("finds worktree cleanup by the displayed title %s", (title) => {
     expect(searchSettings(title).map((item) => item.id)).toContain("storage-worktrees");
   });
@@ -411,4 +414,21 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
   });
+});
+
+it("finds controls by their section heading in both languages", () => {
+  for (const query of ["Creation", "创建"]) {
+    expect(searchSettings(query, undefined, "zh").map(({ id }) => id)).toEqual(
+      expect.arrayContaining([
+        "worktree-submodules",
+        "start-from-origin",
+        "storage-worktrees-location",
+      ]),
+    );
+  }
+  for (const query of ["Confirmations", "确认操作"]) {
+    expect(searchSettings(query, undefined, "zh").map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["unpin-confirmation", "archive-confirmation", "delete-confirmation"]),
+    );
+  }
 });

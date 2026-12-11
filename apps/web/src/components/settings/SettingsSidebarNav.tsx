@@ -1,3 +1,5 @@
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { flushSync } from "react-dom";
 import { useTranslation } from "../../i18n";
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
@@ -116,6 +118,8 @@ export function SettingsSidebarNav({
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
+  const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const isNarrow = useMediaQuery("(width < 48rem)");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
@@ -191,8 +195,10 @@ export function SettingsSidebarNav({
     setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
+  if (!isMenuLayout && isNarrow && isSearching && !compactSearchOpen) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem) => {
-    clearSearch();
+    // The narrow nav collapses to an icon strip with no room for results.
+    if (isMenuLayout && isNarrow) clearSearch();
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
@@ -243,6 +249,21 @@ export function SettingsSidebarNav({
     }
   };
 
+  const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isSearching && event.target instanceof Node && event.currentTarget.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearSearch();
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (isMenuLayout || !compactSearchOpen || !isNarrow) return;
+    event.preventDefault();
+    event.stopPropagation();
+    flushSync(() => setCompactSearchOpen(false));
+    if (event.target === searchInputRef.current) compactSearchButtonRef.current?.focus();
+  };
   const showLabels = isMenuLayout || compactSearchOpen;
   const searchField = (
     <div
@@ -305,6 +326,7 @@ export function SettingsSidebarNav({
     <nav
       {...(isMenuLayout ? {} : navArea)}
       role="navigation"
+      onKeyDown={handleNavKeyDown}
       onBlur={(event) => {
         if (!isMenuLayout && !isSearching && !event.currentTarget.contains(event.relatedTarget)) {
           setCompactSearchOpen(false);
@@ -401,6 +423,7 @@ export function SettingsSidebarNav({
                       <SidebarMenu>
                         <SidebarMenuItem>
                           <SidebarMenuButton
+                            ref={compactSearchButtonRef}
                             aria-label={t("Search settings")}
                             onClick={() => setCompactSearchOpen(true)}
                           >
@@ -429,7 +452,7 @@ export function SettingsSidebarNav({
                               id={`settings-section-heading-${index}`}
                               className={cn(
                                 "px-2 text-xs font-medium text-sidebar-muted-foreground",
-                                !showLabels && "max-md:hidden",
+                                !showLabels && "max-md:sr-only",
                               )}
                             >
                               {t(heading)}
