@@ -23,7 +23,10 @@ import {
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 import { provideDeterministicTestRuntime } from "./testkit/DeterministicRuntime.ts";
 import type { OrchestratorV2ScenarioStep } from "./testkit/OrchestratorScenario.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "./testkit/ProviderReplayHarness.ts";
+import {
+  enabledInstanceSettings,
+  runOrchestratorV2ProviderReplayScenario,
+} from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -712,8 +715,9 @@ describe("OpenCode 2 through the orchestrator", () => {
         steps: input.steps(thread, run),
       },
       OpenCode2OrchestratorReplayHarness,
-
-      { runContinuationWorker: true },
+      {
+        settings: enabledInstanceSettings({ driver: OPENCODE_PROVIDER, modelSelection: bigPickle }),
+      },
     ).pipe(provideDeterministicTestRuntime);
     const projection = result.projections.get(thread.threadId);
     assert.isDefined(projection);
@@ -982,7 +986,6 @@ describe("OpenCode 2 through the orchestrator", () => {
             ],
           },
           OpenCode2OrchestratorReplayHarness,
-          { runContinuationWorker: true },
         ).pipe(provideDeterministicTestRuntime);
         const projection = result.projections.get(thread.threadId);
         assert.isDefined(projection);

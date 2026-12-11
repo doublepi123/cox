@@ -1400,7 +1400,10 @@ describe("AcpRegistryAdapterV2", () => {
           type: "http",
           name: "cox",
           url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
+          headers: [
+            { name: "Authorization", value: authorization },
+            { name: "cox-tool-exposure", value: "deferred-proxy" },
+          ],
         },
       ];
       const stdio = (authorization: string) => [
@@ -1411,6 +1414,15 @@ describe("AcpRegistryAdapterV2", () => {
           env: [
             { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
+          ],
+        },
+      ];
+      const proxyStdio = (authorization: string) => [
+        {
+          ...stdio(authorization)[0]!,
+          env: [
+            ...stdio(authorization)[0]!.env,
+            { name: "COX_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
           ],
         },
       ];
@@ -1428,12 +1440,12 @@ describe("AcpRegistryAdapterV2", () => {
         { new: acp, load: acp },
       );
       assert.deepEqual(yield* sessionMcpServers({ agentId: "github-copilot-cli" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T3_ACP_MCP_HTTP: "1" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );

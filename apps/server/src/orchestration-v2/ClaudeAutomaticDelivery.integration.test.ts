@@ -768,7 +768,7 @@ const exitWhileIdle = (options: {
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-idle-exit-awaited-task" },
             registry,
-            { runEffectWorker: false, runContinuationWorker: true },
+            { runEffectWorker: false },
           ),
         ),
       );

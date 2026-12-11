@@ -6,7 +6,7 @@ import {
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
-  type OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
@@ -22,6 +22,7 @@ import {
   RawEventId,
   RunAttemptId,
   RunId,
+  type RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -325,6 +326,13 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
+
+const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
+  status === "completed" ||
+  status === "interrupted" ||
+  status === "failed" ||
+  status === "cancelled";
 
 /**
  * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
@@ -409,11 +417,14 @@ export const layer: Layer.Layer<
         input: ProviderEventIngestInput,
         providerTurnId: ProviderTurnId,
         threadId = input.threadId,
+        retained: ReadonlyArray<RuntimeRequestId> = [],
       ) {
         const pending = yield* projections.getPendingNativeUserInputs(threadId, providerTurnId);
         const now = yield* DateTime.now;
         const events: Array<OrchestrationV2DomainEvent> = [];
+        const kept = new Set(retained);
         for (const request of pending.runtimeRequests) {
+          if (kept.has(request.id)) continue;
           events.push(
             yield* makeDomainEvent(input, {
               type: "runtime-request.updated",
@@ -424,6 +435,7 @@ export const layer: Layer.Layer<
           );
         }
         for (const node of pending.nodes) {
+          if (node.runtimeRequestId !== null && kept.has(node.runtimeRequestId)) continue;
           events.push(
             yield* makeDomainEvent(input, {
               type: "node.updated",
@@ -435,6 +447,7 @@ export const layer: Layer.Layer<
           );
         }
         for (const item of pending.turnItems) {
+          if (item.type === "user_input_request" && kept.has(item.requestId)) continue;
           events.push(
             yield* makeDomainEvent(input, {
               type: "turn-item.updated",
@@ -448,6 +461,66 @@ export const layer: Layer.Layer<
         return events;
       },
     );
+
+    const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
+      projections
+        .getThreadRecords(threadId, ["providerTurns"], { providerTurnIds: [providerTurnId] })
+        .pipe(
+          Effect.map(({ providerTurns }) => providerTurns[0]),
+          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
+        );
+
+    /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
+    const endRootProviderTurn = Effect.fn("ProviderEventIngestor.endRootProviderTurn")(function* (
+      input: ProviderEventIngestInput,
+      terminal: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>,
+    ) {
+      const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
+      const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
+      if (
+        stored === undefined ||
+        (stored.status === terminal.status &&
+          stored.completedAt !== null &&
+          promptDropped === (stored.promptDropped === true))
+      ) {
+        return [];
+      }
+      return [
+        yield* makeDomainEvent(input, {
+          type: "provider-turn.updated",
+          nodeId: stored.nodeId,
+          payload: {
+            ...stored,
+            status: terminal.status,
+            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            ...(promptDropped ? { promptDropped: true } : {}),
+          },
+        }),
+      ];
+    });
+
+    /**
+     * A root turn's terminal `provider_turn.updated` that repeats what its `turn.terminal`
+     * already stored. Only `completedAt` may differ, since the ingestor stamped it.
+     */
+    const repeatsEndedRootTurn = Effect.fn("ProviderEventIngestor.repeatsEndedRootTurn")(function* (
+      input: ProviderEventIngestInput,
+      event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }>,
+    ) {
+      const incoming = event.providerTurn;
+      // Child turns have no turn.terminal; their provider_turn.updated is their only end.
+      if (incoming.runAttemptId === null || !isEndedProviderTurn(incoming.status)) return false;
+      const stored = yield* storedProviderTurn(event.threadId ?? input.threadId, incoming.id);
+      if (stored === undefined || stored.status !== incoming.status) return false;
+      return sameProviderTurn(stored, {
+        ...incoming,
+        completedAt: stored.completedAt,
+        // The projection keeps stored usage when an update omits it.
+        ...(incoming.tokenUsage === undefined && stored.tokenUsage !== undefined
+          ? { tokenUsage: stored.tokenUsage }
+          : {}),
+      });
+    });
 
     /** Providers may reveal native subagent models late; lock full-row updates against concurrent thread commands. */
     const syncSubagentThreadModel = Effect.fn("ProviderEventIngestor.syncSubagentThreadModel")(
@@ -465,12 +538,16 @@ export const layer: Layer.Layer<
           (model === null || model === modelSelection.model
             ? modelSelection
             : { instanceId: modelSelection.instanceId, model });
-        const staleThread = projections.getThread(childThreadId).pipe(
-          Effect.map((thread) =>
-            modelSelectionsEqual(thread.modelSelection, reportedSelection(thread)) ? null : thread,
-          ),
-          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-        );
+        const staleThread = projections
+          .findThread(childThreadId)
+          .pipe(
+            Effect.map((thread) =>
+              thread === null ||
+              modelSelectionsEqual(thread.modelSelection, reportedSelection(thread))
+                ? null
+                : thread,
+            ),
+          );
         if ((yield* staleThread) === null) return [];
         return yield* threadCommands.withLock(
           childThreadId,
@@ -864,11 +941,7 @@ export const layer: Layer.Layer<
           switch (input.event.type) {
             case "app_thread.created": {
               const offered = input.event.appThread;
-              const existing = yield* projections.getThread(offered.id).pipe(
-                Effect.catchTags({
-                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-                }),
-              );
+              const existing = yield* projections.findThread(offered.id);
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||
@@ -951,14 +1024,14 @@ export const layer: Layer.Layer<
                   ];
             }
             case "provider_turn.updated":
+              if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               return [
-                ...(["completed", "interrupted", "failed", "cancelled"].includes(
-                  input.event.providerTurn.status,
-                )
+                ...(isEndedProviderTurn(input.event.providerTurn.status)
                   ? yield* dismissNativeUserInputs(
                       input,
                       input.event.providerTurn.id,
                       input.event.threadId,
+                      input.event.retainedRuntimeRequestIds,
                     )
                   : []),
                 yield* makeDomainEvent(input, {
@@ -1140,7 +1213,15 @@ export const layer: Layer.Layer<
               // Live output is routed to the command output hub before ingestion.
               return [];
             case "turn.terminal":
-              const dismissed = yield* dismissNativeUserInputs(input, input.event.providerTurnId);
+              const dismissed = [
+                ...(yield* dismissNativeUserInputs(
+                  input,
+                  input.event.providerTurnId,
+                  undefined,
+                  input.event.retainedRuntimeRequestIds,
+                )),
+                ...(yield* endRootProviderTurn(input, input.event)),
+              ];
               if (input.event.status !== "failed") {
                 return dismissed;
               }

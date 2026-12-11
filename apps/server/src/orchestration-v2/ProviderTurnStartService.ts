@@ -12,6 +12,7 @@ import {
   latestProviderTurnForAttempt,
   type CheckpointId,
   type MessageId,
+  type NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -459,6 +460,19 @@ export const layer: Layer.Layer<
               }),
             )
             .pipe(Effect.catchCause(() => Effect.succeed(false))),
+        loadUnsettledWork: (threadId: ThreadId, nodeIds: ReadonlyArray<NodeId>) =>
+          projectionStore
+            .getThreadRecords(threadId, ["subagents", "nodes", "turnItems"], {
+              nodeIds,
+              subagentIds: nodeIds,
+              turnItemStatuses: ["pending", "running", "waiting"],
+            })
+            .pipe(
+              Effect.catchTags({
+                ProjectionStoreThreadNotFoundError: () =>
+                  Effect.succeed({ subagents: [], nodes: [], turnItems: [] }),
+              }),
+            ),
         loadRunInterruptReason: () =>
           projectionStore
             .getThreadRecords(input.threadId, ["turnItems"], {
@@ -1419,6 +1433,11 @@ export const layer: Layer.Layer<
             )
             .map((source) => source.id),
         );
+        const rolledBackRunIds = new Set(
+          projection.runs
+            .filter((source) => source.status === "rolled_back")
+            .map((source) => source.id),
+        );
         // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
         const nativeContextEstimate = Effect.gen(function* () {
           return sameNativeThread
@@ -1429,7 +1448,8 @@ export const layer: Layer.Layer<
                   (nativeInputRunIds.has(item.runId) ||
                     (legacyInputRunIds.has(item.runId) &&
                       !coveredItemIds.has(item.id) &&
-                      !legacyRecoveredRunIds.has(item.runId)));
+                      !legacyRecoveredRunIds.has(item.runId) &&
+                      !rolledBackRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return sum;
                 const historical = historicalMessage(item);
@@ -1560,6 +1580,13 @@ export const layer: Layer.Layer<
             type: "provider_resume_fallback",
           });
           const createdAt = yield* DateTime.now;
+          const isIncludedRun = (source: OrchestrationV2Run) =>
+            source.ordinal < run.ordinal && source.status !== "rolled_back";
+          const to = projection.runs.reduce(
+            (largest, source) =>
+              isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
+            1,
+          );
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
             targetRunId: run.id,
@@ -1568,15 +1595,13 @@ export const layer: Layer.Layer<
             toProviderThreadId: providerThread.id,
             fromProviderInstanceId: providerThread.providerInstanceId,
             toProviderInstanceId: run.providerInstanceId,
-            coveredRunOrdinals: { from: 1, to: Math.max(1, run.ordinal - 1) },
+            coveredRunOrdinals: { from: 1, to },
             strategy: "full_thread_summary",
             runs: projection.runs,
             items: (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
               (item) =>
                 item.runId === null ||
-                projection.runs.some(
-                  (source) => source.id === item.runId && source.ordinal < run.ordinal,
-                ),
+                projection.runs.some((source) => source.id === item.runId && isIncludedRun(source)),
             ),
             createdAt,
           });
@@ -1754,7 +1779,18 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
-                sourceProviderTurns: sourceProjection.providerTurns,
+                sourceProviderTurns: sourceProjection.providerTurns.filter(
+                  (turn) =>
+                    turn.providerThreadId === sourceProviderThread.id &&
+                    sourceProjection.attempts.some(
+                      (attempt) =>
+                        attempt.id === turn.runAttemptId &&
+                        sourceProjection.runs.some(
+                          (candidate) =>
+                            candidate.id === attempt.runId && candidate.status !== "rolled_back",
+                        ),
+                    ),
+                ),
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
@@ -1877,7 +1913,7 @@ export const layer: Layer.Layer<
               turnItemRunIds: [previousCodexRun.id],
             })).turnItems,
           )?.code === "subscription_sharing_unsupported_capability";
-        const rejectedHistory = yield* Effect.gen(function* () {
+        const readRejectedHistory = Effect.gen(function* () {
           if (session.driver !== "codex") return false;
           const acceptedAttemptIds = new Set(
             projection.providerTurns
@@ -1925,6 +1961,7 @@ export const layer: Layer.Layer<
                   "invalid_encrypted_content"),
           );
         });
+        const rejectedHistory = yield* readRejectedHistory;
         const failForPendingWork = loadFromProvider(
           Effect.fail(
             new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -1955,6 +1992,18 @@ export const layer: Layer.Layer<
             (handoff) =>
               handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           );
+        // The failed start that this run retries can leave the thread loaded, and then no load
+        // tells the provider which run its restart load is for.
+        if (
+          run.restartContinuationOfRunId !== undefined &&
+          session.retryRestartLoad !== undefined
+        ) {
+          yield* session.retryRestartLoad({
+            providerThread,
+            runId: run.restartContinuationOfRunId,
+            retryRunId: run.id,
+          });
+        }
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
@@ -1975,6 +2024,9 @@ export const layer: Layer.Layer<
                 }),
               )
             : session.resumeThread({
+                ...(run.restartContinuationOfRunId === undefined
+                  ? {}
+                  : { restartContinuationRunId: run.id }),
                 providerThread,
                 threadId: projection.thread.id,
                 modelSelection: run.modelSelection,
@@ -2650,6 +2702,7 @@ export const layer: Layer.Layer<
               return inlineDeliveredHandoffs;
             }),
           ),
+        loadUnsettledWork: runControls.loadUnsettledWork,
         message: {
           messageId: message.id,
           text: userText,

@@ -14,6 +14,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
+  type OrchestrationV2ProviderTurn,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -627,5 +629,52 @@ it("reports a provider's stop reason with and without assistant progress", () =>
       { ...run, status: "interrupted" },
     ).text,
     `${progress.message.text}\n\n${notice.message}`,
+  );
+});
+
+it("adds no model note when Antigravity reports the requested model with its thinking level", () => {
+  const { projection, run } = taskFixture();
+  const antigravityRun: OrchestrationV2Run = {
+    ...run,
+    providerInstanceId: ProviderInstanceId.make("antigravity"),
+    modelSelection: { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4-neon" },
+  };
+  const report = makeSubagentConversationArtifacts({
+    messageId: MessageId.make("report"),
+    turnItemId: TurnItemId.make("report"),
+    threadId: parentThreadId,
+    rootNodeId: NodeId.make("root"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    role: "assistant",
+    text: "PONG",
+    ordinal: 1,
+    now: childCreatedAt,
+  });
+  // agy's transcript names the model with its thinking level appended.
+  const reported: OrchestrationV2ProviderTurn = {
+    id: ProviderTurnId.make("reported-turn"),
+    providerThreadId: ProviderThreadId.make("reported-thread"),
+    nodeId: NodeId.make("root"),
+    runAttemptId: antigravityRun.activeAttemptId,
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "completed",
+    startedAt: childCreatedAt,
+    completedAt: childCreatedAt,
+    model: "gemini-4-neon-high",
+  };
+  assert.equal(
+    subagentResultForRun(
+      {
+        ...projection,
+        messages: [{ ...report.message, runId: antigravityRun.id }],
+        turnItems: [{ ...report.turnItem, runId: antigravityRun.id }],
+        providerTurns: [reported],
+      },
+      antigravityRun,
+    ).text,
+    "PONG",
   );
 });

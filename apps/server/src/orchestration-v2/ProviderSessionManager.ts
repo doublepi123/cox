@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
+  type ServerSettings as ServerSettingsValue,
   ThreadId,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
@@ -332,9 +333,9 @@ type ProviderSessionEventSignal =
     };
 
 export interface ProviderSessionManagerV2LayerOptions {
+  readonly configureMcp?: boolean;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
-  readonly configureMcp?: boolean;
 }
 
 function releaseStatusFor(
@@ -491,7 +492,7 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills);
+        return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -526,8 +527,10 @@ export const layerWithOptions = (
               browser: true,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          let settingsRead: ServerSettingsValue | undefined;
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
+            settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
@@ -564,7 +567,12 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills belong to the provider: every skill still
                 // known to be off stays off.
-                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastKnown = lastTools?.disabledSkills ?? [];
+                const serversOff =
+                  settingsRead === undefined
+                    ? lastTools?.disabledAgentMcpServers
+                    : resolveAgentTools(settingsRead, null).disabledAgentMcpServers;
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -575,7 +583,7 @@ export const layerWithOptions = (
                 );
                 return {
                   browser: false,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
             ),
@@ -848,6 +856,7 @@ export const layerWithOptions = (
       ) {
         const error = new ProviderAdapter.ProviderAdapterEventStreamError({
           driver: entry.runtime.driver,
+          raisedByT3: true,
           providerSessionId: entry.runtime.providerSessionId,
           cause: detail,
         });
@@ -1541,6 +1550,7 @@ export const layerWithOptions = (
           return yield* Effect.fail(exit.cause);
         });
         return attempt.pipe(
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- release records must land or stale sessions and approvals stay; runs in the releaseRecordRetries fiber set until its scope closes
           Effect.retry({
             schedule: Schedule.exponential("1 second").pipe(
               Schedule.modifyDelay(({ duration }) =>
@@ -3084,6 +3094,9 @@ export const layerWithOptions = (
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
               threadDisposition: event.threadDisposition,
+              ...(event.retainedRuntimeRequestIds === undefined
+                ? {}
+                : { retainedRuntimeRequestIds: event.retainedRuntimeRequestIds }),
             },
           };
         };
@@ -3138,6 +3151,7 @@ export const layerWithOptions = (
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: entry.runtime.driver,
+                      raisedByT3: true,
                       providerSessionId: entry.runtime.providerSessionId,
                       cause,
                     }),
@@ -3253,6 +3267,7 @@ export const layerWithOptions = (
                           (cause) =>
                             new ProviderAdapter.ProviderAdapterEventStreamError({
                               driver: entry.runtime.driver,
+                              raisedByT3: true,
                               providerSessionId: entry.runtime.providerSessionId,
                               cause,
                             }),
@@ -3273,6 +3288,12 @@ export const layerWithOptions = (
                         sessionKey(entry.runtime.providerSessionId),
                       );
                       if (current?.runtime !== entry.runtime) return;
+                      if (
+                        (event.type === "provider_thread.updated" ||
+                          (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
+                        !current.attachedThreadIds.has(threadId)
+                      )
+                        return;
                       if (
                         event.driver === "omo" &&
                         (event.type === "subagent.updated" ||
@@ -3348,6 +3369,7 @@ export const layerWithOptions = (
                         (cause) =>
                           new ProviderAdapter.ProviderAdapterEventStreamError({
                             driver: entry.runtime.driver,
+                            raisedByT3: true,
                             providerSessionId: entry.runtime.providerSessionId,
                             cause,
                           }),
@@ -3387,6 +3409,7 @@ export const layerWithOptions = (
                   : Cause.fail(
                       new ProviderAdapter.ProviderAdapterEventStreamError({
                         driver: entry.runtime.driver,
+                        raisedByT3: true,
                         providerSessionId: entry.runtime.providerSessionId,
                         cause: "Provider event stream ended unexpectedly.",
                       }),

@@ -1,3 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RuntimeLayer from "./runtimeLayer.ts";
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
@@ -403,6 +406,12 @@ it.effect(
       );
       const layerControl = ProviderTurnControlService.layer.pipe(
         Layer.provide(Layer.merge(layerProjection, layerSessionManager)),
+        Layer.provide(
+          RuntimeLayer.layerEventSink.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
       );
 
       const [ordinaryInterrupt, unrelatedRestart] = yield* Effect.gen(function* () {

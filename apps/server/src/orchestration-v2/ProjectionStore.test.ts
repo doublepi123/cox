@@ -2505,12 +2505,12 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       onWorktree.threads.map((thread) => thread.id),
       [id("root"), id("child"), id("other-child"), id("aliased-child")],
     );
-    const insideWorktree = yield* store
-      .getShellSnapshot({ location: "active", worktreePath, insideWorktreePath: true })
+    const onNestedWorktree = yield* store
+      .getShellSnapshot({ location: "active", worktreePath: `${worktreePath}/nested` })
       .pipe(Effect.withTracer(tracer));
-    assert.sameMembers(
-      insideWorktree.threads.map((thread) => thread.id),
-      [id("root"), id("child"), id("other-child"), id("aliased-child"), id("nested")],
+    assert.deepEqual(
+      onNestedWorktree.threads.map((thread) => thread.id),
+      [id("nested")],
     );
     const onWindowsWorktree = yield* store
       .getShellSnapshot({ location: "active", worktreePath: "c:/Répo/wt/" })

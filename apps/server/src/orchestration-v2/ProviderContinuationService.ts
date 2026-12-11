@@ -233,8 +233,12 @@ export const layer = Layer.effectDiscard(
       },
     );
 
-    yield* requests.take.pipe(
-      Effect.flatMap((request) =>
+    const takeNext =
+      requests.takeTracked ??
+      Effect.map(requests.take, (request) => ({ request, release: () => {} }));
+
+    yield* takeNext.pipe(
+      Effect.flatMap(({ request, release }) =>
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
@@ -279,6 +283,7 @@ export const layer = Layer.effectDiscard(
               }
             }),
           ),
+          Effect.ensuring(Effect.sync(release)),
         ),
       ),
       Effect.forever,

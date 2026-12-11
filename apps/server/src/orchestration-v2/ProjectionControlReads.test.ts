@@ -1,3 +1,4 @@
+import * as RuntimeLayer from "./runtimeLayer.ts";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -350,6 +351,12 @@ it.effect.each(storageCases)(
         Effect.provide(
           Layer.merge(ProviderTurnControlService.layer, RuntimeRequestService.layer).pipe(
             Layer.provide(layerSessions),
+            Layer.provide(
+              RuntimeLayer.layerEventSink.pipe(
+                Layer.provide(SqlitePersistence.layerMemory),
+                Layer.provide(NodeCrypto.layer),
+              ),
+            ),
           ),
         ),
       );

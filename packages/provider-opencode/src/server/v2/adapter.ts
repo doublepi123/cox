@@ -1574,12 +1574,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       yield* emitRetry(state, turn, "running");
     });
 
+    // A background child's question outlives its parent's turn; keep the ingestor from dismissing it.
+    const retainedRequestsOf = (turn: ActiveTurn) => {
+      const ids = [...pending.values()].flatMap((entry) =>
+        entry.turn === turn ? [entry.request.id] : [],
+      );
+      return ids.length === 0 ? {} : { retainedRuntimeRequestIds: ids };
+    };
+
     const emitProviderTurn = (turn: ActiveTurn, providerTurn: OrchestrationV2ProviderTurn) =>
       emit({
         type: "provider_turn.updated",
         driver,
         threadId: turn.input.threadId,
         providerTurn,
+        ...(providerTurn.completedAt === null ? {} : retainedRequestsOf(turn)),
       });
 
     const makeTurn = (
@@ -2386,6 +2395,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         runOrdinal: turn.input.runOrdinal,
         threadDisposition,
         ...(promptDropped ? { promptDropped: true as const } : {}),
+        ...retainedRequestsOf(turn),
       };
       yield* emit(
         terminal.status === "failed"

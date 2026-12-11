@@ -317,13 +317,7 @@ it.skipIf(!launcher)(
             .omoHistory({ threadId, action: { type: "continue", expectedLeafId: reopened.leafId } })
             .pipe(Effect.flip);
           expect(archived.message).toContain("Unarchive");
-        }).pipe(
-          Effect.provide(
-            layerWithRegistry({ name: "native-omo-history" }, registry, {
-              runContinuationWorker: true,
-            }),
-          ),
-        );
+        }).pipe(Effect.provide(layerWithRegistry({ name: "native-omo-history" }, registry, {})));
       }).pipe(
         Effect.scoped,
         Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer)),

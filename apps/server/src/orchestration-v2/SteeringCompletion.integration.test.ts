@@ -1,3 +1,4 @@
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -627,7 +628,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerSingle(adapter),
-    { runEffectWorker: false },
+    { runEffectWorker: false, continuationRequests: Layer.empty },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2423,7 +2424,6 @@ it.effect("queues a plain send behind the stopped queue and releases its hold", 
         });
         // The provider has not stopped yet, so a plain send still resolves to a steer.
         yield* send("sent", "auto");
-        yield* worker.drain();
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(steered, []);
@@ -2439,6 +2439,12 @@ it.effect("queues a plain send behind the stopped queue and releases its hold", 
         );
         // The user sent it, so the queue they stopped runs again once the provider stops.
         assert.isFalse(queued.some((run) => run.queueHeld === true));
+        yield* worker.drain();
+        assert.deepEqual(
+          started.map((turn) => turn.message.messageId),
+          [started[0]!.message.messageId, MessageId.make("message:queued")],
+        );
+        assert.deepEqual(steered, []);
       }).pipe(Effect.provide(layer));
     }),
   ),
@@ -3362,6 +3368,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       } as const;
       const accepted = yield* threadManagement.sendToThread(input);
       assert.equal(accepted.delivery, mode === "queue" ? "queued" : "steered");
+      assert.equal(accepted.read, mode === "queue" ? undefined : false);
       const active = started[0]!;
       if (mode === "queue") {
         yield* orchestrator.dispatch({
@@ -3373,6 +3380,33 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
         });
       }
       yield* worker.drain();
+
+      if (mode === "steer") {
+        const read = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "user_message" &&
+              event.payload.messageId === input.messageId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("1 second");
+        for (const status of ["pending", "completed"] as const) {
+          yield* Queue.offer(events, {
+            type: "steer.updated",
+            driver,
+            threadId,
+            runId: active.runId,
+            messageId: input.messageId,
+            status,
+          });
+        }
+        yield* Fiber.join(read);
+      }
 
       const waiting = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
@@ -3422,6 +3456,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       const replayed = yield* threadManagement.sendToThread(input);
       assert.equal(replayed.dispatch.replayed, true);
       assert.equal(replayed.delivery, accepted.delivery);
+      assert.equal(replayed.read, true);
       assert.equal(replayed.message.id, accepted.message.id);
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");

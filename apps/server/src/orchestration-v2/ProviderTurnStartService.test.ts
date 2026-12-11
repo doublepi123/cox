@@ -23,6 +23,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   ProjectId,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -727,6 +728,11 @@ function makeLocalCommandHarness(input: {
     readonly supersededTurn?: boolean;
   };
   /**
+   * Run 1 completed and run 2 was rolled back; rollback replaced the native session with a fresh
+   * one holding none of the kept turns, and the provider cannot roll its conversation back.
+   */
+  readonly recoveryAfterRollback?: boolean;
+  /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
    * parent. `switchedProvider` puts the earlier run and its context on another provider thread.
@@ -1165,6 +1171,116 @@ function makeLocalCommandHarness(input: {
       ],
     };
   }
+  let recoveryHistoryItems: Array<OrchestrationV2TurnItem> = [];
+  if (input.recoveryAfterRollback === true) {
+    const priorSpecs = [
+      { ordinal: 1, status: "completed" as const },
+      { ordinal: 2, status: "rolled_back" as const },
+    ];
+    const priors = priorSpecs.map((spec) => {
+      const priorRunId = RunId.make(`recovery-run-${spec.ordinal}`);
+      const priorAttemptId = RunAttemptId.make(`recovery-attempt-${spec.ordinal}`);
+      const priorRootNodeId = NodeId.make(`recovery-root-${spec.ordinal}`);
+      const priorMessageId = MessageId.make(`recovery-message-${spec.ordinal}`);
+      const priorText =
+        spec.status === "completed"
+          ? `Kept request ${spec.ordinal}`
+          : `Rolled back request ${spec.ordinal}`;
+      return {
+        run: {
+          ...run,
+          id: priorRunId,
+          ordinal: spec.ordinal,
+          userMessageId: priorMessageId,
+          rootNodeId: priorRootNodeId,
+          activeAttemptId: priorAttemptId,
+          status: spec.status,
+          startedAt: now,
+          completedAt: now,
+        },
+        attempt: {
+          ...projection.attempts[0]!,
+          id: priorAttemptId,
+          runId: priorRunId,
+          rootNodeId: priorRootNodeId,
+          attemptOrdinal: 1,
+          providerTurnId: null,
+          status: "completed" as const,
+          nativeThreadId: "pre-rollback-native-session",
+          startedAt: now,
+          completedAt: now,
+        },
+        turn: {
+          id: ProviderTurnId.make(`recovery-turn-${spec.ordinal}`),
+          providerThreadId,
+          nodeId: priorRootNodeId,
+          runAttemptId: priorAttemptId,
+          nativeTurnRef: {
+            driver: providerThread.driver,
+            nativeId: `pre-rollback-turn-${spec.ordinal}`,
+            strength: "strong" as const,
+          },
+          ordinal: spec.ordinal,
+          status: "completed" as const,
+          startedAt: now,
+          completedAt: now,
+        },
+        message: {
+          ...message,
+          id: priorMessageId,
+          runId: priorRunId,
+          nodeId: priorRootNodeId,
+          text: priorText,
+        },
+        item: {
+          id: TurnItemId.make(`recovery-item-${spec.ordinal}`),
+          threadId,
+          runId: priorRunId,
+          nodeId: priorRootNodeId,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: spec.ordinal * 1_000_000 + 1,
+          status: "completed" as const,
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          createdBy: "user" as const,
+          creationSource: "server" as const,
+          type: "user_message" as const,
+          messageId: priorMessageId,
+          inputIntent: "turn_start" as const,
+          text: priorText,
+          attachments: [],
+        } satisfies OrchestrationV2TurnItem,
+      };
+    });
+    recoveryHistoryItems = priors.map((prior) => prior.item);
+    projection = {
+      ...projection,
+      runs: [...priors.map((prior) => prior.run), { ...run, ordinal: 3 }],
+      messages: [...priors.map((prior) => prior.message), ...projection.messages],
+      attempts: [...priors.map((prior) => prior.attempt), ...projection.attempts],
+      providerThreads: [
+        {
+          ...providerThread,
+          status: "idle" as const,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          nativeThreadRef: {
+            driver: providerThread.driver,
+            nativeId: "replacement-native-session",
+            strength: "strong" as const,
+          },
+          nativeMetadata: { itemIdentityVersion: 2 },
+        },
+      ],
+      providerTurns: priors.map((prior) => prior.turn),
+      turnItems: recoveryHistoryItems,
+    };
+  }
   let providerBusy =
     (input.previousTurn?.runStatus === "failed" ||
       input.previousTurn?.runStatus === "interrupted") &&
@@ -1432,6 +1548,7 @@ function makeLocalCommandHarness(input: {
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = vi.fn(() => Effect.void);
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
+  let allocatedPositionCount = 0;
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
