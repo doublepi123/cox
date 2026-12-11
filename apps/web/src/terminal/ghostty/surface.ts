@@ -339,10 +339,9 @@ export function terminalLinkAtPositionWithRange(
   const linkOf = (match: TerminalLinkMatch): TerminalLinkWithRange | null => {
     const range = rangeOf(match.start, match.end);
     if (!range) return null;
-    const fallbackOffset = match.fallback ? match.text.indexOf(match.fallback.text) : -1;
     const shorter = match.fallback
-      ? { ...match.fallback, start: match.start + Math.max(0, fallbackOffset) }
-      : undefined;
+      ? { ...match.fallback, start: match.start }
+      : match.inner?.find(contains);
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };

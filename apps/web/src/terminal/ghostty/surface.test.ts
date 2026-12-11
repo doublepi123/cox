@@ -1248,6 +1248,36 @@ describe("terminalLinkAtPositionWithRange", () => {
     expect(terminalLinkAtPositionWithRange([row], 0, 12)).toEqual(whole);
   });
 
+  it("selects the nested path and its own shorter location at the pointer", () => {
+    const text = '"Bad config, ./Src/A.ts:3—see ./Src/A.ts:3"';
+    const row: GhosttyRow = {
+      cells: Array.from(text, (character) => cell(character)),
+      text,
+      isWrapContinuation: false,
+      wrapsToNext: false,
+    };
+    const first = text.indexOf("./Src");
+    const second = text.lastIndexOf("./Src");
+    const range = (start: number, end: number) => ({
+      start: { x: start, y: 0 },
+      end: { x: end, y: 0 },
+    });
+    const full = { text: text.slice(1, -1), range: range(1, text.length - 2) };
+    expect(terminalLinkAtPositionWithRange([row], 0, 2)).toEqual(full);
+    expect(terminalLinkAtPositionWithRange([row], 0, first)).toEqual({
+      ...full,
+      fallback: {
+        text: "./Src/A.ts:3—see",
+        range: range(first, first + 15),
+        fallback: { text: "./Src/A.ts:3", range: range(first, first + 11) },
+      },
+    });
+    expect(terminalLinkAtPositionWithRange([row], 0, second)).toEqual({
+      ...full,
+      fallback: { text: "./Src/A.ts:3", range: range(second, second + 11) },
+    });
+  });
+
   it("activates a wrapped quoted Windows path from its spaces and position suffix", () => {
     const row = (text: string, isWrapContinuation: boolean): GhosttyRow => ({
       cells: Array.from(text, (character) => cell(character)),

@@ -538,8 +538,8 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   });
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
-  const hover = (text: string | null, fallback?: string) =>
-    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
+  const hover = (text: string | null, ...fallbacks: string[]) =>
+    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, ...fallbacks));
 
   expect(canActivate("https://example.com")).toBe(true);
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {
@@ -577,6 +577,28 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
       AsyncResult.success<FilesystemEntryMetadata | null>({ kind: "file" }),
     ),
   );
+  const diagnostic = "Bad config, ./src/a.js:1:function";
+  const outer = Atom.make<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>(
+    AsyncResult.success(null),
+  );
+  fixture.metadata.set(key(`/repo/${diagnostic}`), outer);
+  await hover(diagnostic, "./src/a.js:1:function", "./src/a.js:1");
+  expect(canActivate("./src/a.js:1")).toBe(false);
+  await act(async () => {
+    appAtomRegistry.set(grepHit, AsyncResult.success(null));
+  });
+  expect(canActivate(diagnostic)).toBe(false);
+  expect(canActivate("./src/a.js:1:function")).toBe(false);
+  expect(canActivate("./src/a.js:1")).toBe(true);
+  await act(async () => {
+    appAtomRegistry.set(outer, AsyncResult.success({ kind: "file" }));
+  });
+  expect(canActivate(diagnostic)).toBe(true);
+  expect(canActivate("./src/a.js:1:function")).toBe(false);
+  expect(canActivate("./src/a.js:1")).toBe(false);
+  await act(async () => {
+    appAtomRegistry.set(grepHit, AsyncResult.initial());
+  });
   await hover("./src/a.js:1:function", "./src/a.js:1");
   expect(canActivate("./src/a.js:1")).toBe(false);
   await act(async () => {

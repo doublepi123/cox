@@ -18,6 +18,114 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 
 describe("extractTerminalLinks", () => {
   it.each([
+    ["Edited /tmp/dir/a.ts—the handler", "/tmp/dir/a.ts—the", "/tmp/dir/a.ts"],
+    ["Edited ./src/a.ts–then ran tests", "./src/a.ts–then", "./src/a.ts"],
+    ["Failed at /tmp/dir/a.ts:12:5—see above", "/tmp/dir/a.ts:12:5—see", "/tmp/dir/a.ts:12:5"],
+  ])("reads a path that runs into a dash in %j without the dash", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toMatchObject([
+      { kind: "path", text, fallback: { text: fallback } },
+    ]);
+  });
+
+  it("keeps a dash inside a file or folder name", () => {
+    expect(
+      extractTerminalLinks("open /tmp/draft—final.md and /tmp/a—b/c.ts").map((link) => [
+        link.text,
+        link.fallback,
+      ]),
+    ).toEqual([
+      ["/tmp/draft—final.md", undefined],
+      ["/tmp/a—b/c.ts", undefined],
+    ]);
+  });
+
+  it.each([
+    ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
+    ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+    ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
+    ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
+    ["'team’s plan.md'  readme.md", "team’s plan.md"],
+    ["'team’s notes/plan.md'", "team’s notes/plan.md"],
+  ])("keeps a word-internal apostrophe in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["docs/گزارش‌ها.md:3: TODO", "docs/گزارش‌ها.md:3"],
+    ["می‌خواهم.sh: line 3: foo: command not found", "می‌خواهم.sh:3"],
+    ["'گزارش‌ها نهایی.md'  readme.md", "گزارش‌ها نهایی.md"],
+  ])("keeps a zero width non-joiner inside a word in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
+    ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
+  ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ["'Report (1).pdf'  notes.md", ["Report (1).pdf"]],
+    ["ls: cannot access 'notes [draft].md': No such file or directory", ["notes [draft].md"]],
+    ['  File "my script (1).py", line 3, in <module>', ["my script (1).py:3"]],
+    ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
+    ["'Project (1)/notes.md'", ["Project (1)/notes.md"]],
+    ["cat: 'notes [draft]/plan.md': No such file or directory", ["notes [draft]/plan.md"]],
+    ["'app (1).test.ts'  'types [draft].d.ts'", ["app (1).test.ts", "types [draft].d.ts"]],
+  ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
+  });
+
+  it.each([
+    ["'Smith, John.pdf'  notes.md", [["Smith, John.pdf", []]]],
+    ['  File "Launch plan, v2!.py", line 3, in <module>', [["Launch plan, v2!.py:3", []]]],
+    ["'Q&A notes/file.md'", [["Q&A notes/file.md", ["notes/file.md"]]]],
+    [
+      'raise ValueError("Bad config, config/app.yaml:12 and src/a.ts")',
+      [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
+    ],
+    ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    [
+      'echo "Bad config, a/b redis://host/0 src/a.ts"',
+      [
+        ["a/b", []],
+        ["src/a.ts", []],
+      ],
+    ],
+  ])(
+    "keeps a comma, ampersand or exclamation mark in the quoted name of %j and offers the paths inside it",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((inner) => inner.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
+
+  it("finds no path in the tail of a scheme URL with an apostrophe", () => {
+    expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
+  });
+
+  it.each([
+    ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
+    ["[(https://example.com/docs).]", "https://example.com/docs"],
+    ["(note: (./src/app.ts).)", "./src/app.ts"],
+    ["[https://example.com/a)b(c).]", "https://example.com/a)b(c)"],
+  ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
+    const line = `see ${raw}`;
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["See “https://example.com/docs” for details", "https://example.com/docs"],
     ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
     ["voir «https://example.com/docs» ici", "https://example.com/docs"],
@@ -95,6 +203,44 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["'Smith, John.pdf'", "Smith, John.pdf"],
+    ['"Launch plan, v2!.py"', "Launch plan, v2!.py"],
+  ])("keeps punctuation inside the quoted file name %s", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: path, start: 1, end: 1 + path.length },
+    ]);
+  });
+
+  it("offers the inner path when a quoted prose prefix is ambiguous", () => {
+    const line = "'Q&A no/f.md'";
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: "Q&A no/f.md",
+        start: 1,
+        end: 12,
+        inner: [{ kind: "path", text: "no/f.md", start: 5, end: 12 }],
+      },
+    ]);
+  });
+
+  it("tracks both occurrences of a nested path in terminal text", () => {
+    const line = 'warn "Bad config, ./Src/A.ts:3—see ./Src/A.ts:3"';
+    const first = line.indexOf("./Src/");
+    const second = line.lastIndexOf("./Src/");
+    expect(extractTerminalLinks(line)[0]?.inner).toEqual([
+      {
+        kind: "path",
+        text: "./Src/A.ts:3—see",
+        start: first,
+        end: first + 16,
+        fallback: { text: "./Src/A.ts:3", end: first + 12 },
+      },
+      { kind: "path", text: "./Src/A.ts:3", start: second, end: second + 12 },
+    ]);
+  });
+
   it("does not treat quoted prose as a path", () => {
     expect(extractTerminalLinks('error: "something went wrong"')).toEqual([]);
     expect(extractTerminalLinks('error: "something went wrong."')).toEqual([]);
@@ -103,6 +249,9 @@ describe("extractTerminalLinks", () => {
     ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
     [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
     [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
+    ["/Users/jane/My [App](v1)", "/Users/jane/My [App](v1)/src/index.ts:12"],
+    ["/Users/jane/My App", "/Users/jane/My App/src/foo[bar](baz).ts"],
+    ["/Users/jane/My App", "/Users/jane/My App/src/foo](baz).ts"],
   ])(
     "finds an unquoted path under the terminal's folder %s, whose name has a space",
     (folder, text) => {
@@ -111,6 +260,7 @@ describe("extractTerminalLinks", () => {
         `    at run (${text})`,
         `error at ${text}: failed`,
         `**${text}**`,
+        `${text}。次へ`,
       ]) {
         const start = line.indexOf(text);
         expect(extractTerminalLinks(line, folder)).toEqual([
@@ -119,6 +269,26 @@ describe("extractTerminalLinks", () => {
       }
     },
   );
+
+  it("ends a path under the terminal's spaced folder at a Markdown link destination", () => {
+    expect(
+      extractTerminalLinks(
+        "[see /Users/jane/My App/src/index.ts](https://example.com)",
+        "/Users/jane/My App",
+      ),
+    ).toEqual([
+      { kind: "path", text: "/Users/jane/My App/src/index.ts", start: 5, end: 36 },
+      { kind: "url", text: "https://example.com", start: 38, end: 57 },
+    ]);
+  });
+
+  it("keeps a full-width mark in a non-ASCII folder or filename", () => {
+    const folder = "/Users/案内。 My App";
+    const path = `${folder}/文書。次.md`;
+    expect(extractTerminalLinks(`see ${path}`, folder)).toEqual([
+      { kind: "path", text: path, start: 4, end: 4 + path.length },
+    ]);
+  });
 
   it("does not read a sibling folder as the terminal's folder", () => {
     expect(
@@ -586,6 +756,18 @@ describe("resolvePathLinkTarget", () => {
   });
 
   // regression: #36005 OSC 8 file URIs were joined onto the cwd as relative paths
+  it("preserves the case of the drive and file name in a located file URI", () => {
+    const text = "file:///D%3A/Docs/Theo%E2%80%99s.md:12:5";
+    const target = "file:///D:/Docs/Theo%E2%80%99s.md#L12C5";
+    expect(extractTerminalLinks(`at ${text}`)).toEqual([
+      { kind: "path", text: target, start: 3, end: 3 + text.length },
+    ]);
+    expect(resolveTerminalLinkTarget(target, "/repo")).toBe(target);
+    expect(resolveTerminalLinkTarget("file://remote.invalid/Share/ReadMe.md", "/repo")).toBe(
+      String.raw`\\remote.invalid\Share\ReadMe.md`,
+    );
+  });
+
   it("does not resolve an OSC 8 file URI target against the cwd", () => {
     expect(resolveTerminalLinkTarget("file:///var/tmp/report.txt", "/workspace/project")).toBe(
       "/var/tmp/report.txt",
