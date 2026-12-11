@@ -10,6 +10,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskError,
   SecretProviderId,
   ThreadId,
   TurnItemId,
@@ -569,5 +570,53 @@ it.effect("denies an OmO subagent mutation before its handler without operate pe
     const operator = yield* makeClient([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
     expect(yield* operator[tag](request)).toEqual({ canSend: true, canStop: true });
     expect(calls).toEqual(1);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("requires terminal access to set or clear a scheduled gate", () =>
+  Effect.gen(function* () {
+    const tag = WS_METHODS.scheduledTasksUpsert;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (method): method is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => method !== tag,
+      ),
+    );
+    const calls: Array<string | null | undefined> = [];
+    const handler = group.toLayerHandler(tag, (input) =>
+      Effect.sync(() => calls.push(input.gateScript)).pipe(
+        Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "handler reached" }))),
+      ),
+    );
+    const client = (
+      scopes: ReadonlyArray<typeof AuthOrchestrationOperateScope | typeof AuthTerminalOperateScope>,
+    ) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.mergeAll(handler, RpcAuthorization.layer(scopes))),
+      );
+    const ordinary = yield* client([AuthOrchestrationOperateScope]);
+    const operator = yield* client([AuthOrchestrationOperateScope, AuthTerminalOperateScope]);
+    const request = {
+      title: "Check queue",
+      prompt: "Check queue",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60000 },
+      projectId: ProjectId.make("local"),
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "fixture" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    } as const;
+    for (const gateScript of ["exit 0", null]) {
+      expect(yield* ordinary[tag]({ ...request, gateScript }).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthTerminalOperateScope,
+      });
+      expect(yield* operator[tag]({ ...request, gateScript }).pipe(Effect.flip)).toMatchObject({
+        _tag: "ScheduledTaskError",
+      });
+    }
+    expect(yield* ordinary[tag](request).pipe(Effect.flip)).toMatchObject({
+      _tag: "ScheduledTaskError",
+    });
+    expect(calls).toEqual(["exit 0", null, undefined]);
   }).pipe(Effect.scoped),
 );
