@@ -1859,6 +1859,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
         if (toolName === "subagent") {
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
+          if (completed) {
+            const pending = openSubagentTasks.get(toolCallId);
+            openSubagentTasks.delete(toolCallId);
+            if (pending?.size) {
+              const results = Array.from(pending, ([nativeTaskId, task]) => ({
+                ...task,
+                nativeTaskId,
+                stopReason: turn.interrupted ? "aborted" : isError ? "error" : "stop",
+                errorMessage: isError ? outputText : "",
+              }));
+              yield* emitSubagentTasks(turn, toolCallId, { details: { results } }, true);
+            }
+          }
           const asyncId = recordString(recordField(resultRecord, "details"), "asyncId");
           if (asyncId !== undefined && !piAsyncRuns.has(asyncId)) {
             piAsyncRuns.set(asyncId, turn);
@@ -1967,6 +1980,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   : finished
                     ? "completed"
                     : "running";
+          if (toolCallId.length > 0) {
+            if (finished) openSubagentTasks.get(toolCallId)?.delete(nativeTaskId);
+            else {
+              const open =
+                openSubagentTasks.get(toolCallId) ?? new Map<string, OpenPiSubagentTask>();
+              open.set(nativeTaskId, { agent, task, model: recordString(result, "model") ?? null });
+              openSubagentTasks.set(toolCallId, open);
+            }
+          }
           const outputText = piSubagentOutput(result);
           const progress =
             !finished && outputText.length > 0 ? { progress: outputText.slice(0, 200) } : {};
