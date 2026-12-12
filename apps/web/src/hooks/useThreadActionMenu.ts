@@ -1,6 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import { primaryServerKeybindingsAtom } from "../state/server";
-import { shortcutLabelForCommand } from "../keybindings";
 import { settleAndAdvance } from "../settleAndAdvance";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -27,6 +24,7 @@ import {
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
+  type ThreadActionMenuState,
 } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -74,9 +72,9 @@ export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
   readonly onStartRename?: (() => void) | undefined;
+  readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { threadRef, projectCwd, onStartRename, onFind } = input;
   const router = useRouter();
   const projects = useProjects();
@@ -147,7 +145,7 @@ export function useThreadActionMenu(input: {
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
-        shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
+        ...(input.shortcutLabel ? { shortcutLabel: input.shortcutLabel } : {}),
         canFind: onFind !== undefined,
         branch: thread.branch ?? null,
         projectFilter: null,

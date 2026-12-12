@@ -33,17 +33,19 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
       if (src) image.src = src;
       let disposed = false;
       if (cached === undefined) {
-        void createComposerImageThumbnail(file).then(async (thumbnail) => {
-          if (!thumbnail || disposed) return;
-          const decoded = new Image();
-          decoded.src = thumbnail;
-          try {
-            await decoded.decode();
-          } catch {
-            return;
-          }
-          if (!disposed) image.src = thumbnail;
-        });
+        void createComposerImageThumbnail(file, { resize: readResizeImageAttachments() }).then(
+          async (thumbnail) => {
+            if (!thumbnail || disposed) return;
+            const decoded = new Image();
+            decoded.src = thumbnail;
+            try {
+              await decoded.decode();
+            } catch {
+              return;
+            }
+            if (!disposed) image.src = thumbnail;
+          },
+        );
       }
       return () => {
         disposed = true;

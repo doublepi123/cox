@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
 import {
@@ -234,7 +237,9 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { openMenu, closeMenu } = useThreadActionMenu({
+    shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,

@@ -494,7 +494,6 @@ export function LegacyFeaturesSection() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
   return (
     <SettingsSection id="legacy-features" title={t("Legacy")}>
       <SettingsRow

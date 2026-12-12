@@ -44,7 +44,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 ]);
 const PORTALLED_POPUP = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"]):not([data-slot="sidebar"])`;
 const ESCAPE_LAYER =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-composer-stash-drawer="true"], [data-mcp-app-fullscreen]';
+  ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-composer-stash-drawer="true"], [data-mcp-app-fullscreen]):not([data-workspace-right-panel]:not([data-open]))';
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
 
@@ -217,13 +217,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     }
     if (isBlockedByOpenLayer && hasBlockingLayer) return;
-    // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
-    if (
-      command === "thread.stop" &&
-      event.key === "Escape" &&
-      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
-    )
-      return;
+    if (command === "thread.stop" && deferEscapeStop(event, document)) return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
@@ -251,6 +245,15 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       (sideChatOwnerFor(event.target) !== null) !== embedded
     )
       return;
+    if (!input.threadFindActive) {
+      if (!pendingStops.current.delete(event) || document.querySelector(ESCAPE_LAYER)) return;
+      const run = input.commands["thread.stop"];
+      if (!run || run({ event, terminalFocusOwner: getTerminalFocusOwner() }) === false) return;
+      popupOwner = null;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const context = input.getShortcutContext(event.target);
     if (context.terminalFocus || context.previewFocus || context.modelPickerOpen) return;
     event.preventDefault();
