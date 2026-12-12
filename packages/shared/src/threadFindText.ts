@@ -140,6 +140,7 @@ interface TextTree {
     readonly className?: unknown;
     readonly href?: unknown;
     readonly src?: unknown;
+    readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
@@ -159,8 +160,8 @@ function markdownThreadFindText(
       : assistantProcessor;
   const tree = processor.runSync(processor.parse(markdown), { value: markdown });
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
-      encodeMarkdownLinkBoundaryWhitespace(href, true),
+    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
+      (href) => encodeMarkdownLinkBoundaryWhitespace(href, true),
     ),
     ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
@@ -194,6 +195,10 @@ function markdownThreadFindText(
     inAnchor = false,
     rawBreak: "p" | "li" | false = false,
   ) => {
+    if (inAnchor && node.tagName === "img" && typeof node.properties?.alt === "string") {
+      text += node.properties.alt;
+      return;
+    }
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
       flush();
@@ -222,6 +227,7 @@ function markdownThreadFindText(
         const label = labelText(node);
         if (node.tagName === "a" && candidate && !isMarkdownFileLinkLabel(label, candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
+          if (!/\s$|%20$/iu.test(target)) return;
           text += " ";
         }
         text += fileLinkLabel(splitFilePathPosition(target), parentSuffixes);

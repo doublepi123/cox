@@ -581,6 +581,12 @@ export function isThreadArchived(thread: {
 }
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
+export const isDelegatedAppThread = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+): boolean =>
+  // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
+  thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
 export function isProviderNativeSubagentThread(thread: {
   readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
   readonly creationSource: OrchestrationV2AppThread["creationSource"];
@@ -4016,6 +4022,9 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Who answered, stamped by the server. Absent when the responder is unknown. */
+    createdBy: Schema.optional(OrchestrationV2Actor),
+    creationSource: Schema.optional(OrchestrationV2CreationSource),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),

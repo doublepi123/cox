@@ -1,6 +1,7 @@
 import {
   TurnItemId,
   type MessageId,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -11,6 +12,22 @@ export const TURN_ITEM_RUN_ORDINAL_STRIDE = 1_000_000;
 
 export function userMessageTurnItemId(messageId: MessageId): TurnItemId {
   return TurnItemId.make(`turn-item:message:${encodeURIComponent(messageId)}`);
+}
+
+export function withPreviousProviderTurnUsage(
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  next: OrchestrationV2ProviderTurn,
+): OrchestrationV2ProviderTurn {
+  if (next.tokenUsage !== undefined) return next;
+  // OpenCode's final step report omits the context size if the session compacted after that step.
+  if (
+    next.nativeTurnRef?.driver === "opencode" &&
+    next.completedAt !== null &&
+    next.turnTokenUsage !== undefined
+  )
+    return next;
+  const tokenUsage = turns.find((turn) => turn.id === next.id)?.tokenUsage;
+  return tokenUsage === undefined ? next : { ...next, tokenUsage };
 }
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &

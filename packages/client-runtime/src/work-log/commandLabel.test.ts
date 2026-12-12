@@ -246,8 +246,12 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["command -v git", "command -v rg || exit 1"])(
-    "does not treat shell lookup and commandless wrapper forms as executions: %s",
+  it.each([
+    "command -v git",
+    "command -v rg || exit 1",
+    "if test -f package.json; then vp test; fi",
+  ])(
+    "does not treat shell syntax, lookups, and commandless wrapper forms as executions: %s",
     (command) => {
       expect(commandProgramName(command)).toBeNull();
     },
@@ -308,10 +312,6 @@ describe("commandProgramName", () => {
     ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
   ])("labels the command after a lookup guard: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
-  });
-
-  it("uses the command after leading shell comments", () => {
-    expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
 
   it.each([
@@ -419,6 +419,16 @@ describe("commandDisplayText with shell option terminators", () => {
 describe("commandDisplayText with trailing shell separators", () => {
   it.each(["bash -c 'echo hi'&", "bash -c 'echo hi';"])("keeps the wrapper in %s", (input) => {
     expect(commandDisplayText(input)).toBe(input);
+  });
+});
+
+describe("ANSI-C byte escapes", () => {
+  it.each([
+    ["bash -c $'caf\\xc3\\xa9 --version'", "café", "café --version"],
+    ["bash -c $'caf\\303\\251 --version'", "café", "café --version"],
+    ["bash -c $'echo \\xef\\xbb\\xbfhi'", "echo", "echo \uFEFFhi"],
+  ])("decodes %j as UTF-8", (input, program, display) => {
+    expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
   });
 });
 

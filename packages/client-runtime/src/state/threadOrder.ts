@@ -4,6 +4,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
+  activeOrderKeyAt,
   activeThreadSortKey,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -84,6 +85,7 @@ function rowOrder(row: OrderRow, section: PendingThreadOrder["section"]) {
 }
 
 export function createThreadMovePlanner(input: {
+  readonly now: () => number;
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
@@ -106,7 +108,12 @@ export function createThreadMovePlanner(input: {
     if (!writableIds.has(movedId)) return null;
     const nextIds = threadOrderAfterMove(orderedIds, movedId, direction);
     if (nextIds === null) return null;
-    const assignments = planPinnedReorder({ orderedIds: nextIds, keysById, movedId });
+    const assignments = planPinnedReorder({
+      orderedIds: nextIds,
+      keysById,
+      movedId,
+      topKey: input.section === "active" ? activeOrderKeyAt(input.now()) : null,
+    });
     return assignments === null ||
       assignments.length === 0 ||
       assignments.some((assignment) => !writableIds.has(assignment.id))

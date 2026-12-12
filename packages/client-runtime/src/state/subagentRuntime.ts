@@ -1,3 +1,4 @@
+import type { NodeId, RunId, ThreadId } from "@t3tools/contracts";
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
@@ -519,5 +520,35 @@ export function workflowOpeningHeadline(opening: WorkflowOpening): {
     description:
       opening.description !== null && opening.description !== title ? opening.description : null,
     agents,
+  };
+}
+
+export function createSubagentWakeMatcher() {
+  const tasks = new Map<NodeId, RunId>();
+  const threads = new Map<ThreadId, RunId>();
+  return {
+    record(item: OrchestrationV2TurnItem, runId: RunId) {
+      if (item.type !== "subagent") return;
+      tasks.set(item.subagentId, runId);
+      if (item.childThreadId != null) threads.set(item.childThreadId, runId);
+    },
+    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+      if (
+        item?.type !== "notification" ||
+        item.outcome === "updated" ||
+        item.outcome === "unknown"
+      ) {
+        return false;
+      }
+      const { source } = item;
+      if (source.kind === "delegated_task") {
+        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
+      }
+      return (
+        source.kind === "subagent" &&
+        source.childThreadId != null &&
+        threads.get(source.childThreadId) === runId
+      );
+    },
   };
 }

@@ -93,17 +93,36 @@ it("indexes CJK emphasis and strikethrough next to punctuation", () => {
   ]);
 });
 
+it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
+  const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;
+  const text = `Edited ${cite("src/app.ts")}.[^1]\n\n[^1]: Summary\n\n    Also ${cite("lib/app.ts")}.`;
+  expect(assistantSegments(text, "/work")).toEqual([
+    "Edited app.ts · work/src · L3.1",
+    "Summary",
+    "Also app.ts · work/lib · L3. ↩",
+  ]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  ).toEqual(["important description. inline-example.ts · L42"]);
   expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
-    "important description actual.ts",
+    "important description",
   ]);
+  expect(
+    assistantSegments(
+      "[Download **the** packet](/home/user/reports/cases.zip). [Open `src/index.ts`](/work/cases.zip)",
+      "/work",
+    ),
+  ).toEqual(["Download the packet. Open src/index.ts"]);
+  expect(
+    assistantSegments("[Get ![the manifest](./manifest.json)](/work/cases.zip)", "/work"),
+  ).toEqual(["Get the manifest"]);
   const text = "See [first\nsecond](/tmp/actual.ts)";
   expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
     "See first",
-    " second actual.ts",
+    " second",
   ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
     "See index.ts · L42.",
@@ -114,8 +133,8 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/work",
     ),
   ).toEqual(["See ./src/index.ts:42", "./src/index.ts:42"]);
-  expect(assistantSegments("[label](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
-    "label main.ts · L3:C2",
+  expect(assistantSegments("[main.ts](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
+    "main.ts · L3:C2",
   ]);
   expect(assistantSegments("[label](src/main.ts#L3C2)")).toEqual(["label"]);
   expect(

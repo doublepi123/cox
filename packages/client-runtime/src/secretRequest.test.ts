@@ -13,6 +13,7 @@ import {
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonParts,
   secretRequestSources,
 } from "./secretRequest.ts";
 

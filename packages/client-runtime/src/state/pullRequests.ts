@@ -1066,10 +1066,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "closedAt",
               "autoMergeEnabled",
               "autoMergeMethod",
+              "mergeQueue",
             ]),
           };
           if (reply.autoMergeEnabled !== false) return patched;
-          const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = patched;
+          const {
+            autoMergeMethod: _disarmed,
+            mergeQueue: _unqueued,
+            ...withoutAutoMerge
+          } = patched;
           return withoutAutoMerge;
         },
       },

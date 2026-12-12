@@ -15,11 +15,23 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   },
 );
 
+function readGlibcVersionRuntime(): string | undefined {
+  const report = process.report as (NodeJS.ProcessReport & { excludeNetwork: boolean }) | undefined;
+  if (!report) return undefined;
+  const excludeNetwork = report.excludeNetwork;
+  try {
+    report.excludeNetwork = true;
+    const header = (report.getReport() as { header?: { glibcVersionRuntime?: unknown } }).header;
+    return typeof header?.glibcVersionRuntime === "string" ? header.glibcVersionRuntime : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    report.excludeNetwork = excludeNetwork;
+  }
+}
+
 export const IsMusl = Context.Reference<boolean>("@t3tools/shared/HostProcess/IsMusl", {
-  defaultValue: () =>
-    process.platform === "linux" &&
-    (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)
-      ?.header?.glibcVersionRuntime === undefined,
+  defaultValue: () => process.platform === "linux" && readGlibcVersionRuntime() === undefined,
 });
 
 export const Hostname = Context.Reference<string>("@t3tools/shared/HostProcess/Hostname", {

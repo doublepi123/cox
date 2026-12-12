@@ -1,3 +1,5 @@
+import * as Layer from "effect/Layer";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -45,7 +47,7 @@ it.effect.each([
         { dir: "/host/configured/sessions" },
       ]);
     }).pipe(
-      Effect.provide(Path.layer),
+      Effect.provide(Layer.mergeAll(Path.layer, NodeFileSystem.layer)),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.HomeDirectory, "/host"),
     ),
@@ -65,5 +67,5 @@ it.effect("keeps explicit session history when a launch directory is configured"
         { awaitRefresh: true },
       ),
     ).toEqual([{ dir: "/launch" }, { dir: "/explicit" }]);
-  }).pipe(Effect.provide(Path.layer)),
+  }).pipe(Effect.provide(Layer.mergeAll(Path.layer, NodeFileSystem.layer))),
 );

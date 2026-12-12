@@ -5,6 +5,7 @@ import type { PreparedVoiceTranscription, VoiceTranscriber } from "./transcripti
 export type VoiceInputPhase = "idle" | "preparing" | "recording" | "transcribing" | "error";
 
 export type VoiceInputState = {
+  readonly errorCode?: "microphone-missing" | "start-failed";
   readonly phase: VoiceInputPhase;
   readonly error: string | null;
   readonly errorAction: "retry" | "settings" | null;
@@ -39,6 +40,7 @@ export interface VoiceRecorder {
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
@@ -240,6 +242,7 @@ export class VoiceInputController {
 
       const permission = await this.dependencies.requestPermission();
       if (!this.isCurrent(operationToken)) return;
+      if (this.dependencies.canStart?.() === false) return this.cancel();
       if (!permission.granted) {
         this.setError(
           "Microphone access is required for voice input.",
@@ -263,6 +266,7 @@ export class VoiceInputController {
       if (!this.isCurrent(operationToken)) return;
       await this.dependencies.recorder.prepareToRecordAsync();
       if (!this.isCurrent(operationToken)) return;
+      if (this.dependencies.canStart?.() === false) return this.cancel();
       this.recordingUri = this.dependencies.recorder.uri;
       this.rememberRecordingUri(this.recordingUri);
 
@@ -274,9 +278,27 @@ export class VoiceInputController {
       this.capturedDraft = capturedDraft;
       this.dependencies.recorder.record();
       this.setState({ phase: "recording", error: null, errorAction: null });
-    } catch {
-      if (this.isCurrent(operationToken))
-        this.setError("Could not start voice recording.", "retry");
+    } catch (error) {
+      if (!this.isCurrent(operationToken)) return;
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        error.name === "NotFoundError"
+      )
+        this.setState({
+          phase: "error",
+          error: "No microphone found.",
+          errorAction: "settings",
+          errorCode: "microphone-missing",
+        });
+      else
+        this.setState({
+          phase: "error",
+          error: "Could not start voice recording.",
+          errorAction: "retry",
+          errorCode: "start-failed",
+        });
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
         // Idle here is a failed start cancelled from inside `onStateChange`.

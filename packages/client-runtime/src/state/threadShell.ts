@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -12,6 +13,7 @@ import {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 
 import {
@@ -119,11 +121,22 @@ const asksParent = (thread: OrchestrationV2ThreadShell) =>
  * environment's threads delegated to linked environments, with what each one, or its
  * own subagents, asks.
  */
+const atOrAfter = (at: DateTime.Utc | null | undefined, since: DateTime.Utc) =>
+  at != null && DateTime.toEpochMillis(at) >= DateTime.toEpochMillis(since);
+const wakeIsPending = (parent: OrchestrationV2ThreadShell, askedAt: DateTime.Utc) =>
+  parent.status === "queued" ||
+  !(
+    atOrAfter(parent.latestRunRequestedAt, askedAt) ||
+    ((parent.status === "interrupted" || parent.status === "cancelled") &&
+      atOrAfter(parent.latestRunCompletedAt, askedAt))
+  );
+
 function pendingSubagentRequestsByThread(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   delegated: ReadonlyArray<{
     readonly parentThreadId: ThreadId;
     readonly request: PendingSubagentRequest;
+    readonly userOnly: boolean;
   }> = [],
 ): ReadonlyMap<ThreadId, PendingSubagentRequest> {
   const requests = new Map<ThreadId, PendingSubagentRequest>();
@@ -134,14 +147,14 @@ function pendingSubagentRequestsByThread(
     seen: Set<ThreadId>,
     allowUserInput = false,
   ) => {
-    // The coordinator answers child questions; user-only waits need attention from the user.
-    if (request === "user_input" && !allowUserInput) return;
     byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
     let parentId = firstParentId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
-      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
       const parent = byId.get(parentId);
+      if (request === "user_input" && !allowUserInput && (!parent || isChildRunLive(parent)))
+        return;
+      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
           ? parent.lineage.parentThreadId
@@ -159,9 +172,16 @@ function pendingSubagentRequestsByThread(
     }
     if (child.lineage.relationshipToParent !== "subagent") continue;
     const request = subagentRequest(child);
-    if (request !== null) flag(parentId, request, new Set([child.id]), waitsOnUser(child));
+    if (request === null) continue;
+    const userOnly = waitsOnUser(child);
+    if (request === "user_input" && !userOnly && parentId !== null && child.pendingRuntimeRequest) {
+      byId ??= new Map(threads.map((t) => [t.id, t] as const));
+      const parent = byId.get(parentId);
+      if (parent && wakeIsPending(parent, child.pendingRuntimeRequest.createdAt)) continue;
+    }
+    flag(parentId, request, new Set([child.id]), userOnly);
   }
-  for (const task of delegated) flag(task.parentThreadId, task.request, new Set());
+  for (const task of delegated) flag(task.parentThreadId, task.request, new Set(), task.userOnly);
   return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;
 }
 
@@ -352,7 +372,9 @@ export function createEnvironmentThreadShellAtoms(input: {
           const own = subagentRequest(thread);
           const nested = requestsOf(runsIn).get(thread.id);
           const request = own === "approval" ? own : (nested ?? own);
-          return request === null ? [] : [{ parentThreadId, request }];
+          return request === null
+            ? []
+            : [{ parentThreadId, request, userOnly: waitsOnUser(thread) }];
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(

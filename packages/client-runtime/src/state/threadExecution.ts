@@ -137,14 +137,19 @@ function latestMatchingRun(
   );
 }
 
-export type ProviderDrivers = ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+export type ProviderDrivers = ReadonlyArray<
+  Pick<ServerProvider, "instanceId" | "driver" | "displayName">
+>;
 
 export function presentProviderStarting(input: {
+  readonly displayName?: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
   readonly phase?: string | undefined;
 }): Pick<ThreadRunSummary, "providerStartingLabel" | "providerStarting"> {
-  const provider = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
+  const provider =
+    input.displayName?.trim() ||
+    (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   let providerStartingLabel = provider === undefined ? "Starting" : `Starting ${provider}`;
   if (provider !== undefined) {
     switch (input.phase) {
@@ -182,11 +187,11 @@ function providerStarting(
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
-    driver:
-      session?.driver ??
-      providers?.find((provider) => provider.instanceId === run.providerInstanceId)?.driver,
+    driver: session?.driver ?? provider?.driver,
+    displayName: provider?.displayName,
     phase,
   });
 }
