@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.90 — 2026-12-12
+
+- Agents: support background compaction for Codex, Claude, Pi and OpenCode, completion notifications for launched threads, more reliable ACP background work and accurate Pi subagent failure states. Include the OMO supervisor packaging fix.
+- Git and threads: support GitHub merge queues, safer worktree recovery and cleanup, and provider or model changes with `cox thread configure`.
+- Chat and files: quote selected lines, configure Cite Selection, keep draft undo history between threads, find text in terminals, zoom PDFs and send WAV files to supported Codex models.
+- [Upstream audit](https://github.com/doublepi123/cox/tree/v0.2.90/docs/upstream-audit-2026-12-12) covers 314 T3 commits through bf03d61ac9.
+
 ## 0.2.89 — 2026-12-11
 
 - Scheduled tasks: support operator-configured gate scripts (`gateScript`) with Migration 119 and `terminal:operate` authorization, so zero-token checks decide whether a scheduled run starts an agent turn.
