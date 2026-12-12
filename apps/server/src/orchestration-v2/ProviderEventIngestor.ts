@@ -1458,27 +1458,30 @@ export const layer: Layer.Layer<
                 const normalized = storedEvents.findLast(
                   (stored) => stored.event.type === "subagent.updated",
                 );
-                return storedEvents.length === 0 || input.event.type !== "subagent.updated"
-                  ? Effect.succeed(storedEvents)
-                  : (input.event.driver === "omo"
-                      ? Effect.succeed([])
-                      : syncSubagentThreadModel(
-                          input,
-                          normalized?.event.type === "subagent.updated"
-                            ? normalized.event.payload
-                            : input.event.subagent,
-                        )
-                    ).pipe(
-                      Effect.map((synced) => [...storedEvents, ...synced]),
-                      Effect.mapError(
-                        (cause) =>
-                          new ProviderEventPublishError({
-                            providerSessionId: input.providerSessionId,
-                            eventCount: 1,
-                            cause,
-                          }),
-                      ),
-                    );
+                if (
+                  storedEvents.length === 0 ||
+                  input.event.type !== "subagent.updated" ||
+                  input.event.driver === "omo"
+                )
+                  return Effect.succeed(storedEvents);
+                const subagent =
+                  normalized?.event.type === "subagent.updated"
+                    ? normalized.event.payload
+                    : input.event.subagent;
+                return Effect.all([
+                  syncSubagentThreadModel(input, subagent),
+                  unsettleResumedSubagentThread(input, subagent),
+                ]).pipe(
+                  Effect.map((written) => [...storedEvents, ...written.flat()]),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderEventPublishError({
+                        providerSessionId: input.providerSessionId,
+                        eventCount: 1,
+                        cause,
+                      }),
+                  ),
+                );
               }),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
