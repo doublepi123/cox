@@ -238,7 +238,7 @@ async function createCoxOmoMemoryComponent(options) {
       await privateWrite("auth.json", "{}");
       const supervisor = modules.get(resolveModule("memory-run-supervisor.mjs")).source;
       memoryEnv.OMO_MEMORY_RUN_SUPERVISOR_PATH = await privateWrite("memory-run-supervisor.mjs", applyPattern(supervisor,
-        /env:t\.env,detached:!1/g, "env:{...t.env,COX_MODEL_SERVICE_KEY:process.env.COX_MODEL_SERVICE_KEY},detached:!1",
+        /cwd:([\w$]+)\.cwd,env:\1\.env,detached:!1/g, "cwd:$1.cwd,env:{...$1.env,COX_MODEL_SERVICE_KEY:process.env.COX_MODEL_SERVICE_KEY},detached:!1",
         "supervisor env"));
       for (const key of ["OMO_CODING_AGENT_DIR", "SENPI_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"]) memoryEnv[key] = privateDirectory;
     }
