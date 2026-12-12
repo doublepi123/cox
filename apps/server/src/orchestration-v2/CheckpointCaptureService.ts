@@ -79,7 +79,10 @@ export const layer: Layer.Layer<
       });
       const { run, rootNode, scope, providerThread, readyCheckpointOrdinals, sideChat } = context;
       const settled =
-        run?.status === "completed" || run?.status === "interrupted" || run?.status === "cancelled";
+        run?.status === "completed" ||
+        run?.status === "interrupted" ||
+        run?.status === "cancelled" ||
+        run?.status === "failed";
       if (run !== undefined && run.checkpointId !== null && settled) return;
       // Rollback uses the same lane and can precede a capture retry; preserve the restored workspace and discarded run.
       if (run?.status === "rolled_back") {
@@ -253,7 +256,8 @@ export const layer: Layer.Layer<
             !legacyWaiting &&
             currentRun.status !== "completed" &&
             currentRun.status !== "interrupted" &&
-            currentRun.status !== "cancelled"
+            currentRun.status !== "cancelled" &&
+            currentRun.status !== "failed"
           ) {
             return;
           }

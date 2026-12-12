@@ -279,6 +279,18 @@ export interface ProviderSessionManagerV2Shape {
    * Other threads with a run or background work on this session's shared process; empty when
    * it serves one thread.
    */
+  /**
+   * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
+   * its checkpoint baseline is not released as idle.
+   */
+  readonly holdForTurnStart: <A, E, R>(
+    input: {
+      readonly providerSessionId: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly runOrdinal: number;
+    },
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
@@ -464,6 +476,13 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      // Labs flag, read live: Codex picks it up when a thread loads.
+      const backgroundCompactionEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.backgroundCompactionEnabled),
+            Effect.orElseSucceed(() => false),
+          );
       const modelGateway = yield* Effect.serviceOption(ModelServiceGateway);
       const modelRecovery = Option.isSome(modelGateway) ? modelGateway.value.lifecycle : undefined;
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -3522,6 +3541,33 @@ export const layerWithOptions = (
 
       return ProviderSessionManagerV2.of({
         shutdown,
+        holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
+          input: {
+            readonly providerSessionId: ProviderSessionId;
+            readonly providerThreadId: ProviderThreadId;
+            readonly runOrdinal: number;
+          },
+          effect: Effect.Effect<A, E, R>,
+        ): Effect.fn.Return<A, E, R> {
+          return yield* Effect.acquireUseRelease(
+            Effect.gen(function* () {
+              const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+              if (entry === undefined) return false;
+              return yield* markBusy(
+                input.providerSessionId,
+                busyTurnKey(input.providerThreadId, input.runOrdinal),
+                entry.runtime,
+              );
+            }).pipe(Effect.orElseSucceed(() => false)),
+            () => effect,
+            (marked) =>
+              marked
+                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal).pipe(
+                    Effect.ignore,
+                  )
+                : Effect.void,
+          );
+        }),
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(
             Stream.map((suggestions) => suggestions.get(threadId) ?? null),
@@ -3700,6 +3746,7 @@ export const layerWithOptions = (
                   modelSelection: input.modelSelection,
                   runtimePolicy: input.runtimePolicy,
                   promptSuggestions: promptSuggestionsEnabled,
+                  backgroundCompaction: backgroundCompactionEnabled,
                   ...(input.resumeFromSession === undefined
                     ? {}
                     : { resumeFromSession: input.resumeFromSession }),

@@ -145,6 +145,7 @@ function layerExecutorFor(input: {
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
         shutdown: Effect.void,
+        holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,

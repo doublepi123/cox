@@ -237,6 +237,8 @@ it.effect.each([true, false])(
         ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
         `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
         `uLtRaThInK:\r\n\t\u00a0${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
+        "bar_(baz)",
+        "double-hidden",
       ]) {
         yield* sql`
           WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${indexed ? 10_000 : 2000})

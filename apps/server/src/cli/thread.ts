@@ -1,4 +1,5 @@
 import {
+  ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -775,6 +776,17 @@ const messageArgument = Argument.String("message").pipe(
 );
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
 
+const providerFlag = Flag.String("provider").pipe(
+  Flag.withDescription("Provider instance id. Pass with --model."),
+  Flag.optional,
+);
+const modelOptionFlag = Flag.String("option").pipe(
+  Flag.withDescription(
+    "Model option as id=value (Codex: reasoningEffort=high; Claude: effort=high). Ids depend on the model. Repeat for more. Needs --provider and --model.",
+  ),
+  Flag.atLeast(0),
+);
+
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
 const decodeThreadId = (value: string) =>
@@ -829,6 +841,40 @@ const threadListCommand = Command.make("list", {
   ),
 );
 
+const launchModelSelection = Effect.fn("cli.thread.launchModelSelection")(function* (input: {
+  readonly provider: Option.Option<string>;
+  readonly model: Option.Option<string>;
+  readonly option: ReadonlyArray<string>;
+}) {
+  if (Option.isSome(input.provider) !== Option.isSome(input.model)) {
+    return yield* new ThreadUsageError({ detail: "--provider and --model go together." });
+  }
+  if (Option.isNone(input.provider) || Option.isNone(input.model)) {
+    if (input.option.length > 0) {
+      return yield* new ThreadUsageError({ detail: "--option needs --provider and --model." });
+    }
+    return undefined;
+  }
+  const options: Array<{ readonly id: string; readonly value: string | boolean }> = [];
+  for (const entry of input.option) {
+    const separator = entry.indexOf("=");
+    const id = separator < 0 ? "" : entry.slice(0, separator).trim();
+    const value = separator < 0 ? "" : entry.slice(separator + 1).trim();
+    if (id.length === 0 || value.length === 0) {
+      return yield* new ThreadUsageError({ detail: `--option '${entry}' is not id=value.` });
+    }
+    if (options.some((option) => option.id === id)) {
+      return yield* new ThreadUsageError({ detail: `--option ${id} is given more than once.` });
+    }
+    options.push({ id, value: value === "true" ? true : value === "false" ? false : value });
+  }
+  return {
+    instanceId: input.provider.value,
+    model: input.model.value,
+    ...(options.length === 0 ? {} : { options }),
+  };
+});
+
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
@@ -845,10 +891,8 @@ const threadStartCommand = Command.make("start", {
     ),
     Flag.withDefault(false),
   ),
-  provider: Flag.String("provider").pipe(
-    Flag.withDescription("Provider instance id. Pass with --model."),
-    Flag.optional,
-  ),
+  provider: providerFlag,
+  option: modelOptionFlag,
   model: Flag.String("model").pipe(
     Flag.withDescription("Model slug. Defaults to the project's default model."),
     Flag.optional,
@@ -873,9 +917,7 @@ const threadStartCommand = Command.make("start", {
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
-      if (Option.isSome(flags.provider) !== Option.isSome(flags.model)) {
-        return yield* new ThreadUsageError({ detail: "--provider and --model go together." });
-      }
+      const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
         Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
@@ -893,14 +935,7 @@ const threadStartCommand = Command.make("start", {
               message,
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-              ...(Option.isSome(flags.provider) && Option.isSome(flags.model)
-                ? {
-                    modelSelection: {
-                      instanceId: flags.provider.value,
-                      model: flags.model.value,
-                    },
-                  }
-                : {}),
+              ...(modelSelection ? { modelSelection } : {}),
             },
             ThreadLaunchResult,
           );
@@ -1098,6 +1133,58 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
+const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
+
+const threadConfigureCommand = Command.make("configure", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  provider: providerFlag,
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Model slug. Pass with --provider."),
+    Flag.optional,
+  ),
+  option: modelOptionFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Show a thread's provider, model, and options, or change them with --provider and --model.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const modelSelection = yield* launchModelSelection(flags);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.configure")(function* (tools) {
+          if (modelSelection !== undefined) {
+            yield* tools.call(
+              "cox_thread_configure",
+              { threadId, modelSelection },
+              ThreadConfigured,
+            );
+          }
+          const configuration = yield* tools.call(
+            "cox_thread_configure",
+            { threadId },
+            ThreadConfiguration,
+          );
+          if (flags.json) {
+            return yield* printJson(configuration.modelSelection);
+          }
+          const { instanceId, model, options = [] } = configuration.modelSelection;
+          yield* Console.log(
+            [
+              `${instanceId}/${model}`,
+              ...options.map((option) => `${option.id}=${option.value}`),
+            ].join("  "),
+          );
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1105,5 +1192,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadConfigureCommand,
   ]),
 );

@@ -37,6 +37,7 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -132,6 +133,13 @@ const TranscriptRecord = Schema.Struct({
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
   message: Schema.optional(TranscriptMessage),
+  attachment: Schema.optional(
+    Schema.Struct({
+      type: Schema.optional(Schema.String),
+      prompt: TranscriptMessage.fields.content,
+      commandMode: Schema.optional(Schema.String),
+    }),
+  ),
   payload: Schema.optional(
     Schema.Struct({
       id: Schema.optional(Schema.String),
@@ -344,6 +352,22 @@ function codexTurnId(metadata: unknown): string | null {
   return decoded.value.turn_id;
 }
 
+function claudeRole(record: DecodedTranscriptRecord): "user" | "assistant" | undefined {
+  if (record.type === "user" || record.type === "assistant") return record.type;
+  return record.type === "attachment" &&
+    record.attachment?.type === "queued_command" &&
+    record.attachment.commandMode === "prompt"
+    ? "user"
+    : undefined;
+}
+
+function claudeVisibleText(record: DecodedTranscriptRecord) {
+  const text = extractText(
+    record.type === "attachment" ? record.attachment?.prompt : record.message?.content,
+  );
+  return claudeRole(record) === "user" ? claudeUserText(text) : { text, titleText: text };
+}
+
 function isHiddenClaudeRecord(record: DecodedTranscriptRecord): boolean {
   return record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true;
 }
@@ -409,8 +433,8 @@ function codexHistoryBase(records: ReadonlyArray<DecodedTranscriptRecord>) {
 
 // Agent-started sessions wrap the prompt in a `<wake reason=… current-time=…>`
 // envelope; title them after the prompt inside it.
-const CLAUDE_PROJECT_TITLE_PREAMBLE =
-  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
+const CLAUDE_TITLE_PREAMBLE =
+  /^(?:\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
 // Where the run of sticky `block` matches at the start of `text` ends.
@@ -480,7 +504,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
     source === "codex"
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
-        ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "")
+        ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
         : text
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
@@ -542,6 +566,8 @@ function parseAgentSessionRecords(
   records: ReadonlyArray<DecodedTranscriptRecord>,
   claudeFields: ClaudeFields,
 ): AgentSessionThread | null {
+  if (input.source === "claudeAgent" && claudeFields.customTitle === CLAUDE_COMPACTION_TITLE)
+    return null;
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
@@ -665,19 +691,17 @@ function parseAgentSessionRecords(
       continue;
     }
     if (input.source === "claudeAgent") {
-      if (isHiddenClaudeRecord(record)) continue;
-      if (record.type !== "user" && record.type !== "assistant") continue;
-      const raw = extractText(record.message?.content);
-      const { text, titleText } =
-        record.type === "user" ? claudeUserText(raw) : { text: raw, titleText: raw };
+      const role = claudeRole(record);
+      if (isHiddenClaudeRecord(record) || role === undefined) continue;
+      const { text, titleText } = claudeVisibleText(record);
       if (text.length === 0) continue;
-      if (record.type === "assistant") {
+      if (role === "assistant") {
         if (record.message?.model?.trim() === "<synthetic>") hasClaudeSyntheticReply = true;
         else hasClaudeModelReply = true;
       }
       retainMessage(
         {
-          role: record.type,
+          role,
           text,
           createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
           codexResponseUser: false,
@@ -785,10 +809,11 @@ function shouldRetainDecodedRecord(
   // Any Pi entry can be a link on the active branch.
   if (isPiSessionSource(source)) return true;
   if (source === "claudeAgent") {
-    if (isHiddenClaudeRecord(record) || (record.type !== "user" && record.type !== "assistant")) {
+    if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
       return false;
     }
-    const content = record.message?.content;
+    const content =
+      record.type === "attachment" ? record.attachment?.prompt : record.message?.content;
     return typeof content === "string"
       ? content.trim().length > 0
       : (content?.some(
@@ -1791,7 +1816,10 @@ export const make = Effect.gen(function* () {
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
           if (source === "pi") {
-            homePath = resolvePiSessionsDir(environment, homeDir, path);
+            homePath = yield* resolvePiSessionsDir(environment, homeDir).pipe(
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+            );
           } else {
             const config = decodeOmoSettings(instance.config ?? {});
             const configuredPaths = decodeOmoSessionDir(instance.config ?? {});

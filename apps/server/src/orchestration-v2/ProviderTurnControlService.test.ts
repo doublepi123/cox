@@ -216,6 +216,7 @@ function layerSessions(
       detach: () => Effect.void,
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
+      holdForTurnStart: (_input, effect) => effect,
       subscribePromptSuggestion: () => Stream.empty,
     }),
   );
@@ -389,6 +390,7 @@ it.effect(
         ProviderSessionManager.ProviderSessionManagerV2,
         ProviderSessionManager.ProviderSessionManagerV2.of({
           shutdown: Effect.void,
+          holdForTurnStart: (_input, effect) => effect,
           subscribePromptSuggestion: () => Stream.empty,
           open: () => Effect.die("unused open"),
           get: (providerSessionId) =>

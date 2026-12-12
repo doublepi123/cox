@@ -170,6 +170,12 @@ const ThreadLaunchTool = Tool.make("cox_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    notifyOnCompletion: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Wake you once when its first run ends, only to act on its result. Best effort.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

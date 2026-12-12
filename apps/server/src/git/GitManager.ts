@@ -2340,6 +2340,7 @@ export const make = Effect.gen(function* () {
       | "remoteName"
     >,
     ownerHeadSelector?: string,
+    baseBranch?: string,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2348,12 +2349,15 @@ export const make = Effect.gen(function* () {
         cwd,
         headSelector,
         state: "open",
-        limit: probe.limit,
+        // Filtering by base happens after the host's limit, so one result can hide the match.
+        limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
-      const firstPullRequest = normalizedPullRequests.find((pullRequest) =>
-        matchesBranchHeadContext(pullRequest, headContext),
+      const firstPullRequest = normalizedPullRequests.find(
+        (pullRequest) =>
+          matchesBranchHeadContext(pullRequest, headContext) &&
+          (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
       );
       if (firstPullRequest) {
         return {
@@ -2852,6 +2856,58 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
+    cwd: string,
+    branch: string,
+    target: { readonly remoteName: string; readonly branchName: string } | null,
+  ) {
+    if (target) {
+      const remoteRef = `refs/heads/${target.branchName}`;
+      const { commitSha } = yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` });
+      const result = yield* gitCore.execute({
+        operation: "GitManager.verifyPublishedPrHead",
+        cwd,
+        args: ["ls-remote", "--refs", "--exit-code", "--", target.remoteName, remoteRef],
+        allowNonZeroExit: true,
+        timeoutMs: 20_000,
+      });
+      if (result.stdoutTruncated || (result.exitCode !== 0 && result.exitCode !== 2)) {
+        return yield* new GitManagerError({
+          operation: "runPrStep",
+          cwd,
+          detail: "Could not verify the remote branch for the pull request.",
+        });
+      }
+      // Git can also return refs with the same suffix. Only the exact branch is the PR head.
+      const published = result.stdout
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .find(([, ref]) => ref === remoteRef)?.[0];
+      if (published === commitSha) {
+        return {
+          remoteName: target.remoteName,
+          upstreamRef: `${target.remoteName}/${target.branchName}`,
+        };
+      }
+      if (published !== undefined) {
+        return yield* new GitManagerError({
+          operation: "runPrStep",
+          cwd,
+          reason: "unpushed-commits",
+          detail:
+            "The remote branch points to a different commit. Push before opening the pull request.",
+        });
+      }
+    }
+
+    return yield* new GitManagerError({
+      operation: "runPrStep",
+      cwd,
+      reason: "not-pushed",
+      detail: "Current branch has not been pushed. Push before creating a PR.",
+    });
+  });
+
   const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
     cwd: string,
     emit: GitActionProgressEmitter,
@@ -2877,20 +2933,19 @@ export const make = Effect.gen(function* () {
         detail: "Cannot create a pull request from detached HEAD.",
       });
     }
-    if (!details.hasUpstream) {
-      return yield* new GitManagerError({
-        operation: "runPrStep",
-        cwd,
-        detail: "Current branch has not been pushed. Push before creating a PR.",
-      });
-    }
-
+    const headRef = details.hasUpstream
+      ? {}
+      : yield* verifyPublishedPrHead(
+          cwd,
+          branch,
+          yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
+        );
     const headContext = yield* resolveBranchHeadContext(cwd, {
       branch,
       upstreamRef: details.upstreamRef,
+      ...headRef,
     });
-
-    const existing = yield* findOpenPr(cwd, headContext);
+    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -2903,7 +2958,7 @@ export const make = Effect.gen(function* () {
     }
 
     // A PR opened from the remote branch would leave out commits not pushed yet.
-    if (details.aheadCount > 0) {
+    if (details.hasUpstream && details.aheadCount > 0) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
@@ -2967,7 +3022,7 @@ export const make = Effect.gen(function* () {
     );
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext).pipe(
+    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
       Effect.catch((error) =>
         Effect.logWarning("GitManager.openPrFromBranch lookup after create failed", {
           provider: provider.kind,

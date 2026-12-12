@@ -59,9 +59,26 @@ describe("subagent shell events", () => {
     expect(
       shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
     ).toBe(false);
-    expect(shouldPublishShellApplicationEvent(stored("child", "node.updated"), subagents)).toBe(
-      false,
-    );
+    expect(
+      shouldPublishShellApplicationEvent(
+        {
+          ...stored("child", "node.updated"),
+          event: {
+            threadId: "child",
+            type: "node.updated",
+            payload: { kind: "tool_call", runId: null },
+          },
+        } as ApplicationStoredEvent,
+        subagents,
+      ),
+    ).toBe(false);
+    const rootTurn = (runId: string | null) =>
+      ({
+        event: { threadId: "child", type: "node.updated", payload: { kind: "root_turn", runId } },
+      }) as ApplicationStoredEvent;
+    // A provider-native subagent's runless root turn is its working state in the shell.
+    expect(shouldPublishShellApplicationEvent(rootTurn(null), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(rootTurn("run:child"), subagents)).toBe(false);
     expect(
       shouldPublishShellApplicationEvent(stored("child", "runtime-request.updated"), subagents),
     ).toBe(true);

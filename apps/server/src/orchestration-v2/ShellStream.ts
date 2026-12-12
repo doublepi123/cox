@@ -535,7 +535,9 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
     case "turn-item.updated":
       const type = event.payload?.type;
       return type !== "secret_request" && type !== "link_request" && type !== "user_message";
+    // A provider-native subagent's runless root turn is its shell activity.
     case "node.updated":
+      return event.payload.kind !== "root_turn" || event.payload.runId !== null;
     case "provider-turn.updated":
     case "message.updated":
       return true;

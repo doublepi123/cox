@@ -195,6 +195,10 @@ it.effect.each([
       ? path.join(workspaceRoot, "elsewhere", "feature")
       : path.join(worktreesDir, "repo", "feature");
     yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(worktreePath, ".git"),
+      `gitdir: ${path.join(workspaceRoot, ".git", "worktrees", "feature")}\n`,
+    );
     const threadId = ThreadId.make("rollback-worktree");
     const projectId = ProjectId.make("rollback-worktree-project");
     const providerThreadId = ProviderThreadId.make("rollback-worktree-provider-thread");

@@ -1,3 +1,4 @@
+import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import {
   CommandId,
   MessageId,
@@ -6,6 +7,7 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
+  type RunId,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -112,6 +114,60 @@ const withSavedProjectSettings = Effect.gen(function* () {
 // The project is already committed, so a failed Settings read must not report the create as failed.
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
+);
+
+const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
+ * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
+ * any error drops it. Stable ids make a launch retry's second notice a replay.
+ */
+const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
+  function* (launched: {
+    readonly callerId: ThreadId;
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly runId: RunId;
+    readonly link: string | undefined;
+  }) {
+    const { threads } = yield* readCaller();
+    const result = yield* threads.waitForThread({
+      threadId: launched.threadId,
+      runId: launched.runId,
+      projectId: launched.projectId,
+      timeoutMs: NOTICE_WAIT_MS,
+      untilDelegatedWorkSettled: true,
+    });
+    const run = result.resultRun ?? result.run;
+    if (result.timedOut || !run) return;
+    const status = runOutcome(run);
+    const { caller } = yield* readCaller();
+    if (!caller || caller.id !== launched.callerId || caller.archivedAt !== null) return;
+    const key = `here:${launched.threadId}:${launched.runId}`;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:launch-notice:${key}`),
+      threadId: launched.callerId,
+      messageId: MessageId.make(`message:launch-notice:${key}`),
+      text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with cox_thread_read threadId ${launched.threadId}.`,
+      notification: {
+        source: { kind: "system" },
+        outcome:
+          status === "completed" || status === "failed"
+            ? status
+            : status === "cancelled" || status === "interrupted"
+              ? "cancelled"
+              : "unknown",
+        summary: `Launched thread ${status}`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  },
+  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
 );
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
@@ -348,9 +404,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+        if (input.notifyOnCompletion && caller && run)
+          yield* notifyWhenLaunchEnds({
+            callerId: caller.id,
+            threadId: thread.id,
+            projectId: thread.projectId,
+            runId: run.id,
+            link,
+          });
         return {
           threadId: thread.id,
-          link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
+          link,
           projectId: thread.projectId,
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,

@@ -162,6 +162,9 @@ const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 
 /** @public */
+export const readWorkspaceDirents = (directory: string) =>
+  NodeFSP.readdir(directory, { withFileTypes: true });
+
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -253,7 +256,7 @@ export const make = Effect.gen(function* () {
       const prefix = endsWithSeparator ? "" : path.basename(resolvedInputPath);
 
       const dirents = yield* Effect.tryPromise({
-        try: () => NodeFSP.readdir(parentPath, { withFileTypes: true }),
+        try: () => readWorkspaceDirents(parentPath),
         catch: (cause) =>
           new WorkspaceEntriesReadDirectoryError({
             cwd: input.cwd,
