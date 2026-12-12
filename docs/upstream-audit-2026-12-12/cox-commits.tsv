@@ -6,3 +6,6 @@ c48d5bb224587e3a0277746eeaa03ad753ae085e	Merge remote-tracking branch 'origin/ma
 e66bdfcc58485699980be2a3bb8af1e159c0aa56	fix(providers): finish rejected Pi tasks and cover native compaction and audio
 b1e2849d8cadb752c7b135d27d2988bbb8067c51	fix(web): connect citation shortcuts, compact thread menus and preserve literal thought text
 e26507b8b19e8eefb504e218e229a713d9ce97f3	fix(runtime): isolate child delegation, round pending limits and route Cox styling requests
+f9f917c13f5d61ea673f62cfeaeb6f0e22896e7f	fix(web): defer Escape to active layers and clear stale composer editor state
+9d79f72bcd19ddd0c4cba7c25c77ea3ccdc55fc2	fix(server): resume native child threads and honor queued usage recovery
+8a2d1fb05c9aa412dfbdc2d665fb2f79e8e676d0	fix(git): serialize worktree creation and detect deleted remote branches
