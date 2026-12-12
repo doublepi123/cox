@@ -337,7 +337,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   }
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const item = failureItem;
-    const warning = item.failure.class === "usage_limit";
+    const memoryWarning =
+      item.title === "OMO automatic memory" && item.failure.class === "provider_error";
+    const warning = item.failure.class === "usage_limit" || memoryWarning;
     const resetAt = item.failure.resetAt;
     const verificationUrl = item.failure.verificationUrl;
     // The reset time is the viewer's local time; naming the zone keeps it
@@ -346,9 +348,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const resetTime = resetAt
       ? `${formatUpcomingTimestamp(resetAt, timestampFormat)} (${timeZone})`
       : null;
-    const label = warning
-      ? `Usage limit reached.${resetTime ? ` Retry after ${resetTime}.` : ""}`
-      : workEntry.label;
+    const label = memoryWarning
+      ? t("OMO automatic memory warning")
+      : warning
+        ? `Usage limit reached.${resetTime ? ` Retry after ${resetTime}.` : ""}`
+        : workEntry.label;
     const retryRunId =
       failureItem.runId !== null &&
       retryableWorkspacePreparationRunIds.has(failureItem.runId) &&
@@ -380,7 +384,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         }
       >
-        {!warning ? (
+        {memoryWarning ? (
+          <div className="ms-7 py-1 text-sm leading-relaxed text-foreground/80">
+            <p>
+              {t(
+                "Automatic memory may miss background updates in this session. You can continue chatting.",
+              )}
+            </p>
+            <details className="mt-1 text-xs text-muted-foreground">
+              <summary className="cursor-pointer">{t("Technical details")}</summary>
+              <p className="mt-1 wrap-anywhere whitespace-pre-wrap">{item.failure.message}</p>
+            </details>
+          </div>
+        ) : !warning ? (
           <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
             {failureItem.failure.message}
           </p>

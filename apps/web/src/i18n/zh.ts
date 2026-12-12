@@ -931,6 +931,9 @@ export const zh = {
   "Cache hit": "缓存命中率",
   "Per 1M tokens": "每百万令牌费用",
   Ultrafast: "极速",
+  "OMO automatic memory warning": "OMO 自动记忆异常",
+  "Automatic memory may miss background updates in this session. You can continue chatting.":
+    "本次会话的自动记忆可能无法在后台更新。你可以继续对话。",
   "Cache read price": "缓存读取价格",
   "Cache write price": "缓存写入价格",
   "USD per 1M tokens. Blank cache rates use the input rate.":

@@ -1074,6 +1074,9 @@ export const en = {
   "Cache hit": "Cache hit",
   "Per 1M tokens": "Per 1M tokens",
   Ultrafast: "Ultrafast",
+  "OMO automatic memory warning": "OMO automatic memory warning",
+  "Automatic memory may miss background updates in this session. You can continue chatting.":
+    "Automatic memory may miss background updates in this session. You can continue chatting.",
   "Cache read price": "Cache read price",
   "Cache write price": "Cache write price",
   "USD per 1M tokens. Blank cache rates use the input rate.":
