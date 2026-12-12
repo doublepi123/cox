@@ -25,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -49,7 +50,10 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
-import { createModelServiceUsagePricing } from "./modelServicePricing.ts";
+import {
+  createModelServiceUsagePricing,
+  type ModelServiceUsagePrice,
+} from "./modelServicePricing.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -164,6 +168,27 @@ const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
+
+const HistoricalModelIdentity = Schema.Struct({
+  name: Schema.String,
+  rateModel: Schema.String,
+  pricing: Schema.optionalKey(
+    Schema.Struct({
+      manual: Schema.Boolean,
+      rate: Schema.Struct({
+        inputCostPerToken: Schema.Number,
+        outputCostPerToken: Schema.Number,
+        cacheReadCostPerToken: Schema.Number,
+        cacheCreationCostPerToken: Schema.Number,
+        fast: Schema.Null,
+        ultrafast: Schema.Null,
+      }),
+    }),
+  ),
+});
+const decodeHistoricalModelIdentities = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, HistoricalModelIdentity),
+);
 
 // The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
 function grokInstanceEnabled(
@@ -874,6 +899,16 @@ export const make = Effect.gen(function* () {
         return;
       }
       const decoded = decodeScanCache(document, transcriptFormats);
+      const savedIdentities =
+        typeof document === "object" && document !== null && "historicalModelIdentities" in document
+          ? decodeHistoricalModelIdentities(document.historicalModelIdentities)
+          : Option.none();
+      if (Option.isSome(savedIdentities)) {
+        for (const [id, identity] of Object.entries(savedIdentities.value)) {
+          if (!id.startsWith("cox-ms-")) continue;
+          historicalModelIdentities.set(id, { ...identity, pricing: identity.pricing });
+        }
+      }
       for (const [filePath, cached] of decoded) {
         const migrateDedupeKey = transcriptFormats.get(cached.provider)?.migrateDedupeKey;
         const entry =
@@ -1097,6 +1132,7 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause),
   );
 
+  const historicalModelIdentities = new Map<string, ModelServiceUsagePrice>();
   const writeScanCache = makeScanCacheWriter();
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
@@ -1133,6 +1169,7 @@ export const make = Effect.gen(function* () {
         writeScanCache(fileCache, {
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
+          historicalModelIdentities: Object.fromEntries(historicalModelIdentities),
         }),
       ).pipe(
         Effect.flatMap((contents) => writeCacheFile(scanCachePath, contents)),
@@ -1816,11 +1853,23 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const modelServiceRuntimeDir = path.join(config.baseDir, "model-services", "runtime");
-    const modelServicePrice = createModelServiceUsagePricing(settings, (dir) =>
+    const configuredPrice = createModelServiceUsagePricing(settings, (dir) =>
       isWithinDirectory(dir, modelServiceRuntimeDir)
         ? path.relative(modelServiceRuntimeDir, dir).split(path.sep)[0]
         : undefined,
     );
+    const modelServicePrice = (model: string, sourcePath?: string) => {
+      const current = configuredPrice(model, sourcePath);
+      const id = model.startsWith("cox/") ? model.slice(4) : model;
+      if (!id.startsWith("cox-ms-")) return current;
+      const previous = historicalModelIdentities.get(id);
+      if (!current) return previous;
+      if (!Equal.equals(previous, current)) {
+        historicalModelIdentities.set(id, current);
+        cacheDirty = true;
+      }
+      return current;
+    };
     const sources: UsageSource[] = [];
     const isDaily = input.resolution !== "hour";
 
