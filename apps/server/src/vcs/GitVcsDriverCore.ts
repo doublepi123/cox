@@ -4986,7 +4986,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       details.hasUpstream &&
       (!destination ||
         (destination.upstream?.remoteName !== "." &&
-          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName))))
+          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
+          (destination.publishes ||
+            !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName)))))
     ) {
       return {
         status: "skipped_up_to_date" as const,
@@ -9229,8 +9231,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const resolveCommonDir = Effect.gen(function* () {
         return (cachedCommonDir ??= yield* readGitCommonDir(input.cwd));
       });
-      return yield* createWorktree(input, options, resolveCommonDir).pipe(
-        Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
+      const key = `${path.resolve(input.cwd)}\0${input.newRefName ?? input.refName}`;
+      return yield* withWorktreeCreationLock(
+        key,
+        createWorktree(input, options, resolveCommonDir).pipe(
+          Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
+        ),
       );
     }),
     updateWorktreeSubmodules,
