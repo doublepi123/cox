@@ -21,6 +21,28 @@ vi.mock("../../state/usage", async (importOriginal) => ({
             ...empty,
             totalTokens: state.tokens,
             costUsd: 2,
+            cachedInputTokens: 1,
+            cacheCreationTokens: 1,
+            models: [
+              {
+                model: "cox/cox-ms-a4702fa57e1e4e8f99b753f940a8e7b1f030461967f78609",
+                provider: "claude",
+                totalTokens: state.tokens,
+                records: 1,
+                unpricedRecords: 1,
+                unpricedTokens: state.tokens,
+                costUsd: 0,
+                tokenShare: 1,
+                costShare: 0,
+                tokens: {
+                  uncachedInputTokens: 0,
+                  cachedInputTokens: 1,
+                  cacheCreationTokens: 1,
+                  outputTokens: 0,
+                  reasoningTokens: 0,
+                },
+              },
+            ],
             providers: [
               {
                 provider: "claude",
@@ -90,6 +112,45 @@ it("localizes the mobile limits header, filters and empty state", async () => {
     .element(page.getByRole("combobox", { name: "Usage metric" }))
     .toHaveTextContent("Limits");
   await expect.element(page.getByText("All environments", { exact: true })).toBeVisible();
+});
+
+it("keeps historical model figures and filters on screen on mobile", async () => {
+  using _language = chineseLanguage();
+  await using _viewport = await mobileViewport();
+  const preferenceKey = "cox:usage-page-preferences:v1";
+  const previous = localStorage.getItem(preferenceKey);
+  state.tokens = 123;
+  localStorage.setItem(preferenceKey, '{"metric":"tokens","windowDays":1}');
+  try {
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <UsagePage />
+      </AppAtomRegistryProvider>,
+    );
+    const button = page.getByRole("button", { name: /历史模型 · a4702fa5/ });
+    await expect.element(button).toBeVisible();
+    const row = button.element().closest("tr")!;
+    expect(row.textContent).toContain("123");
+    expect(row.textContent).toContain("未定价");
+    expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    const provider = page.getByText("所有提供商", { exact: true }).element();
+    expect(provider.scrollWidth).toBeLessThanOrEqual(provider.clientWidth);
+    expect(provider.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    await expect.element(page.getByText("缓存读取", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("缓存写入", { exact: true })).toBeVisible();
+    await button.click();
+    await expect
+      .element(
+        page.getByText("cox/cox-ms-a4702fa57e1e4e8f99b753f940a8e7b1f030461967f78609", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+  } finally {
+    state.tokens = 0;
+    if (previous === null) localStorage.removeItem(preferenceKey);
+    else localStorage.setItem(preferenceKey, previous);
+  }
 });
 
 it.each([1, 2])("describes the provider cost share with %i tokens", async (tokens) => {

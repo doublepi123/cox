@@ -1388,7 +1388,6 @@ html[data-software-keyboard] [data-chat-composer-safe-pad] {
 @media (max-width: 639px) {
   [data-app-modal] header {
     box-sizing: border-box !important;
-    height: calc(3rem + var(--workspace-safe-top)) !important;
     min-height: calc(3rem + var(--workspace-safe-top)) !important;
     padding-top: var(--workspace-safe-top) !important;
     background-color: var(--background);
