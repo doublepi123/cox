@@ -1,0 +1,8 @@
+commit	subject
+ac6b5ad726901311161f321fe3d5174aef1f89a6	feat(packages): port T3 runtime, provider and merge queue updates through bf03d61ac9
+a1f41be3cae331ba687c7fe724cc5dee889f27f6	feat(server): integrate thread lifecycle, compaction and Git workflow updates
+6c19fe9464de0067df79aaf7cce9c24e1c7998dc	feat(web): port thread, composer, terminal, settings and preview updates
+c48d5bb224587e3a0277746eeaa03ad753ae085e	Merge remote-tracking branch 'origin/main' into cox/port-1212-kr7X0D
+e66bdfcc58485699980be2a3bb8af1e159c0aa56	fix(providers): finish rejected Pi tasks and cover native compaction and audio
+b1e2849d8cadb752c7b135d27d2988bbb8067c51	fix(web): connect citation shortcuts, compact thread menus and preserve literal thought text
+e26507b8b19e8eefb504e218e229a713d9ce97f3	fix(runtime): isolate child delegation, round pending limits and route Cox styling requests
