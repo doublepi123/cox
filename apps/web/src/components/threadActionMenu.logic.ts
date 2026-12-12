@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, KeybindingCommand } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { translate, type Language } from "../i18n/language";
 
@@ -22,6 +22,7 @@ export function formatSnoozePresetMenuLabel(preset: SnoozePreset, language: Lang
 }
 
 export type ThreadActionMenuId =
+  | "organize"
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -99,6 +100,8 @@ export function buildDraftActionMenuItems(
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   readonly canTriage?: boolean;
+  readonly sidebar?: boolean;
+  readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
   readonly canFind?: boolean;
   readonly branch: string | null;
   readonly projectFilter: {
@@ -161,11 +164,18 @@ export function canMarkLatestRunUnread(
   return run?.completedAt != null && run.status !== "interrupted" && run.status !== "cancelled";
 }
 
+export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+  settle: "thread.settle",
+  unsettle: "thread.settle",
+  pin: "thread.pin",
+  unpin: "thread.pin",
+};
+
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   language: Language = "en",
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+  const actions: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: "Find in thread", icon: "text-search" }]
       : []),
@@ -260,7 +270,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
+    ...(!state.sidebar && state.supports.autoSettleOptOut
       ? [
           {
             id: "auto-settle" as const,
@@ -321,21 +331,42 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
-  return localizeActionMenuItems(
-    state.canOperate
-      ? items
-      : items.map((item) =>
-          threadActionRequiresOperate(item.id) &&
-          !(state.canTriage && isThreadTriageAction(item.id))
-            ? {
-                ...item,
-                disabled: true,
-                ...(item.children
-                  ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
-                  : {}),
-              }
-            : item,
-        ),
-    language,
+  const items = actions.map((item) => {
+    const command = THREAD_ACTION_SHORTCUTS[item.id];
+    const detail = command && state.shortcutLabel?.(command);
+    return detail ? { ...item, detail } : item;
+  });
+  const enabled = state.canOperate
+    ? items
+    : items.map((item) =>
+        threadActionRequiresOperate(item.id) && !(state.canTriage && isThreadTriageAction(item.id))
+          ? {
+              ...item,
+              disabled: true,
+              ...(item.children
+                ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
+                : {}),
+            }
+          : item,
+      );
+  if (!state.sidebar) return localizeActionMenuItems(enabled, language);
+  const organize = new Set<ThreadActionMenuId>([
+    "move-to-project",
+    "turn-into-project",
+    "project-settings",
+    "filter-by-project",
+    "regenerate-title",
+    "omo-history",
+    "omo-history-export",
+  ]);
+  const children = enabled.filter((item) => organize.has(item.id));
+  const compact = enabled.filter((item) => !organize.has(item.id));
+  compact.splice(
+    compact.findIndex((item) => item.id === "copy"),
+    0,
+    ...(children.length > 1
+      ? [{ id: "organize" as const, label: "Organize", icon: "folder", children }]
+      : children),
   );
+  return localizeActionMenuItems(compact, language);
 }

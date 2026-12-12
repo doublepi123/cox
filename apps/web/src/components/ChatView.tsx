@@ -3952,6 +3952,7 @@ export default function ChatView(props: ChatViewProps) {
                 detailLoading={threadDetailLoading}
                 citationRequest={citationRequest}
                 citationHistory={citationHistory}
+                getShortcutContext={getShortcutContextStable}
                 onCiteAssistantText={citeAssistantTextStable}
                 onAskAssistantTextInSideChat={sideChat.available ? askInSideChatStable : undefined}
                 {...(activeProject

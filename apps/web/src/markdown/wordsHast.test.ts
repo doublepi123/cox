@@ -16,7 +16,7 @@ import {
 } from "./markdownText";
 import {
   codexDirectiveSources,
-  escapeAsterisksOutsideMath,
+  escapePreviewOutsideMath,
   markdownReferenceDefinitions,
   markdownTree,
   wordsHast,
@@ -528,13 +528,16 @@ describe("wordsHast", () => {
       math: true,
       extensions: { preview: { fallback: "Thinking", maxLength: 120 } },
     };
+    expect(wordsHtml(escapePreviewOutsideMath("Use <Button> and </Button>"), options)).toBe(
+      "Use &#x3C;Button> and &#x3C;/Button>",
+    );
     const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
     expect(wordsHtml(plain, options)).not.toBe(plain);
-    expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
+    expect(wordsHtml(escapePreviewOutsideMath(plain), options)).toBe(plain);
     for (const text of ["Compare build\\** and dist\\** now.", "path\\\\*glob"]) {
-      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(text);
+      expect(wordsHtml(escapePreviewOutsideMath(text), options)).toBe(text);
     }
-    expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
+    expect(wordsHtml(escapePreviewOutsideMath("**x** $a*b$"), options)).toMatch(
       /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
     );
   });

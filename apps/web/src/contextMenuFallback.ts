@@ -526,6 +526,12 @@ export function showContextMenuFallback<T extends string>(
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
         button.appendChild(label);
+        if (item.detail) {
+          const detail = document.createElement("kbd");
+          detail.className = "shrink-0 whitespace-nowrap text-xs text-muted-foreground";
+          detail.textContent = item.detail;
+          button.appendChild(detail);
+        }
 
         if (hasChildren) {
           button.setAttribute("aria-haspopup", "menu");

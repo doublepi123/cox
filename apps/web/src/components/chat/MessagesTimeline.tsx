@@ -1646,6 +1646,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               <AssistantSelectionToolbar
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
+                getShortcutContext={getShortcutContext}
                 onCite={onCiteAssistantText}
                 onAskInSideChat={onAskAssistantTextInSideChat}
               />

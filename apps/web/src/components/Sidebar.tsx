@@ -2941,6 +2941,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,
                 ),
+                sidebar: true,
+                ...(routeThreadKey === scopedThreadKey(threadRef)
+                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
+                  : {}),
                 canTriage: threadTriagePermitted(threadRef.environmentId),
                 branch: thread.branch ?? null,
                 // An archived project is not a filter choice.

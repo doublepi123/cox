@@ -32,6 +32,30 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("shows bindings only for the open thread and preserves permissions in Organize", () => {
+    const state = {
+      ...baseState,
+      sidebar: true,
+      canOperate: false,
+      isPinned: true,
+      canMoveToProject: true,
+    };
+    const other = buildThreadActionMenuItems(state);
+    expect(other.find((item) => item.id === "unpin")?.detail).toBeUndefined();
+    const open = buildThreadActionMenuItems({
+      ...state,
+      shortcutLabel: (command) => (command === "thread.pin" ? "Ctrl+P" : null),
+    });
+    expect(open.find((item) => item.id === "unpin")).toMatchObject({
+      detail: "Ctrl+P",
+      disabled: true,
+    });
+    expect(open.some((item) => item.id === "auto-settle")).toBe(false);
+    const children = open.find((item) => item.id === "organize")?.children;
+    expect(children?.find((item) => item.id === "move-to-project")?.disabled).toBe(true);
+    expect(children?.find((item) => item.id === "project-settings")?.disabled).toBeFalsy();
+  });
+
   it("localizes the thread menu and its children without translating project or branch names", () => {
     const items = buildThreadActionMenuItems(
       {

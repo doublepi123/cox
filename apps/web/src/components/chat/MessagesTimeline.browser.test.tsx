@@ -1483,6 +1483,18 @@ describe("MessagesTimeline messages", () => {
   });
 });
 
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  return {
+    ...actual,
+    primaryServerKeybindingsAtom: Atom.make(
+      compileResolvedKeybindingsConfig([{ key: "ctrl+q", command: "chat.citeSelection" }]),
+    ),
+  };
+});
+
 const CITATION_REQUEST = {
   key: "activation-1",
   citation: {
@@ -1499,6 +1511,38 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
+  it.each(["toolbar", "composer"])("cites the selected answer with %s focus", async (focus) => {
+    const onCiteAssistantText = vi.fn(() => true);
+    await using screen = await renderTimeline(
+      [message("the cited answer", { role: "assistant" }, "cited")],
+      { onCiteAssistantText },
+    );
+    const editor = document.createElement("textarea");
+    screen.container.appendChild(editor);
+    editor.focus();
+    const answer = await vi.waitFor(() => {
+      const source = screen.container.querySelector('[data-assistant-citation-source="cited"] p');
+      if (!source) throw new Error("Answer is not visible");
+      return source;
+    });
+    window.getSelection()?.selectAllChildren(answer);
+    const button = await vi.waitFor(() => {
+      const cite = document.querySelector<HTMLButtonElement>(
+        '[data-assistant-cite-action="enabled"]',
+      );
+      if (!cite) throw new Error("Selection toolbar is not visible");
+      return cite;
+    });
+    if (focus === "toolbar") button.focus();
+    expect(document.activeElement).toBe(focus === "toolbar" ? button : editor);
+    await userEvent.keyboard("{Control>}q{/Control}");
+    expect(onCiteAssistantText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "the cited answer", messageId: "cited" }),
+      expect.anything(),
+    );
+    expect(window.getSelection()?.toString()).toBe("");
+  });
+
   it("lands a citation present at mount under StrictMode", async () => {
     await using _screen = await renderElement(
       <StrictMode>
