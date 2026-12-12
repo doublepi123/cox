@@ -9,6 +9,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { trimCommentBody } from "./pullRequestDetail.logic";
 import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,

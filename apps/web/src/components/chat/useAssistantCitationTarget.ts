@@ -82,12 +82,13 @@ export function useAssistantCitationTarget({
       // User navigation stops a pending citation scroll; Escape dismisses it outright.
       const dismiss = (onlyPending: boolean) => {
         const activation = activationRef.current;
-        if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return;
+        if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return false;
         activation.dismissed = true;
         activation.cancelScroll?.();
         if (!activation.scrolled && !done) onManualNavigation();
         done = true;
         setSettlement({ target, dismissed: true });
+        return true;
       };
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || event.keyCode === 229) return;
@@ -98,10 +99,13 @@ export function useAssistantCitationTarget({
             const findBars = document.querySelectorAll("[data-thread-find-bar]");
             if (Array.from(findBars).some((bar) => isInSideChatPane(bar) === inSideChat)) return;
           }
-          dismiss(false);
+          const bareEscape = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+          if (dismiss(false) && bareEscape) {
+            event.preventDefault();
+          }
         } else if (
           CITATION_SCROLL_KEYS.has(event.key) &&
-          event.target instanceof Node &&
+          event.target instanceof Element &&
           citationViewport?.contains(event.target)
         ) {
           dismiss(true);
@@ -110,7 +114,9 @@ export function useAssistantCitationTarget({
       const onWheel = (event: WheelEvent) => {
         if (event.deltaY !== 0) dismiss(true);
       };
-      const onNavigation = () => dismiss(true);
+      const onNavigation = () => {
+        dismiss(true);
+      };
       document.addEventListener("keydown", onKeyDown);
       document.addEventListener("pointerdown", onNavigation, true);
       citationViewport?.addEventListener("wheel", onWheel, { passive: true });

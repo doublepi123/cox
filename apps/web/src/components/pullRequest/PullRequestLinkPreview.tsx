@@ -153,7 +153,10 @@ export function PullRequestLinkPreview({
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty">
+                <p
+                  dir={textDirection(card.title)}
+                  className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty"
+                >
                   {card.title}
                 </p>
                 {excerpt === null ? null : (

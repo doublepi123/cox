@@ -24,7 +24,7 @@ export function useCommandPaletteSettingsItems(
       ...(item.searchTerms ?? []),
     ].flatMap((label) => [label, t(label)]),
     title: t(item.title),
-    description: `${t("Settings")} · ${t(SETTINGS_SECTION_LABELS[item.to])}`,
+    description: t(SETTINGS_SECTION_LABELS[item.to]),
     ...(item.secondary ? { secondary: true } : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {

@@ -277,6 +277,17 @@ describe("compressImageForStash", () => {
     expect(result).toEqual({ ok: false, reason: "too-large" });
     expect(bitmapSpy).not.toHaveBeenCalled();
   });
+
+  it("keeps the original dimensions when attachment resizing is disabled", async () => {
+    const { canvasSizes } = stubCanvasPipeline(() => 120_000);
+
+    const result = await compressImageToByteLimit(makeFile(4_000_000), 1_000_000, {
+      resize: false,
+    });
+
+    expect(result.ok && result.imageSize).toEqual({ width: 4000, height: 3000 });
+    expect(canvasSizes[0]).toEqual({ width: 4000, height: 3000 });
+  });
 });
 
 describe("mobile photo preparation", () => {
@@ -296,7 +307,7 @@ describe("mobile photo preparation", () => {
   );
 
   it.each(["image/gif", "image/svg+xml", "image/png"])(
-    "keeps excluded formats or desktop photos unchanged: %s",
+    "keeps excluded formats or desktop photos unchanged after decoding: %s",
     async (type) => {
       vi.stubGlobal("window", { innerWidth: type === "image/png" ? 1024 : 390 });
       stubCanvasPipeline(() => 120_000);
@@ -305,7 +316,7 @@ describe("mobile photo preparation", () => {
       const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
       expect(result.ok && result.file).toBe(original);
-      expect(createImageBitmap).not.toHaveBeenCalled();
+      expect(createImageBitmap).toHaveBeenCalledExactlyOnceWith(original);
     },
   );
 
@@ -550,22 +561,25 @@ describe("attachment max edge", () => {
     expect(result.ok && result.imageSize).toEqual({ width: 1500, height: 2000 });
   });
 
-  it.each([
-    { label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" },
-    {
-      label: "a 3000px GIF",
-      header: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xb8, 0x0b, 0x10, 0x04],
-      type: "image/gif",
-    },
-  ])("passes $label through without decoding it", async ({ header, type }) => {
-    const { decode } = stubDecoder({ width: 3000, height: 1040 });
-    const original = image(header, "image", type);
+  it("passes a decodable 2000px PNG through unchanged", async () => {
+    const { decode } = stubDecoder({ width: 2000, height: 1200 });
+    const original = image(pngHeader(2000, 1200), "image.png", "image/png");
 
     const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
     expect(result.ok && result.file).toBe(original);
     expect(result.ok && result.recompressed).toBe(false);
-    expect(decode).not.toHaveBeenCalled();
+    expect(decode).toHaveBeenCalledExactlyOnceWith(original);
+  });
+
+  it("rejects a truncated PNG even when its header is readable", async () => {
+    const { decode } = stubDecoder({ width: 2000, height: 1200 });
+    decode.mockRejectedValueOnce(new Error("truncated image"));
+    const original = image(pngHeader(2000, 1200), "image.png", "image/png");
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+    expect(result).toEqual({ ok: false, reason: "unreadable" });
   });
 });
 

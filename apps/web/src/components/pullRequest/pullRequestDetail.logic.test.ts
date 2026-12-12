@@ -1633,6 +1633,37 @@ describe("pull request panel context beside a thread", () => {
       expect(threadPullRequestPanelTarget({ projectId: "proj-a", pullRequests: [] })).toBeNull();
     });
   });
+
+  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = (body: string) => ({
+      excerpt: pullRequestLinkedCommentExcerpt("issuecomment-5", {
+        comments: [
+          {
+            id: "c5",
+            kind: "issue-comment",
+            author: null,
+            body,
+            createdAt: "2026-12-01T00:00:00Z",
+            url,
+            path: null,
+            reviewState: null,
+          },
+        ],
+        reviewThreads: [],
+      }),
+    });
+    expect(excerpt("Patch looks fine.<br>Needs a rebase.")).toMatchObject({
+      excerpt: "Patch looks fine. Needs a rebase.",
+    });
+    expect(excerpt('Linux<img src="https://example.com/linux.svg">Windows')).toMatchObject({
+      excerpt: "Linux Windows",
+    });
+    expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
+      excerpt: "Logs Build failed",
+    });
+    expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+  });
 });
 
 describe("when the source branch can be deleted", () => {

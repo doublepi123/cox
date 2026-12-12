@@ -1836,7 +1836,7 @@ function WorkflowPauseCard({
       ? gt("waits for you to resume it")
       : resumes > nowMs
         ? gt("tries again by itself in {duration}", {
-            duration: formatWorkflowDuration(resumes - nowMs, m),
+            duration: formatWorkflowDuration(wholeSeconds(resumes - nowMs), m),
           })
         : gt("about to try again by itself");
   return (

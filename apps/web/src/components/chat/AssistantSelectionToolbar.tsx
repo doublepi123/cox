@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
@@ -6,12 +7,14 @@ import {
 } from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
 import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
+import { isEditableFocused } from "~/lib/editableFocus";
 import {
   isSelectionRectVisible,
   observeSelectionActions,

@@ -265,6 +265,12 @@ export function useQuietThreadVisibleTurnItems(
   );
 }
 
+export function readThreadCheckpointSummaries(
+  ref: ScopedThreadRef,
+): ReadonlyArray<ThreadCheckpointSummary> {
+  return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
+}
+
 export function useThreadCheckpointSummaries(
   ref: ScopedThreadRef | null,
 ): ReadonlyArray<ThreadCheckpointSummary> {

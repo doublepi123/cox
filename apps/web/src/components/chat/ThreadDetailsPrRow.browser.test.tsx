@@ -2,8 +2,12 @@ import { EnvironmentId, ProjectId, ThreadId, type PullRequestCheck } from "@t3to
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 const state = vi.hoisted(() => ({
+  title: "Test PR",
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
@@ -32,7 +36,7 @@ const queryData = () => ({
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
-  title: "Test PR",
+  title: state.title,
   state: "open",
   isDraft: false,
   headSha: state.headSha,

@@ -44,6 +44,7 @@ interface ComposerPrimaryActionsProps {
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
+  stopShortcutLabel?: string | null;
   showPlanFollowUpPrompt: boolean;
   promptHasText: boolean;
   isSendBusy: boolean;
@@ -141,6 +142,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   followUpBehavior = "queue",
   canSteer = true,
   alternateShortcutLabel = null,
+  stopShortcutLabel = null,
   showPlanFollowUpPrompt,
   promptHasText,
   isSendBusy,

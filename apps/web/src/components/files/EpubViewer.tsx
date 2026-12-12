@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "~/i18n";
 import { Button } from "~/components/ui/button";
+import { RTL_LETTER, textDirection } from "~/textDirection";
 import { EpubNarration } from "./EpubNarration";
 import { EpubMediaDialog } from "./EpubMediaDialog";
 import { useEffect, useRef, useState } from "react";
@@ -195,6 +196,7 @@ export default function EpubViewer(props: {
   ].sort((a, b) => a.index - b.index);
   const exact = options.findIndex((option) => option.index === index && option.anchor === anchor);
   const selected = exact < 0 ? options.findIndex((option) => option.index === index) : exact;
+  const title = options[selected]?.title;
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
   const reader = useRef<HTMLDivElement>(null);
@@ -241,7 +243,11 @@ export default function EpubViewer(props: {
               }}
             >
               <SelectTrigger aria-label={t("Chapter")} size="xs">
-                <SelectValue>{options[selected]?.title ?? chapterLabel(index)}</SelectValue>
+                <SelectValue
+                  dir={title && RTL_LETTER.test(title) ? textDirection(title) : undefined}
+                >
+                  {title ?? chapterLabel(index)}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (

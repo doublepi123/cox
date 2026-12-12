@@ -1,3 +1,4 @@
+import { Input } from "../ui/input";
 import { useTranslation } from "../../i18n";
 import { pipe } from "effect/Function";
 import { AsyncResult } from "effect/reactivity";
@@ -6,8 +7,8 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
-  secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonParts,
   secretRequestReference,
   secretRequestSources,
   secretRequestValue,
@@ -29,9 +30,10 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import {
   CheckIcon,
-  ExternalLinkIcon,
+  ArrowUpRightIcon,
   EyeIcon,
   EyeOffIcon,
+  KeyRoundIcon,
   LockIcon,
   MinusIcon,
   ShieldCheckIcon,
@@ -46,8 +48,8 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
@@ -69,6 +71,7 @@ export function SecretRequestCard(props: {
       <WorkLogRow
         data-v2-item-type={item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
+        wrapLabel
         label={
           <>
             {item.label} · {display.label}
@@ -108,6 +111,33 @@ function LiveSecretRequestForm(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+
+/** A label written as an environment variable name, the only kind worth repeating as a prefix. */
+const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
+
+/** The host as a text link inside the reason; the full address shows on hover and focus. */
+function HostLink(props: { readonly href: string; readonly host: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <a
+            href={props.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-4"
+          />
+        }
+      >
+        {props.host}
+        <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0" />
+      </TooltipTrigger>
+      <TooltipPopup variant="code" side="bottom">
+        {props.href}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
 
 function useSecretRequestSources(environmentId: EnvironmentId) {
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -189,7 +219,8 @@ function PendingSecretRequestForm(props: {
     }
   };
 
-  const link = secretRequestLink(item);
+  const reason = secretRequestReasonParts(item);
+  const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
       key={input.key}
@@ -197,6 +228,7 @@ function PendingSecretRequestForm(props: {
       input={input}
       // A single input is labelled by the card title.
       label={multiple ? input.label : undefined}
+      prefix={prefix}
       value={secretRequestValue(values, input.key)}
       disabled={submitting}
       invalid={error !== null}
@@ -235,25 +267,14 @@ function PendingSecretRequestForm(props: {
             {item.label}
           </label>
         )}
-        {item.reason.trim() ? (
-          <p className="text-sm wrap-anywhere text-muted-foreground">{item.reason}</p>
+        {item.reason.trim() || reason.link ? (
+          <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {reason.before}
+            {reason.link && <HostLink {...reason.link} />}
+            {reason.after}
+          </p>
         ) : null}
       </div>
-      {link !== null ? (
-        <div className="flex min-w-0 flex-col items-start gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
-          >
-            {translateUi("Open {host}", { host: link.host })}
-            <ExternalLinkIcon aria-hidden />
-          </Button>
-          {item.url !== undefined ? (
-            <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{item.url}</p>
-          ) : null}
-        </div>
-      ) : null}
       {multiple ? (
         <div className="flex min-w-0 flex-col gap-2.5">{inputs.map(field)}</div>
       ) : (
@@ -330,10 +351,24 @@ function PendingSecretRequestForm(props: {
   );
 }
 
+/** The variable's name before the value; the title above shows it whole when this is cut. */
+function SecretVariablePrefix(props: { readonly prefix: string }) {
+  return (
+    <div className="max-w-1/2 min-w-0 shrink-0">
+      <InputGroupAddon>
+        <p className="min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground">
+          {props.prefix}
+        </p>
+      </InputGroupAddon>
+    </div>
+  );
+}
+
 function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
   readonly label: string | undefined;
+  readonly prefix: string | null;
   readonly value: string;
   readonly disabled: boolean;
   readonly invalid: boolean;
@@ -357,6 +392,7 @@ function SecretRequestField(props: {
   };
   const control = (
     <InputGroup>
+      {props.prefix !== null ? <SecretVariablePrefix prefix={props.prefix} /> : null}
       <InputGroupInput
         ref={inputRef}
         id={props.id}
@@ -399,7 +435,10 @@ function SecretRequestField(props: {
   if (props.label === undefined) return control;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={props.id} className="text-xs font-medium text-muted-foreground">
+      <label
+        htmlFor={props.id}
+        className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
+      >
         {props.label}
       </label>
       {control}

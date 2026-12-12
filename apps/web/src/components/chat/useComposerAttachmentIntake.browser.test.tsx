@@ -1,9 +1,11 @@
+import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { ThreadId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { imageContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import type { ComposerImageAttachment } from "../../composerDraftStore";
@@ -38,6 +40,7 @@ function ComposerRemovalHarness() {
     projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: "attachment-removal-focus",
+    attachmentDraftTarget: DraftId.make("attachment-removal-focus"),
     fileStagingLimit: null,
     promptRef,
     composerImagesRef: imagesRef,
@@ -105,4 +108,94 @@ it("returns focus to the composer after removing a referenced image by keyboard"
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   await expect.element(trigger).not.toBeInTheDocument();
   await expect.element(screen.getByRole("textbox", { name: "Composer" })).toHaveFocus();
+});
+type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];
+type Intake = ReturnType<typeof useComposerAttachmentIntake>;
+
+function Harness({ input, ready }: { input: IntakeInput; ready: (value: Intake) => void }) {
+  const intake = useComposerAttachmentIntake(input);
+  useEffect(() => ready(intake));
+  return null;
+}
+it("names folded pastes from the draft's current files", async () => {
+  const target = DraftId.make("intake-folded-paste-names");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  let rejectNext = false;
+  const added: string[] = [];
+  const input = {
+    activeThreadId: ThreadId.make("thread"),
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    attachmentDraftTarget: target,
+    fileStagingLimit: 1024 * 1024,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    // Lags the store until React commits, as in the composer.
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError: () => {},
+    countReservedAttachments: () => 0,
+    addComposerImage: (image) => [image.id],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft: (files) => {
+      added.push(...files.map((file) => file.name));
+      if (rejectNext) return { addedIds: [], committedIds: [] };
+      return store.addFiles(target, files);
+    },
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+  } satisfies IntakeInput;
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const largeText = "x".repeat(PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES);
+  const fold = () => act(async () => void intake.foldPastedText(largeText, false));
+
+  // Two pastes in one tick, then one kept beside them.
+  await act(async () => {
+    intake.foldPastedText(largeText, false);
+    intake.foldPastedText(largeText, false);
+  });
+  await fold();
+  expect(added).toEqual(["pasted-text.txt", "pasted-text-2.txt", "pasted-text-3.txt"]);
+
+  // Removing the chips (or sending) frees the names, and so does a paste the draft did not take.
+  store.clearComposerContent(target);
+  added.length = 0;
+  rejectNext = true;
+  await fold();
+  rejectNext = false;
+  await fold();
+  store.clearComposerContent(target);
+  await fold();
+  expect(added).toEqual(["pasted-text.txt", "pasted-text.txt", "pasted-text.txt"]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  store.clearComposerContent(target);
+  added.length = 0;
+  let editIntake!: Intake;
+  await using _editScreen = await render(
+    <Harness
+      input={{ ...input, existingAttachmentNames: ["pasted-text.txt"] }}
+      ready={(value) => {
+        editIntake = value;
+      }}
+    />,
+  );
+  await act(async () => void editIntake.foldPastedText(largeText, false));
+  expect(added).toEqual(["pasted-text-2.txt"]);
 });

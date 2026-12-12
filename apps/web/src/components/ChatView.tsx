@@ -1245,7 +1245,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!diffOpen || !activeThreadRef || explicitThreadRef === activeThreadRef) return;
     const diff = useDiffPanelStore.getState();
     if (diff.consumeKeepSelectionOnOpen(activeThreadRef)) return;
-    if (selectThreadDiffPanelSelection(diff.byThreadKey, activeThreadRef).kind === "commit") return;
+    if (selectThreadDiffPanelSelection(diff, activeThreadRef).kind === "commit") return;
     diff.selectGitScope(activeThreadRef, "branch");
   }, [activeThreadRef, diffOpen]);
   const rightPanelState = useRightPanelStore((state) =>
@@ -3543,6 +3543,7 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread && activeThread ? (
       <>
         <QueuedRunsControl
+          canOperateThread={canOperateThread}
           ref={queuedRunsControlRef}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {

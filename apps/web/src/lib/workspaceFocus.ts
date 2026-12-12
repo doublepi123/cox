@@ -257,7 +257,9 @@ export function createWorkspaceFocusController(doc: Document) {
     const lost = event.target;
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
-    const areaName = workspaceArea(lost)?.dataset.workspaceArea;
+    const area = workspaceArea(lost);
+    const areaName = area?.dataset.workspaceArea;
+    const pane = lost.closest("[data-side-chat-pane]");
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     const label = lost.getAttribute("aria-label");
     const list = scrollingAncestors(lost)[0];
@@ -273,6 +275,7 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
+          element.closest("[data-side-chat-pane]") === pane &&
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
             (label && element.getAttribute("aria-label") === label)) &&
@@ -308,7 +311,17 @@ export function createWorkspaceFocusController(doc: Document) {
         neighbour?.focus({ preventScroll: true });
         if (neighbour && doc.activeElement === neighbour) return;
       }
-      if (!recoveryArea || !focus(recoveryArea, true, undefined, true))
+      const paneArea =
+        pane &&
+        (Array.from(pane.querySelectorAll<HTMLElement>(AREA_SELECTOR)).find(
+          (element) =>
+            element.dataset.workspaceArea === recoveryArea && isWorkspaceElementVisible(element),
+        ) ??
+          (area && pane.contains(area) && isWorkspaceElementVisible(area) ? area : undefined));
+      if (
+        !recoveryArea ||
+        !(paneArea ? focusArea(paneArea, true, true) : focus(recoveryArea, true, undefined, true))
+      )
         focus("content", true, undefined, true);
     });
   };

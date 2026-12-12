@@ -75,6 +75,7 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
+import { textDirection } from "~/textDirection";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,

@@ -516,6 +516,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "background-compaction-beta",
+    title: "Background compaction",
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: ["beta compact compaction context window summarize codex claude pi opencode"],
+  },
+  {
     id: "workflows-beta",
     title: "Workflows",
     to: "/settings/labs",
@@ -671,6 +678,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Send shortcut",
     to: "/settings/chat",
     searchTerms: ["enter return command ctrl multiline prompt new line composer"],
+  },
+  {
+    id: "resize-image-attachments",
+    title: "Resize image attachments",
+    to: "/settings/chat",
+    searchTerms: [
+      "downscale scale 2000px original full resolution photo screenshot upload composer",
+    ],
   },
   {
     id: "follow-up-behavior",

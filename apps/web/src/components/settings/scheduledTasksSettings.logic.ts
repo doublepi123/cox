@@ -325,8 +325,26 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: string,
+  saved?: ScheduledTask | null,
+): DraftState {
   if (projectId === draft.projectId) return draft;
+  if (saved && projectId === saved.projectId) {
+    const { workspaceMode, baseRef, startFromOrigin, existingWorktreePath, threadId } =
+      taskToDraft(saved);
+    const restored = {
+      ...draft,
+      projectId,
+      workspaceMode,
+      baseRef,
+      startFromOrigin,
+      existingWorktreePath,
+      threadId,
+    };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 

@@ -7,7 +7,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -33,6 +36,7 @@ import {
   ArrowUpIcon,
   CalendarClockIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
@@ -97,6 +101,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
+  readonly canOperateThread: boolean;
   readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
@@ -315,6 +320,22 @@ export function QueuedRunsControl({
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
 
+  const move = async (runId: RunId, beforeRunId: RunId | null, expand: boolean) => {
+    if (expand) setShowAll(true);
+    setBusyRunId(runId);
+    const result = await reorder({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, runId, beforeRunId },
+    });
+    setBusyRunId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: thrownErrorMessage(squashAtomCommandFailure(result), t("An error occurred.")),
+      });
+    }
+  };
+
   return (
     <section
       aria-label={t(items.length === 1 ? "{count} queued message" : "{count} queued messages", {
@@ -336,6 +357,7 @@ export function QueuedRunsControl({
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
+          const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
@@ -361,6 +383,39 @@ export function QueuedRunsControl({
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
               >
+                {props.canOperateThread &&
+                item.serverIndex !== null &&
+                queued.length > 1 &&
+                !isEditing ? (
+                  <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+                    {queuedRunMoves(queued, item.serverIndex, translateCurrent).map(
+                      ({ id, title, beforeRunId }) => (
+                        <SharedTooltipTrigger
+                          key={id}
+                          render={
+                            <Button
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              aria-label={title}
+                              disabled={busyRunId !== null || beforeRunId === undefined}
+                              onClick={() => {
+                                if (item.runId === null || beforeRunId === undefined) return;
+                                void move(
+                                  item.runId,
+                                  beforeRunId,
+                                  id === "moveDown" && lastCollapsedRow,
+                                );
+                              }}
+                            />
+                          }
+                          label={title}
+                        >
+                          {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                        </SharedTooltipTrigger>
+                      ),
+                    )}
+                  </span>
+                ) : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger

@@ -8,7 +8,9 @@ import type {
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { QuoteIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { useTranslation } from "~/i18n";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
@@ -141,6 +143,7 @@ export function AnnotatableCodeView({
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const { t } = useTranslation();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
@@ -212,7 +215,8 @@ export function AnnotatableCodeView({
           (comment) =>
             comment.sectionId === sectionId &&
             comment.filePath === filePath &&
-            (comment.fenceLanguage ?? "diff") === "diff",
+            (comment.fenceLanguage ?? "diff") === "diff" &&
+            comment.text.trim().length > 0,
         )
         .reduce<DiffCommentLineAnnotation[]>((annotations, comment) => {
           const range = restoreDiffReviewCommentRange(fileDiff, comment);
@@ -348,6 +352,16 @@ export function AnnotatableCodeView({
                 onCancel={() => removeEntry(entry.id)}
                 onComment={(text) => submitEntry(entry.id, text)}
                 onDelete={() => removeEntry(entry.id)}
+                {...(entry.kind === "draft"
+                  ? {
+                      secondaryAction: {
+                        label: t("Quote"),
+                        icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                        allowEmpty: true,
+                        onAction: (text: string) => submitEntry(entry.id, text),
+                      },
+                    }
+                  : {})}
               />
             ))}
           </div>

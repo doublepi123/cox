@@ -1,8 +1,12 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { composerKeyShortcutContexts } from "../../composer-logic";
-import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  resolveChatShortcutCommand,
+  resolveShortcutCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -39,6 +43,8 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.editQueuedMessage",
 ]);
 const PORTALLED_POPUP = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"]):not([data-slot="sidebar"])`;
+const ESCAPE_LAYER =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-composer-stash-drawer="true"], [data-mcp-app-fullscreen]';
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
 
@@ -108,6 +114,22 @@ interface ChatShortcutsInput {
 export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  // Resolve the binding during capture, but let inner Escape handlers dismiss first.
+  const pendingStops = useRef(new WeakSet<KeyboardEvent>());
+  const deferEscapeStop = (event: KeyboardEvent, owner: Document) => {
+    if (event.key !== "Escape") return false;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      owner.querySelector(ESCAPE_LAYER) ||
+      input.getShortcutContext(event.target).modelPickerOpen
+    )
+      return true;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+    pendingStops.current.add(event);
+    return true;
+  };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
@@ -139,7 +161,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
+      const claimsCiteSelection =
+        (event.view?.document ?? document).querySelector(
+          '[data-assistant-cite-action="enabled"]',
+        ) !== null &&
+        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
+          "chat.citeSelection";
       if (
+        !claimsCiteSelection &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.modelPickerOpen &&
         input.composerRef.current?.insertTextAtEnd(event.key) === true
@@ -211,10 +240,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.preventDefault();
     event.stopPropagation();
   });
-  const dismissFind = useEffectEvent((event: KeyboardEvent) => {
+  const handleEscape = useEffectEvent((event: KeyboardEvent) => {
     if (
       event.key !== "Escape" ||
-      !input.threadFindActive ||
+      (!embedded && !input.enabled) ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -278,7 +307,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
-    const onKeyDown = (event: KeyboardEvent) => dismissFind(event);
+    const onKeyDown = (event: KeyboardEvent) => handleEscape(event);
     window.addEventListener("keydown", onKeyDownCapture, true);
     target.addEventListener("keydown", onKeyDown);
     return () => {

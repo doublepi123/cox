@@ -24,6 +24,8 @@ export type DiffPanelSelection =
   | ({ kind: "tool-call" } & ToolCallDiffTarget)
   | { kind: "branch"; baseRef: string | null }
   | { kind: "unstaged" }
+  /** Follows the thread's newest turn, falling back to the branch while it has none. */
+  | { kind: "latest-turn" }
   | { kind: "commit"; sha: string; baseRef: string | null }
   | {
       kind: "turn";
@@ -35,9 +37,18 @@ export type DiffPanelSelection =
       repository?: string;
     };
 
-const DEFAULT_SELECTION: DiffPanelSelection = { kind: "branch", baseRef: null };
+export type DiffPanelDefaultScope = "branch" | "unstaged" | "latest-turn";
+
+const DEFAULT_SELECTIONS: Record<DiffPanelDefaultScope, DiffPanelSelection> = {
+  branch: { kind: "branch", baseRef: null },
+  unstaged: { kind: "unstaged" },
+  "latest-turn": { kind: "latest-turn" },
+};
 
 interface DiffPanelStoreState {
+  defaultScope: DiffPanelDefaultScope;
+  selectDefaultScope: (ref: ScopedThreadRef) => void;
+  setDefaultScope: (scope: DiffPanelDefaultScope) => void;
   byThreadKey: Record<string, DiffPanelSelection>;
   branchBaseRefByThreadKey: Record<string, string | null>;
   gitRepositoryPathByThreadKey: Record<string, string>;
@@ -84,32 +95,39 @@ function withGitRepositoryPath(
   return repositoryPath === null ? rest : { ...rest, [threadKey]: repositoryPath };
 }
 
+function withScope(
+  state: Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey">,
+  ref: ScopedThreadRef,
+  scope: DiffPanelDefaultScope,
+): Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey"> {
+  const threadKey = scopedThreadKey(ref);
+  const previous = state.byThreadKey[threadKey];
+  return {
+    byThreadKey: {
+      ...state.byThreadKey,
+      [threadKey]:
+        scope === "branch"
+          ? { kind: "branch", baseRef: branchBaseRef(state, threadKey) }
+          : { ...DEFAULT_SELECTIONS[scope] },
+    },
+    branchBaseRefByThreadKey:
+      previous?.kind === "branch" || previous?.kind === "commit"
+        ? { ...state.branchBaseRefByThreadKey, [threadKey]: previous.baseRef }
+        : state.branchBaseRefByThreadKey,
+  };
+}
+
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
   persist(
     (set, get) => ({
+      defaultScope: "branch",
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
       keepSelectionOnOpenThreadKey: null,
-      selectGitScope: (ref, scope) =>
-        set((state) => {
-          const threadKey = scopedThreadKey(ref);
-          const previous = state.byThreadKey[threadKey];
-          const previousBaseRef = branchBaseRef(state, threadKey);
-          return {
-            byThreadKey: {
-              ...state.byThreadKey,
-              [threadKey]:
-                scope === "branch"
-                  ? { kind: "branch", baseRef: previousBaseRef }
-                  : { kind: "unstaged" },
-            },
-            branchBaseRefByThreadKey:
-              previous?.kind === "branch" || previous?.kind === "commit"
-                ? { ...state.branchBaseRefByThreadKey, [threadKey]: previous.baseRef }
-                : state.branchBaseRefByThreadKey,
-          };
-        }),
+      selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
+      selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
+      setDefaultScope: (defaultScope) => set({ defaultScope }),
       selectBranchBaseRef: (ref, baseRef) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -251,6 +269,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       ),
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
+        defaultScope: state.defaultScope,
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
         gitRepositoryPathByThreadKey: state.gitRepositoryPathByThreadKey,
       }),
@@ -295,11 +314,12 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
 }));
 
 export function selectThreadDiffPanelSelection(
-  byThreadKey: Record<string, DiffPanelSelection>,
+  state: Pick<DiffPanelStoreState, "byThreadKey" | "defaultScope">,
   ref: ScopedThreadRef | null | undefined,
 ): DiffPanelSelection {
-  if (!ref) return DEFAULT_SELECTION;
-  return byThreadKey[scopedThreadKey(ref)] ?? DEFAULT_SELECTION;
+  const fallback = DEFAULT_SELECTIONS[state.defaultScope] ?? DEFAULT_SELECTIONS.branch;
+  if (!ref) return fallback;
+  return state.byThreadKey[scopedThreadKey(ref)] ?? fallback;
 }
 
 export function selectThreadBranchBaseRef(

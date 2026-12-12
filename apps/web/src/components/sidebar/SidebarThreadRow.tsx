@@ -1072,7 +1072,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+      ? "bg-sidebar-row-active text-sidebar-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
@@ -1499,7 +1499,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ) : null;
         case "projectName":
           return props.projectDisplayName ? (
-            <span className="block truncate">{props.projectDisplayName}</span>
+            <span className="block truncate" dir={textDirection(props.projectDisplayName)}>
+              {props.projectDisplayName}
+            </span>
           ) : null;
         case "environment":
           return props.environmentLabel === null ? null : (
@@ -1904,6 +1906,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     className={cn(
                       "min-w-0 flex-1 truncate font-normal text-secondary-label text-xs",
                     )}
+                    dir={textDirection(props.projectDisplayName)}
                   >
                     {props.projectDisplayName}
                   </span>

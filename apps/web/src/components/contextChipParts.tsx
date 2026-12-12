@@ -161,7 +161,7 @@ export function ImageChipButton({
     <ContextChip
       kind="image"
       render={<button type="button" disabled={disabled} />}
-      aria-label={`Image attachment, ${name}, ${size}`}
+      aria-label={[`Image attachment, ${name}, ${size}`, suffix].filter(Boolean).join(", ")}
       {...props}
     >
       {previewUrl ? (

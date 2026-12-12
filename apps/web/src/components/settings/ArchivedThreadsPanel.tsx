@@ -3,6 +3,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useTranslation } from "../../i18n";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
+import { textDirection } from "~/textDirection";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
@@ -317,7 +318,7 @@ export function ArchivedThreadsPanel() {
                               }
                             })();
                           }}
-                          title={thread.title}
+                          title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
                           description={
                             <span
                               className={hasMultipleEnvironments ? "block truncate" : undefined}

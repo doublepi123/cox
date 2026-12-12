@@ -8,6 +8,10 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
+import { useRenderedAppearance } from "~/hooks/useTheme";
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
+import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 
 import { lazy, Suspense, use, type ReactNode } from "react";
 import { trackRequiredChunkLoad, preloadChunk } from "../../lib/chunkReloadGuard";
@@ -19,6 +23,12 @@ import {
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
+import { HighlightedTokens } from "./HighlightedTokens";
+import { CitationCardTitle, citationCardClassName } from "./AssistantCitationChip";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { cn } from "~/lib/utils";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
@@ -59,6 +69,64 @@ const LazyUserMessageReviewCommentCard = lazy(() =>
 
 function preloadUserMessageReviewCommentCard(): void {
   preloadChunk(loadUserMessageReviewCommentCard);
+}
+
+function FileQuoteCard(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "review-comment" }>;
+  label: string;
+  title: string;
+  copyMarkdown: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const theme = useRenderedAppearance();
+  const language = getFiletypeFromFileName(props.record.filePath);
+  const { lines, code } = fileQuotePreview(props.record);
+  const plain = lines.map((line) => <span key={line.number}>{line.text}</span>);
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={props.title + ". " + t("Show details")}
+        data-markdown-copy={props.copyMarkdown}
+        onPointerEnter={preloadUserMessageReviewCommentCard}
+        onFocus={preloadUserMessageReviewCommentCard}
+        render={
+          <button type="button" className={cn(citationCardClassName, "w-full cursor-pointer")} />
+        }
+      >
+        <CitationCardTitle>{props.label}</CitationCardTitle>
+        <span
+          dir="ltr"
+          className={cn(fileToolResultGridClassName, "mt-0.5 text-left font-mono text-xs")}
+        >
+          <span
+            aria-hidden
+            className={cn(fileToolResultLineNumberClassName, "whitespace-pre opacity-80")}
+          >
+            {lines.map((line) => line.number).join("\n")}
+          </span>
+          <span className="min-w-0 opacity-90 saturate-65 *:block *:min-h-lh *:truncate *:whitespace-pre">
+            {code && language !== "text" ? (
+              <RenderErrorBoundary fallback={plain} resetKeys={[code, language, theme]}>
+                <Suspense fallback={plain}>
+                  <HighlightedTokens code={code} language={language} theme={theme} />
+                </Suspense>
+              </RenderErrorBoundary>
+            ) : (
+              plain
+            )}
+          </span>
+        </span>
+      </PopoverTrigger>
+      <PopoverPopup side="top" width="lg" padding="compact">
+        <div className="sr-only">
+          <PopoverTitle>{props.title}</PopoverTitle>
+        </div>
+        {props.children}
+      </PopoverPopup>
+    </Popover>
+  );
 }
 
 function UserMessageMentionChip(props: {
@@ -448,8 +516,13 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           return <UnavailableUserMessageContextChip {...context} />;
         }
         const isPullRequest = isPullRequestSummaryContext(record);
+        const isFileQuote = !isPullRequest && isFileQuoteReviewComment(record);
         const label = reviewCommentContextLabel(record, context.translate);
-        const kindLabel = isPullRequest ? pullRequestContextKindLabel(record) : "Review comment";
+        const kindLabel = isPullRequest
+          ? pullRequestContextKindLabel(record)
+          : isFileQuote
+            ? context.translate("File excerpt")
+            : context.translate("Review comment");
         const pullRequestState = pullRequestContextDisplayState(record) ?? "unknown";
         if (isPullRequest && record.pullRequest !== undefined) {
           return (
@@ -458,6 +531,39 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
               copyMarkdown={context.copyMarkdown}
               kind={PULL_REQUEST_CHIP_KINDS[pullRequestState]}
             />
+          );
+        }
+        const details = (
+          <Suspense fallback={null}>
+            <LazyUserMessageReviewCommentCard
+              comment={{
+                id: record.contextId,
+                sectionId: record.sectionId,
+                sectionTitle: record.sectionTitle,
+                filePath: record.filePath,
+                startIndex: record.startIndex,
+                endIndex: record.endIndex,
+                rangeLabel: record.rangeLabel,
+                text: record.text,
+                diff: record.diff,
+                ...(record.fenceLanguage !== undefined
+                  ? { fenceLanguage: record.fenceLanguage }
+                  : {}),
+                ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
+              }}
+            />
+          </Suspense>
+        );
+        if (isFileQuote) {
+          return (
+            <FileQuoteCard
+              record={record}
+              label={label}
+              title={context.translate("{kind}, {label}", { kind: kindLabel, label })}
+              copyMarkdown={context.copyMarkdown}
+            >
+              {details}
+            </FileQuoteCard>
           );
         }
         return (
@@ -469,25 +575,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             label={label}
             onPreload={preloadUserMessageReviewCommentCard}
           >
-            <Suspense fallback={null}>
-              <LazyUserMessageReviewCommentCard
-                comment={{
-                  id: record.contextId,
-                  sectionId: record.sectionId,
-                  sectionTitle: record.sectionTitle,
-                  filePath: record.filePath,
-                  startIndex: record.startIndex,
-                  endIndex: record.endIndex,
-                  rangeLabel: record.rangeLabel,
-                  text: record.text,
-                  diff: record.diff,
-                  ...(record.fenceLanguage !== undefined
-                    ? { fenceLanguage: record.fenceLanguage }
-                    : {}),
-                  ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-                }}
-              />
-            </Suspense>
+            {details}
           </UserMessageContextPopover>
         );
       },

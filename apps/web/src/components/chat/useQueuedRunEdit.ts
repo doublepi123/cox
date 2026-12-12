@@ -505,6 +505,7 @@ export function useQueuedRunEdit(input: {
     // The save's result decides the edit's fate, even if the run starts meanwhile.
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return;
+    const beforeSave = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     const error = await submitQueuedRunEdit({
       environmentId,
       draftTarget,
@@ -516,9 +517,24 @@ export function useQueuedRunEdit(input: {
         : {}),
       editQueuedRun: editQueuedRunCommand,
     });
-    setThreadError(editing.threadId, error);
-    const current = finishSave(error === null);
-    if (error !== null) return;
+    const afterSave = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    const changedAfterSave =
+      error === null &&
+      (beforeSave?.prompt !== afterSave?.prompt ||
+        beforeSave?.files !== afterSave?.files ||
+        beforeSave?.images !== afterSave?.images ||
+        beforeSave?.modelSelectionByProvider !== afterSave?.modelSelectionByProvider);
+    const current = finishSave(error === null && !changedAfterSave);
+    if (current || !changedAfterSave)
+      setThreadError(
+        editing.threadId,
+        changedAfterSave
+          ? translateCurrent(
+              "The earlier edit was saved. Review your newer changes and save again.",
+            )
+          : error,
+      );
+    if (error !== null || changedAfterSave) return;
     releaseDraftAttachments(newAttachments);
     // The edit was cancelled or begun again while this save ran; its drafts are the newer edit's.
     if (!current) return;

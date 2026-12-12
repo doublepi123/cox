@@ -27,6 +27,14 @@ const PATH_TOKEN = /(?:[\p{L}\p{N}_/.:@%+=&?#-]|(?<!~)~(?!~))+/gu;
 const FILE_EXTENSION = /^\.[a-z][a-z0-9]*(?::\d+){0,2}$/i;
 // `_yes_/_no_`: each side of a slash is its own emphasis span, so the word is not a path.
 const EMPHASIS_ALTERNATIVES = /^_[^/]+_(?:\/_[^/]+_)+$/;
+// CommonMark punctuation; U+FFFC stands in for a chip, which reads as a word.
+const WORD_CHARACTER_BEFORE = /[\p{L}\p{M}\p{N}_]$/u;
+const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
+const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
+// The renderer's `remark-cjk-friendly` treats CJK punctuation as a letter and lets a CJK neighbour
+// stand in for space, so `**重要。**请` stays bold.
+const CJK =
+  /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
 
 /**
  * Starts of underscore runs that belong to a URL, path, or filename, not to emphasis.
@@ -143,10 +151,26 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       index = end;
       continue;
     }
-    const before = text[index - 1] ?? "";
-    const after = text[end] ?? "";
-    const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !/\w/.test(after));
-    const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !/\w/.test(before));
+    const beforeUnits = text.slice(Math.max(0, index - 2), index);
+    const afterUnits = text.slice(end, end + 2);
+    const before = Array.from(beforeUnits).at(-1) ?? "";
+    const after = Array.from(afterUnits)[0] ?? "";
+    const wordAfter = WORD_CHARACTER_AFTER.test(afterUnits);
+    const wordBefore = WORD_CHARACTER_BEFORE.test(beforeUnits);
+    // A run between a word and punctuation only closes after it or opens before it, as in `2*(a+b)*c`.
+    const punctuation = (c: string) => PUNCTUATION.test(c) && !CJK.test(c);
+    const flanksPunctuation = (c: string) =>
+      c === "" || /\s/.test(c) || PUNCTUATION.test(c) || CJK.test(c);
+    const canClose =
+      before !== "" &&
+      !/\s/.test(before) &&
+      (!punctuation(before) || flanksPunctuation(after)) &&
+      (char !== "_" || !wordAfter);
+    const canOpen =
+      after !== "" &&
+      !/\s/.test(after) &&
+      (!punctuation(after) || flanksPunctuation(before)) &&
+      (char !== "_" || !wordBefore);
     const runStart = index;
     while (index < end) {
       const top = stack.at(-1);

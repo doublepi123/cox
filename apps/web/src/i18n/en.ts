@@ -5343,4 +5343,55 @@ export const en = {
   "Model for {role}: {model}": "Model for {role}: {model}",
   "Automatic ({model})": "Automatic ({model})",
   "Automatic ({level})": "Automatic ({level})",
+  "Prepare context while the agent works with {providers}. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.":
+    "Prepare context while the agent works with {providers}. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.",
+  "Return to the main window to start a side chat.":
+    "Return to the main window to start a side chat.",
+  "Find in terminal": "Find in terminal",
+  "File excerpt": "File excerpt",
+  "Image attachment, {name}, {size}, {status}": "Image attachment, {name}, {size}, {status}",
+  "Save to composer ({shortcut})": "Save to composer ({shortcut})",
+  "Save and send ({shortcut})": "Save and send ({shortcut})",
+  "No mic found": "No mic found",
+  Quote: "Quote",
+  "Quote selection in composer": "Quote selection in composer",
+  "Comment on selection": "Comment on selection",
+  Comment: "Comment",
+  "Chat: Cite Selection": "Chat: Cite Selection",
+  "Prepare a shorter context while the agent works. Supported by Codex, Claude, Pi and OpenCode 1.x.":
+    "Prepare a shorter context while the agent works. Supported by Codex, Claude, Pi and OpenCode 1.x.",
+  "Background compaction": "Background compaction",
+  Streaming: "Streaming",
+  "This model can transcribe speech while you record.":
+    "This model can transcribe speech while you record.",
+  "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.":
+    "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.",
+  "beta compact compaction context window summarize pause codex claude pi opencode":
+    "beta compact compaction context window summarize pause codex claude pi opencode",
+  "Update {providers} on {machines}": "Update {providers} on {machines}",
+  "Could not open the thread window": "Could not open the thread window",
+  "This browser tab is in the main window": "This browser tab is in the main window",
+  "Return to main window to view browser": "Return to main window to view browser",
+  "Thread: Pop Out into Window": "Thread: Pop Out into Window",
+  "Open a thread in its own window, from its title or right-click menu.":
+    "Open a thread in its own window, from its title or right-click menu.",
+  "Resize image attachments": "Resize image attachments",
+  "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.":
+    "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+  "Reset image attachment resizing to default": "Reset image attachment resizing to default",
+  "downscale scale 2000px original full resolution photo screenshot upload composer":
+    "downscale scale 2000px original full resolution photo screenshot upload composer",
+  "Share with guest…": "Share with guest…",
+  "Delete…": "Delete…",
+  Organize: "Organize",
+  "Rename…": "Rename…",
+  "Thread link": "Thread link",
+  "Hand off": "Hand off",
+  "{count}": "{count}",
+  "Queued (#{position}, {state})": "Queued (#{position}, {state})",
+  "Interrupt ({shortcut})": "Interrupt ({shortcut})",
+  "Input: {tokens}, {cached} cached": "Input: {tokens}, {cached} cached",
+  "Input: {tokens}": "Input: {tokens}",
+  "Output: {tokens}": "Output: {tokens}",
+  "None selected": "None selected",
 } as const;

@@ -1,5 +1,6 @@
 import { memo, useCallback, useState, type ReactNode } from "react";
 
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   createComposerImageThumbnail,
   readComposerImageThumbnail,

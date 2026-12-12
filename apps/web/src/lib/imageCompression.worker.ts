@@ -14,12 +14,14 @@ export type ImageWorkerTask =
       quality: number;
     }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
-  | { kind: "thumbnail"; file: Blob };
+  | { kind: "thumbnail"; file: Blob }
+  | { kind: "decode"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
   thumbnail: string | null;
+  decode: boolean;
 }
 
 export type ImageWorkerResponse =
@@ -50,7 +52,9 @@ async function encodeBitmap(task: Extract<ImageWorkerTask, { kind: "encode" }>) 
 
 async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorkerTask["kind"]]> {
   // Without a canvas here the shared helpers report "nothing to do"; the page must draw instead.
-  if (typeof OffscreenCanvas !== "function") throw new Error("OffscreenCanvas unavailable");
+  if (task.kind !== "decode" && typeof OffscreenCanvas !== "function") {
+    throw new Error("OffscreenCanvas unavailable");
+  }
   switch (task.kind) {
     case "encode":
       return encodeBitmap(task);
@@ -59,6 +63,11 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
     case "thumbnail": {
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
+    }
+    case "decode": {
+      const bitmap = await createImageBitmap(task.file);
+      bitmap.close();
+      return true;
     }
   }
 }

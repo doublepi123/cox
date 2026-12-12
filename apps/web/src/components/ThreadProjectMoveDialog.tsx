@@ -40,6 +40,7 @@ interface WorkspaceRecovery {
 interface MoveRequest {
   readonly threadRef: ScopedThreadRef;
   readonly sourceProjectId: ProjectId;
+  readonly targetProjectId?: ProjectId;
   readonly recovery?: WorkspaceRecovery;
 }
 
@@ -48,11 +49,17 @@ const useMoveRequest = create<{ readonly request: MoveRequest | null }>(() => ({
 export function openThreadProjectMoveDialog(
   threadRef: ScopedThreadRef,
   recovery?: WorkspaceRecovery,
+  targetProjectId?: ProjectId,
 ): void {
   const thread = readThreadShell(threadRef);
   if (thread === null) return;
   useMoveRequest.setState({
-    request: { threadRef, sourceProjectId: thread.projectId, ...(recovery ? { recovery } : {}) },
+    request: {
+      threadRef,
+      sourceProjectId: thread.projectId,
+      ...(targetProjectId ? { targetProjectId } : {}),
+      ...(recovery ? { recovery } : {}),
+    },
   });
 }
 
@@ -122,7 +129,14 @@ function ThreadProjectMoveDialog(props: {
   const projects = useProjects();
   const inputRef = useRef<HTMLInputElement>(null);
   const { threadRef, recovery } = props.request;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(
+    () =>
+      projects.find(
+        (project) =>
+          project.environmentId === threadRef.environmentId &&
+          project.id === props.request.targetProjectId,
+      )?.workspaceRoot ?? "",
+  );
   const [folder, setFolder] = useState("");
   const [browseFolders, setBrowseFolders] = useState(false);
   const [pending, setPending] = useState(false);
@@ -310,7 +324,9 @@ function ThreadProjectMoveDialog(props: {
                 >
                   <ProjectFavicon project={project} className="size-5 shrink-0" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{project.title}</span>
+                    <span className="block truncate" dir="auto">
+                      {project.title}
+                    </span>
                     <span className="block truncate text-muted-foreground text-xs font-normal">
                       {project.workspaceRoot}
                     </span>

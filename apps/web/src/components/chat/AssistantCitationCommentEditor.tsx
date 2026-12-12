@@ -1,3 +1,4 @@
+import { isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "../../i18n";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useImperativeHandle, useRef, useState, type Ref, type RefObject } from "react";
@@ -47,6 +48,9 @@ export function AssistantCitationCommentEditor({
     textareaRef.current?.focus();
   };
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+  const saveShortcut = "↵";
+  const sendShortcut = isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+↵";
+  const canSend = onSubmitAndSend !== undefined && !commentTooLong;
   const submit = () => {
     if (!commentTooLong) onSubmit(comment);
   };
@@ -136,12 +140,24 @@ export function AssistantCitationCommentEditor({
             </Button>
             <Button
               size="xs"
+              title={saveShortcut}
               disabled={commentTooLong}
               onPointerDown={(event) => event.preventDefault()}
               onClick={submit}
             >
-              {commentTooLong ? "Shorten comment" : t("Save")}
+              {commentTooLong ? t("Shorten comment") : t("Save")}
             </Button>
+            {onSubmitAndSend && (
+              <Button
+                size="xs"
+                title={sendShortcut}
+                disabled={!canSend}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={submitAndSend}
+              >
+                {t("Send")}
+              </Button>
+            )}
           </>
         )}
       </div>

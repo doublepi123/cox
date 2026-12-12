@@ -33,11 +33,37 @@ export function LabsSettingsPanel() {
         <BoringSidebarMultilineRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <BackgroundCompactionRow />
         <ToolCallVisibilityRow />
         <McpGatewayRow />
       </SettingsSection>
       <LegacyFeaturesSection />
     </SettingsPageContainer>
+  );
+}
+
+function BackgroundCompactionRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("background-compaction-beta")}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={t(
+        "Prepare a shorter context while the agent works. Supported by Codex, Claude, Pi and OpenCode 1.x.",
+      )}
+      control={
+        <Switch
+          checked={settings.backgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={t("Background compaction")}
+        />
+      }
+    />
   );
 }
 

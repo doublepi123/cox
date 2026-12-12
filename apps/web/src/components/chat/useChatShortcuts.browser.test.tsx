@@ -3,7 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
@@ -57,9 +60,14 @@ function Launcher(props: { keys: string; received: string[] }) {
   );
 }
 
+const stopBindings = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+  (binding) => binding.command === "thread.stop",
+);
+
 // The chat's shortcut listener registers when the chat mounts, so a launcher that opens
 // later registers after it. Tests mount the chat first and add the launcher by rerendering.
 function Chat(props: {
+  disabled?: boolean;
   composerKeys: string[];
   readContext?: () => void;
   launcher?: { keys: string; received: string[] };
@@ -217,6 +225,7 @@ it.each([
 });
 
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
+  ...stopBindings,
   ctrl("m", "modelPicker.toggle", true),
   ctrl("x", "thread.stop", true),
   // The default find rule, with ctrl for mod so it matches on every platform.
@@ -337,10 +346,11 @@ const ctrlAlt = (key: string, command: KeybindingCommand) => ({
 });
 
 // The main chat's window listener while focus sits in a side chat pane in its right panel.
-function ChatWithSideChatPane(props: { ran: string[] }) {
+function ChatWithSideChatPane(props: { ran: string[]; disabled?: boolean }) {
   useChatShortcuts({
-    enabled: true,
+    enabled: !props.disabled,
     keybindings: [
+      ...stopBindings,
       ctrlAlt("b", "rightPanel.toggle"),
       ctrlAlt("k", "rightPanel.close"),
       ctrlAlt("e", "rightPanel.toggleMaximized"),
@@ -584,6 +594,7 @@ it("closes an open menu when modelPicker.toggle opens and toggles the picker off
       commands: {},
       fallback: () => undefined,
     });
+    const composerFormRef = useRef<HTMLFormElement>(null);
     return (
       <>
         <Menu>

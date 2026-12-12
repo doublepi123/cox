@@ -6,6 +6,10 @@ export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
 
+const WORD_SEPARATOR = new RegExp(
+  `${/[\s\u200B\u2013\u2014]+/.source}|(?<=${RTL_LETTER.source})/(?=${RTL_LETTER.source})`,
+  "u",
+);
 const SENTENCE_END = /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])\s+|\n+/i;
 
 function majority(
@@ -27,7 +31,7 @@ function majority(
 
 function sentenceDirection(text: string): TextDirection | undefined {
   return majority(
-    text.split(/\s+/).map((word) => {
+    text.split(WORD_SEPARATOR).map((word) => {
       const letter = LETTER.exec(word)?.[0];
       return letter === undefined ? undefined : RTL_LETTER.test(letter) ? "rtl" : "ltr";
     }),

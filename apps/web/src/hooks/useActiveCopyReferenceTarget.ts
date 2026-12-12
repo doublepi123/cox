@@ -102,7 +102,7 @@ export function useActiveCopyReferenceTarget(
   );
   const diffSelection = useDiffPanelStore((state) =>
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(state.byThreadKey, panelRef)
+      ? selectThreadDiffPanelSelection(state, panelRef)
       : null,
   );
   const sideThreadRef =

@@ -27,6 +27,7 @@ import { Children, type CSSProperties, isValidElement, type ReactNode, useState 
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";

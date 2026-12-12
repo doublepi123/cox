@@ -148,6 +148,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 import NotebookPreview from "./NotebookPreview";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";

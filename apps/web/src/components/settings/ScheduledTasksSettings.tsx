@@ -1,4 +1,4 @@
-import { markdownProseDirection } from "~/textDirection";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -954,7 +954,7 @@ function ScheduledTaskRow({
   };
   return (
     <SettingsRow
-      title={task.title}
+      title={<span dir={textDirection(task.title)}>{task.title}</span>}
       description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
         <div className="flex flex-wrap items-center gap-2">
@@ -1479,17 +1479,21 @@ function ScheduledTaskDestination({
             />
             <ComboboxEmpty>{t("No threads found.")}</ComboboxEmpty>
             <ComboboxList limit="candidates">
-              {items.map((value, index) => (
-                <ComboboxItem key={value} index={index} value={value}>
-                  <span className="block truncate">
-                    {value === NEW_THREAD_DESTINATION
-                      ? t("New thread each run")
-                      : value === threadId
-                        ? currentLabel
-                        : threads.find((row) => row.id === value)?.title || t("Untitled thread")}
-                  </span>
-                </ComboboxItem>
-              ))}
+              {items.map((value, index) => {
+                const title =
+                  value === NEW_THREAD_DESTINATION
+                    ? t("New thread each run")
+                    : value === threadId
+                      ? currentLabel
+                      : threads.find((row) => row.id === value)?.title || t("Untitled thread");
+                return (
+                  <ComboboxItem key={value} index={index} value={value}>
+                    <span className="block truncate" dir={textDirection(title)}>
+                      {title}
+                    </span>
+                  </ComboboxItem>
+                );
+              })}
             </ComboboxList>
           </ComboboxPopup>
         </Combobox>
@@ -1874,18 +1878,23 @@ function ScheduledTaskEditorForm({
               <Select
                 value={selectedProjectId}
                 onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? ""))
+                  setDraft((current) => changeDraftProject(current, projectId ?? "", liveTask))
                 }
               >
                 <SelectTrigger size="sm" id="scheduled-task-project">
-                  <SelectValue placeholder={t("Select a project")}>
+                  <SelectValue
+                    placeholder={t("Select a project")}
+                    dir={selectedProject ? textDirection(selectedProject.title) : undefined}
+                  >
                     {selectedProject?.title}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {projects.map((project) => (
                     <SelectItem key={project.id} value={project.id} label={project.title}>
-                      <span className="block truncate">{project.title}</span>
+                      <span className="block truncate" dir={textDirection(project.title)}>
+                        {project.title}
+                      </span>
                       {allProjects.some(
                         (other) =>
                           other.title === project.title &&

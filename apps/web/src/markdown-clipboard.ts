@@ -212,10 +212,13 @@ function serializeBlockquote(quote: Element, inTableCell: boolean, marker?: stri
       child.nodeType !== Node.ELEMENT_NODE ||
       !(child as Element).hasAttribute("data-markdown-alert-label"),
   );
-  const body = outsideCodeFences(
-    children.map((child) => serializeNode(child, inTableCell)).join(""),
-    (prose) => prose.replace(/\n{3,}/g, "\n\n"),
-  ).trim();
+  let contents = "";
+  for (const child of children) {
+    const next = serializeNode(child, inTableCell);
+    if (next && contents && !contents.endsWith("\n") && startsLine(child)) contents += "\n\n";
+    contents += next;
+  }
+  const body = outsideCodeFences(contents, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
   const escapedBody = inTableCell ? body : outsideCodeFences(body, escapeBlockStarts);
   const content = marker ? [marker, escapedBody].filter(Boolean).join("\n") : escapedBody;
   if (!content) return "";
@@ -461,10 +464,18 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
   return inTableCell ? text.replaceAll("|", "\\|") : text;
 }
 
+// Blocks whose Markdown must start on its own line. Compact raw HTML such as
+// `<li>a<ul>` puts one right after text, with no line break between them.
+const LINE_START_TAGS = new Set(["BLOCKQUOTE", "HR", "OL", "P", "PRE", "TABLE", "UL"]);
+const startsLine = (node: Node) =>
+  node.nodeType === Node.ELEMENT_NODE &&
+  (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
+
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
     const next = serializeNode(child, inTableCell);
+    if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;

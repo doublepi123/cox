@@ -3,7 +3,12 @@ import { useTranslation } from "../i18n";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
-import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  isFileQuoteReviewComment,
+  isFileReviewSectionId,
+  isUserAuthoredReviewComment,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import type {
@@ -17,7 +22,7 @@ import type {
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../i18n";
 import { videoMimeType } from "@t3tools/shared/video";
-import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type MouseEvent, type ReactElement, type ReactNode, use } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
@@ -366,12 +371,17 @@ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWh
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const { t } = useTranslation();
+  const sectionTitle = resolveReviewCommentSectionTitle(comment);
+  const previewName =
+    isFileReviewSectionId(comment.sectionId) || (comment.fenceLanguage ?? "diff") !== "diff"
+      ? comment.filePath || "review." + (comment.fenceLanguage || "txt")
+      : "review.diff";
   return (
     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
         <div className="truncate text-xs font-medium text-foreground">{comment.filePath}</div>
         <div className="text-secondary-label text-2xs">
-          {comment.sectionTitle} · {localizeReviewCommentRange(comment.rangeLabel, t)}
+          {sectionTitle} · {localizeReviewCommentRange(comment.rangeLabel, t)}
         </div>
       </div>
       {comment.text.trim() ? (
@@ -385,10 +395,7 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
-          <ReadOnlySourcePreview
-            name={`review.${comment.fenceLanguage ?? "diff"}`}
-            text={comment.diff}
-          />
+          <ReadOnlySourcePreview name={previewName} text={comment.diff} />
         </div>
       ) : null}
     </div>
@@ -515,11 +522,27 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
             />
           );
         }
+        const isFileQuote = !isPullRequest && isFileQuoteReviewComment(entry.record);
+        const label = reviewCommentContextLabel(entry.record, context.translate);
         return (
           <ContextChip
-            icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
-            label={reviewCommentContextLabel(entry.record, context.translate)}
-            kindLabel={isPullRequest ? pullRequestContextKindLabel(entry.record) : "Review comment"}
+            icon={
+              isPullRequest ? (
+                <PullRequestGlyph.pullRequest />
+              ) : isFileQuote ? (
+                <QuoteIcon />
+              ) : (
+                <MessageCircleIcon />
+              )
+            }
+            label={label}
+            kindLabel={
+              isPullRequest
+                ? pullRequestContextKindLabel(entry.record)
+                : isFileQuote
+                  ? context.translate("File excerpt")
+                  : context.translate("Review comment")
+            }
             details={<ComposerReviewCommentDetails comment={entry.record} />}
             detailsMode={definition.capabilities.details}
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}

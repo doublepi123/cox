@@ -1111,6 +1111,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
+  const folderMoveRowRef = useRef<HTMLElement | null>(null);
   const dragScrollRef = useRef<{
     readonly viewport: Element;
     readonly top: number;
@@ -1860,6 +1861,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
+    showFolderMoveTarget(null);
     const scroll = dragScrollRef.current;
     dragScrollRef.current = null;
     endThreadContextDrag();
@@ -1894,9 +1896,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
+  const resolveFolderMove = (point: { x: number; y: number }) => {
+    const refs = contextDragThreads();
+    const ref = refs[0];
+    if (
+      refs.length !== 1 ||
+      !ref ||
+      !canOperateThreads(refs) ||
+      serverConfigs.get(ref.environmentId)?.environment.capabilities.threadProjectMove !== true
+    )
+      return null;
+    const thread = readThreadShell(ref);
+    if (!thread || thread.lineage.relationshipToParent === "subagent") return null;
+    const row = document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>("[data-project-folder]");
+    if (!row) return null;
+    const members = projectGroupsRef.current
+      .find((g) => g.projectKey === row.dataset.projectFolder)
+      ?.memberProjects.filter((p) => p.environmentId === ref.environmentId);
+    if (!members || members.some((p) => p.id === thread.projectId)) return null;
+    const target = members.find((p) => !p.isScratch && p.archivedAt == null);
+    return target ? { row, ref, projectId: target.id } : null;
+  };
+  const showFolderMoveTarget = (row: HTMLElement | null) => {
+    if (folderMoveRowRef.current === row) return;
+    folderMoveRowRef.current?.removeAttribute("data-thread-move-over");
+    row?.setAttribute("data-thread-move-over", "");
+    folderMoveRowRef.current = row;
+  };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
-    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const folderMove = resolveFolderMove(point);
+    showFolderMoveTarget(folderMove?.row ?? null);
+    const contextDrag =
+      folderMove !== null ||
+      searchResultsListRef.current !== null ||
+      pointerOutsideThreadList(point);
     setDragState((current) =>
       current === null || current.contextDrag === contextDrag
         ? current
@@ -1919,6 +1955,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const folderMove = resolveFolderMove(point);
+    if (folderMove) {
+      openThreadProjectMoveDialog(folderMove.ref, undefined, folderMove.projectId);
+      return true;
+    }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());

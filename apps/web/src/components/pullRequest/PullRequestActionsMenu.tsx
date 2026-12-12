@@ -118,6 +118,7 @@ export function PullRequestActionsMenu({
     | "headBranch"
     | "capabilities"
     | "viewerPermissions"
+    | "mergeQueue"
     | "maintainerCanModify"
   >;
   /** When the detail was last read; the detail itself keeps its older stamp across refreshes. */
