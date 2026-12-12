@@ -384,7 +384,7 @@ export function UsagePage() {
       ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale)} to ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale)}`
       : `${formatDayShort(shownWindow.sinceDay)} to ${formatDayShort(shownWindow.untilDay)}`;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-2 @2xl/usage-header:grid-cols-[minmax(0,1fr)_auto] @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel="Usage breadcrumb" className="min-w-0">
         <WorkspaceBreadcrumbItem>
           <h1>{t("Usage")}</h1>
@@ -463,7 +463,7 @@ export function UsagePage() {
           <RefreshIcon size="sm" refreshing={isRefreshing} />
         </Button>
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+      <div className="flex shrink-0 items-center justify-between gap-1 @2xl/usage-header:justify-end @4xl/usage-header:hidden">
         {showingLimits ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger fit aria-label={t("Usage period")} size="compact" variant="ghost">
@@ -813,7 +813,10 @@ function UsageOverview({
                           count: formatTokens(totals?.totalTokens ?? 0),
                         },
                       )
-                    : `${formatPercent(share, undefined, locale)} of tokens · ${formatUsd(totals?.costUsd ?? 0, locale)}`}
+                    : t("{share} of tokens · {cost}", {
+                        share: formatPercent(share, undefined, locale),
+                        cost: formatUsd(totals?.costUsd ?? 0, locale),
+                      })}
                 </p>
               </div>
             );
@@ -822,7 +825,9 @@ function UsageOverview({
 
         <div className="flex min-w-0 flex-col gap-3">
           <h2 className="text-sm font-medium text-foreground">
-            {shownHourly ? "Hourly" : "Daily"} {metric === "tokens" ? "processed tokens" : "cost"}
+            {metric === "tokens"
+              ? t(shownHourly ? "Hourly processed tokens" : "Daily processed tokens")
+              : t(shownHourly ? "Hourly cost" : "Daily cost")}
           </h2>
           <UsageProviderChart
             providers={activeProviders}
@@ -901,7 +906,7 @@ function UsageOverview({
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-3">
+      <section className="@container/breakdown flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-medium text-foreground">{t("Breakdown")}</h2>
           <ToggleGroup
@@ -927,17 +932,19 @@ function UsageOverview({
         </div>
 
         {breakdown === "model" ? (
-          <table className="w-full text-sm">
-            <thead>
+          <table className="w-full text-sm @max-xl/breakdown:block">
+            <thead className="@max-xl/breakdown:sr-only">
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
                 <th className="w-full py-2 text-left font-normal">{t("Model")}</th>
                 <th className="py-2 pl-6 font-normal">{t("Cost")}</th>
-                <th className="hidden py-2 pl-6 font-normal sm:table-cell">{t("Share")}</th>
+                <th className="hidden py-2 pl-6 font-normal @xl/breakdown:table-cell">
+                  {t("Share")}
+                </th>
                 <th className="py-2 pr-2 pl-6 font-normal">{t("Tokens")}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="@max-xl/breakdown:block">
               {breakdownModels.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-muted-foreground">
@@ -947,6 +954,9 @@ function UsageOverview({
               ) : (
                 breakdownModels.map((model, index) => {
                   const key = `${model.provider}:${model.model}`;
+                  const historicalId = /^(?:cox\/)?cox-ms-([a-f0-9]{8})[a-f0-9]{40}$/.exec(
+                    model.model,
+                  )?.[1];
                   const value = metric === "tokens" ? model.totalTokens : model.costUsd;
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
@@ -954,20 +964,26 @@ function UsageOverview({
                   return (
                     <tr
                       key={key}
-                      className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
+                      className="relative border-b border-border/50 text-right whitespace-nowrap @max-xl/breakdown:grid @max-xl/breakdown:grid-cols-[auto_1fr_auto] @max-xl/breakdown:items-baseline @max-xl/breakdown:gap-y-1.5 @max-xl/breakdown:py-3 text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
                     >
-                      <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                      <td className="py-2.5 text-left whitespace-normal">
+                      <td className="py-2.5 pr-3 pl-2 text-left text-xs @max-xl/breakdown:row-span-2 @max-xl/breakdown:py-0">
+                        {index + 1}
+                      </td>
+                      <td className="min-w-0 py-2.5 text-left whitespace-normal @max-xl/breakdown:col-span-2 @max-xl/breakdown:py-0">
                         <button
                           type="button"
                           onClick={() => onSelectModel(key)}
                           className={cn(
-                            "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                            "flex max-w-full items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
                             !hasBar && "py-1",
                           )}
                         >
-                          <ProviderMark provider={model.provider} className="size-3.5" />
-                          {model.model}
+                          <ProviderMark provider={model.provider} className="size-3.5 shrink-0" />
+                          <span className="wrap-anywhere">
+                            {historicalId
+                              ? t("Historical model · {id}", { id: historicalId })
+                              : model.model}
+                          </span>
                         </button>
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
@@ -981,17 +997,31 @@ function UsageOverview({
                           </div>
                         ) : null}
                       </td>
-                      <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
+                      <td
+                        className={cn(
+                          "py-2.5 pl-6 text-foreground @max-xl/breakdown:p-0 @max-xl/breakdown:text-left @max-xl/breakdown:text-xs",
+                          rowFigures,
+                        )}
+                      >
+                        <span className="me-1 text-muted-foreground @xl/breakdown:hidden">
+                          {t("Cost")}
+                        </span>
                         {isModelCostUnknown(model) ? (
                           <span className="text-muted-foreground">{t("Unpriced")}</span>
                         ) : (
                           formatUsd(model.costUsd)
                         )}
                       </td>
-                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
+                      <td className={cn("hidden py-2.5 pl-6 @xl/breakdown:table-cell", rowFigures)}>
                         {share === null ? "" : formatPercent(share, undefined, locale)}
                       </td>
-                      <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
+                      <td
+                        className={cn(
+                          "py-2.5 pr-2 pl-6 @max-xl/breakdown:py-0 @max-xl/breakdown:pl-0 @max-xl/breakdown:text-xs",
+                          rowFigures,
+                        )}
+                      >
+                        <span className="me-1 @xl/breakdown:hidden">{t("Tokens")}</span>
                         {formatTokens(model.totalTokens, locale)}
                       </td>
                     </tr>
@@ -1013,7 +1043,7 @@ function UsageOverview({
               </colgroup>
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">{shownHourly ? "Hour" : "Day"}</th>
+                  <th className="py-2 pl-2 font-normal">{t(shownHourly ? "Hour" : "Day")}</th>
                   {activeProviders.map((provider) => (
                     <th key={provider} className="py-2 pl-4 text-right font-normal">
                       {PROVIDER_PRESENTATION[provider].label}

@@ -306,6 +306,26 @@ describe("MessagesTimeline work rows", () => {
       .not.toBeInTheDocument();
   });
 
+  it("localizes an OMO memory warning while keeping the original diagnostic available", async () => {
+    setup();
+    setLanguagePreference("zh");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    const title = "OMO automatic memory";
+    const message = "Could not apply the supervisor env memory safety patch.";
+    const projectedItem = v2Item("error", {
+      title,
+      status: "failed",
+      failure: { class: "provider_error", message, retryable: false },
+    });
+    await using screen = await renderTimeline([
+      work("memory-warning", { label: title, tone: "error", itemType: "error", projectedItem }),
+    ]);
+    await expect.element(screen.getByText("OMO 自动记忆异常")).toBeVisible();
+    await expect.element(screen.getByText(message)).not.toBeVisible();
+    await userEvent.click(screen.getByText("技术详情"));
+    await expect.element(screen.getByText(message)).toBeVisible();
+  });
+
   it("renders one localized expandable task list during active work", async () => {
     setup();
     setLanguagePreference("zh");

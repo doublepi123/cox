@@ -255,7 +255,6 @@ const layerService = (input: {
     ),
   );
 
-const BEFORE_NARROW_WINDOW = Date.parse("2026-08-01T10:00:00Z") / 1000;
 const NARROW_WINDOW: UsageSummaryInput = {
   timeZone: "UTC",
   sinceDay: UsageDay.make("2026-09-01"),
@@ -1441,7 +1440,7 @@ describe("UsageService", () => {
   );
 
   it.live(
-    "names and prices Model Services usage in daily rollups, hourly reads, and saved summaries",
+    "keeps daily and hourly Model Services names and prices after renaming and removing a service",
     () =>
       Effect.gen(function* () {
         const { home, settings, transcript } = yield* setup;
@@ -1583,6 +1582,30 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix, home, settings: withServiceName("Carbon") })),
+        );
+
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* restarted.readSummary(WINDOW)), expected("Carbon"));
+          assert.deepStrictEqual(view(yield* restarted.readSummary(hourly)), expected("Carbon"));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("pi")]: {
+                    driver: ProviderDriverKind.make("pi"),
+                    config: { agentDir, sessionDir: NodePath.join(agentDir, "sessions") },
+                  },
+                },
+              },
+            }),
+          ),
         );
       }).pipe(Effect.scoped),
   );
