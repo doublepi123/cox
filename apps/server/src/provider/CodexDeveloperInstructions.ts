@@ -48,7 +48,9 @@ export function buildCodexAdditionalContext(
     ),
     cox_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value:
+        buildRuntimeInstructions({ harness: "Codex", ...runtime }) +
+        "\nWhen asked to restyle Cox itself, guide the user to Settings > Appearance. Edit project files only when the request concerns project styles or the Cox source.",
     },
     ...(tools ? { cox_tools: { kind: "application", value: tools } } : {}),
   };

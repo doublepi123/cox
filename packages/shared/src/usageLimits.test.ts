@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  formatDuration,
   collectProviderUsageLimits,
   hasProviderUsageLimits,
   sameUsageLimitCommandCoverage,
@@ -58,6 +59,12 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("displays the last partial minute until the reset instant", () => {
+  expect(formatDuration(59_999)).toBe("1m");
+  expect(formatDuration(1)).toBe("1m");
+  expect(formatDuration(0)).toBe("0m");
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };

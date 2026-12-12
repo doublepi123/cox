@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
+  EnvironmentId,
   NodeId,
   CommandId,
   RunId,
@@ -140,6 +141,11 @@ it.effect.each(["provider", "mcp"] as const)(
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const parentThread = {
         ...makeParentThread(),
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("other"),
+          threadId: ThreadId.make("origin"),
+          title: "Origin",
+        },
         pinnedAt: parentCreatedAt,
         pinOrderKey: "a0",
         autoSettleDisabledAt: parentCreatedAt,
@@ -159,6 +165,7 @@ it.effect.each(["provider", "mcp"] as const)(
 
       assert.equal(parentThread.pinnedAt, parentCreatedAt);
       assert.equal(parentThread.pinOrderKey, "a0");
+      assert.isUndefined(childThread.delegatedFrom);
       assert.isNull(childThread.pinnedAt);
       assert.isNull(childThread.pinOrderKey);
       assert.isNull(childThread.autoSettleDisabledAt);
