@@ -6061,7 +6061,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         AND type = 'subagent_result'
                     )
                   ))
-                  ELSE 0 END
               `;
             case "restart-continuations":
               return sql`
