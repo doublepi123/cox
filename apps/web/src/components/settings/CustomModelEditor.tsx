@@ -161,6 +161,7 @@ export function CustomModelEditor({
           }
           placeholder={t("Label")}
           aria-label={t("Choice label")}
+          dir="auto"
         />
       </div>
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
