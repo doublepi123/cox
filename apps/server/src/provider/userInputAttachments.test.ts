@@ -167,8 +167,8 @@ describe("question answer paths", () => {
         yield* Deferred.succeed(writeReleased, undefined);
         yield* Fiber.join(interrupting);
         yield* Deferred.succeed(renameReleased, undefined);
-        expect(yield* Fiber.join(retry)).toBe(path + ".txt");
-        expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Retried");
+        expect(yield* Fiber.join(retry)).toBe(extractedTextPath(path));
+        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Retried");
         expect(
           NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
         ).toEqual([]);
@@ -237,12 +237,12 @@ describe("question answer paths", () => {
           expect(yield* documents.ensure(path)).toBeUndefined();
           expect(yield* documents.ensure(path)).toBeUndefined();
           expect(worker).toHaveBeenCalledTimes(1);
-          expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           yield* TestClock.adjust("1 second");
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Available");
           expect(worker).toHaveBeenCalledTimes(2);
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(worker).toHaveBeenCalledTimes(2);
         }).pipe(Effect.provide(layer)),
       (worker) => Effect.sync(() => worker.mockRestore()),
@@ -267,7 +267,7 @@ describe("question answer paths", () => {
             yield* TestClock.adjust(`${seconds} seconds`);
             expect(yield* documents.ensure(path)).toBeUndefined();
             expect(worker).toHaveBeenCalledTimes(1);
-            expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+            expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           }
         }).pipe(Effect.provide(layer)),
       (worker) => Effect.sync(() => worker.mockRestore()),
