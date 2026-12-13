@@ -119,10 +119,16 @@ export function FontFamilyPicker({
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
+  const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {
     const trimmedQuery = query.trim().toLowerCase();
     const result: string[] = [];
-    if (trimmedQuery.length === 0) result.push(DEFAULT_FONT_VALUE);
+    if (
+      defaultFamily.toLowerCase().includes(trimmedQuery) ||
+      defaultLabel.toLowerCase().includes(trimmedQuery)
+    ) {
+      result.push(DEFAULT_FONT_VALUE);
+    }
     result.push(
       ...families.filter(
         (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
