@@ -462,7 +462,7 @@ export const ChatHeader = memo(function ChatHeader({
                 />
               }
               side="top"
-              label={activeThreadTitle}
+              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
               <h2
                 className="min-w-0 max-sm:flex-1 max-sm:overflow-hidden"
@@ -486,7 +486,7 @@ export const ChatHeader = memo(function ChatHeader({
                 />
               }
               side="top"
-              label={activeThreadTitle}
+              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
