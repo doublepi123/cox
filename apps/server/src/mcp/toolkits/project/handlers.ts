@@ -1,6 +1,7 @@
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import {
   CommandId,
+  GitRefName,
   MessageId,
   ThreadId,
   OrchestratorMcpFailure,
