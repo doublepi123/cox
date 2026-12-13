@@ -23,6 +23,7 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
+
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -65,6 +66,12 @@ export function PullRequestLabelChip({
   );
 }
 
+export function ApprovalNote() {
+  return (
+    <T>Without write access, your approval is visible but doesn't count toward required reviews.</T>
+  );
+}
+
 function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
   switch (decision) {
     case "approved":
@@ -90,17 +97,20 @@ function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
 
 export function PullRequestReviewDecisionGlyph({
   decision,
+  labeled = false,
 }: {
   decision: PullRequestReviewDecision;
+  labeled?: boolean;
 }) {
   const presentation = reviewDecisionPresentation(decision);
   return (
     <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
+      render={<span className="inline-flex shrink-0 items-center gap-1" />}
+      disabled={labeled}
       label={presentation.label}
     >
       <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-      <span className="sr-only">{presentation.label}</span>
+      <span className={labeled ? undefined : "sr-only"}>{presentation.label}</span>
     </SharedTooltipTrigger>
   );
 }

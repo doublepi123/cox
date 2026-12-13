@@ -15,7 +15,7 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -43,7 +43,7 @@ import {
 } from "../ui/menu";
 import type { resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import type { resolvePullRequestState } from "./pullRequestPresentation";
+import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
@@ -476,6 +476,7 @@ export function PullRequestApproveAction({
   headSha,
   viewerReview,
   emphasized,
+  approvalAdvisory,
   onFinishReview,
   onApproved,
 }: {
@@ -485,11 +486,13 @@ export function PullRequestApproveAction({
   headSha: string | undefined;
   viewerReview: "approve" | "approved";
   emphasized: boolean;
+  approvalAdvisory: boolean;
   onFinishReview: () => void;
   onApproved: () => void;
 }) {
   const { t } = useTranslation();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const approvalNoteId = useId();
   const [pending, setPending] = useState(false);
   const [approvedFor, setApprovedFor] = useState<{ headSha: string | undefined } | null>(null);
   const pendingComments = usePendingReviewComments(reference);
@@ -501,6 +504,18 @@ export function PullRequestApproveAction({
     reportFailure: false,
   });
   const variant = emphasized ? "default" : "outline";
+  const tooltip = (label: string) => {
+    if (!approvalAdvisory) return label;
+    return (
+      <>
+        {label}
+        <span className="mt-0.5 block text-muted-foreground">
+          <ApprovalNote />
+        </span>
+      </>
+    );
+  };
+
   if (pendingComments.length > 0 || summaryStarted)
     return (
       <SharedTooltipTrigger
@@ -516,18 +531,25 @@ export function PullRequestApproveAction({
         label={t("Finish review")}
       />
     );
-  const label = t("Approved");
+  const label = t("You approved");
   if (viewerReview === "approved" || (approvedFor !== null && approvedFor.headSha === headSha))
     return (
       <SharedTooltipTrigger
+        key="approved"
         render={
-          <Badge size="control" variant="success" role="img" aria-label={label}>
+          <Badge
+            size="control"
+            variant="outline"
+            role="img"
+            aria-label={label}
+            tabIndex={approvalAdvisory ? 0 : undefined}
+          >
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{label}</span>
           </Badge>
         }
         side="top"
-        label={label}
+        label={tooltip(label)}
       />
     );
   const armed = inlineConfirm.isArmed("approve-review");
@@ -571,14 +593,21 @@ export function PullRequestApproveAction({
             disabled={pending}
             {...inlineConfirm.props("approve-review", () => void approve())}
             aria-label={buttonLabel}
+            aria-describedby={approvalAdvisory ? approvalNoteId : undefined}
           >
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{buttonLabel}</span>
           </Button>
+          {/* The tooltip anchors to the wrapper for disabled hover, so the button needs its own. */}
+          {approvalAdvisory ? (
+            <span id={approvalNoteId} hidden>
+              <ApprovalNote />
+            </span>
+          ) : null}
         </span>
       }
       side="top"
-      label={buttonLabel}
+      label={tooltip(buttonLabel)}
     />
   );
 }

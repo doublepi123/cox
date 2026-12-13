@@ -21,10 +21,12 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 
+import { ApprovalNote } from "./pullRequestPresentation";
+
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
   readonly label: string;
-  readonly sent: (term: string) => string;
+  readonly sent: () => string;
   readonly icon: ReactNode;
 }> = [
   {
@@ -36,7 +38,7 @@ const VERDICTS: ReadonlyArray<{
   {
     value: "approve",
     label: "Approve",
-    sent: (term) => `${capitalizeTerm(term)} approved`,
+    sent: () => "Review submitted",
     icon: <CheckIcon className="size-3" />,
   },
   {
@@ -52,8 +54,8 @@ export function PullRequestReviewForm({
   reference,
   headSha,
   completionScope,
-  term,
   verdicts,
+  approvalAdvisory,
   requestChangesSummaryRequired,
   textareaRef,
   pending,
@@ -65,9 +67,9 @@ export function PullRequestReviewForm({
   reference: PullRequestRef;
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
-  /** The host's word for a change request, as in "pull request". */
-  term: string;
+
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
+  approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   pending: boolean;
@@ -124,7 +126,7 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    toastManager.add({ type: "success", title: verdict.sent(term) });
+    toastManager.add({ type: "success", title: verdict.sent() });
     onSubmitted();
   };
 
@@ -151,6 +153,11 @@ export function PullRequestReviewForm({
         aria-label="Review summary"
         onValueChange={(next) => setSummary(reviewKey, next)}
       />
+      {approvalAdvisory && selectedVerdict?.value === "approve" ? (
+        <p className="mt-2 text-muted-foreground text-xs">
+          <ApprovalNote />
+        </p>
+      ) : null}
       <div className="mt-2 flex justify-end gap-2">
         {offered.length > 1 ? (
           <Select
