@@ -48,7 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
-import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -3020,7 +3020,7 @@ export const layer: Layer.Layer<
               fileSystem,
               path,
               path.resolve(thread.worktreePath),
-              withWorkspaceLease(path.resolve(thread.worktreePath), startWithRecovery),
+              withTurnStartLease(path.resolve(thread.worktreePath), startWithRecovery),
             );
         if (providerTurn !== undefined) {
           yield* "worktreeSetup" in providerTurn ? providerTurn.worktreeSetup : providerTurn;
