@@ -19,6 +19,7 @@ import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
+const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -83,18 +84,34 @@ const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Database storage inspection failed", { cause })),
   );
 
-  const reclaim = Effect.gen(function* () {
-    if (!(yield* readLayout).incrementalVacuum) return;
-    // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
-    for (let page = 0; page < RECLAIM_PAGES_PER_PASS; page++) {
+  const reclaim = Effect.suspend(() => {
+    let reclaimed = 0;
+    // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
+    const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
+      const writer = yield* sql.reserve;
+      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
+        Effect.map((rows) => {
+          reclaimed += rows.length;
+          return rows.length;
+        }),
+        Effect.uninterruptible,
+      );
+    }, Effect.scoped);
+    return Effect.gen(function* () {
+      if (!(yield* readLayout).incrementalVacuum) return;
       const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      if ((free[0]?.freelist_count ?? 0) === 0) break;
-      yield* sql`PRAGMA incremental_vacuum(1)`;
-      yield* Effect.yieldNow;
-    }
-  }).pipe(
-    Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-  );
+      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
+      while (reclaimed < limit) {
+        // Immediately rejoining the writer queue increases foreground write latency.
+        if (reclaimed > 0) yield* Effect.sleep(2);
+        const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
+        // A foreground write can reuse free pages between batches.
+        if ((yield* reclaimBatch(batch)) < batch) break;
+      }
+    }).pipe(
+      Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
+    );
+  });
 
   // Even a pass that deletes nothing scans the event store. Persist completion
   // so restarting does not trigger another scan before the six-hour interval.
