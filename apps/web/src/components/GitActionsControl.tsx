@@ -1871,6 +1871,7 @@ function CheckoutGitActionsControl({
             <div className="space-y-1">
               <p className="text-sm font-medium">{t("Commit message (optional)")}</p>
               <Textarea
+                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={t("Leave empty to auto-generate")}
