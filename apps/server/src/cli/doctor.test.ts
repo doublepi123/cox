@@ -144,7 +144,8 @@ it.effect("--fix reclaims space and keeps the V1 database, and --dry-run changes
                 Effect.succeed({
                   databaseBytes: 2000,
                   reclaimableBytes: 1000,
-                  incrementalVacuumEnabled: false,
+                  file,
+                  autoVacuum: 0,
                   legacyDatabaseBytes: 4000,
                 }),
               compact: () =>

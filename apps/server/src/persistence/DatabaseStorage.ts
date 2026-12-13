@@ -1,6 +1,7 @@
 import type { DatabaseStorageStatus } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -40,6 +41,10 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
+  const restart = yield* ServerRestart;
+  const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+  const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
+  let reclaimFailure = Option.getOrUndefined(yield* fs.readFileString(failure).pipe(Effect.option));
 
   // The notice shows host-shell quoting verbatim; desktop needs its launcher because t3 is absent from PATH.
   const { command: compactCommand } = yield* resolveHostCliCommand("doctor", [
@@ -50,6 +55,10 @@ const make = Effect.gen(function* () {
   const doctorTargetsThisDatabase =
     path.resolve(config.dbPath) ===
     path.resolve(config.baseDir, "userdata", path.basename(config.dbPath));
+  const openedFile =
+    restart && pending && doctorTargetsThisDatabase
+      ? yield* fs.stat(config.dbPath).pipe(Effect.orElseSucceed(() => null))
+      : null;
   // Only VACUUM changes these, and doctor refuses to VACUUM while a server has the database open.
   let layout: { readonly pageSize: number; readonly incrementalVacuum: boolean } | undefined;
   const readLayout = Effect.suspend(() =>
@@ -75,6 +84,7 @@ const make = Effect.gen(function* () {
       reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
+
     };
     // Every set reaches each open Storage page; most passes change nothing.
     if (!Equal.equals(yield* SubscriptionRef.get(statusRef), next)) {
