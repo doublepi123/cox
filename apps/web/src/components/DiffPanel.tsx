@@ -1449,6 +1449,7 @@ export default function DiffPanel({
                             render={
                               <DropdownMenuRadioItem value={`commit:${commit.sha}`} closeOnClick />
                             }
+
                             side="right"
                             label={commit.subject}
                           >
