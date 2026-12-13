@@ -258,6 +258,7 @@ overrides:
   '@pierre/diffs': 1.6.1
   node-pty: 1.2.0-beta.15
   '@exodus/bytes>@noble/hashes': 1.8.0
+
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-arm64': '-'
