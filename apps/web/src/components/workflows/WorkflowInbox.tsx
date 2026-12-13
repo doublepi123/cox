@@ -47,6 +47,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -1781,6 +1782,7 @@ function InboxPreview({
                 size="sm"
                 rows={2}
                 value={reason}
+                dir={textDirection(reason) ?? "auto"}
                 disabled={locked}
                 aria-label={t("Reason for {title}", { title: view.title })}
                 placeholder={t("Reason (r). Goes with whichever answer you pick.")}
