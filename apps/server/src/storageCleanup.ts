@@ -755,6 +755,36 @@ const make = Effect.gen(function* () {
 
   type Gitlink = { readonly repository: string; readonly file: string };
 
+  const collectGitlinks = Effect.fn("StorageCleanup.collectGitlinks")(function* (
+    cwd: string,
+    gitlinks: Gitlink[],
+  ) {
+    let overflow = false;
+    yield* git.execute({
+      operation: "StorageCleanup.gitlinks",
+      cwd,
+      args: ["-c", "core.quotePath=false", "ls-files", "-s"],
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            const match = /^160000 [0-9a-f]+ \d\t(.*)$/s.exec(line);
+            if (match === null) return;
+            const file = match[1]!;
+            if (gitlinks.length >= 10_000) overflow = true;
+            else
+              gitlinks.push({
+                repository: cwd,
+                file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
+              });
+          }),
+      },
+    });
+    return overflow ? "submodule inspection exceeded the limit" : null;
+  });
+
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
     rules: WorktreeCleanupRules,
@@ -787,7 +817,10 @@ const make = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
-
+    if (gitlinks !== undefined && rules.worktreeKeepWhen !== "tracked-changes") {
+      const overflow = yield* collectGitlinks(cwd, gitlinks);
+      if (overflow !== null) return overflow;
+    }
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -978,9 +1011,8 @@ const make = Effect.gen(function* () {
   );
 
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
+    args: ReadonlyArray<string>,
     cwd: string,
-    args: string[],
-    command: string,
   ) {
     const result = yield* git.execute({
       operation: "StorageCleanup.cleanupGit",
@@ -993,7 +1025,7 @@ const make = Effect.gen(function* () {
     if (result.exitCode !== 0)
       return yield* new GitCommandError({
         operation: "StorageCleanup.cleanupGit",
-        command,
+        command: "git worktree remove",
         cwd,
         detail: result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       });
@@ -1510,13 +1542,12 @@ const make = Effect.gen(function* () {
                 if (submodules.reason !== null) return { keep: submodules.reason, force: false };
                 const force =
                   submodules.force || (yield* nestedGitlinksOnly(checkout.worktreePath, nested));
-                if (phase === "remove" && settings.worktreeKeepWhen === "tracked-changes" && !force)
-                  yield* cleanupGit(checkout.worktreePath, ["clean", "-fdx", "-q"], "git clean");
                 return {
                   keep: force
                     ? yield* localChangesReason(checkout.worktreePath, settings, nested)
                     : null,
                   force,
+                  allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
                 };
               },
               Effect.orElseSucceed(() => ({ keep: "could not inspect repository", force: false })),
@@ -1835,8 +1866,6 @@ const make = Effect.gen(function* () {
           const changes = yield* localChangesReason(worktreePath, settings);
           if (changes !== null) return keep(changes);
         }
-        if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
-          yield* cleanupGit(worktreePath, ["clean", "-ffdx", "-q"], "git clean");
         const adminDir = yield* worktreeAdminDir(worktreePath);
         yield* removeLinkedWorktree({
           operation: "StorageCleanup.cleanupGit",
@@ -1846,7 +1875,7 @@ const make = Effect.gen(function* () {
           force: submodules.force,
           allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
           execute: git.execute,
-          run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
+          run: cleanupGit,
         }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
         entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
         yield* gitManager.invalidateStatus(project.workspaceRoot);
