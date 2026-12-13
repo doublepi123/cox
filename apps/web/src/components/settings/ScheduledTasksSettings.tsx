@@ -1089,6 +1089,7 @@ function WebhookDeliveriesDialog({
   const deliveries = deliveriesQuery.data?.deliveries ?? null;
   const selected = selectedQuery.data?.delivery ?? null;
   const error = selectedId === null ? deliveriesQuery.error : selectedQuery.error;
+  const taskTitle = <bdi dir={textDirection(task.title)}>{task.title}</bdi>;
 
   return (
     <Dialog
@@ -1100,7 +1101,7 @@ function WebhookDeliveriesDialog({
       <DialogPopup width="2xl">
         <DialogHeader>
           <DialogTitle>
-            {t("Deliveries ·")} {task.title}
+            {t("Deliveries ·")} {taskTitle}
           </DialogTitle>
           <DialogDescription>{t("Recent requests to this task's webhook URL.")}</DialogDescription>
         </DialogHeader>
