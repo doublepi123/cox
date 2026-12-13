@@ -355,6 +355,11 @@ describe("parseOriginUrlFromGitConfig", () => {
     );
   });
 
+  it("reads a remote header that follows a UTF-8 BOM", () => {
+    const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
+    expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
+  });
+
   it.each(["upstream", String.raw`team\"mirror`])(
     "falls back to the first remote when there is no origin: %s",
     (remoteName) => {
