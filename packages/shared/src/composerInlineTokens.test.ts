@@ -325,7 +325,7 @@ describe("collectComposerInlineTokens", () => {
       ),
     ).toEqual(["$review", "[a.md](a.md)"]);
     for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
-      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+      expect(composerMathRanges(text, undefined, markdownMathRanges)).toEqual([]);
     }
   });
 

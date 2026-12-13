@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useTranslation } from "../../i18n";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { WorkLogBlock } from "./WorkLog";
 import { use } from "react";
@@ -8,7 +8,7 @@ import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
-  const gt = useGT();
+  const { t } = useTranslation();
   const { item, visibility } = row.projectedItem;
   const retryRunId =
     visibility === "local" &&
@@ -39,7 +39,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             onClick={() => ctx.onToggleWorkGroup(disclosure.groupId, row.id)}
             className="ms-7 flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
           >
-            {disclosure.expanded ? gt`Show less` : gt`Show ${{ count: disclosure.count }} more`}
+            {disclosure.expanded ? t("Show less") : t("Show {count} more", { count: disclosure.count })}
             <Chevron aria-hidden className="size-3.5 shrink-0" />
           </button>
         ) : null}

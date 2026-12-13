@@ -367,7 +367,7 @@ export function WorkDisclosure({
   agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
   label: ReactNode;
 }) {
-  const gt = useGT();
+  const { t } = useTranslation();
   const count = agents?.running ?? 0;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
@@ -385,7 +385,7 @@ export function WorkDisclosure({
           <>
             {" "}
             ·{" "}
-            {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
+            {count === 1 ? t("1 active agent") : t("{count} active agents", { count })}
           </>
         ) : null}
       </span>

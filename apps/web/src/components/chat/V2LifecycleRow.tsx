@@ -3,7 +3,7 @@ import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t3t
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -420,6 +420,7 @@ function SubagentTimelineLink(props: {
     readonly timestamp: string;
   };
 }) {
+  const { t } = useTranslation();
   const agent = useAtomValue(
     environmentThreadDetails.threadAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
@@ -443,7 +444,7 @@ function SubagentTimelineLink(props: {
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx).subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
-  const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
+  const attention = request === "approval" ? t("Needs approval") : request ? t("Needs input") : null;
   const statusLabel = props.event?.label ?? attention ?? subagentStatusVisual(liveStatus).label;
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
@@ -474,7 +475,7 @@ function SubagentTimelineLink(props: {
         <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
         {remote !== undefined ? (
           <span className="max-w-1/3 truncate text-muted-foreground">
-            {gt`on ${{ environment: remote.label }}`}
+            {t("on {environment}", { environment: remote.label })}
           </span>
         ) : null}
         {attention ? (
