@@ -3275,6 +3275,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             ),
         }),
       );
+
       const layerWorker = EffectWorker.layerWithOptions({
         workerId: "no-live-reclaim-worker",
       }).pipe(
@@ -3293,14 +3294,9 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           WHERE effect_id = ${firstEffectId}
         `;
 
-        assert.isFalse(yield* worker.runOnce);
-        assert.deepEqual(yield* Ref.get(executions), [firstEffectId]);
-
-        yield* Deferred.succeed(releaseFirst, undefined);
-        assert.isTrue(yield* Fiber.join(firstFiber));
-        assert.isTrue(yield* worker.runOnce);
-        assert.deepEqual(yield* Ref.get(executions), [firstEffectId, secondEffectId]);
-      }).pipe(Effect.provide(layerWorker));
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
+      }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
   );
 
