@@ -7238,7 +7238,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const driver = yield* GitVcsDriver.GitVcsDriver;
           yield* git(cwd, ["branch", "-M", "main"]);
           yield* git(cwd, ["checkout", "-b", "feature/many-untracked"]);
-
           yield* Effect.forEach(
             Array.from({ length: 1_001 }, (_, index) => `bulk/${index}.txt`),
             (file) => writeTextFile(cwd, file, "one\ntwo\n"),
