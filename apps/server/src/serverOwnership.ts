@@ -46,6 +46,7 @@ const isSqliteBusy = (cause: unknown) =>
   cause instanceof Error &&
   (("errcode" in cause && cause.errcode === 5) ||
     ("code" in cause && cause.code === "SQLITE_BUSY"));
+
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
 export const isServerOwnershipHeld = (statePath: string): boolean => {
   let db: NodeSqlite.DatabaseSync | undefined;
