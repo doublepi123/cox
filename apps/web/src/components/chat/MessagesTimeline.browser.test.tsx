@@ -446,9 +446,12 @@ describe("MessagesTimeline work rows", () => {
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     using scrollTo = vi.spyOn(viewport, "scrollTo");
+    // LegendList 3.3.5 may follow a resize pin with its own queued scroll to the same end.
     const pinnedEnd = (behavior: ScrollBehavior) =>
       vi.waitFor(() => {
-        expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
+        if (behavior === "smooth") {
+          expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
+        }
         expect(distanceFromEnd()).toBeLessThan(2);
       });
 

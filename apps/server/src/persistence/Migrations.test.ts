@@ -153,6 +153,8 @@ describe("runMigrations", () => {
         [117, "StripStoredToolOutputImageBytes"],
         [118, "ReadableMessageSearchText"],
         [119, "ScheduledTaskGateScript"],
+        [120, "DropUnusedNodeAndTurnItemIndexes"],
+        [121, "TurnItemConversationIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

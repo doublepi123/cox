@@ -1251,7 +1251,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
     anchoredEndSpace ||
     !liveFollowEnabled ||
-    fullscreenAppRowId !== null
+    fullscreenAppRowId !== null ||
+    disclosureToggleSettling
       ? false
       : isWorking &&
           !syncing &&
@@ -1286,7 +1287,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const list = listRef.current;
     if (!list) return;
     const state = list.getState();
-    if (!resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })) {
+    // Scroll requests leave the end band while settling, so also honor the pre-resize end band.
+    if (
+      !state.isWithinMaintainScrollAtEndThreshold &&
+      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
+    ) {
       return;
     }
     if (pendingResizePinRef.current) return;

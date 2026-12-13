@@ -50,7 +50,7 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     yield* sql`CREATE TABLE retained (value TEXT)`;
     yield* sql`INSERT INTO retained VALUES ('keep')`;
     yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(1048576))`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
     yield* sql`DROP TABLE discarded`;
     const initial = yield* freePages;
     assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);

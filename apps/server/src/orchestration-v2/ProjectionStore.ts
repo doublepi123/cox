@@ -3560,11 +3560,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE run_id = ${runId} AND status = 'superseded'
         )
       )`;
-      const shortRun = (runId: Statement.Fragment) => sql`EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_turn_item_counts AS counts
-        WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
-          AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
-      )`;
+      const shortRun = (runId: Statement.Fragment) => sql`(
+        SELECT COUNT(*) FROM (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS counted
+          WHERE counted.thread_id = ${threadId} AND counted.run_id = ${runId}
+          LIMIT ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 1}
+        )
+      ) BETWEEN 1 AND ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}`;
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -3728,8 +3730,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   END AS ordinal
                   FROM user_anchors
                 ), run_sizes AS (
-                  SELECT run_key, item_count FROM orchestration_v2_projection_turn_item_counts
+                  SELECT COALESCE(run_id, '') AS run_key, COUNT(*) AS item_count
+                  FROM orchestration_v2_projection_turn_items
                   WHERE thread_id = ${threadId} AND EXISTS (SELECT 1 FROM user_anchors)
+                  GROUP BY run_id
                   LIMIT ${deferWorkEnabled ? THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 1 : 0}
                 ), totals AS (
                   SELECT COUNT(*) AS run_count, COALESCE(SUM(item_count), 0) AS item_count FROM run_sizes
@@ -3898,9 +3902,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           )
           SELECT candidate.run_id
           FROM candidate_runs AS candidate
-          CROSS JOIN orchestration_v2_projection_turn_item_counts AS counts
-            ON counts.thread_id = ${threadId} AND counts.run_key = candidate.run_id
-          WHERE counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+          WHERE (
+              SELECT COUNT(*) FROM (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS counted
+                WHERE counted.thread_id = ${threadId} AND counted.run_id = candidate.run_id
+                LIMIT ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 1}
+              )
+            ) > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
               WHERE anchor.thread_id = ${threadId}
@@ -6080,7 +6088,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE status = 'active'
         UNION ALL
         SELECT rowid FROM orchestration_v2_projection_provider_threads
-          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE ${providerThreadHasPendingBackgroundTasks}
       )
     `;
@@ -6117,7 +6124,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "subagent-results":
               return sql`
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
-                  INDEXED BY orchestration_v2_projection_threads_subagent_result_idx
                 WHERE CASE WHEN json_valid(child.payload_json) THEN
                   json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                   AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
@@ -6126,7 +6132,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- A follow-up can still need a result after the original transfer.
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
-                      INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
                     JOIN orchestration_v2_projection_subagents AS task
                       ON task.subagent_id = json_extract(requested.payload_json, '$.delegatedTaskId')
                     WHERE requested.thread_id = child.thread_id
@@ -8520,7 +8525,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const [hidingRuns, superseded] = yield* Effect.all([
         sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
           SELECT run_id AS id, status FROM orchestration_v2_projection_runs
-            INDEXED BY orchestration_v2_projection_runs_hidden_items_idx
           WHERE thread_id = ${threadId} AND status IN ('rolled_back', 'queued', 'cancelled')
             AND (status <> 'cancelled' OR json_extract(payload_json, '$.startedAt') IS NULL)`,
         sql<{ runId: RunId; rootNodeId: NodeId; status: "superseded" }>`
@@ -8579,7 +8583,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql<HiddenCandidate>`
               SELECT ${candidateColumns}
               FROM orchestration_v2_projection_turn_items AS item
-                INDEXED BY orchestration_v2_projection_turn_items_queued_input_idx
               WHERE item.thread_id = ${threadId}
                 AND item.type = 'user_message' AND json_valid(item.payload_json)
                 AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
@@ -9747,7 +9750,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const threadId = local.records.thread.id;
       // The shell's per-thread count excludes items written before their run. The timeline shows them.
       const [total] = yield* sql<{ count: number | null }>`
-        SELECT SUM(item_count) AS count FROM orchestration_v2_projection_turn_item_counts
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId}`;
       const totalItems = (total?.count ?? 0) - local.hidden.length;
       const empty = { page: [], totalItems, hasMore: false, hasEarlier: false };
@@ -11426,6 +11429,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_type(t.payload_json, '$.delegatedFrom') AS delegated_from_type
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
           AND json_extract(t.payload_json, '$.archivedAt') IS NULL
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1

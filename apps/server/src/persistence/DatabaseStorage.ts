@@ -109,7 +109,13 @@ const make = Effect.gen(function* () {
         if ((yield* reclaimBatch(batch)) < batch) break;
       }
     }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
+      ),
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
+      // The pass owns the span; tracing each batch floods the server trace.
+      Effect.withTracerEnabled(false),
+      Effect.withSpan("DatabaseStorage.reclaim"),
     );
   });
 

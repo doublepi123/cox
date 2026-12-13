@@ -133,6 +133,7 @@ import Migration0117 from "./Migrations/117_StripStoredToolOutputImageBytes.ts";
 import Migration0118 from "./Migrations/118_ReadableMessageSearchText.ts";
 import Migration0119 from "./Migrations/119_ScheduledTaskGateScript.ts";
 import Migration0120 from "./Migrations/120_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration0121 from "./Migrations/121_TurnItemConversationIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -256,6 +257,7 @@ const migrationEntries = [
   [118, "ReadableMessageSearchText", Migration0118],
   [119, "ScheduledTaskGateScript", Migration0119],
   [120, "DropUnusedNodeAndTurnItemIndexes", Migration0120],
+  [121, "TurnItemConversationIndex", Migration0121],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
