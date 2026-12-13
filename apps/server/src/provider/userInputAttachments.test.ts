@@ -288,6 +288,11 @@ describe("question answer paths", () => {
       "One Two Tail\tThree Four Peer",
     ],
     [
+      "font code page before charset",
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\cpg1251\fcharset0 Arial;}}\f0 \'df}`,
+      "Я",
+    ],
+    [
       "table cells with several paragraphs",
       String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
       "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",

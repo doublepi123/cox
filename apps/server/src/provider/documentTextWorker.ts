@@ -1686,8 +1686,10 @@ function* rtfParts(
     stack.push({ ...state });
     if (stack.length > MAX_RTF_DEPTH) throw new Truncation("RTF depth limit");
   };
-  // A font's \fcharset, not the document code page, encodes the bytes written in that font.
-  const fonts = new Map<number, typeof state.decoder>();
+  // A font's \cpg, else its \fcharset, not the document code page, encodes the bytes written in
+  // that font. A \cpg inside \fontfile encodes the font's file name instead.
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   let defaultFont = 0;
   const decoder = () => fonts.get(state.font) ?? state.decoder;
   const hidden = () => state.skip || state.hiddenText;
@@ -1809,14 +1811,17 @@ function* rtfParts(
         else if (control === "deff") state.font = defaultFont = value;
         else if (control === "f") {
           state.font = value;
-          if (state.fontTable) fonts.delete(value);
+          if (state.fontTable) {
+            fontCharsets.delete(value);
+            fontCodePages.delete(value);
+          }
         } else if (control === "fcharset" && state.fontTable) {
           const codePage = FONT_CODE_PAGES.get(value);
-          if (value === 1) fonts.delete(state.font);
-          else if (codePage) fonts.set(state.font, rtfDecoder(codePage));
+          if (value === 1) fontCharsets.delete(state.font);
+          else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
-          if (fontDecoder) fonts.set(state.font, fontDecoder);
+          if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
