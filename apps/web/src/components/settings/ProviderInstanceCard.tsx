@@ -1442,6 +1442,7 @@ export function ProviderInstanceCard({
                 <DraftInput
                   id={`provider-instance-${instanceId}-display-name`}
                   aria-label={t("Display name")}
+                  dir="auto"
                   size="sm"
                   value={instance.displayName ?? ""}
                   onCommit={updateDisplayName}

@@ -688,6 +688,7 @@ export function AddProviderInstanceDialog({
                     <div className="min-w-0 w-full @min-[32rem]/settings-row:w-56">
                       <Input
                         id="add-provider-label"
+                        dir="auto"
                         aria-describedby="add-provider-label-description"
                         size="sm"
                         placeholder={t("e.g. Work")}
