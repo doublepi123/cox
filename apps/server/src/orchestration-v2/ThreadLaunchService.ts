@@ -626,9 +626,9 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
-          if (settings.branchNamingMode === "static") {
+          if (settings.branchNamingMode === "static" || settings.branchNamingMode === "custom") {
             branch = formatGeneratedBranchName(branch.slice(-8), {
-              mode: "static",
+              mode: settings.branchNamingMode,
               prefix: settings.branchNamePrefix,
               instructions: "",
             });
