@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.91 — 2026-12-13
+
+- Threads and history: page long timelines from either end, bound history reads between user messages, count fork history without reading later parent runs, and add the conversation paging index (Migration 121).
+- Agents: keep unrelated shared-session snapshots out of run queues, carry unread steers into Codex restarts, clear approvals when a provider turn ends, show MCP startup failures in Settings and honor running title-generation limits.
+- Git and storage: keep files in uninitialized submodules and untracked files when cleanup is blocked, report allocated bytes for expired logs, reclaim SQLite space in small batches and delete branches left by cancelled worktree checkouts.
+- Web UI: keep chat pinned while panels resize, lay out right-to-left names and titles across settings, previews and tooltips, and show review decisions in pull request details.
+- [Upstream audit](https://github.com/doublepi123/cox/tree/v0.2.91/docs/upstream-audit-2026-12-13) covers 246 T3 commits through 0dc4bf05b4.
+
 ## 0.2.90 — 2026-12-12
 
 - Agents: support background compaction for Codex, Claude, Pi and OpenCode, completion notifications for launched threads, more reliable ACP background work and accurate Pi subagent failure states. Include the OMO supervisor packaging fix.
