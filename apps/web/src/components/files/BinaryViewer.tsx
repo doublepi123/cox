@@ -131,7 +131,6 @@ export default function BinaryViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
-    entryRepliesRef.current = { pending: 0, dismissed: 0 };
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
       activeEntryIdRef.current = null;

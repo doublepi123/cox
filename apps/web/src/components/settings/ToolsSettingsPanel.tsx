@@ -19,8 +19,6 @@ import { useTranslation } from "../../i18n";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
-import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { cn } from "../../lib/utils";
@@ -159,7 +157,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   return (
     <SettingsPageContainer>
       {canManage && settings && failures.length > 0 ? (
-        <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
+        <SettingsSection id="mcp-failures" title={t("Needs attention")}>
           {failures.map(
             ({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
               const checkout = projectId ? checkouts.get(projectId) : undefined;
@@ -178,13 +176,6 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                   : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
                     ? ("agent" as const)
                     : null;
-              const path =
-                definedBy === "agent"
-                  ? "disabledAgentMcpServers"
-                  : definedBy === "project"
-                    ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
-                    : `mcpServers.${name}`;
-              const locked = isManagedSettingPath(policy, path) ? managed : undefined;
               return (
                 <SettingsRow
                   key={JSON.stringify([instanceId, name, definedBy, projectId])}
@@ -204,21 +195,19 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                   description={
                     signIn ? (
                       <span className="flex flex-wrap gap-x-2">
-                        {gt`${{ provider }} needs a sign-in`}
+                        {t("{provider} needs a sign-in", { provider })}
                         <InlineButton
                           onClick={() => {
                             const ref = scopeThreadRef(environmentId, signIn.threadId);
                             void navigate({
                               to: "/$environmentId/$threadId",
-                              params: buildThreadRouteParams(
-                                resolveThreadOpenRoute(ref, readThreadShell(ref), false),
-                              ),
+                              params: buildThreadRouteParams(ref),
                             });
                           }}
-                        >{gt`Open thread`}</InlineButton>
+                        >{t("Open thread")}</InlineButton>
                       </span>
                     ) : (
-                      gt`Failed to start in ${{ provider }}`
+                      t("Failed to start in {provider}", { provider })
                     )
                   }
                   control={
@@ -230,7 +219,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                       />
                       {source ? (
                         <EditControl
-                          lockedReason={locked}
+                          lockedReason={undefined}
                           disabledReason={
                             definedBy === "project" && canWriteSettings
                               ? undefined
@@ -242,8 +231,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                             name={name}
                             source={source}
                             disabled={
-                              locked !== undefined ||
-                              (definedBy === "project" ? !canWriteSettings : !canEdit)
+                              definedBy === "project" ? !canWriteSettings : !canEdit
                             }
                           />
                         </EditControl>
@@ -488,8 +476,7 @@ function RemoveMcpServer({
   readonly disabled: boolean;
   readonly compact?: boolean;
 }) {
-  const gt = useGT();
-  const m = useMessages();
+  const { t } = useTranslation();
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
@@ -520,10 +507,10 @@ function RemoveMcpServer({
       result._tag === "Failure"
         ? {
             type: "error",
-            title: gt`Couldn't remove ${{ server: name }}`,
-            description: formatEnvironmentQueryError(result.cause, m),
+            title: t("Couldn't remove {server}", { server: name }),
+            description: formatEnvironmentQueryError(result.cause),
           }
-        : { type: "success", title: gt`Removed ${{ server: name }}` },
+        : { type: "success", title: t("Removed {server}", { server: name }) },
     );
   };
 
@@ -533,11 +520,11 @@ function RemoveMcpServer({
         variant={compact ? "ghost" : "outline"}
         size={compact ? "icon-sm" : "sm"}
         disabled={disabled}
-        aria-label={gt`Remove ${{ server: name }} from T3 Code`}
+        aria-label={t("Remove {server} from Cox", { server: name })}
         onClick={() => setRemoving("confirm")}
       >
         <Trash2Icon aria-hidden />
-        {compact ? null : <T>Remove</T>}
+        {compact ? null : t("Remove")}
       </Button>
       <AlertDialog
         open={removing !== null}
@@ -547,20 +534,19 @@ function RemoveMcpServer({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Remove ${{ server: name }}?`}</AlertDialogTitle>
+            <AlertDialogTitle>{t("Remove {server}?", { server: name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {source !== "agent" && source.projectLabel ? (
                 <span className="block break-all">{source.projectLabel}</span>
               ) : null}
               {source === "agent" ? (
-                <T>
-                  Agents in T3 Code will stop loading this server. The original config stays in
-                  place. You can turn it back on under Found in your agents.
-                </T>
+                t(
+                  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+                )
               ) : source.transport.type === "http" ? (
-                <T>T3 Code signs out unless another configuration uses this sign-in.</T>
+                t("Cox signs out unless another configuration uses this sign-in.")
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                t("Agents stop getting it from Cox.")
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -569,7 +555,7 @@ function RemoveMcpServer({
               disabled={removing === "busy"}
               render={<Button variant="outline" disabled={removing === "busy"} />}
             >
-              <T>Cancel</T>
+              {t("Cancel")}
             </AlertDialogClose>
             <Button
               variant="destructive"
@@ -577,7 +563,7 @@ function RemoveMcpServer({
               onClick={() => void remove()}
             >
               {removing === "busy" && <Spinner size="sm" />}
-              <T>Remove</T>
+              {t("Remove")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

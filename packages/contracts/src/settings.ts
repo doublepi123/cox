@@ -1,4 +1,3 @@
-
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,

@@ -118,7 +118,7 @@ export function McpSessionSignIn({
   readonly target: McpStartupFailure["signIn"];
   readonly server: string;
 }) {
-  const gt = useGT();
+  const { t } = useTranslation();
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = target && { ...target, server };
@@ -145,14 +145,14 @@ export function McpSessionSignIn({
     <>
       {target ? (
         <InlineButton
-          aria-label={gt`Sign in to ${{ server }}`}
+          aria-label={t("Sign in to {server}", { server })}
           onClick={(event) => {
             event.stopPropagation();
             void begin();
           }}
           onKeyDown={stopRowToggle}
         >
-          <T>Sign in</T>
+          {t("Sign in")}
         </InlineButton>
       ) : null}
       {dialog}

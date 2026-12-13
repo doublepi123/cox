@@ -99,7 +99,7 @@ it("lists and opens a contiguous-file TAR member (typeflag 7) as a file", async 
         { path: "hello.txt", size: 5, directory: false, modified: "1970-01-01T00:00:00.000Z" },
       ],
     });
-    const entry = await request({ type: "entry", path: "hello.txt" });
+    const entry = await request({ type: "entry", id: 1, path: "hello.txt" });
     if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
     expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
   } finally {
@@ -294,7 +294,7 @@ it("reads GNU base-256 TAR entry sizes", async () => {
         { path: "hello.txt", size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" },
       ],
     });
-    const result = await request({ type: "entry", path: "hello.txt" });
+    const result = await request({ type: "entry", id: 1, path: "hello.txt" });
     if (result.type !== "entry") throw new Error(`Expected entry, got ${result.type}`);
     expect([...result.bytes]).toEqual([0x68, 0x69, 0x0a]);
   } finally {
@@ -340,7 +340,7 @@ it("keeps TAR member names that differ only by a leading U+FEFF distinct", async
     ]);
     const decoded = [];
     for (const { path } of result.entries) {
-      const entry = await request({ type: "entry", path });
+      const entry = await request({ type: "entry", id: 1, path });
       decoded.push(entry.type === "entry" ? new TextDecoder().decode(entry.bytes) : entry.type);
     }
     expect(decoded).toEqual(["ONE", "TWO", "THREE"]);
@@ -373,7 +373,7 @@ it("opens a plain TAR whose first member name starts with 0x1F", async () => {
       type: "archive",
       entries: [{ path, size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" }],
     });
-    const entry = await request({ type: "entry", path });
+    const entry = await request({ type: "entry", id: 1, path });
     if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
     expect([...entry.bytes]).toEqual([0x68, 0x69, 0x0a]);
   } finally {
@@ -480,7 +480,7 @@ it("opens a gzip file made of several members, as `cat a.gz b.gz > c.gz` writes 
       type: "archive",
       entries: [{ path: "joined", size: 13, directory: false, modified: null }],
     });
-    const entry = await request({ type: "entry", path: "joined" });
+    const entry = await request({ type: "entry", id: 1, path: "joined" });
     if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
     expect(new TextDecoder().decode(entry.bytes)).toBe("first\nsecond\n");
   } finally {

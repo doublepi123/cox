@@ -250,7 +250,7 @@ function onlyOpenStatsChanged(
     (item) =>
       item.kind === "synchronized" ||
       (item.kind === "event" &&
-        item.event.type === "thread.visit-recorded" &&
+        item.event.type === "thread.visited" &&
         item.event.payload.opens !== undefined &&
         item.event.payload.lastVisitedAt?.epochMilliseconds === visitedAt),
   );
@@ -651,7 +651,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 const projection = reconcileMissingRunUserInput(current.data.value, run.id, item);
                 if (projection === current.data.value) return;
                 yield* setThread(projection);
-                yield* remember;
+                yield* remember();
               }),
             ),
       ),

@@ -52,6 +52,7 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { readLocalApi } from "../localApi";
+import { useEnvironmentIdentities } from "../state/environments";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -63,6 +64,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
