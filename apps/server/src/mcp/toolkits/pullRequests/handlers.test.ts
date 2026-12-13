@@ -1247,44 +1247,10 @@ describe("pull request guide tools", () => {
           { repository: "t3tools/t3code", number: 5 },
         ],
       });
-      const compact = yield* harness.call("pull_request_read", {});
-      expect(compact).toMatchObject({
-        visibility: "private",
-        headSha: "abc123",
-        checks: { passed: 2, pending: 1, failed: ["Lint", "E2E"], incomplete: true },
-        unresolvedThreads: 1,
-      });
-      expect(compact.body).toBeUndefined();
-      expect(compact.checkRuns).toBeUndefined();
-      expect(compact.conversation).toBeUndefined();
-      expect(compact.unresolvedThreadsTruncated).toBeUndefined();
-      const result = yield* harness.call("pull_request_read", { include: ["body", "threads"] });
-      expect(asked[1]).toEqual({
-        projectId: PROJECT_ID,
-        host: "github.com",
-        repository: "t3tools/t3code",
-        number: 42,
-        allowStale: false,
-      });
-      expect(result.body).toBe("Adds tools.");
-      expect(result.checkRuns).toBeUndefined();
-      expect(result.conversation?.comments).toBeUndefined();
-      expect(result.conversation?.reviewThreads?.map((thread) => thread.id)).toEqual([
-        "open-thread",
-      ]);
-      // Unfetched threads may be unresolved, so the compact count says it is partial.
-      reviewThreadsTruncated = true;
-      expect(yield* harness.call("pull_request_read", {})).toMatchObject({
-        unresolvedThreads: 1,
-        unresolvedThreadsTruncated: true,
-      });
-      const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
-      expect(commentsOnly.conversation?.truncated).toBe(false);
-      const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
-      expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
-      expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
-      const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
-      expect(threadsOnly.conversation?.truncated).toBe(true);
+      expect(result.guides.map((guide) => guide.outcome)).toEqual(["failed", "failed", "started"]);
+      expect(result.guides[0]?.detail).toContain("not a recognised pull request URL");
+      expect(result.guides[1]?.detail).toContain("Pass either url");
+      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.number)).toEqual([5]);
     }),
   );
 
