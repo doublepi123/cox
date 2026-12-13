@@ -1649,13 +1649,14 @@ describe("large text preview recovery", () => {
       await screen.rerender(view(1_000_000));
       await vi.waitFor(() => {
         expect(visibleRow().dataset.previewRow).toBe(before);
+        // The line-number gutter widens with the digit count, so the anchored row can rewrap.
         expect(
           Math.abs(
             visibleRow().getBoundingClientRect().top -
               viewport().getBoundingClientRect().top -
               offset,
           ),
-        ).toBeLessThan(Math.max(5, visibleRow().offsetHeight / 29 + 1));
+        ).toBeLessThan(Math.max(5, visibleRow().offsetHeight / 29 + 2));
       });
     },
   );
