@@ -1910,6 +1910,7 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
 
+
   it.effect.each([
     { kind: "approval", stopReason: "end_turn", status: "completed" },
     { kind: "question", stopReason: "error", status: "failed" },
