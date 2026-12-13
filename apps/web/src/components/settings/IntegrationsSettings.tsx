@@ -225,6 +225,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
   );
 }
 
+
 export function BrowserSettingsPanel() {
   const { t } = useTranslation();
   return (
