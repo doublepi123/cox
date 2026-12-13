@@ -235,6 +235,12 @@ parentPort.on("message", ({ id, sql, params, cached, values, raw, safeIntegers }
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
     if (statement.columns().length > 0) {
+      const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+      // A sort or aggregate can scan the entire table before yielding its first row.
+      if (canceled()) {
+        parentPort.postMessage({ id, rows: [] });
+        return;
+      }
       statement.setReturnArrays(values);
       parentPort.postMessage({ id, rows: statement.all(...params) });
     } else {
@@ -370,6 +376,7 @@ const makeReader = Effect.fnUntraced(function* (
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         return Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
+
           pending.set(id, {
             endsTransaction,
             resume: (reply) => {
@@ -399,6 +406,10 @@ const makeReader = Effect.fnUntraced(function* (
             if (pending.size === 0) worker.unref();
             throw cause;
           }
+          if (options.role === "writer") return;
+          return Effect.sync(() => {
+            Atomics.store(received, 1, 1);
+          });
         });
       });
 
