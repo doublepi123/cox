@@ -55,6 +55,7 @@ const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // the socket, and whichever answers first wins. A healthy socket answers sooner.
 const RESUME_REPLACEMENT_AFTER = SILENT_SOCKET_CHECK_AFTER;
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
+
 const BACKOFF_RESET_AFTER_MS = 30_000;
 
 interface SupervisorIntent {
@@ -431,6 +432,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   }).pipe(Effect.uninterruptible);
 
+  let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* () {
     for (;;) {
       const next = yield* Queue.take(signals);
@@ -458,6 +460,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               (yield* noteNetworkSetupChange))
           ) {
             return true;
+          }
+          // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
+          if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
+            wokeDuringSetup = true;
           }
           break;
       }
@@ -548,10 +554,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
       ),
     );
+    // Skip idle ticks. Keep the same sampling times so a request must still
+    // span two checks without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
       for (;;) {
-        yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
+        let delay = UNANSWERED_REQUEST_CHECK_NANOS;
+        if (awaitingAtFrames === undefined && lease.session.awaitRequest !== undefined) {
+          const parkedAt = yield* Clock.monotonicTimeNanos;
+          yield* lease.session.awaitRequest;
+          delay -= ((yield* Clock.monotonicTimeNanos) - parkedAt) % UNANSWERED_REQUEST_CHECK_NANOS;
+        }
+        yield* Effect.sleep(Duration.nanos(delay));
         const frames = yield* lease.session.inboundFrames;
         if (awaitingAtFrames === frames) return { _tag: "RequestUnanswered" } as const;
         awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
@@ -966,14 +980,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
+
       pendingRetry = Option.none();
     };
 
     for (;;) {
       if (yield* Ref.getAndSet(resetRetryState, false)) {
-        failureCount = 0;
+        resetRetryLadder();
         latestFailure = null;
-        pendingRetry = Option.none();
       }
       const currentIntent = yield* Ref.get(intent);
       if (!currentIntent.desired) {
@@ -987,6 +1001,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
+      wokeDuringSetup = false;
       const outcome: AttemptOutcome = yield* Effect.scoped(
         runAttempt(attempt, nextGeneration, latestFailure, pendingRetry),
       );
@@ -1041,9 +1056,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const firstLoss = outcome.established && failureCount === 0;
       failureCount += 1;
+      retryAfterWake =
+        wokeDuringSetup &&
+        !outcome.established &&
+        !retryAfterWake &&
+        failureCount > 1 &&
+        error.httpStatus === undefined &&
+        (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const delayMs = firstLoss
         ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-        : retryDelayMs(failureCount - 1, yield* Random.next);
+        : retryDelayMs(retryAfterWake ? 0 : failureCount - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

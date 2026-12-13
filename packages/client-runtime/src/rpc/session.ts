@@ -23,6 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -171,6 +172,8 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wall time of the newest inbound frame. Absent means the caller should treat the socket as fresh. */
   readonly lastInboundFrameAt?: Effect.Effect<number>;
+  /** Wakes the supervisor on the first request after a frame, including one already sent. */
+  readonly awaitRequest?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -401,13 +404,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     const clock = yield* Clock.Clock;
     let inboundFrames = 0;
-    let awaitingReply = false;
+    const awaitingReply = yield* Latch.make();
     let lastInboundFrameAtMs = clock.currentTimeMillisUnsafe();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
-        awaitingReply = false;
+        awaitingReply.closeUnsafe();
         lastInboundFrameAtMs = clock.currentTimeMillisUnsafe();
       });
       return socket;
@@ -467,7 +470,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             Effect.suspend(() => {
               if (request._tag === "Request") {
-                awaitingReply = true;
+                awaitingReply.openUnsafe();
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
@@ -853,7 +856,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
-      awaitingReply: Effect.sync(() => awaitingReply),
+      awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
+      awaitRequest: awaitingReply.await,
       lastInboundFrameAt: Effect.sync(() => lastInboundFrameAtMs),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
