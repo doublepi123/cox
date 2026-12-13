@@ -337,6 +337,7 @@ export function ProviderModelsSection({
         {showFilter ? (
           <div className="min-w-0 w-56 max-w-full">
             <Input
+              dir="auto"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
               onKeyDown={(event) => {
@@ -566,14 +567,16 @@ const ProviderModelRow = memo(function ProviderModelRow({
           align="start"
           label={
             <>
-              <div>{model.name}</div>
+              <div dir="auto">{model.name}</div>
               {model.name !== model.slug ? (
                 <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
               ) : null}
             </>
           }
         >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
+          <span dir="auto" className={cn(nameClassName, "max-w-full shrink-0 truncate")}>
+            {model.name}
+          </span>
           {model.name !== model.slug ? (
             <code className="truncate font-mono text-2xs text-muted-foreground/70">
               {model.slug}
