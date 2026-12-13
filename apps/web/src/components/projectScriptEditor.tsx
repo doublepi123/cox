@@ -500,6 +500,7 @@ function ProjectScriptEditorForm({
                 </Popover>
                 <Input
                   id="script-name"
+                  dir="auto"
                   ref={nameInputRef}
                   placeholder={t("Test")}
                   value={name}
