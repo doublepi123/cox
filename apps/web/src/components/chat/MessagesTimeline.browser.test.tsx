@@ -302,13 +302,22 @@ describe("MessagesTimeline work rows", () => {
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(distance()).toBeLessThanOrEqual(1);
     });
+    // LegendList 3.3.5 can first scroll to the estimated end of an unmeasured row and correct it
+    // before paint, so sample what each painted frame shows.
     const shortfalls: number[] = [];
-    viewport.addEventListener("scroll", () => shortfalls.push(distance()));
+    let sampling = true;
+    const sample = () => {
+      if (!sampling) return;
+      shortfalls.push(distance());
+      requestAnimationFrame(sample);
+    };
+    using _stopSampling = { [Symbol.dispose]: () => void (sampling = false) };
 
     await screen.rerender(timeline(275));
+    requestAnimationFrame(sample);
     await vi.waitFor(() => {
       expect(viewport.textContent).toContain("Previous result.");
-      expect(shortfalls.length).toBeGreaterThan(0);
+      expect(shortfalls.length).toBeGreaterThan(2);
       expect(distance()).toBeLessThanOrEqual(1);
     });
     expect(Math.max(...shortfalls)).toBeLessThanOrEqual(1);

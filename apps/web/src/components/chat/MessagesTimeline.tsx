@@ -1125,6 +1125,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
+    if (insetPinFramesRef.current > 0) {
+      const viewport = listRef.current?.getScrollableNode();
+      const end = viewport ? viewport.scrollHeight - viewport.clientHeight : 0;
+      if (viewport && end - viewport.scrollTop > 1) {
+        viewport.scrollTop = end;
+        return;
+      }
+    }
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
@@ -1312,7 +1320,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
       pinEndOnResize(previous.height);
     },
   );
+  // LegendList 3.3.5 can scroll to the estimated end of a row the shrinking inset reveals before
+  // measuring it. Keep the end until rows stop resizing so that offset never paints.
+  const insetPinFramesRef = useRef(0);
+  const insetPinFrameRef = useRef<number | null>(null);
+  const holdInsetPin = () => {
+    insetPinFramesRef.current = 3;
+    if (insetPinFrameRef.current !== null) return;
+    const tick = () => {
+      insetPinFramesRef.current -= 1;
+      insetPinFrameRef.current = insetPinFramesRef.current > 0 ? requestAnimationFrame(tick) : null;
+    };
+    insetPinFrameRef.current = requestAnimationFrame(tick);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Arms the end pin in the layout pass that applies the shrunken inset.
+  useLayoutEffect(() => {
+    if (!insetSettling) return;
+    const state = listRef.current?.getState();
+    if (state && resolveTimelineIsAtEnd(state)) holdInsetPin();
+  }, [insetSettling, insetShrink, listRef]);
+  useEffect(
+    () => () => {
+      if (insetPinFrameRef.current !== null) cancelAnimationFrame(insetPinFrameRef.current);
+    },
+    [],
+  );
   const handleItemSizeChanged = useStableCallback(() => {
+    if (insetPinFramesRef.current > 0) holdInsetPin();
     if (disclosureAnchorKeyRef.current !== null) {
       scheduleDisclosureSettle();
     }
