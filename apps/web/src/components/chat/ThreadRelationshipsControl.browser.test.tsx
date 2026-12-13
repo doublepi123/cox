@@ -598,7 +598,7 @@ it("lays a right-to-left parent thread title out right to left", async () => {
 it("lays a right-to-left title out right to left in the Lineage row tooltip", async () => {
   setup();
   const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
-  state.threadTitles = { source: parentTitle };
+  state.relatedShells = [makeThreadFixture({ id: ThreadId.make("source"), title: parentTitle }).source];
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}

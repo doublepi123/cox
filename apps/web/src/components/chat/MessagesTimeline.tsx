@@ -1215,13 +1215,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (settledSameThread) handleScrollStable();
   }, [citationPositioning, handleScrollStable, listIdentityKey]);
 
-  const handleItemSizeChanged = () => {
-    if (disclosureAnchorKeyRef.current !== null) {
-      scheduleDisclosureSettle();
-    }
-    scheduleMinimapRefresh();
-  };
-
   const measureTimelineGutter = (viewportElement: HTMLElement) => {
     const lane = viewportElement.querySelector<HTMLElement>("[data-timeline-root]");
     // ChatCanvas can shift the lane off center, so measure the gutter the minimap sits in.
@@ -1293,11 +1286,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const list = listRef.current;
     if (!list) return;
     const state = list.getState();
-    // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
-    if (
-      !state.isFollowingEnd &&
-      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
-    ) {
+    if (!resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })) {
       return;
     }
     if (pendingResizePinRef.current) return;
@@ -1319,6 +1308,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     },
   );
   const handleItemSizeChanged = useStableCallback(() => {
+    if (disclosureAnchorKeyRef.current !== null) {
+      scheduleDisclosureSettle();
+    }
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
   });

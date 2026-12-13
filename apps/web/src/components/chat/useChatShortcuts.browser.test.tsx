@@ -652,8 +652,6 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
       status={null}
       onRetry={() => {}}
       activeIndex={0}
-      navigationId={1}
-      settled
       focusRequestId={0}
       onQueryChange={() => {}}
       onNext={() => steps.push(1)}
@@ -698,8 +696,6 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
         status={null}
         onRetry={() => {}}
         activeIndex={0}
-        navigationId={1}
-        settled
         focusRequestId={0}
         onQueryChange={() => {}}
         onNext={() => props.steps.push(1)}

@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous hashing keeps derived ids deterministic without a runtime dependency.
 import {
   CheckpointId,
   CheckpointScopeId,

@@ -48,7 +48,7 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
   useEnvironmentScope: () => mocks.permitted,
 }));
 vi.mock(import("./settingsLayout"), () => ({
-  SettingsSection: ({ title, children }: { title: string; children: React.ReactNode }) => (
+  SettingsSection: ({ title, children }: { title: React.ReactNode; children: React.ReactNode }) => (
     <section>
       <h2>{title}</h2>
       {children}

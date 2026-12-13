@@ -258,7 +258,7 @@ export default function EpubViewer(props: {
                   >
                     <span
                       dir={
-                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
+                        RTL_LETTER.test(option.title) ? textDirection(option.title) : undefined
                       }
                     >
                       {option.title}

@@ -502,14 +502,13 @@ describe("MessagesTimeline work rows", () => {
           offset: viewport.scrollHeight - viewport.clientHeight,
           animated: false,
         });
-        expect(props.listRef.current!.getState().isFollowingEnd).toBe(false);
         container.style.width = "320px";
       }),
     ).toBeLessThan(2);
 
     // A reader scrolled up in history is never pulled back to the end on resize.
     viewport.scrollTop = 0;
-    await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(false));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBe(0));
     scrollTo.mockClear();
     expect(
       await distanceAfterResize(() => {

@@ -49,6 +49,15 @@ function describeOversizedThemeFile(bytes: number): string | null {
   );
 }
 
+function isThemeIdTaken(themeId: string): boolean {
+  return getCustomThemes().some((existing) => existing.id === themeId);
+}
+
+// A copy's name can belong to a theme installed under the id that name used to derive.
+function isCopyNameTaken(copy: ThemeDefinition): boolean {
+  return isThemeIdTaken(withInstalledThemeId(copy, getCustomThemes()).id);
+}
+
 function escapeJsonHtml(value: string): string {
   return value.replace(
     /[&<>"']/g,

@@ -232,6 +232,7 @@ export function SettingsSection({
   const { t } = useTranslation();
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
 
+  const heading = typeof title === "string" ? t(title) : title;
   return (
     <section
       {...sectionProps}
@@ -240,7 +241,7 @@ export function SettingsSection({
       className={cn("min-w-0", !hideTitle && "space-y-2.5", className)}
     >
       {hideTitle ? (
-        <h2 className="sr-only">{t(title)}</h2>
+        <h2 className="sr-only">{heading}</h2>
       ) : (
         <div
           data-settings-scroll-target
@@ -249,8 +250,11 @@ export function SettingsSection({
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 min-w-0 items-center gap-2 text-base font-semibold text-foreground">
               {icon}
-              <span className="min-w-0" dir={textDirection(t(title))}>
-                {t(title)}
+              <span
+                className="min-w-0"
+                dir={typeof heading === "string" ? textDirection(heading) : undefined}
+              >
+                {heading}
               </span>
             </h2>
             {titleAction}
