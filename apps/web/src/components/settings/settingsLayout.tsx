@@ -3,6 +3,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { translateCurrent, useTranslation } from "../../i18n";
 import { SettingsGroup } from "./SettingsGroup";
+import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import type { ServerSettings } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -217,8 +218,8 @@ export function SettingsSection({
   children,
   className,
   ...sectionProps
-}: ComponentPropsWithoutRef<"section"> & {
-  title: string;
+}: Omit<ComponentPropsWithoutRef<"section">, "title"> & {
+  title: ReactNode;
   hideTitle?: boolean;
   icon?: ReactNode;
   titleAction?: ReactNode;
@@ -248,7 +249,9 @@ export function SettingsSection({
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 min-w-0 items-center gap-2 text-base font-semibold text-foreground">
               {icon}
-              <span className="min-w-0">{t(title)}</span>
+              <span className="min-w-0" dir={textDirection(t(title))}>
+                {t(title)}
+              </span>
             </h2>
             {titleAction}
           </div>
