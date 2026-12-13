@@ -3625,7 +3625,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("shows a repeated MCP startup failure once per thread until the server recovers", () =>
+  it.effect("keeps repeated MCP startup failures out of chat and reports the current ones", () =>
     Effect.gen(function* () {
       const nativeThreadId = "mcp-startup-repeat-thread";
       const prompt = "use the tools";
@@ -3706,12 +3706,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ? [`${event.turnItem.runId}: ${event.turnItem.title}`]
           : [],
       );
-      assert.deepEqual(notices, [
-        `${turn.runId}: MCP server computer-use failed to start`,
-        `${turn.runId}: MCP server flaky failed to start`,
-        "mcp-startup-repeat-run-2: MCP server flaky failed to start",
-        "mcp-startup-repeat-run-2: MCP server other failed to start",
-      ]);
+      assert.deepEqual(notices, []);
+      const failures = yield* (yield* McpProviderSessions.McpProviderSessions).startupFailures;
+      assert.deepEqual(
+        failures.map(({ name }) => name),
+        ["computer-use", "flaky", "other"],
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(
