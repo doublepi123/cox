@@ -26,6 +26,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -126,6 +127,7 @@ function InstanceSessionManagement(
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const { projectId } = props;
+  const selectedProject = props.projects.find((project) => project.id === projectId);
   const projectGeneration = useRef<{ readonly projectId: ProjectId | null } | null>(null);
   const deletionsDuringList = useRef<Set<string> | null>(null);
   const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
@@ -501,15 +503,17 @@ function InstanceSessionManagement(
                 >
                   <div className="min-w-0 w-40">
                     <SelectTrigger fill aria-label={t("Project for ACP sessions")} size="sm">
-                      <SelectValue>
-                        {props.projects.find((project) => project.id === projectId)?.title}
+                      <SelectValue
+                        dir={selectedProject ? textDirection(selectedProject.title) : undefined}
+                      >
+                        {selectedProject?.title}
                       </SelectValue>
                     </SelectTrigger>
                   </div>
                   <SelectPopup>
                     {props.projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.title}
+                      <SelectItem key={project.id} value={project.id} label={project.title}>
+                        <span dir={textDirection(project.title)}>{project.title}</span>
                       </SelectItem>
                     ))}
                   </SelectPopup>
@@ -644,15 +648,17 @@ function InstanceSessionManagement(
             >
               <div className="min-w-0 min-w-48">
                 <SelectTrigger fill aria-label={t("Project for ACP providers")} size="xs">
-                  <SelectValue>
-                    {props.projects.find((project) => project.id === projectId)?.title}
+                  <SelectValue
+                    dir={selectedProject ? textDirection(selectedProject.title) : undefined}
+                  >
+                    {selectedProject?.title}
                   </SelectValue>
                 </SelectTrigger>
               </div>
               <SelectPopup>
                 {props.projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.title}
+                  <SelectItem key={project.id} value={project.id} label={project.title}>
+                    <span dir={textDirection(project.title)}>{project.title}</span>
                   </SelectItem>
                 ))}
               </SelectPopup>
