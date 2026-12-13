@@ -19,6 +19,7 @@ import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "~/hooks/useStartTriage";
+import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import {
@@ -393,3 +394,4 @@ export function DraftHeroHeadline({
     </div>
   );
 }
+
