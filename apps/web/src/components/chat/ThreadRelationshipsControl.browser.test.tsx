@@ -577,3 +577,20 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
   await userEvent.hover(screen.getByText(title, { exact: true }));
   await expect.element(fast).toBeInTheDocument();
 });
+
+it("lays a right-to-left parent thread title out right to left", async () => {
+  setup();
+  const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
+  state.threadTitles = { source: parentTitle };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  const title = screen.getByText(parentTitle, { exact: true });
+  await expect.element(title).toBeVisible();
+  expect(title.element().getAttribute("dir")).toBe("rtl");
+});
