@@ -1128,6 +1128,12 @@ describe("filter picker choices", () => {
     expect(pullRequestLabelChoices(labels, [], "ame\u0301lioration")).toEqual(labels);
   });
 
+  it("matches loaded authors typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+  });
+
   it("keeps matching a decomposed loaded label by the letters before its combining mark", () => {
     const labels = [{ name: "cafe\u0301", color: null, count: 1 }];
 
