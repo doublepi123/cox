@@ -4,6 +4,7 @@ import { useTranslation } from "../../i18n";
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
   GlobeIcon,
+  CircleAlertIcon,
   ArchiveIcon,
   BellIcon,
   FlaskConicalIcon,
@@ -28,7 +29,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
 
+import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -114,6 +117,7 @@ export function SettingsSidebarNav({
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),

@@ -59,7 +59,7 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown only where the Labs MCP gateway is on. */
+  /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -142,7 +142,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 
 const ALL_SETTINGS_NAV_GROUPS = SETTINGS_NAV_GROUPS;
 
-/** Secrets and Tools are shown only when a connected environment supports them. */
+/**
+ * Secrets shows only when a connected environment supports secret providers, and Tools when an
+ * environment has MCP servers to manage or the Labs gateway on.
+ */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment = false,

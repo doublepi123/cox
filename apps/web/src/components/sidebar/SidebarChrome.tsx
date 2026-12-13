@@ -10,6 +10,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useLocalServiceUpdate } from "../../hooks/useLocalServiceUpdate";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
 import { primaryServerConfigAtom } from "../../state/server";
@@ -161,6 +162,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const environment = useAtomValue(primaryServerConfigAtom)?.environment;
@@ -222,6 +224,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                     aria-hidden="true"
                     data-cox-update-reminder=""
                     className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary ring-1 ring-sidebar"
+                  />
+                ) : hasMcpFailures ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning ring-1 ring-sidebar"
                   />
                 ) : null}
               </span>
