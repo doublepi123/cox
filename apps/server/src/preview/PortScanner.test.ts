@@ -20,6 +20,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
@@ -1356,5 +1358,56 @@ effectIt.effect("refreshes Windows agent ownership for listeners sharing a port"
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
     reused = true;
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+  }).pipe(Effect.provide(layer));
+});
+
+effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
+  // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
+  const spawner = ChildProcessSpawner.make(() =>
+    Effect.acquireRelease(
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.never,
+          exitStatus: Effect.never,
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      ),
+      () => Effect.never,
+    ),
+  );
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        ProcessRunner.layer.pipe(
+          Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        ),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    const first = yield* scanner
+      .hasAgentServerForThreads(new Set([ThreadId.make("idle-thread-a")]))
+      .pipe(Effect.forkDetach);
+    const second = yield* scanner
+      .hasAgentServerForThreads(new Set([ThreadId.make("idle-thread-b")]))
+      .pipe(Effect.forkDetach);
+    yield* TestClock.adjust(Duration.minutes(1));
+
+    expect(first.pollUnsafe(), "first check returned").toBeDefined();
+    expect(second.pollUnsafe(), "queued check returned").toBeDefined();
   }).pipe(Effect.provide(layer));
 });
