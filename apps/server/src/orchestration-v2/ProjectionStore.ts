@@ -540,6 +540,7 @@ export interface ProjectionRecordFilter {
     OrchestrationV2ThreadProjection["contextTransfers"][number]["status"]
   >;
   readonly subagentIds?: ReadonlyArray<NodeId>;
+  readonly subagentStatuses?: ReadonlyArray<OrchestrationV2ThreadProjection["subagents"][number]["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly nodeIds?: ReadonlyArray<NodeId>;
@@ -4981,6 +4982,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (window === undefined &&
             (matchesNothing(filter?.subagentIds) ||
               matchesNothing(filter?.subagentRunIds) ||
+              matchesNothing(filter?.subagentStatuses) ||
               matchesNothing(filter?.subagentChildThreadIds)))
             ? Effect.succeed([])
             : window === undefined
@@ -4988,6 +4990,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_subagents AS subagent
             WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds)} = ${threadId}
+              ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
