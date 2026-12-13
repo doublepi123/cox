@@ -4271,6 +4271,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ordinals.map((ordinal) => [ordinal, ordinal - 1]),
         );
         assert.strictEqual(page.totalItems, 1000);
+        if (view === "messages") {
+          // Finding the only message from the end must skip the work before it.
+          const latest = yield* recordPageStatements(
+            projectionStore.getTimelinePage(threadId, {
+              view,
+              beforePosition: Number.POSITIVE_INFINITY,
+              limit: 20,
+            }),
+          );
+          assert.deepEqual(latest, page);
+        }
         assert.deepEqual(yield* read, page);
       }
       {
