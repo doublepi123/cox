@@ -97,6 +97,8 @@ interface SendOptions {
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
   readonly creationSource?: "web" | "mcp" | "provider";
+  readonly senderThreadId?: ThreadId;
+  readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
 }
@@ -119,6 +121,8 @@ const dispatchMessage = (
   text,
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
+  ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
+  ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   dispatchMode,
