@@ -434,7 +434,7 @@ function codexHistoryBase(records: ReadonlyArray<DecodedTranscriptRecord>) {
 // Agent-started sessions wrap the prompt in a `<wake reason=… current-time=…>`
 // envelope; title them after the prompt inside it.
 const CLAUDE_TITLE_PREAMBLE =
-  /^(?:\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
+  /^(?:\s*(?:<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
 // Where the run of sticky `block` matches at the start of `text` ends.
