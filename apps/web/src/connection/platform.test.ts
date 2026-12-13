@@ -235,3 +235,4 @@ describe("primary connection discovery", () => {
     ),
   );
 });
+

@@ -29,3 +29,4 @@ export function resolvePrimaryEnvironmentHttpUrl(
   if (searchParams) url.search = new URLSearchParams(searchParams).toString();
   return url.toString();
 }
+
