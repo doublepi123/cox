@@ -3,7 +3,11 @@ import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { environmentEndpointUrl } from "./endpoint.ts";
-import { executeEnvironmentHttpRequest, makeEnvironmentHttpApiGroupClient } from "../rpc/http.ts";
+import {
+  executeEnvironmentHttpRequest,
+  hedgeIdempotentRequest,
+  makeEnvironmentHttpApiGroupClient,
+} from "../rpc/http.ts";
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -15,11 +19,13 @@ export const fetchRemoteEnvironmentDescriptor = Effect.fn(
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/.well-known/t3/environment"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-    client.descriptor().pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, {
-        ...Option.getOrElse(requestInit, () => ({})),
-        cache: "no-store",
-      }),
+    hedgeIdempotentRequest(
+      client.descriptor().pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          ...Option.getOrElse(requestInit, () => ({})),
+          cache: "no-store",
+        }),
+      ),
     ),
   );
 });
