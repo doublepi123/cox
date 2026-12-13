@@ -1,4 +1,5 @@
 import "~/index.css";
+
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -303,4 +304,23 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   await userEvent.click(diffTab, { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Close selected tabs" }));
   expect(onCloseSelectedSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE, files]);
+});
+
+describe("side chat tab", () => {
+  it("lays a right-to-left title out right to left in its tooltip", async () => {
+    const sideChat: RightPanelSurface = {
+      id: "thread:side-chat-1",
+      kind: "thread",
+      threadId: ThreadId.make("side-chat-1"),
+    };
+    await using screen = await render(panel(sideChat, [sideChat, DIFF_SURFACE]));
+    await screen.getByText(SIDE_CHAT_TITLE, { exact: true }).hover();
+    await vi.waitFor(() => {
+      expect(page.getByText(SIDE_CHAT_TITLE, { exact: true }).all()).toHaveLength(2);
+    });
+    const tooltipTitle = page.getByText(SIDE_CHAT_TITLE, { exact: true }).last();
+    await expect.element(tooltipTitle).toBeVisible();
+    expect(tooltipTitle.element().closest("button")).toBeNull();
+    expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
+  });
 });
