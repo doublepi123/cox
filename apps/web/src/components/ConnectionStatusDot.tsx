@@ -1,5 +1,6 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -23,12 +24,14 @@ export function connectionPhasePingClassName(phase: EnvironmentConnectionPhase):
 
 type ConnectionStatusDotProps = {
   tooltipText?: string | null;
+  tooltipContent?: ReactNode;
   dotClassName: string;
   pingClassName?: string | null;
 };
 
 export function ConnectionStatusDot({
   tooltipText,
+  tooltipContent,
   dotClassName,
   pingClassName,
 }: ConnectionStatusDotProps) {
@@ -65,6 +68,11 @@ export function ConnectionStatusDot({
   );
 
   return (
-    <SharedTooltipTrigger render={dot} side="top" textFormat="pre" label={<>{tooltipText}</>} />
+    <SharedTooltipTrigger
+      render={dot}
+      side="top"
+      textFormat="pre"
+      label={tooltipContent ?? <>{tooltipText}</>}
+    />
   );
 }
