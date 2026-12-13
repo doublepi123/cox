@@ -1,11 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,7 +15,6 @@ import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
   "DatabaseMissingError",
@@ -66,24 +61,6 @@ export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactErro
   }
 }
 
-class DatabaseRepairChangedError extends Schema.TaggedError<DatabaseRepairChangedError>()(
-  "DatabaseRepairChangedError",
-  { path: Schema.String },
-) {
-  override get message() {
-    return "The database changed. Check storage and try again.";
-  }
-}
-
-class DatabaseRepairExpiredError extends Schema.TaggedError<DatabaseRepairExpiredError>()(
-  "DatabaseRepairExpiredError",
-  { path: Schema.String },
-) {
-  override get message() {
-    return "The repair request expired. Request a new repair in Settings.";
-  }
-}
-
 export class LegacyDatabaseRemoveError extends Schema.TaggedError<LegacyDatabaseRemoveError>()(
   "LegacyDatabaseRemoveError",
   { path: Schema.String, cause: Schema.Defect() },
@@ -93,40 +70,21 @@ export class LegacyDatabaseRemoveError extends Schema.TaggedError<LegacyDatabase
   }
 }
 
-type RepairTarget = {
-  readonly file: FileSystem.File.Info;
-  readonly autoVacuum: number;
-};
-
-type ReclaimRequest = {
-  readonly file: FileSystem.File.Info;
-  readonly requestedAt: number;
-  readonly restart: Effect.Effect<void>;
-};
-
-// Only the server run that accepted the request may act on it. A crash drops the request.
-export const ReclaimOnExit = Context.Reference<Deferred.Deferred<ReclaimRequest> | null>(
-  "t3/persistence/DatabaseMaintenance/ReclaimOnExit",
-  { defaultValue: () => null },
-);
-
 export class DatabaseMaintenance extends Context.Service<
   DatabaseMaintenance,
   {
     readonly inspect: (databasePath: string) => Effect.Effect<
-      RepairTarget & {
+      {
         readonly databaseBytes: number;
         readonly reclaimableBytes: number;
+        readonly incrementalVacuumEnabled: boolean;
         /** Size of the database from before 0.1.0 still kept beside it, or null. */
         readonly legacyDatabaseBytes: number | null;
       },
       DatabaseMissingError | DatabaseInspectError
     >;
     /** Compacts history, then VACUUMs into incremental auto_vacuum. Refuses while a server has it open. */
-    readonly compact: (
-      databasePath: string,
-      target: RepairTarget | ReclaimRequest,
-    ) => Effect.Effect<
+    readonly compact: (databasePath: string) => Effect.Effect<
       {
         readonly beforeBytes: number;
         readonly afterBytes: number;
@@ -136,10 +94,6 @@ export class DatabaseMaintenance extends Context.Service<
       | DatabaseMissingError
       | DatabaseInUseError
       | DatabaseProjectionsInvalidError
-      | DatabaseRepairChangedError
-      | DatabaseRepairExpiredError
-      | DiskSpaceCheckError
-      | DatabaseInsufficientSpaceError
       | DatabaseCompactError
       | Migrator.MigrationError
     >;
@@ -151,31 +105,20 @@ export class DatabaseMaintenance extends Context.Service<
 >()("cox/persistence/DatabaseMaintenance") {}
 
 const isDomainError = Schema.is(
-  Schema.Union([
-    DatabaseMissingError,
-    DatabaseInUseError,
-    DatabaseProjectionsInvalidError,
-    DatabaseRepairChangedError,
-    DatabaseRepairExpiredError,
-    DiskSpaceCheckError,
-    DatabaseInsufficientSpaceError,
-  ]),
+  Schema.Union([DatabaseMissingError, DatabaseInUseError, DatabaseProjectionsInvalidError]),
 );
 
-export const readStorage = Effect.gen(function* () {
+const readStorage = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pages = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
   const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
   const size = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
   const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
-  if (!pages[0] || !free[0] || !size[0] || !mode[0]) {
-    return yield* Effect.die(new Error("Missing SQLite storage information"));
-  }
-  const pageSize = size[0].page_size;
+  const pageSize = size[0]?.page_size ?? 0;
   return {
-    databaseBytes: pages[0].page_count * pageSize,
-    reclaimableBytes: free[0].freelist_count * pageSize,
-    autoVacuum: mode[0].auto_vacuum,
+    databaseBytes: (pages[0]?.page_count ?? 0) * pageSize,
+    reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,
+    incrementalVacuumEnabled: mode[0]?.auto_vacuum === 2,
   };
 });
 
@@ -189,15 +132,6 @@ const checkBeforeMaintenance = Effect.fn("DatabaseMaintenance.checkBeforeMainten
 ) {
   yield* checkDatabaseFile(path).pipe(Effect.mapError(lockError(path)));
 });
-
-// Node can report ctime as birthtime, so a checkpoint can change it on the same inode.
-export const sameDatabase = (a: FileSystem.File.Info, b: FileSystem.File.Info) =>
-  a.type === "File" &&
-  b.type === "File" &&
-  a.dev === b.dev &&
-  Option.isSome(a.ino) &&
-  Equal.equals(a.ino, b.ino) &&
-  Equal.equals(a.uid, b.uid);
 
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
@@ -225,21 +159,19 @@ const make = Effect.gen(function* () {
     if (!(yield* fs.exists(databasePath))) {
       return yield* new DatabaseMissingError({ path: databasePath });
     }
-    const resolved = yield* fs.realPath(databasePath);
-    return { resolved, file: yield* fs.stat(resolved) };
   });
 
   const inspect = Effect.fn("DatabaseMaintenance.inspect")(
     function* (databasePath: string) {
-      const { resolved, file } = yield* locate(databasePath);
+      yield* locate(databasePath);
       const storage = yield* readStorage.pipe(
-        Effect.provide(NodeSqliteClient.layer({ filename: resolved, readonly: true })),
+        Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })),
       );
       const legacy = legacyPath(databasePath);
       const legacyDatabaseBytes = (yield* fs.exists(legacy))
         ? Number((yield* fs.stat(legacy)).size)
         : null;
-      return { ...storage, file, legacyDatabaseBytes };
+      return { ...storage, legacyDatabaseBytes };
     },
     (effect, databasePath) =>
       effect.pipe(
@@ -257,45 +189,20 @@ const make = Effect.gen(function* () {
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
-        const storage = yield* readStorage;
-        // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
-        const onExit = "requestedAt" in target;
-        const expectedMode = onExit ? 0 : target.autoVacuum;
-        if (storage.autoVacuum !== expectedMode) {
-          return yield* new DatabaseRepairChangedError({ path: databasePath });
+        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        if (!(yield* maintenance.verify).valid) {
+          return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
         }
-        yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);
-        if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {
-          return yield* new DatabaseRepairChangedError({ path: databasePath });
+        const summary = yield* maintenance.compactEventStore();
+        if (!(yield* maintenance.verify).valid) {
+          return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
         }
-        if (onExit) {
-          const age = (yield* Clock.currentTimeMillis) - target.requestedAt;
-          if (age < 0 || age > Duration.toMillis(Duration.minutes(5))) {
-            return yield* new DatabaseRepairExpiredError({ path: databasePath });
-          }
-        }
-        const rewrite = Effect.gen(function* () {
-          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-          if (!(yield* maintenance.verify).valid) {
-            return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
-          }
-          yield* onStep("prune-events");
-          const summary = yield* maintenance.compactEventStore();
-          if (!(yield* maintenance.verify).valid) {
-            return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
-          }
-          yield* onStep("vacuum");
-          // VACUUM is required to enable incremental auto_vacuum on existing databases.
-          yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-          yield* sql`VACUUM`;
-          yield* onStep("rebuild-search");
-          yield* rebuildMessageSearch(sql);
-          yield* onStep("checkpoint");
-          yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-          return summary;
-        });
-        // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
-        return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
+        // VACUUM is required to enable incremental auto_vacuum on existing databases.
+        yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+        yield* sql`VACUUM`;
+        yield* rebuildMessageSearch(sql);
+        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+        return summary;
       }).pipe(
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
@@ -305,15 +212,13 @@ const make = Effect.gen(function* () {
                 ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
               ),
             ),
-            Layer.provideMerge(NodeSqliteClient.layer({ filename })),
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: databasePath })),
           ),
         ),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
       );
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {
-        beforeBytes: Number(file.size),
+        beforeBytes,
         afterBytes,
         deletedEventCount: result.deletedEventCount,
         deletedReceiptCount: result.deletedReceiptCount,
@@ -367,4 +272,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(DatabaseMaintenance, make);
-
