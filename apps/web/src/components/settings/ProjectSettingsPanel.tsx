@@ -447,6 +447,7 @@ function ProjectDetail({
                 <Input
                   key={`${group.projectKey}:${group.displayName}`}
                   size="sm"
+                  dir="auto"
                   aria-label={t("Project name")}
                   disabled={!canEditGroup}
                   defaultValue={group.displayName}
