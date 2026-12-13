@@ -165,7 +165,7 @@ const run = Effect.fn("Story.run")(function* (
     const handoff = quiescence.tracker.enqueue();
     return FiberSet.run(
       workers,
-      quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce))).pipe(
+      quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
         Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
         Effect.asVoid,
         Effect.catchCause((cause) =>
@@ -179,7 +179,7 @@ const run = Effect.fn("Story.run")(function* (
   });
 
   const claimable = Effect.gen(function* () {
-    const next = yield* worker.nextClaimableAt.pipe(Effect.orDie);
+    const next = yield* worker.nextClaimableAt().pipe(Effect.orDie);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     return Option.isSome(next) && DateTime.toEpochMillis(next.value) <= now;
   });
