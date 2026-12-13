@@ -79,6 +79,9 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
 
   let afterContentLine = false;
+  // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
   for (const line of text.split("\n")) {
     const fenceMatch = FENCE_PATTERN.exec(line);
     const marker = fenceMatch?.[1];
@@ -107,8 +110,10 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
-      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
-        return null;
+      if (UNCLOSED_HTML_PATTERN.test(line)) {
+        if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
+        paragraphHasHtml = true;
+      }
       afterContentLine = opener === undefined;
       if (
         afterBlankLine &&
@@ -126,6 +131,15 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
+    }
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        UNCLOSED_HTML_PATTERN.test(stripCodeSpans(text.slice(paragraphStart, lineStart)))
+      )
+        return null;
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
   }
