@@ -281,7 +281,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const baseDir = yield* resolveBaseDir(Option.getOrUndefined(explicitBaseDir));
   const rawCwd = Option.isSome(normalizedFlags.cwd)
     ? yield* normalizeServerCwdArgument(normalizedFlags.cwd.value)
-    : process.cwd().trim();
+    : process.cwd();
   const cwd = path.resolve(yield* expandHomePath(rawCwd));
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),

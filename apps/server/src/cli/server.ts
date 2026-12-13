@@ -40,6 +40,13 @@ const runServerCommand = Effect.fnUntraced(function* (
   const { runServer } = yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveServerConfig(flags, logLevel, options);
+  // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
+  if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
+    return yield* new CliError.UserError({
+      cause:
+        "Project paths cannot end in whitespace. Rename the folder or start Cox from another directory.",
+    });
+  }
   const run = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
   return yield* run;
 });
