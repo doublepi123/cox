@@ -1468,7 +1468,9 @@ function ScheduledTaskDestination({
             render={<Button variant="outline" size="sm" fill align="between" />}
           >
             <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
+            <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(currentLabel)}>
+              {currentLabel}
+            </span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </ComboboxTrigger>
           <ComboboxPopup align="start" side="bottom" width="lg">
