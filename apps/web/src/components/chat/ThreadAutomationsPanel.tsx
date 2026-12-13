@@ -187,7 +187,9 @@ export function ThreadAutomationsPanel(props: {
               side="left"
               label={
                 <>
-                  <p className="font-medium">{task.title}</p>
+                  <p className="font-medium" dir={textDirection(task.title)}>
+                    {task.title}
+                  </p>
                   <p className="text-muted-foreground">
                     {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone)}
                   </p>
