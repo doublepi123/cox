@@ -6729,7 +6729,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               );
               const options_ = harness.getOpenedOptions();
               assert.notProperty(options_?.extraArgs ?? {}, "chrome");
-              return { env: options_?.env, extraArgs: options_?.extraArgs ?? {} };
+              return {
+                env: options_?.env,
+                extraArgs: options_?.extraArgs ?? {},
+                threadId: harness.threadId,
+              };
             }).pipe(Effect.scoped);
 
           assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
@@ -6740,9 +6744,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
             { recursive: true },
           );
-          assert.deepStrictEqual((yield* opened()).env, {
+          const enabled = yield* opened();
+          assert.deepStrictEqual(enabled.env, {
             PATH: "/usr/bin",
             CLAUDE_CODE_ENABLE_CFC: "1",
+            CLAUDE_CODE_TASK_LIST_ID: enabled.threadId,
           });
           assert.deepStrictEqual(sharedEnvironment, { PATH: "/usr/bin" });
           assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
