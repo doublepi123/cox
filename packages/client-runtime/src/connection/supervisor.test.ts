@@ -966,6 +966,7 @@ describe("EnvironmentSupervisor", () => {
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* TestClock.adjust("10 seconds");
 
+      yield* Deferred.succeed(finishClose, undefined);
       expect(yield* Ref.get(harness.hostChecks)).toHaveLength(1);
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
     }).pipe(Effect.provide(TestClock.layer())),
