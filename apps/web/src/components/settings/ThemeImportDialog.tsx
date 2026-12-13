@@ -13,6 +13,7 @@ import {
   THEME_FILE_VERSION,
   themeIdFromName,
   updateCustomTheme,
+  withInstalledThemeId,
   type ThemeDefinition,
 } from "../../themePalette";
 import {
@@ -47,6 +48,7 @@ function describeOversizedThemeFile(bytes: number): string | null {
     { size: formatByteSize(bytes), limit: formatByteSize(MAX_THEME_FILE_BYTES) },
   );
 }
+
 function escapeJsonHtml(value: string): string {
   return value.replace(
     /[&<>"']/g,
@@ -281,7 +283,8 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const theme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    for (const parsedTheme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+      const theme = withInstalledThemeId(parsedTheme, getCustomThemes());
       if (getCustomThemes().some((existing) => existing.id === theme.id)) {
         conflicting.push(theme);
         continue;
@@ -339,7 +342,7 @@ function ThemeImportBody({
         ...(theme.variants ? { variants: theme.variants } : {}),
         ...(theme.managed ? { managed: true } : {}),
       });
-      if (!getCustomThemes().some((existing) => existing.id === candidate.id)) return candidate;
+      if (!isCopyNameTaken(candidate)) return candidate;
     }
     for (let copy = 1; copy < 100; copy += 1) {
       const candidate = parseThemeFile({
@@ -350,7 +353,7 @@ function ThemeImportBody({
         ...(theme.variants ? { variants: theme.variants } : {}),
         ...(theme.managed ? { managed: true } : {}),
       });
-      if (getCustomThemes().some((existing) => existing.id === candidate.id)) continue;
+      if (isCopyNameTaken(candidate)) continue;
       return candidate;
     }
     throw new Error(t('Too many copies of "{name}".', { name: theme.label }));
@@ -393,7 +396,7 @@ function ThemeImportBody({
       return;
     }
     try {
-      const theme = parseThemeImport(json);
+      const theme = withInstalledThemeId(parseThemeImport(json), getCustomThemes());
       if (getCustomThemes().some((existing) => existing.id === theme.id)) {
         setError(null);
         setConflictFileName(fileName);
