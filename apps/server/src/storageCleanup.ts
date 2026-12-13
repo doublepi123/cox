@@ -758,6 +758,8 @@ const make = Effect.gen(function* () {
     rules: WorktreeCleanupRules,
     /** Paths of checkouts inspected on their own; a gitlink there may differ only on disk. */
     nestedCheckouts: ReadonlySet<string> = new Set(),
+    /** Reuse the streamed index listing when submodule inspection follows. */
+    gitlinks?: Gitlink[],
   ) {
     const status = yield* git.execute({
       operation: "StorageCleanup.localChanges",
@@ -783,6 +785,7 @@ const make = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
+
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -854,13 +857,18 @@ const make = Effect.gen(function* () {
   });
 
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
-    function* (cwd: string, rules: WorktreeCleanupRules) {
-      const inspect = (args: string[], maxOutputBytes = 64 * 1024) =>
+    function* (
+      cwd: string,
+      rules: WorktreeCleanupRules,
+      gitlinks: Gitlink[],
+      nestedCheckouts?: ReadonlySet<string>,
+    ) {
+      const inspect = (args: string[]) =>
         git.execute({
           operation: "StorageCleanup.submodules",
           cwd,
           args,
-          maxOutputBytes,
+          maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
       const admin = yield* inspect(["rev-parse", "--absolute-git-dir"]);
@@ -868,18 +876,21 @@ const make = Effect.gen(function* () {
         return { force: false, reason: "submodule inspection exceeded the limit" };
       const modules = path.join(admin.stdout.replace(/\n$/, ""), "modules");
       const stored = yield* fs.exists(modules);
-      if (!stored && !(yield* fs.exists(path.join(cwd, ".gitmodules"))))
+      let paths: string[] = [];
+      if (stored || (yield* fs.exists(path.join(cwd, ".gitmodules")))) {
+        const populated = yield* inspect([
+          "submodule",
+          "foreach",
+          "--recursive",
+          "--quiet",
+          'printf "%s\\0" "$toplevel/$sm_path"',
+        ]);
+        if (populated.stdoutTruncated || populated.stderrTruncated)
+          return { force: false, reason: "submodule inspection exceeded the limit" };
+        paths = populated.stdout.split("\0").filter(Boolean);
+      } else if (gitlinks.length === 0) {
         return { force: false, reason: null };
-      const populated = yield* inspect([
-        "submodule",
-        "foreach",
-        "--recursive",
-        "--quiet",
-        'printf "%s\\0" "$toplevel/$sm_path"',
-      ]);
-      if (populated.stdoutTruncated || populated.stderrTruncated)
-        return { force: false, reason: "submodule inspection exceeded the limit" };
-      const paths = populated.stdout.split("\0").filter(Boolean);
+      }
       const pending = [modules];
       for (const submodule of paths) {
         const directory = yield* inspect(["-C", submodule, "rev-parse", "--absolute-git-dir"]);
@@ -926,30 +937,22 @@ const make = Effect.gen(function* () {
       }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
-        const changes = yield* localChangesReason(submodule, rules);
+        const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks);
         if (changes !== null) return { force: false, reason: `submodule ${changes}` };
       }
       const force = stored || paths.length > 0;
-      if (force && rules.worktreeKeepWhen !== "tracked-changes") {
+      if (gitlinks.length > 0) {
         const root = yield* fs.realPath(cwd);
-        // Git status and foreach omit files inside deinitialized gitlink directories.
+        // Status and foreach omit files in gitlinks that were never initialized or were deinitialized.
         const populatedPaths = new Set(paths.map(pathKey));
         const unchecked: string[] = [];
-        for (const repository of [root, ...paths]) {
-          const index = yield* inspect(
-            ["-C", repository, "ls-files", "--stage", "-z"],
-            16 * 1024 * 1024,
-          );
-          if (index.stdoutTruncated || index.stderrTruncated)
-            return { force: false, reason: "submodule inspection exceeded the limit" };
-          for (const entry of index.stdout.split("\0")) {
-            if (!entry.startsWith("160000 ")) continue;
-            const submodule = path.resolve(repository, entry.slice(entry.indexOf("\t") + 1));
-            if (!inside(root, submodule))
-              return { force: false, reason: "submodules could not be inspected" };
-            if (!populatedPaths.has(pathKey(submodule)) && (yield* fs.exists(submodule)))
-              unchecked.push(submodule);
-          }
+        for (const { repository, file } of gitlinks) {
+          const submodule = path.resolve(repository === cwd ? root : repository, file);
+          if (file.includes("\uFFFD") || !inside(root, submodule))
+            return { force: false, reason: "submodules could not be inspected" };
+          if (repository === cwd && nestedCheckouts?.has(file)) continue;
+          if (!populatedPaths.has(pathKey(submodule)) && (yield* fs.exists(submodule)))
+            unchecked.push(submodule);
         }
         let inspected = unchecked.length;
         while (unchecked.length > 0) {
