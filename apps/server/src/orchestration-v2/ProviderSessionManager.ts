@@ -52,6 +52,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 
@@ -472,6 +473,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
@@ -2873,11 +2875,12 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              (
-                modelRecovery?.begin(providerSessionId, input, (event) =>
-                  publishToSubscribers(eventSubscribers, { type: "event", event }),
-                ) ?? Effect.void
-              ).pipe(
+              prepareRtfText(input.message.attachments).pipe(
+                Effect.andThen(
+                  modelRecovery?.begin(providerSessionId, input, (event) =>
+                    publishToSubscribers(eventSubscribers, { type: "event", event }),
+                  ) ?? Effect.void,
+                ),
                 Effect.andThen(
                   Ref.getAndSet(replayReplacedWake, false).pipe(
                     Effect.flatMap((shouldReplayWake) =>
@@ -2907,6 +2910,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(prepareRtfText(input.message.attachments)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
