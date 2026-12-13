@@ -8294,6 +8294,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
             "git worktree add failed",
           );
+          yield* progress?.onBranchCreated?.() ?? Effect.void;
         }
         yield* restore(checkout).pipe(
           Effect.onError((cause) =>
