@@ -16,7 +16,7 @@ import {
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -39,32 +39,16 @@ interface FileAttachmentCapabilityState {
   readonly maxFileAttachmentBytes: number | null;
 }
 
-const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
-  ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["png", "image/png"],
-  ["webp", "image/webp"],
-]);
-
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
  * `File` with an empty or generic MIME type.
  */
-function inferImageMimeTypeFromName(name: string): string | null {
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex <= 0) {
-    return null;
-  }
-  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
-}
-
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
   const mimeType = file.type.toLowerCase();
   if (mimeType !== "" && mimeType !== "application/octet-stream") {
     return null;
   }
-  return inferImageMimeTypeFromName(file.name);
+  return imageMimeType({ name: file.name, mimeType });
 }
 
 export function normalizeComposerImageFileMimeType(file: File): File {
