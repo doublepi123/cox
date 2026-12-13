@@ -10,6 +10,9 @@ describe("delimited file previews", () => {
     expect(filePreviewDelimiter({ name: "a.csv", mimeType: "binary/octet-stream" })).toBe(",");
     expect(filePreviewDelimiter({ name: "a.tsv", mimeType: "application/unknown" })).toBe("\t");
   });
+  it("reads a CSV labeled application/csv", () => {
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType: "application/csv" })).toBe(",");
+  });
   it("preserves quoted separators, escaped quotes, blank cells and line breaks", () => {
     expect(
       parseDelimitedPreview('\ufeffname,notes,empty\r\n"A, B","say ""hi""\nagain",\r\n', ","),

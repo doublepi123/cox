@@ -205,6 +205,7 @@ describe("attachment preview classification", () => {
     ["download", "text/rtf", "rtf"],
     ["analysis.IPYNB", "application/json", "ipynb"],
     ["clip.weba", "", "audio"],
+    ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["photo.heic", "application/octet-stream", "image"],
     ["scan.tiff", "application/octet-stream", "image"],
