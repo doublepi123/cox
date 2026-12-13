@@ -114,6 +114,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
+  withObservedMergeability,
   usePullRequestList,
   usePullRequestListStats,
   restoredPullRequestList,
@@ -151,6 +152,7 @@ const NO_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput
 const EMPTY_PREVIEW_SESSIONS = {};
 const EMPTY_TERMINAL_LABELS = new Map<string, string>();
 const EMPTY_PENDING_SURFACES = new Set<string>();
+
 export function PullRequestsPage() {
   const { t } = useTranslation();
   const search = useSearch({ from: "/_chat/pull-requests" });
