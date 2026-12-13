@@ -214,7 +214,7 @@ export default function ProjectScriptsControl({
   const scriptItems = (
     <>
       {scripts.map((script) => {
-        const label = projectScriptMenuLabel(script, messages);
+        const label = projectScriptMenuLabel(script);
         const nameStart = label.indexOf(script.name);
         const shortcutLabel = shortcutLabelForCommand(
           keybindings,

@@ -581,7 +581,7 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
 it("lays a right-to-left parent thread title out right to left", async () => {
   setup();
   const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
-  state.threadTitles = { source: parentTitle };
+  state.relatedShells = [makeThreadFixture({ id: ThreadId.make("source"), title: parentTitle }).source];
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}

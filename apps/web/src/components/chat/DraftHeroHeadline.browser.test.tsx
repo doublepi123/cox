@@ -141,7 +141,7 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   const rtlProjectId = ProjectId.make("project-rtl");
   const projectTitle = "مشروع لوحة التحكم الرئيسية (النسخة 2)";
   using _environment = installFakeEnvironment([], {
-    extraProjects: [{ id: rtlProjectId, title: projectTitle }],
+    projects: [{ id: rtlProjectId, title: projectTitle, workspaceRoot: "/repo/rtl-project" }],
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,

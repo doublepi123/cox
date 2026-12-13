@@ -1636,10 +1636,12 @@ export function PullRequestDetailPanel({
                     headSha={shownHeadSha}
                     viewerReview={viewerReview}
                     emphasized={
+                      !approvalAdvisory &&
                       !stackOwnsMerge &&
                       primaryAction !== "merge" &&
                       primaryAction !== "enable-auto-merge"
                     }
+                    approvalAdvisory={approvalAdvisory}
                     onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
                     onApproved={refreshDetail}
                   />

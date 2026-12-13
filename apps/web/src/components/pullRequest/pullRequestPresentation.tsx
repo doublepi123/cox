@@ -67,8 +67,9 @@ export function PullRequestLabelChip({
 }
 
 export function ApprovalNote() {
-  return (
-    <T>Without write access, your approval is visible but doesn't count toward required reviews.</T>
+  const { t } = useTranslation();
+  return t(
+    "Without write access, your approval is visible but doesn't count toward required reviews.",
   );
 }
 

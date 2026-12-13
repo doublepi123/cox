@@ -44,7 +44,7 @@ const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 const SHORT_RESUME_PROBE_TIMEOUT = "3 seconds";
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const LIVENESS_CHECK_EVERY = "1 second";
-const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
+const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 const FRAME_CHECK_EVERY = "100 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
 // the host answers while the socket stays silent, the socket is dead.
@@ -985,11 +985,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
+    let retryAfterWake = false;
     let generation = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
+      retryAfterWake = false;
 
       pendingRetry = Option.none();
     };

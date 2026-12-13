@@ -170,6 +170,21 @@ function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
   );
 }
 
+type PullRequestStatusOrder = Pick<PullRequestSummary, "state" | "updatedAt" | "observedAt">;
+
+/** Positive when `incoming` is the newer answer: merged is final, then the host's date, then arrival. */
+function comparePullRequestSummaries(
+  current: PullRequestStatusOrder,
+  incoming: PullRequestStatusOrder,
+): number {
+  const merged = Number(incoming.state === "merged") - Number(current.state === "merged");
+  if (merged !== 0) return merged;
+  const updated = Date.parse(incoming.updatedAt) - Date.parse(current.updatedAt);
+  if (updated !== 0) return updated;
+  if (current.observedAt === undefined && incoming.observedAt === undefined) return 0;
+  return (incoming.observedAt ?? -Infinity) - (current.observedAt ?? -Infinity);
+}
+
 function pickDefined<T extends object, K extends keyof T>(
   source: T,
   keys: ReadonlyArray<K>,

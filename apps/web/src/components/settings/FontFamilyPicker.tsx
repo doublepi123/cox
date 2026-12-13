@@ -119,7 +119,7 @@ export function FontFamilyPicker({
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
-  const defaultLabel = gt({ context: "marks the default font" })`default`;
+  const defaultLabel = translateUi("default");
   const items = (() => {
     const trimmedQuery = query.trim().toLowerCase();
     const result: string[] = [];
