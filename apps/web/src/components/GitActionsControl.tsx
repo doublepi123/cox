@@ -1734,8 +1734,8 @@ function CheckoutGitActionsControl({
                 <span className="text-muted-foreground">{t("Folder")}</span>
                 <span className="min-w-0 truncate font-medium">{target?.name}</span>
                 <span className="text-muted-foreground">{t("Branch")}</span>
-                <span className="flex items-center justify-between gap-2">
-                  <span className="font-medium">
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 font-medium wrap-anywhere">
                     {gitStatusForActions?.refName ?? "(detached HEAD)"}
                   </span>
                   {isDefaultRef && (
