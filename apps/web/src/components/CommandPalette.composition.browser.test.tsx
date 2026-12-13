@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
+import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { projectEnvironment } from "../state/projects";
@@ -57,7 +58,10 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => null,
+    scratchWorkspaceRootFor: () => null,
+  }),
 }));
 vi.mock("../hooks/useNewProject", () => ({ useNewProject: () => discovery.createNewProject }));
 vi.mock("../hooks/useHandleNewThread", () => ({
@@ -106,7 +110,7 @@ vi.mock("../state/environments", async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useProjects: () => [],
+  useProjects: () => scopes.projects,
   useThreadShells: () => [],
   useServerConfigs: () => new Map(),
   waitForProject: async () => undefined,
@@ -167,6 +171,45 @@ it.each([
     await expect.element(input).toHaveValue("/workspace/zzz");
   },
 );
+
+it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
+  setup();
+  scopes.projects = [
+    {
+      id: ProjectId.make("demo"),
+      environmentId,
+      title: "demo",
+      workspaceRoot: "/workspace/demo",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ];
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/demo ",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  using toast = vi.spyOn(toastManager, "add");
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description:
+          "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+      }),
+    ),
+  );
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+});
 
 it.each([
   { source: "New project", input: "new-project" },

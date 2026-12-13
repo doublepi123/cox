@@ -155,6 +155,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
+  isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -1797,6 +1798,7 @@ function OpenCommandPaletteDialog(props: {
     };
   }
 
+
   const handleAddProjectForEnvironment = async (
     input: {
       readonly environmentId: EnvironmentId;
@@ -1806,6 +1808,21 @@ function OpenCommandPaletteDialog(props: {
     },
     closeProjectView = captureProjectViewClose(),
   ) => {
+    // The trimmed path would name the folder's sibling and open or create the wrong project.
+    if (
+      (input as { readonly pathSource?: "typed" | "picked" }).pathSource === "picked" &&
+      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Failed to add project",
+          description:
+            "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+        }),
+      );
+      return;
+    }
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
@@ -1959,7 +1976,11 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
-  const handleAddProject = async (rawCwd: string, closeProjectView?: () => void) => {
+  const handleAddProject = async (
+    rawCwd: string,
+    closeProjectView?: () => void,
+    pathSource: "typed" | "picked" = "typed",
+  ) => {
     if (!browseEnvironmentId) return;
     await handleAddProjectForEnvironment(
       {
@@ -1967,6 +1988,7 @@ function OpenCommandPaletteDialog(props: {
         rawCwd,
         platform: browseEnvironmentPlatform,
         currentProjectCwd: currentProjectCwdForBrowse,
+        pathSource,
       },
       closeProjectView,
     );
@@ -2666,6 +2688,7 @@ function OpenCommandPaletteDialog(props: {
       );
     });
   }
+
 
   const inputAccessory =
     newProjectFlow !== null ? (
