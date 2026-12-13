@@ -3,6 +3,7 @@ import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
@@ -777,6 +778,7 @@ function readableBody(raw: string): string | null {
  * Merged wins over closed: GitHub sets both timestamps on a merge, and reporting "closed" for a
  * merged pull request would misstate what happened.
  */
+
 export function buildPullRequestTimeline(
   detail: Pick<
     PullRequestDetailView,
