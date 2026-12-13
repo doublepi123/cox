@@ -6,7 +6,7 @@ import { Fragment, useState, type ReactNode } from "react";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-
+import { textDirection } from "../../textDirection";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import {
@@ -97,7 +97,11 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
     <>
       <PickerRowContent
         icon={option.icon}
-        title={<span className="truncate">{option.label}</span>}
+        title={
+          <span className="truncate" dir={textDirection(option.label)}>
+            {option.label}
+          </span>
+        }
         description={
           option.secondary ? (
             <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
@@ -140,7 +144,9 @@ function ScopeMenu({
         render={<Button variant="outline" size="sm" shrink />}
       >
         {icon}
-        <span className="min-w-0 truncate">{label}</span>
+        <span className="min-w-0 truncate" dir={textDirection(label)}>
+          {label}
+        </span>
         <ChevronDownIcon
           aria-hidden
           strokeWidth={1.75}
