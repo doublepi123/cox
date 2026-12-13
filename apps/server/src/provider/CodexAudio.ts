@@ -2,7 +2,53 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
-import { mp3FrameAt } from "../speech/synthesisTimings.ts";
+const MPEG1_LAYER3_KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+const MPEG2_LAYER3_KBPS = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+const MPEG1_RATES = [44100, 48000, 32000];
+
+/** Layer III frame length and duration at `at`, or undefined when no frame header starts there. */
+function frameAt(bytes: Uint8Array, at: number) {
+  const [sync, flags, info] = [bytes[at], bytes[at + 1], bytes[at + 2]];
+  if (sync !== 0xff || flags === undefined || info === undefined || (flags & 0xe0) !== 0xe0)
+    return undefined;
+  const version = (flags >> 3) & 3;
+  if (version === 1 || ((flags >> 1) & 3) !== 1) return undefined;
+  const mpeg1 = version === 3;
+  const kbps = (mpeg1 ? MPEG1_LAYER3_KBPS : MPEG2_LAYER3_KBPS)[info >> 4];
+  const base = MPEG1_RATES[(info >> 2) & 3];
+  if (!kbps || base === undefined) return undefined;
+  const rate = mpeg1 ? base : version === 2 ? base / 2 : base / 4;
+  const samples = mpeg1 ? 1152 : 576;
+  return {
+    length: Math.floor(((samples / 8) * kbps * 1000) / rate) + ((info >> 1) & 1),
+    seconds: samples / rate,
+  };
+}
+
+/**
+ * The frame of an MP3 stream that plays at `seconds`: its byte offset and when it starts, or
+ * undefined until `bytes` reach it. Audio cut there decodes from a frame boundary.
+ */
+function mp3FrameAt(bytes: Uint8Array, seconds: number) {
+  // An ID3v2 tag holds metadata, not audio; its size is four 7-bit bytes.
+  let at =
+    bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 && bytes.length >= 10
+      ? 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!)
+      : 0;
+  let elapsed = 0;
+  while (at + 4 <= bytes.length) {
+    const frame = frameAt(bytes, at);
+    if (!frame) {
+      at++;
+      continue;
+    }
+    if (at + frame.length > bytes.length) return undefined;
+    if (elapsed + frame.seconds > seconds) return { offset: at, seconds: elapsed };
+    elapsed += frame.seconds;
+    at += frame.length;
+  }
+  return undefined;
+}
 
 // Codex chooses the audio MIME type from the saved path, even for files with no declared type.
 export const codexAudioExtensions = new Set([".wav", ".mp3", ".m4a", ".ogg", ".webm"]);

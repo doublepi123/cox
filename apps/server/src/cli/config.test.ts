@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off
 // oxlint-disable effecttsgo/node-builtin-import -- the startup directory test builds paths with node builtins
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -327,5 +328,14 @@ it.layer(NodeServices.layer)("local CLI configuration", (it) => {
       expect(config.authPolicyReadOnly).toBe(true);
       expect(config.authPassword).toBeUndefined();
     }),
+  );
+  it.effect("keeps trailing whitespace in the startup directory", () =>
+    Effect.gen(function* () {
+      const startupDir = NodePath.join(NodeOS.tmpdir(), "cox-cli-config-trailing-space ");
+      const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(startupDir);
+      yield* Effect.addFinalizer(() => Effect.sync(() => cwdSpy.mockRestore()));
+      const config = yield* resolveWithEnv({});
+      expect(config.cwd).toBe(startupDir);
+    }).pipe(Effect.scoped),
   );
 });

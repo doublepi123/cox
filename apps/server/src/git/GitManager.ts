@@ -4301,8 +4301,6 @@ export const make = Effect.gen(function* () {
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
       const createdBranch = yield* Ref.make<string | undefined>(undefined);
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
-      // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
-      const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
@@ -4354,7 +4352,6 @@ export const make = Effect.gen(function* () {
             detail: "Cannot create a pull request from detached HEAD.",
           });
         }
-
 
         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
         let commitMessageForStep = input.commitMessage;

@@ -2889,7 +2889,6 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-
 // Fails only on a case-insensitive volume (Windows, macOS), where Git sets core.ignorecase.
 it.effect("restores files renamed afterwards to a lowercase spelling", () =>
   Effect.gen(function* () {

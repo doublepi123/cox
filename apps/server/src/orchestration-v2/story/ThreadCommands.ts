@@ -197,6 +197,27 @@ export const Thread = {
     }),
   }),
 
+  settle: (
+    threadId: ThreadId,
+    options: { readonly expectedLatestRunIndex?: number } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.settle",
+    threadId,
+    build: Effect.fn("Story.Thread.settle")(function* (ctx, tid) {
+      const expectedLatestRunId =
+        options.expectedLatestRunIndex === undefined
+          ? undefined
+          : (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id;
+      return {
+        type: "thread.settle" as const,
+        commandId: ctx.nextCommandId("settle"),
+        threadId: tid,
+        ...(expectedLatestRunId === undefined ? {} : { expectedLatestRunId }),
+      };
+    }),
+  }),
+
   queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queue ${quote(text)}`,

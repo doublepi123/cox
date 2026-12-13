@@ -65,8 +65,6 @@ catalog:
   remark-parse: 11.0.0
   remark-rehype: 11.1.2
   unified: 11.0.5
-
-
 minimumReleaseAgeExclude:
   - "@tsc-rs/*"
   - "@cursor/sdk@1.5.4"
@@ -110,6 +108,8 @@ overrides:
   mdast-util-math: 3.0.0
   micromark-extension-llm-math: 3.1.0
   micromark: 4.0.2
+  micromark-core-commonmark: 2.0.3
+  micromark-extension-gfm-footnote: 2.1.0
   mdast-util-to-hast: 13.2.1
   "@ff-labs/fff-node": 0.11.0
   "@pierre/diffs": 1.6.1
@@ -161,6 +161,8 @@ patchedDependencies:
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
   micromark@4.0.2: patches/micromark@4.0.2.patch
+  micromark-core-commonmark@2.0.3: patches/micromark-core-commonmark@2.0.3.patch
+  micromark-extension-gfm-footnote@2.1.0: patches/micromark-extension-gfm-footnote@2.1.0.patch
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
   "@effect/platform-node-shared@4.1.6": patches/@effect__platform-node-shared@4.1.6.patch

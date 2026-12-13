@@ -1233,7 +1233,11 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           occurredAt: now,
           payload,
         });
-        const otherRun = { ...run, id: RunId.make("run:filtered-worker-other"), threadId: other.id };
+        const otherRun = {
+          ...run,
+          id: RunId.make("run:filtered-worker-other"),
+          threadId: other.id,
+        };
         const history = yield* sink.write({
           events: [
             threadCreatedEvent({ id: "event:filtered-worker:created", thread, now }),
@@ -3277,7 +3281,6 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             ),
         }),
       );
-
       const layerWorker = EffectWorker.layerWithOptions({
         workerId: "no-live-reclaim-worker",
       }).pipe(
@@ -3295,6 +3298,75 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           SET lease_expires_at = '1970-01-01T00:00:00.000Z'
           WHERE effect_id = ${firstEffectId}
         `;
+
+        assert.isFalse(yield* worker.runOnce);
+        assert.deepEqual(yield* Ref.get(executions), [firstEffectId]);
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        assert.isTrue(yield* Fiber.join(firstFiber));
+        assert.isTrue(yield* worker.runOnce);
+        assert.deepEqual(yield* Ref.get(executions), [firstEffectId, secondEffectId]);
+      }).pipe(Effect.provide(layerWorker));
+    }),
+  );
+
+  it.effect("keeps both turn slots available while limiting slow title generations", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:foundation-title-starvation");
+      const titleThreads = ["a", "b", "c"].map((suffix) =>
+        ThreadId.make(`thread:foundation-title-starvation:${suffix}`),
+      );
+      const started = yield* Queue.unbounded<EffectOutbox.OrchestrationEffectRequestV2["type"]>();
+      const release = yield* Deferred.make<void>();
+      const layerWorker = EffectWorker.layerWithOptions({
+        workerId: "title-starvation-worker",
+      }).pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+            Layer.succeed(
+              EffectWorker.OrchestrationEffectExecutorV2,
+              EffectWorker.OrchestrationEffectExecutorV2.of({
+                execute: (effect) =>
+                  Queue.offer(started, effect.request.type).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const effects = [
+          ...titleThreads.map((threadId, index) => ({
+            id: `effect:foundation-title-starvation:${index}-title`,
+            commandId,
+            threadId,
+            request: {
+              type: "thread-title.generate" as const,
+              kind: { type: "regenerate" as const },
+            },
+          })),
+          ...titleThreads.slice(0, 2).map((threadId, index) => ({
+            id: `effect:foundation-title-starvation:turn-start:${index}`,
+            commandId,
+            threadId,
+            request: {
+              type: "provider-turn.start" as const,
+              runId: RunId.make(`run:foundation-title-starvation:${index}`),
+            },
+          })),
+        ];
+        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* outbox.enqueue(effects);
+        yield* outbox.notifyAvailable(effects.length);
+        assert.deepEqual((yield* Queue.takeN(started, 3)).toSorted(), [
+          "provider-turn.start",
+          "provider-turn.start",
+          "thread-title.generate",
+        ]);
 
         yield* Deferred.succeed(release, undefined);
         yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));

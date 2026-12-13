@@ -131,7 +131,7 @@ self-hosted.example.test
     assert.deepStrictEqual(asked, [["glab", "auth", "status", "--hostname", scenario.host]]);
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("sends the environment token only to glab's default host while probing", () =>
@@ -174,4 +174,3 @@ it.effect("sends the environment token only to glab's default host while probing
     Effect.provideService(SpawnExecutableResolution, onPath),
   ),
 );
-

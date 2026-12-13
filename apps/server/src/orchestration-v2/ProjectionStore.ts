@@ -541,7 +541,9 @@ export interface ProjectionRecordFilter {
     OrchestrationV2ThreadProjection["contextTransfers"][number]["status"]
   >;
   readonly subagentIds?: ReadonlyArray<NodeId>;
-  readonly subagentStatuses?: ReadonlyArray<OrchestrationV2ThreadProjection["subagents"][number]["status"]>;
+  readonly subagentStatuses?: ReadonlyArray<
+    OrchestrationV2ThreadProjection["subagents"][number]["status"]
+  >;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly nodeIds?: ReadonlyArray<NodeId>;
@@ -2430,6 +2432,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
     );
+
+    // Other node indexes also start with thread_id. Without this hint SQLite reads a thread's live
+    // nodes through one of them and fetches every node of the thread to check its status. The
+    // query must filter on the same status list as the index of migration 060.
+    const LIVE_NODES_INDEX = sql.literal("INDEXED BY orchestration_v2_projection_nodes_live_idx");
     const inlineWorkOutput = (alias: "item" | "work_anchor" | "anchor") => sql`
       ${sql.literal(alias)}.type = 'dynamic_tool' AND (
         ${sql.literal(alias)}.payload_json LIKE '%htmlRender%'

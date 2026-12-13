@@ -43,6 +43,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthTerminalOperateScope,
   type ScheduledTaskListResult,
   WorkflowRequestError,

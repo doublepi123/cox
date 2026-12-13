@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -51,6 +52,13 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
+  const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  if (Option.isSome(scope) && (threadId as string) === (scope.value.environmentId as string)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: `\`${threadId}\` is this environment's id, not a thread id. In \`t3-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
+    });
+  }
   // A launched thread's id is a 64-hex hash under mcp:launch:, which agents paste bare too.
   const suggested = threadId.startsWith(delegatedTaskPrefix)
     ? (encodedDelegatedTaskId(threadId) ?? undefined)

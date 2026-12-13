@@ -3090,10 +3090,14 @@ describe("EnvironmentThreads", () => {
           sequence,
           event: {
             id: EventId.make(`open-${sequence}`),
-            type: "thread.visit-recorded",
+            type: "thread.visited",
             threadId: THREAD_ID,
             occurredAt: v2Now,
-            payload: { lastVisitedAt, opens: { openedAt: sequence, score: 1, picks: [] } },
+            payload: {
+              ...BASE_PROJECTION.thread,
+              lastVisitedAt,
+              opens: { openedAt: sequence, score: 1, picks: [] },
+            },
           },
         });
         const open = (sequence: number, lastVisitedAt: DateTime.Utc) =>

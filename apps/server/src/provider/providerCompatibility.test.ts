@@ -10,6 +10,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -326,6 +327,7 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
           Layer.provide(
             Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
           ),
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.succeed(HostProcess.Environment, { ...process.env, SHELL: "/usr/bin/true" }),
           ),

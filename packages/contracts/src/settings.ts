@@ -1857,7 +1857,6 @@ const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new S
   ].map((driver) => ProviderDriverKind.make(driver)),
 );
 
-
 const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
   !DEFAULT_DISABLED_PROVIDER_DRIVERS.has(driver);
 
@@ -2258,4 +2257,3 @@ export function requiredScopesForProjectMutation(
     ]),
   ];
 }
-

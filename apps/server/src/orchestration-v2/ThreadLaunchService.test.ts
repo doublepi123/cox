@@ -1172,30 +1172,33 @@ it.effect.each(["manual", "recommended", "failed", "collision", "invalid"] as co
   },
 );
 
-it.effect("skips the cox prefix on the temporary branch for custom naming when naming fails", () => {
-  const harness = makeHarness({
-    serverSettings: { branchNamingMode: "custom", branchNamePrefix: "my-prefix" },
-    generateBranchName: () =>
-      Effect.fail(
-        new TextGenerationError({ operation: "generateBranchName", detail: "unavailable" }),
-      ),
-  });
-  return Effect.gen(function* () {
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const launched = yield* launches.launch(
-      launchInput({
-        command: "name:custom",
-        thread: "thread:name:custom",
-        message: "Improve worktree names",
-        workspace: { type: "worktree", baseRef: "main" },
-      }),
-    );
-    const projection = yield* preparationSettled(launched.threadId);
-    assert.match(projection.thread.branch!, /^[0-9a-f]{8}$/);
-    assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
-    assert.equal(harness.renameBranch.mock.calls.length, 0);
-  }).pipe(Effect.provide(harness.layer));
-});
+it.effect(
+  "skips the cox prefix on the temporary branch for custom naming when naming fails",
+  () => {
+    const harness = makeHarness({
+      serverSettings: { branchNamingMode: "custom", branchNamePrefix: "my-prefix" },
+      generateBranchName: () =>
+        Effect.fail(
+          new TextGenerationError({ operation: "generateBranchName", detail: "unavailable" }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "name:custom",
+          thread: "thread:name:custom",
+          message: "Improve worktree names",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.match(projection.thread.branch!, /^[0-9a-f]{8}$/);
+      assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
+      assert.equal(harness.renameBranch.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("falls back to a random worktree name when the recommendation times out", () =>
   Effect.gen(function* () {
@@ -2905,7 +2908,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     }
 
     // Another client can close a question or delete the thread while the file uploads.
-    yield* dispatchIntakeCommand({
+    yield* ThreadMessageIntake.dispatchCommand({
       type: "runtime-request.respond",
       commandId: CommandId.make("intake-late-answer"),
       threadId: input.threadId,
@@ -2918,7 +2921,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       commandId: CommandId.make("intake-delete"),
       threadId: input.threadId,
     });
-    yield* dispatchIntakeCommand({
+    yield* ThreadMessageIntake.dispatchCommand({
       type: "message.dispatch",
       commandId: CommandId.make("intake-late-send"),
       threadId: input.threadId,

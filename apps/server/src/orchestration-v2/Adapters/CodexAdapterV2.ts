@@ -1405,6 +1405,17 @@ type CodexErrorInfo = CodexSchema.ServerNotification__CodexErrorInfo;
  * status. Exhaustion on 429 is a usage or rate limit, so it keeps the Limited
  * state and resume controls; other statuses stay provider or transport errors.
  */
+function codexErrorHttpStatus(errorInfo: CodexErrorInfo | null | undefined): number | null {
+  const detail =
+    typeof errorInfo === "object" && errorInfo !== null ? Object.values(errorInfo)[0] : undefined;
+  return typeof detail === "object" &&
+    detail !== null &&
+    "httpStatusCode" in detail &&
+    typeof detail.httpStatusCode === "number"
+    ? detail.httpStatusCode
+    : null;
+}
+
 function codexExhaustionHttpStatus(errorInfo: CodexErrorInfo | null | undefined): number | null {
   return typeof errorInfo === "object" &&
     errorInfo !== null &&
@@ -5734,7 +5745,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               startingMcpServers.delete(payload.threadId);
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
-            if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
+            if (payload.name === "cox") return;
             const pending =
               pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {

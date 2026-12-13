@@ -3924,7 +3924,6 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   }));
   await using screen = await renderTimeline(entries);
   await screen.getByRole("button", { name: /Worked for/ }).click();
-  await screen.getByRole("button", { name: "2 subagents", exact: true }).click();
   using _timers = fakeTimers();
   const first = screen.getByRole("button", { name: "Open Review implementation" });
   const second = screen.getByRole("button", { name: "Open Check edge cases" });

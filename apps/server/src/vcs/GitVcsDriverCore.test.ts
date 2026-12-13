@@ -2521,6 +2521,12 @@ it.effect("lists only current working tree roots of the requested repository", (
   ),
 );
 
+const [, gitMajor, gitMinor] =
+  /(\d+)\.(\d+)/u.exec(NodeChildProcess.execFileSync("git", ["--version"], { encoding: "utf8" })) ??
+  [];
+const gitAtLeast = (minor: number) =>
+  Number(gitMajor) > 2 || (Number(gitMajor) === 2 && Number(gitMinor) >= minor);
+
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
   "validates linked worktrees with newlines in their paths",
   () =>
@@ -7675,7 +7681,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(status.isDefaultBranch, false);
       }),
     );
-
 
     it.effect("makes background upstream status fetches non-interactive", () =>
       Effect.gen(function* () {

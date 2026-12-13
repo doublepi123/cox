@@ -1416,7 +1416,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
 
         yield* Deferred.succeed(retired, undefined);
         yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
@@ -2256,8 +2256,8 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const firstClient = yield* runtime.subscribeEvents!;
-        const secondClient = yield* runtime.subscribeEvents!;
+        const firstClient = yield* runtime.subscribeEvents!();
+        const secondClient = yield* runtime.subscribeEvents!();
         const oldQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(oldQueue);
         const statuses = [{ key: "watch", text: "Watching 4 files" }];
@@ -2312,7 +2312,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const replacementClient = yield* replacement.subscribeEvents!;
+        const replacementClient = yield* replacement.subscribeEvents!();
         const newQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(newQueue);
         yield* Queue.offer(oldQueue!, {
@@ -2440,7 +2440,7 @@ it.effect("keeps a compaction session alive past its idle timeout", () =>
         modelSelection,
         runtimePolicy,
       });
-      const subscriber = yield* runtime.subscribeEvents!;
+      const subscriber = yield* runtime.subscribeEvents!();
       const terminal = yield* subscriber.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
@@ -2576,7 +2576,7 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
           modelSelection,
           runtimePolicy,
         });
-        const subscriber = yield* runtime.subscribeEvents!;
+        const subscriber = yield* runtime.subscribeEvents!();
         const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         yield* subscriber.events.pipe(
           Stream.runForEach((event) => Queue.offer(observed, event)),
@@ -2813,7 +2813,7 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
         modelSelection,
         runtimePolicy,
       });
-      const subscription = yield* runtime.subscribeEvents!;
+      const subscription = yield* runtime.subscribeEvents!();
       const published = yield* Queue.unbounded<void>();
       const collected = yield* subscription.events.pipe(
         Stream.tap((event) =>
@@ -6272,7 +6272,7 @@ it.effect(
         const publish = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterV2Event,
         ) {
-          const subscription = yield* failed.runtime.subscribeEvents!;
+          const subscription = yield* failed.runtime.subscribeEvents!();
           yield* Queue.offer(queue!, event);
           // Observing the exact event ensures the manager has handled it before resuming.
           assert.deepEqual(yield* subscription.events.pipe(Stream.runHead), Option.some(event));
@@ -6389,7 +6389,7 @@ it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
           driver: CODEX_DRIVER,
@@ -6564,7 +6564,7 @@ it.effect(
             modelSelection,
             runtimePolicy,
           });
-          const subscription = yield* runtime.subscribeEvents!;
+          const subscription = yield* runtime.subscribeEvents!();
           yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
             type: "turn.terminal",
             driver: CODEX_DRIVER,
@@ -6665,7 +6665,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
         yield* Queue.offer(adapterQueue, {
           type: "turn.terminal",
@@ -6685,7 +6685,7 @@ it.effect(
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-idle-detach"]);
 
         // The pump persists a session update before it publishes it to subscribers.
-        const updates = yield* runtime.subscribeEvents!;
+        const updates = yield* runtime.subscribeEvents!();
         yield* Queue.offer(adapterQueue, {
           type: "provider_session.updated",
           driver: CODEX_DRIVER,
@@ -7235,7 +7235,7 @@ it.effect(
           runtimePolicy,
         });
 
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
           driver: CODEX_DRIVER,

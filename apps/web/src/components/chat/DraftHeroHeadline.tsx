@@ -255,7 +255,9 @@ export function DraftHeroHeadline({
           />
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top">{resolvedProjectTitle}</TooltipPopup>
+          <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>
+            {resolvedProjectTitle}
+          </TooltipPopup>
         ) : null}
       </Tooltip>
       <ComboboxPopup
@@ -394,4 +396,3 @@ export function DraftHeroHeadline({
     </div>
   );
 }
-

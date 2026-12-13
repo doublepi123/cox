@@ -17685,9 +17685,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("shows a forked skill's work from its transcript while it runs, once", () =>
@@ -17978,7 +17978,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.notInclude(subagentResults(), "/code-review");
           assert.equal(subagents().at(-1)?.status, outcome === "stopped" ? "cancelled" : outcome);
         }
-      }).pipe(Effect.provide(layerAdapterTest)),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
     ),
   );
 

@@ -153,6 +153,7 @@ const REVIEW_DIFF_ARGS = [
 ];
 const STATUS_UPSTREAM_REFRESH_INTERVAL = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(5);
+const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
 // Asking the remote for its HEAD is one more round trip, so the background poll does it less often.
 const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);

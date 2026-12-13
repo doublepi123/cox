@@ -795,6 +795,7 @@ export const layerWithOptions = (
                     yield* Effect.gen(function* () {
                       yield* mcpSessions.set({
                         ...existing,
+                        mcpProject,
                         ...gatewaySignInRequiredFor(threadId),
                         tools: yield* routeThroughGateway(
                           threadId,
@@ -835,6 +836,7 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
+                  mcpProject,
                   ...gatewaySignInRequiredFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,
@@ -904,8 +906,7 @@ export const layerWithOptions = (
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-        let remaining = subscribers.size;
-        const finish = Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
@@ -2899,7 +2900,7 @@ export const layerWithOptions = (
               prepareRtfText(input.message.attachments).pipe(
                 Effect.andThen(
                   modelRecovery?.begin(providerSessionId, input, (event) =>
-                    publishToSubscribers(eventSubscribers, { type: "event", event }),
+                    publishToSubscribers(eventSubscribers, event),
                   ) ?? Effect.void,
                 ),
                 Effect.andThen(

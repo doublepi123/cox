@@ -33,7 +33,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.turnInterrupts(t),
         Story.turnStarts(
           t,
-          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
+          /Cox's tools[^\n]*\n\nupdate one\n\n[^\n]*Cox's tools[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
         ),
         Story.emit(Provider.restartPromptRecorded(t)),
         Story.emit(Provider.turnCompleted(t)),

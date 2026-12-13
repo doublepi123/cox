@@ -8,8 +8,10 @@ import {
   AuthOrchestrationOperateScope,
   ProjectId,
   PullRequestOperationError,
+  SourceControlProviderKind,
   WS_METHODS,
   type AuthSessionState,
+  type PullRequestListEntry,
   type PullRequestListInput,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -436,6 +438,19 @@ const actionReply = {
   isDraft: false,
   updatedAt: "2026-10-27T10:00:00Z",
   observedAt: 200,
+};
+const actionListEntry: PullRequestListEntry = {
+  ...actionReply,
+  provider: SourceControlProviderKind.make("github"),
+  projectTitle: "Web",
+  state: "open",
+  author: null,
+  mergeability: "unknown",
+  additions: 0,
+  deletions: 0,
+  createdAt: actionReply.updatedAt,
+  viewerReviewRequested: false,
+  labels: [],
 };
 
 function actionReplyClient(overrides: Record<string, unknown> = {}) {

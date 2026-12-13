@@ -1529,7 +1529,7 @@ describe("ChatMarkdown footnote copy", () => {
     ],
     [
       '<ul><li>Run<pre><code class="language-ts">const x = 1;</code></pre></li></ul>',
-      "- Run\n  const x = 1;",
+      "- Run\n  ```ts\n  const x = 1;\n  ```",
     ],
   ])(
     "copies a wrapped table or code block after text in compact raw HTML %s on its own line",

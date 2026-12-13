@@ -157,9 +157,14 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
 
-  const trigger = page.getByRole("combobox", { name: projectTitle });
-  await expect.element(trigger).toBeVisible();
-  await trigger.hover();
+  // The shell snapshot has arrived once the sidebar lists the project.
+  await expect.element(page.getByText(projectTitle, { exact: true }).first()).toBeVisible();
+  const trigger = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
+    if (!element) throw new Error("The draft project picker did not render.");
+    return element;
+  });
+  await userEvent.hover(page.elementLocator(trigger));
 
   const tooltip = page.getByText(projectTitle, { exact: true }).last();
   await vi.waitFor(() => {

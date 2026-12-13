@@ -112,7 +112,6 @@ export function ProjectActionsSettings() {
     }
   };
 
-
   return (
     <SettingsSection
       id="project-actions"
@@ -179,7 +178,12 @@ export function ProjectActionsSettings() {
                     >
                       <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">{fileScript.name}</div>
+                        <div
+                          dir={textDirection(fileScript.name)}
+                          className="w-fit max-w-full truncate font-medium"
+                        >
+                          {fileScript.name}
+                        </div>
                         <div className="truncate font-mono text-muted-foreground">
                           {fileScript.command}
                         </div>

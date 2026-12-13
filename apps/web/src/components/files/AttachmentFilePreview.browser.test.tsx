@@ -219,8 +219,10 @@ describe("bounded binary previews", () => {
       });
       if (skipped.type !== "archive") throw new Error("Expected archive");
       expect(skipped.entries.map((entry) => entry.path)).toEqual(["later.txt", "folder/"]);
-      expect(await request({ type: "entry", path: "replaced.txt" })).toEqual({
+      expect(await request({ type: "entry", id: 1, path: "replaced.txt" })).toEqual({
         type: "error",
+        id: 1,
+        code: "archive-entry-unavailable",
         message: "This archive entry is unavailable.",
       });
     } finally {

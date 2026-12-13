@@ -1034,9 +1034,7 @@ function RightPanelTab(
               </span>
             </button>
           }
-          label={
-            sideChatShell === null ? title : <div dir={textDirection(title)}>{title}</div>
-          }
+          label={sideChatShell === null ? title : <div dir={textDirection(title)}>{title}</div>}
         />
       )}
     </>

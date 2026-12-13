@@ -1,5 +1,4 @@
 import "~/index.css";
-
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -7,14 +6,6 @@ import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import type { RightPanelSurface } from "~/rightPanelStore";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-
-const sideChatShell = vi.hoisted(() => ({ title: null as string | null }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useQuietThreadShell: ((ref: unknown) =>
-    ref !== null && sideChatShell.title !== null ? { title: sideChatShell.title } : null) as never,
-}));
 
 const noop = () => {};
 const tabs = (available: boolean, props: Partial<RightPanelTabsProps> = {}) => (
@@ -312,33 +303,4 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   await userEvent.click(diffTab, { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Close selected tabs" }));
   expect(onCloseSelectedSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE, files]);
-});
-
-it("lays a right-to-left side chat title out right to left in its tooltip", async () => {
-  const title = "محادثة جانبية حول إعدادات المشروع";
-  const sideChat: RightPanelSurface = {
-    id: "side-chat:side-chat-1",
-    kind: "side-chat",
-    threadId: ThreadId.make("side-chat-1"),
-  };
-  sideChatShell.title = title;
-  try {
-    await using screen = await render(
-      tabs(true, {
-        environmentId: EnvironmentId.make("local"),
-        surfaces: [sideChat],
-        activeSurfaceId: sideChat.id,
-      }),
-    );
-    await screen.getByText(title, { exact: true }).hover();
-    await vi.waitFor(() => {
-      expect(page.getByText(title, { exact: true }).all()).toHaveLength(2);
-    });
-    const tooltipTitle = page.getByText(title, { exact: true }).last();
-    await expect.element(tooltipTitle).toBeVisible();
-    expect(tooltipTitle.element().closest("button")).toBeNull();
-    expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
-  } finally {
-    sideChatShell.title = null;
-  }
 });

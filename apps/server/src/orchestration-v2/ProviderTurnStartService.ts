@@ -1563,7 +1563,6 @@ export const layer: Layer.Layer<
         attempt,
         attempts: projection.attempts,
         providerMessage: message,
-        manualResume,
         supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       const providerMessageText = toolMessage
@@ -1572,8 +1571,8 @@ export const layer: Layer.Layer<
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || slashCommand || isProviderCommand(message)
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? providerMessageText
+          : `${providerMessageText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

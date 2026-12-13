@@ -2240,10 +2240,6 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const environment =
-    input.claudeInChrome === true && browserInstructions && input.environment !== undefined
-      ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
-      : input.environment;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     ...(pluginDirectories.length === 0
@@ -5905,10 +5901,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       };
       if (!browserToolsAvailable || instanceEnv("CLAUDE_CODE_ENABLE_CFC") !== undefined)
         return false;
-      const launchArgs = parseCliArgs(
-        adapterOptions.settings.launchArgs,
-        claudeLaunchArgParseOptions,
-      ).flags;
+      const launchArgs = parseCliArgs(adapterOptions.settings.launchArgs).flags;
       if (launchArgs.chrome !== undefined || launchArgs["no-chrome"] !== undefined) return false;
       const host = { platform: hostPlatform, home: hostHome, environment: hostEnvironment };
       if (!(yield* hasClaudeInChromeExtension(host))) return false;
@@ -8852,7 +8845,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
             for (const status of statuses) {
-              if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
+              if (status.scope === "claudeai" || status.name === "cox") continue;
               if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
@@ -13263,17 +13256,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       context.modelLedger = new Map();
                     }
                   }
+                  const connectedMcpServers =
+                    message.type === "system" && message.subtype === "init"
+                      ? (message.mcp_servers ?? []).flatMap((server) =>
+                          server.status === "connected" ? [server.name] : [],
+                        )
+                      : [];
                   if (message.type === "system" && message.subtype === "init") {
-                    for (const server of message.mcp_servers ?? []) {
-                      if (server.status === "connected") {
-                        yield* mcpSessions.reportStartup(
-                          turnInput.threadId,
-                          adapterOptions.instanceId,
-                          server.name,
-                          null,
-                        );
-                      }
-                    }
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
@@ -13324,7 +13313,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       resultsReportingNewContextWindow.add(message);
                     }
                   }
-                  const handled = handleSdkMessage({ query: querySession, message }).pipe(
+                  const handled = Effect.forEach(
+                    connectedMcpServers,
+                    (name) =>
+                      mcpSessions.reportStartup(
+                        turnInput.threadId,
+                        adapterOptions.instanceId,
+                        name,
+                        null,
+                      ),
+                    { discard: true },
+                  ).pipe(
+                    Effect.andThen(handleSdkMessage({ query: querySession, message })),
                     Effect.andThen(
                       message.type === "system" && message.subtype === "init"
                         ? Ref.get(activeTurn).pipe(

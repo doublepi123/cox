@@ -382,11 +382,7 @@ export function WorkDisclosure({
       <span>
         {label}
         {!expanded && count > 0 ? (
-          <>
-            {" "}
-            ·{" "}
-            {count === 1 ? t("1 active agent") : t("{count} active agents", { count })}
-          </>
+          <> · {count === 1 ? t("1 active agent") : t("{count} active agents", { count })}</>
         ) : null}
       </span>
       <Chevron className="size-3.5 shrink-0" />

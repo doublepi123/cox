@@ -72,6 +72,13 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2Shape
 >()("cox/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
+type RunOnceOptions = Omit<
+  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
+  "workerId"
+> & {
+  readonly onTitleClaimed?: Effect.Effect<unknown>;
+};
+
 export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
@@ -697,7 +704,6 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: Effect.Effect<void>;
   readonly runOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
@@ -996,18 +1002,16 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       const runWorker = Effect.gen(function* () {
         while (true) {
           const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
-          yield* worker
-            .runOnce
-            .pipe(
-              Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                  Effect.as("failed" as const),
-                ),
+          yield* worker.runOnce.pipe(
+            Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                Effect.as("failed" as const),
               ),
-              Deferred.into(slot),
-              Effect.forkIn(scope),
-            );
+            ),
+            Deferred.into(slot),
+            Effect.forkIn(scope),
+          );
           const outcome = yield* Deferred.await(slot).pipe(
             Effect.timeoutOption(EFFECT_WORKER_SLOT_WAIT),
             Effect.map(Option.getOrElse(() => "worked" as const)),

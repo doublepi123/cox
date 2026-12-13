@@ -736,11 +736,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.withLabel("environment-thread-shell-list"),
   );
 
-  const quietThreadShellsAtom = quietRows(
-    threadShellsAtom,
-    shellKey,
-    sameQuietThreadShell,
-  ).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
+  const quietThreadShellsAtom = quietRows(threadShellsAtom, shellKey, sameQuietThreadShell).pipe(
+    Atom.withLabel("environment-quiet-thread-shell-list"),
+  );
 
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {

@@ -753,6 +753,8 @@ const make = Effect.gen(function* () {
     return branch === undefined ? name === null : name !== branch;
   });
 
+  type Gitlink = { readonly repository: string; readonly file: string };
+
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
     rules: WorktreeCleanupRules,
@@ -976,8 +978,9 @@ const make = Effect.gen(function* () {
   );
 
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
-    args: ReadonlyArray<string>,
     cwd: string,
+    args: string[],
+    command: string,
   ) {
     const result = yield* git.execute({
       operation: "StorageCleanup.cleanupGit",
@@ -990,7 +993,7 @@ const make = Effect.gen(function* () {
     if (result.exitCode !== 0)
       return yield* new GitCommandError({
         operation: "StorageCleanup.cleanupGit",
-        command: "git worktree remove",
+        command,
         cwd,
         detail: result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       });
@@ -1461,10 +1464,12 @@ const make = Effect.gen(function* () {
                   checkout.worktreePath === taskFolder.projectPath ? mergedHead : undefined,
                 );
                 if (changed) return { keep: "repository or branch changed", force: false };
+                const gitlinks: Gitlink[] = [];
                 const keepReason = yield* localChangesReason(
                   checkout.worktreePath,
                   settings,
                   nested,
+                  gitlinks,
                 );
                 if (keepReason !== null) return { keep: keepReason, force: false };
                 if (projectHead !== null) {
@@ -1496,7 +1501,12 @@ const make = Effect.gen(function* () {
                   return { keep: "settings changed since check", force: false };
                 const blocked = yield* blockedSinceCheck();
                 if (blocked !== null) return { keep: blocked, force: false };
-                const submodules = yield* submoduleRemoval(checkout.worktreePath, settings);
+                const submodules = yield* submoduleRemoval(
+                  checkout.worktreePath,
+                  settings,
+                  gitlinks,
+                  phase === "teardown" ? nested : undefined,
+                );
                 if (submodules.reason !== null) return { keep: submodules.reason, force: false };
                 const force =
                   submodules.force || (yield* nestedGitlinksOnly(checkout.worktreePath, nested));
@@ -1805,7 +1815,8 @@ const make = Effect.gen(function* () {
           head.commitSha
         )
           return keep("commit changed since check");
-        const finalChanges = yield* localChangesReason(worktreePath, settings);
+        const gitlinks: Gitlink[] = [];
+        const finalChanges = yield* localChangesReason(worktreePath, settings, undefined, gitlinks);
         if (finalChanges !== null) return keep(finalChanges);
         const currentSettings = yield* settingsService.getSettings;
         const current = resolveWorktreeCleanup(currentSettings, thread.projectId);
@@ -1818,7 +1829,7 @@ const make = Effect.gen(function* () {
           )
         )
           return keep("settings changed since check");
-        const submodules = yield* submoduleRemoval(worktreePath, settings);
+        const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
         if (submodules.reason !== null) return keep(submodules.reason);
         if (submodules.force) {
           const changes = yield* localChangesReason(worktreePath, settings);
@@ -1835,7 +1846,7 @@ const make = Effect.gen(function* () {
           force: submodules.force,
           allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
           execute: git.execute,
-          run: cleanupGit,
+          run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
         }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
         entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
         yield* gitManager.invalidateStatus(project.workspaceRoot);

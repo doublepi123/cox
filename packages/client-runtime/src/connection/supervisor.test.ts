@@ -470,19 +470,19 @@ describe("EnvironmentSupervisor", () => {
     }),
   );
 
-  it.effect("a network change during failed setup shortens one wait and preserves backoff", () =>
+  it.effect("a wake during failed setup shortens one wait and preserves backoff", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         prepare: () => Effect.sleep("100 millis").pipe(Effect.andThen(Effect.fail(transient()))),
       });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
 
       // The harness draws the maximum jitter. Even repeated wakes during setup
       // must leave the third failure on its original rung.
       for (const [index, delay] of [2_000, 2_000, 8_000].entries()) {
-        if (index > 0) yield* harness.wake("network-changed");
+        if (index > 0) yield* harness.wake("application-active");
         yield* TestClock.adjust("100 millis");
         const state = yield* SubscriptionRef.get(supervisor.state);
         expect(state).toMatchObject({
@@ -966,7 +966,6 @@ describe("EnvironmentSupervisor", () => {
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* TestClock.adjust("10 seconds");
 
-      yield* Deferred.succeed(finishClose, undefined);
       expect(yield* Ref.get(harness.hostChecks)).toHaveLength(1);
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
     }).pipe(Effect.provide(TestClock.layer())),

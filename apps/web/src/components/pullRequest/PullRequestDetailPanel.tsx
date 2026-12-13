@@ -1998,7 +1998,9 @@ export function PullRequestDetailPanel({
                           ? "…"
                           : detail.commits.length.toLocaleString()}
                     </span>
-                    {approvalCount > 0 ? (
+                    {detail.reviewDecision ? (
+                      <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
+                    ) : approvalCount > 0 ? (
                       <span
                         className={cn(
                           "inline-flex items-center gap-1",

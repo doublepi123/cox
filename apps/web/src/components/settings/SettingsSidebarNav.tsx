@@ -437,6 +437,51 @@ export function SettingsSidebarNav({
                       </SidebarMenu>
                     </div>
                   ) : null}
+                  {mcpIssues.map(({ environmentId, label, failures }) => {
+                    const count = new Set(
+                      failures.map(({ definedBy, projectId, name }) =>
+                        JSON.stringify([definedBy, projectId, name]),
+                      ),
+                    ).size;
+                    const message = t("MCP servers needing attention: {count}", { count });
+                    return (
+                      <SidebarMenu key={environmentId}>
+                        <SidebarMenuItem>
+                          <SidebarMenuButton
+                            size="lg"
+                            aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
+                            onClick={() => {
+                              setCompactSearchOpen(false);
+                              void navigate({
+                                to: "/settings/tools",
+                                search: { machine: environmentId },
+                                replace: true,
+                              });
+                            }}
+                          >
+                            <span className="shrink-0 text-warning">
+                              <CircleAlertIcon className="size-4" />
+                            </span>
+                            <span
+                              className={cn(
+                                "min-w-0 text-xs",
+                                !compactSearchOpen && "max-md:sr-only",
+                              )}
+                            >
+                              <span className="block whitespace-normal leading-tight">
+                                {message}
+                              </span>
+                              {mcpIssues.length > 1 ? (
+                                <span className="block truncate text-muted-foreground">
+                                  {label}
+                                </span>
+                              ) : null}
+                            </span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      </SidebarMenu>
+                    );
+                  })}
                   <div aria-label={t("Settings sections")} className="flex flex-col gap-4">
                     {navGroups
                       .filter((group) => group.paths.length > 0)
@@ -477,7 +522,6 @@ export function SettingsSidebarNav({
                                           tabIndex={0}
                                           aria-current={isActive ? "page" : undefined}
                                           isActive={isActive}
-
                                           onPointerEnter={() => preloadSection(to)}
                                           onFocus={() => preloadSection(to)}
                                           onClick={() => handleSectionClick(to)}

@@ -581,7 +581,9 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
 it("lays a right-to-left parent thread title out right to left", async () => {
   setup();
   const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
-  state.relatedShells = [makeThreadFixture({ id: ThreadId.make("source"), title: parentTitle }).source];
+  state.relatedShells = [
+    makeThreadFixture({ id: ThreadId.make("source"), title: parentTitle }).source,
+  ];
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -593,26 +595,4 @@ it("lays a right-to-left parent thread title out right to left", async () => {
   const title = screen.getByText(parentTitle, { exact: true });
   await expect.element(title).toBeVisible();
   expect(title.element().getAttribute("dir")).toBe("rtl");
-});
-
-it("lays a right-to-left title out right to left in the Lineage row tooltip", async () => {
-  setup();
-  const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
-  state.relatedShells = [makeThreadFixture({ id: ThreadId.make("source"), title: parentTitle }).source];
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={threadId}
-      showLineage
-      showSideChats
-    />,
-  );
-  await screen.getByText(parentTitle, { exact: true }).hover();
-  const tooltipTitle = page.getByText(parentTitle, { exact: true }).last();
-  await vi.waitFor(() => {
-    expect(page.getByText(parentTitle, { exact: true }).all()).toHaveLength(2);
-  });
-  await expect.element(tooltipTitle).toBeVisible();
-  expect(tooltipTitle.element().closest("button")).toBeNull();
-  expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
 });

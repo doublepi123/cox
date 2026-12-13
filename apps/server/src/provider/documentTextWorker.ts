@@ -1693,7 +1693,8 @@ function* rtfParts(
   const fontCharsets = new Map<number, RtfDecoder>();
   const fontCodePages = new Map<number, RtfDecoder>();
   let defaultFont = 0;
-  const decoder = () => fonts.get(state.font) ?? state.decoder;
+  const decoder = () =>
+    fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
   const hidden = () => state.skip || state.hiddenText;
   let encoded: Uint8Array | undefined;
   let encodedLength = 0;

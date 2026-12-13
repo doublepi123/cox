@@ -1716,7 +1716,7 @@ layer("ProviderEventIngestorV2", (it) => {
           2,
         );
         assert.isEmpty(
-          (yield* projectionStore.getPendingNativeUserInputs(threadId, providerTurnId))
+          (yield* projectionStore.getPendingNativeRequests(threadId, providerTurnId, []))
             .runtimeRequests,
         );
         const replayed = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);

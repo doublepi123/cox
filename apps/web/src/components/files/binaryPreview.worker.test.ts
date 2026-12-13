@@ -174,6 +174,7 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
           expect(result).toEqual({
             type: "error",
             id: 1,
+            code: "archive-entry-too-large",
             message: "Entry previews are limited to 10 MB.",
           });
         } else {
@@ -186,6 +187,7 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
       expect(await request({ type: "entry", id: 2, path: "missing.txt" })).toEqual({
         type: "error",
         id: 2,
+        code: "archive-entry-unavailable",
         message: "This archive entry is unavailable.",
       });
     } finally {

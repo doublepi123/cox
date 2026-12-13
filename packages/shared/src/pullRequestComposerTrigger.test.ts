@@ -190,7 +190,7 @@ describe("pullRequestCompletions", () => {
     expect(tokens("!ος")).toEqual(["!23"]);
   });
 
-  it("matches precomposed and decomposed accents alike, but not unaccented letters", () => {
+  it("matches precomposed, decomposed and unaccented spellings alike", () => {
     const options = {
       authors: [{ login: "contributor", name: "Jos\u00e9", avatarUrl: null }],
       references: [
@@ -207,6 +207,6 @@ describe("pullRequestCompletions", () => {
     expect(tokens("@Jose\u0301")).toEqual(["@contributor"]);
     expect(tokens("#Caf\u00e9")).toEqual(["#7"]);
     expect(tokens("#Cafe\u0301")).toEqual(["#7"]);
-    expect(tokens("@Jose")).toEqual([]);
+    expect(tokens("@Jose")).toEqual(["@contributor"]);
   });
 });

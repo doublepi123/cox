@@ -179,6 +179,7 @@ export const en = {
   "Could not check this connection's access to diagnostics and usage.":
     "Could not check this connection's access to diagnostics and usage.",
   "Expand tasks, {done} of {total} completed": "Expand tasks, {done} of {total} completed",
+  "MCP servers needing attention: {count}": "MCP servers needing attention: {count}",
   "MCP URL": "MCP URL",
   "Machine load": "Machine load",
   "Maximize panel": "Maximize panel",
@@ -299,8 +300,10 @@ export const en = {
   "{provider} needs a sign-in": "{provider} needs a sign-in",
   "Failed to start in {provider}": "Failed to start in {provider}",
   "Remove {server} from Cox": "Remove {server} from Cox",
-  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.": "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "Cox signs out unless another configuration uses this sign-in.": "Cox signs out unless another configuration uses this sign-in.",
+  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.":
+    "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "Cox signs out unless another configuration uses this sign-in.":
+    "Cox signs out unless another configuration uses this sign-in.",
   "Agents stop getting it from Cox.": "Agents stop getting it from Cox.",
   "1 active agent": "1 active agent",
   "{count} active agents": "{count} active agents",

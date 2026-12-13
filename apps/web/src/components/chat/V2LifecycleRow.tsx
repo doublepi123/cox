@@ -442,9 +442,10 @@ function SubagentTimelineLink(props: {
         : null;
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx).subagentRequests;
+  const requests = use(TimelineRowCtx)?.subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
-  const attention = request === "approval" ? t("Needs approval") : request ? t("Needs input") : null;
+  const attention =
+    request === "approval" ? t("Needs approval") : request ? t("Needs input") : null;
   const statusLabel = props.event?.label ?? attention ?? subagentStatusVisual(liveStatus).label;
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
@@ -537,11 +538,7 @@ function SubagentTimelineLink(props: {
           open === null ? (
             <WorkLogRow {...row} tabIndex={0} />
           ) : (
-            <WorkLogButton
-              {...row}
-              aria-label={`Open ${props.title}`}
-              onClick={open}
-            />
+            <WorkLogButton {...row} aria-label={`Open ${props.title}`} onClick={open} />
           )
         }
       />

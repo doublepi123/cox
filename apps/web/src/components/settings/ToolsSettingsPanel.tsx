@@ -16,7 +16,7 @@ import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
-import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -204,7 +204,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                               params: buildThreadRouteParams(ref),
                             });
                           }}
-                        >{t("Open thread")}</InlineButton>
+                        >
+                          {t("Open thread")}
+                        </InlineButton>
                       </span>
                     ) : (
                       t("Failed to start in {provider}", { provider })
@@ -230,9 +232,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                             environmentId={environmentId}
                             name={name}
                             source={source}
-                            disabled={
-                              definedBy === "project" ? !canWriteSettings : !canEdit
-                            }
+                            disabled={definedBy === "project" ? !canWriteSettings : !canEdit}
                           />
                         </EditControl>
                       ) : null}
@@ -539,15 +539,13 @@ function RemoveMcpServer({
               {source !== "agent" && source.projectLabel ? (
                 <span className="block break-all">{source.projectLabel}</span>
               ) : null}
-              {source === "agent" ? (
-                t(
-                  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-                )
-              ) : source.transport.type === "http" ? (
-                t("Cox signs out unless another configuration uses this sign-in.")
-              ) : (
-                t("Agents stop getting it from Cox.")
-              )}
+              {source === "agent"
+                ? t(
+                    "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+                  )
+                : source.transport.type === "http"
+                  ? t("Cox signs out unless another configuration uses this sign-in.")
+                  : t("Agents stop getting it from Cox.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -741,7 +739,6 @@ function McpGatewayServerRow({
         </div>
       </div>
       {dialog}
-
     </>
   );
 }

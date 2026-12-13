@@ -191,6 +191,7 @@ export const zh = {
   "{name} is overloaded": "{name} 负载过高",
   "{count, plural, one {{count} core} other {{count} cores}}":
     "{count, plural, one {{count} 个核心} other {{count} 个核心}}",
+  "MCP servers needing attention: {count}": "{count} 个 MCP 服务器需要处理",
   "MCP URL": "MCP 地址",
   "Sidebar thread rows": "侧栏对话行",
   "{count} machines need attention": "{count} 台机器需要处理",
@@ -247,8 +248,10 @@ export const zh = {
   "{provider} needs a sign-in": "{provider} 需要登录",
   "Failed to start in {provider}": "在 {provider} 中启动失败",
   "Remove {server} from Cox": "从 Cox 移除 {server}",
-  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.": "Cox 中的代理将不再加载此服务器。原始配置保持不变，可在“代理中发现的服务器”中重新开启。",
-  "Cox signs out unless another configuration uses this sign-in.": "除非其他配置仍在使用此登录，否则 Cox 会退出登录。",
+  "Agents in Cox will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.":
+    "Cox 中的代理将不再加载此服务器。原始配置保持不变，可在“代理中发现的服务器”中重新开启。",
+  "Cox signs out unless another configuration uses this sign-in.":
+    "除非其他配置仍在使用此登录，否则 Cox 会退出登录。",
   "Agents stop getting it from Cox.": "代理将不再从 Cox 获取此服务器。",
   "1 active agent": "1 个活跃代理",
   "{count} active agents": "{count} 个活跃代理",
