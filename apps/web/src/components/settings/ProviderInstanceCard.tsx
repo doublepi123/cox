@@ -1441,6 +1441,7 @@ export function ProviderInstanceCard({
               <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56">
                 <DraftInput
                   id={`provider-instance-${instanceId}-display-name`}
+                  aria-label={t("Display name")}
                   size="sm"
                   value={instance.displayName ?? ""}
                   onCommit={updateDisplayName}
