@@ -6053,6 +6053,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               type: "emit_inbound",
               label: "item/completed",
               frame: {
+
                 method: "item/completed",
                 params: {
                   threadId: nativeThreadId,
