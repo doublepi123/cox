@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { SnapShotSource } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -69,6 +69,7 @@ function ImagePreviewOpener({ onStop }: { onStop?: () => void }) {
     </>
   );
 }
+import { ZoomableImage } from "./ZoomableImage";
 
 describe("ExpandedImageDialog", () => {
   it("closes the preview before Escape can stop the thread", async () => {
@@ -389,6 +390,65 @@ describe("ExpandedImageDialog", () => {
     expect(rects()).toEqual(before);
     expect(onClose).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("cancels unfinished images when advancing and closing the gallery", async () => {
+    const session = cdp();
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+    const pausedRequests = [deferred<string | undefined>(), deferred<string | undefined>()];
+    let pausedCount = 0;
+    const paused = (event: { networkId?: string }) => {
+      pausedRequests[pausedCount++]?.resolve(event.networkId);
+    };
+    const cancellations = new Map<string, ReturnType<typeof deferred<void>>>();
+    const cancellation = (requestId: string) => {
+      const pending = cancellations.get(requestId) ?? deferred<void>();
+      cancellations.set(requestId, pending);
+      return pending;
+    };
+    const failed = (event: { requestId: string; canceled?: boolean }) => {
+      if (event.canceled) cancellation(event.requestId).resolve();
+    };
+    session.on("Fetch.requestPaused", paused);
+    session.on("Network.loadingFailed", failed);
+    await session.send("Network.enable");
+    try {
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
+      const first = { src: "/gallery-pending-one.png", name: "one.png" };
+      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      const Pending = lazy(() => deferred<never>().promise);
+      await using screen = await render(
+        <Suspense fallback={null}>
+          <ZoomableImage {...first} onError={vi.fn()} />
+          <Pending />
+        </Suspense>,
+        { router: false },
+      );
+      await screen.rerender(
+        <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
+      );
+      const firstRequest = await pausedRequests[0]!.promise;
+      expect(firstRequest).toBeDefined();
+      expect(pausedCount).toBe(1);
+      await userEvent.click(page.getByRole("button", { name: "Next media" }));
+      await cancellation(firstRequest!).promise;
+      const secondRequest = await pausedRequests[1]!.promise;
+      expect(secondRequest).toBeDefined();
+      await screen.unmount();
+      await cancellation(secondRequest!).promise;
+      expect(pausedCount).toBe(2);
+    } finally {
+      session.off("Fetch.requestPaused", paused);
+      session.off("Network.loadingFailed", failed);
+      await session.send("Fetch.disable");
+      await session.send("Network.disable");
+    }
   });
 
   it("disables Draw on image when the image fails to load", async () => {

@@ -3,8 +3,14 @@ import { useTranslation } from "../../i18n";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { memo } from "react";
+import { resolveThreadStatusPresentation, TopStatusIcon } from "./SidebarThreadRow";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
+import { memo, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -13,6 +19,8 @@ import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+
+const PROJECT_DRAG_TYPE = "application/x-cox-project-folder";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -28,6 +36,46 @@ const FOLDER_DOT_LABEL = {
   working: ", working",
 } as const;
 
+const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
+  input: 0,
+  action: 0,
+  approval: 1,
+  request: 2,
+  limited: 2,
+  failed: 3,
+  preparing: 4,
+  working: 4,
+  waiting: 5,
+};
+const UNREAD_DONE_RANK = 6;
+
+function resolveHeadingStatus(
+  members: readonly EnvironmentThreadShell[],
+  localLastVisitedAtById: Readonly<Record<string, string>>,
+) {
+  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
+    null;
+  for (const thread of members) {
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+    );
+    const row = { ...thread, lastVisitedAt };
+    const status = resolveThreadListRowStatus(row);
+    const unread = status === "ready" && hasUnseenCompletion(row);
+    const rank =
+      status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
+    if (rank !== undefined && (best === null || rank < best.rank)) {
+      best = { status, unread, goal: thread.goal?.status === "active", rank };
+    }
+  }
+  return best;
+}
+
+function folderSection(group: SidebarProjectSnapshot) {
+  return group.archived ? "archived" : group.pinned ? "pinned" : "open";
+}
+
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
@@ -42,28 +90,42 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  onDragProject: ((key: string | null) => void) | undefined;
+  draggedProject: SidebarProjectSnapshot | undefined;
+  onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (group: SidebarProjectSnapshot, position: { x: number; y: number }) => void;
 }) {
   const { t } = useTranslation();
   const { group, collapsed, hiddenThreads } = props;
+  const [dragOver, setDragOver] = useState(false);
+  const canDrop =
+    props.onDragProject &&
+    props.draggedProject &&
+    props.draggedProject !== group &&
+    folderSection(props.draggedProject) === folderSection(group);
+  if (dragOver && !canDrop) setDragOver(false);
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
+  const heading = collapsed ? resolveHeadingStatus(hiddenThreads, localLastVisitedAtById) : null;
+  const status = heading
+    ? resolveThreadStatusPresentation(heading.status, heading.goal, false, heading.unread)
     : null;
+  const dot =
+    !collapsed && hiddenThreads.length > 0
+      ? resolveSidebarFolderDot(
+          hiddenThreads.map((thread) => ({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+          })),
+        )
+      : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -72,21 +134,48 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     >
       <button
         type="button"
-
         data-project-folder={group.projectKey}
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
+        draggable={!!props.onDragProject}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(PROJECT_DRAG_TYPE, "");
+          event.dataTransfer.effectAllowed = "move";
+          props.onDragProject?.(group.projectKey);
+        }}
+        onDragEnd={() => props.onDragProject?.(null)}
+        onDragOver={(event) => {
+          if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDragOver(true);
+        }}
+        onDragLeave={(event) => {
+          if (
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          )
+            return;
+          setDragOver(false);
+        }}
+        onDrop={(event) => {
+          if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
+          event.preventDefault();
+          setDragOver(false);
+          props.onDropProject(group);
+        }}
+        data-thread-move-over={dragOver ? "" : undefined}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(group, { x: event.clientX, y: event.clientY });
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
+        className="flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
         <ProjectFavicon
           project={group}
           fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
-          className="size-4 shrink-0"
+          className="pointer-events-none size-4 shrink-0"
         />
         <span
           className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
@@ -94,7 +183,25 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         >
           {group.displayName}
         </span>
-        {dot ? (
+        {group.pinned ? (
+          <PinIcon
+            aria-label={t("Pinned")}
+            role="img"
+            className="size-3 shrink-0 text-sidebar-muted-foreground"
+          />
+        ) : null}
+        {status ? (
+          <span className="inline-flex">
+            <TopStatusIcon
+              icon={status.icon}
+              className={cn(
+                "size-3.5",
+                status.icon === "waiting" ? "text-info-foreground" : status.className,
+              )}
+            />
+            <span className="sr-only">{t(status.label)}</span>
+          </span>
+        ) : dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
           </span>

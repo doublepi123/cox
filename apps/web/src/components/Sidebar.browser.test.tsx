@@ -53,6 +53,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { readLocalApi } from "../localApi";
 import { useEnvironmentIdentities } from "../state/environments";
+import { useUiStateStore } from "../uiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -832,6 +833,61 @@ describe("sidebar settled pagination", () => {
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
   });
+
+  it("reveals loaded rows while another environment's page has failed", async () => {
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+      ...originalShelf(input),
+      isListed: () => true,
+      failed: true,
+      retry: () => {},
+    }));
+    const activeProject = project("active");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`settled-${String(index).padStart(2, "0")}`),
+        title: `Settled thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const settledRows = () =>
+      screen.container.querySelectorAll(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      ).length;
+    const more = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
+    await expect.poll(() => more()).not.toBeNull();
+    expect(settledRows()).toBe(10);
+
+    await act(() => more().click());
+
+    await expect.poll(settledRows).toBe(35);
+  });
 });
 
 describe("sidebar thread click", () => {
@@ -937,6 +993,61 @@ describe("sidebar project folder new thread", () => {
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
   });
+});
+
+it("reorders project folders manually and shows the most urgent hidden status", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  const previousUi = useUiStateStore.getState();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(() => useUiStateStore.setState(previousUi, true));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    sidebarProjectSortOrder: "manual",
+  });
+  useUiStateStore.setState({ projectOrder: [], projectExpandedById: {} });
+  const a = project("alpha");
+  const b = project("beta");
+  vi.mocked(useProjects).mockReturnValue([a, b]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...threadShell(a.id, 1), hasPendingApprovals: true },
+    { ...threadShell(a.id, 2), hasPendingUserInput: true },
+    threadShell(b.id, 3),
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: scopeProjectRef(a.environmentId, a.id),
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const folders = () => [
+    ...screen.container.querySelectorAll<HTMLButtonElement>("[data-project-folder]"),
+  ];
+  const [first, second] = folders();
+  expect(first!.draggable).toBe(true);
+  expect(first!.textContent).toContain("alpha");
+  await act(() => first!.click());
+  expect(first!.textContent).toContain("Input");
+  expect(first!.textContent).not.toContain("Approval");
+  const dataTransfer = new DataTransfer();
+  const drag = (element: HTMLButtonElement, type: string) =>
+    act(() => {
+      element.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    });
+  await drag(first!, "dragstart");
+  await drag(second!, "dragover");
+  expect(second!.hasAttribute("data-thread-move-over")).toBe(true);
+  await drag(second!, "drop");
+  expect(folders()[0]!.textContent).toContain("beta");
 });
 
 it("previews six project threads before showing the rest", async () => {

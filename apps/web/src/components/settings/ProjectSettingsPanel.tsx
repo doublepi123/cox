@@ -25,7 +25,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments } from "../../state/environments";
-import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { refreshProjectFaviconUrl } from "../../state/assets";
@@ -189,7 +189,6 @@ function ProjectDetail({
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
-  const threads = useThreadShells();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -248,6 +247,7 @@ function ProjectDetail({
     if (checkProjectAccess(members, t("Failed to remove project"))) return;
     const api = readLocalApi();
     if (!api) return;
+    const threads = readThreadShells();
     const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval({
       members,
       groupMemberCount: group.memberProjects.length,

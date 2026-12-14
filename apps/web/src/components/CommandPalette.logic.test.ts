@@ -151,6 +151,19 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
+  it("reuses a thread's search subject across builds", () => {
+    const threads = [makeThread({ title: "Upgrade to pnpm 12" })];
+    const build = () =>
+      buildThreadActionItems({
+        threads,
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      })[0]?.threadSearch;
+
+    expect(build()).toBe(build());
+  });
+
   it("keeps threads apart when two environments share a thread ID", async () => {
     const local = makeThread();
     const remote = makeThread({ environmentId: EnvironmentId.make("remote-copy") });

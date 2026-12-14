@@ -2,7 +2,8 @@ import type { ClientSettings } from "@t3tools/contracts";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
-  { id: "environment", label: "Environment and worktree", defaultVisible: true },
+  { id: "environment", label: "Environment", defaultVisible: true },
+  { id: "workspace", label: "Local checkout or worktree", defaultVisible: true },
   { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },
   { id: "branch", label: "Branch and pull request", defaultVisible: true },
@@ -53,6 +54,7 @@ type ThreadDetailsItemSettings = Pick<
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
   if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "workspace") return settings.threadDetailsItems.environment ?? true;
   return item.defaultVisible;
 }
 
@@ -74,7 +76,10 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  return item.id === "environment" && rest.workspace === undefined
+    ? { ...next, workspace: settings.threadDetailsItems.environment ?? true }
+    : next;
 }
 
 export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {

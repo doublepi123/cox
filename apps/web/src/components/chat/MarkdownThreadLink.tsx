@@ -14,7 +14,7 @@ import {
   unknownThreadLinkLabel,
 } from "@t3tools/shared/threadLinks";
 
-import { useServerConfigs, useThreadRefs, useThreadShell } from "../../state/entities";
+import { useServerConfigs, useThreadRefs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { UnresolvedChip } from "../contextChipParts";
@@ -29,9 +29,9 @@ export function MarkdownThreadLink(props: {
   const navigate = useNavigate();
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
-  const written = useThreadShell(writtenRef);
+  const written = useQuietThreadShell(writtenRef);
   const decodedRef = candidates[1] ?? null;
-  const decoded = useThreadShell(decodedRef);
+  const decoded = useQuietThreadShell(decodedRef);
   const supportsMetadata =
     useServerConfigs().get(writtenRef.environmentId)?.threadLinkMetadata === true;
   const lookup = useEnvironmentQuery(
@@ -64,7 +64,7 @@ export function MarkdownThreadLink(props: {
         refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
       )
     : null;
-  const remote = useThreadShell(remoteRef);
+  const remote = useQuietThreadShell(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
   if (missing && resolved === null) {
     const unknown = unknownThreadLinkLabel(props.link, props.environmentId);

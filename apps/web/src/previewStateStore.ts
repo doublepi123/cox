@@ -322,21 +322,26 @@ function withoutTabId(tabIds: ReadonlySet<string>, tabId: string): ReadonlySet<s
   next.delete(tabId);
   return next;
 }
-export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): void {
+export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {
+  let fallbackTabId: string | undefined;
   updateThreadPreviewState(ref, (current) => {
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.add(tabId);
+    const next = removeSession(current, tabId);
+    if (current.activeTabId === tabId) fallbackTabId = next.snapshot?.tabId;
     return {
-      ...removeSession(current, tabId),
+      ...next,
       suppressedTabIds,
       closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
+  return fallbackTabId;
 }
 export function cancelPreviewSessionClose(
   ref: ScopedThreadRef,
   snapshot: PreviewSessionSnapshot | null,
   tabId: string,
+  fallbackTabId?: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
     if (current.closingTabIds.has(tabId)) {
@@ -348,17 +353,15 @@ export function cancelPreviewSessionClose(
     if (!snapshot) {
       return { ...current, suppressedTabIds };
     }
-    const recentlySeenUrls =
-      snapshot.navStatus._tag !== "Idle"
-        ? dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url)
-        : current.recentlySeenUrls;
+    const active =
+      current.activeTabId === fallbackTabId ? snapshot : (current.snapshot ?? snapshot);
     return {
       ...current,
-      snapshot,
+      snapshot: active,
       sessions: { ...current.sessions, [snapshot.tabId]: snapshot },
       suppressedTabIds,
-      activeTabId: snapshot.tabId,
-      recentlySeenUrls,
+      activeTabId: active.tabId,
+      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }

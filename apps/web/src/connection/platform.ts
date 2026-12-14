@@ -12,7 +12,6 @@ import {
   mapRemoteEnvironmentError,
 } from "@t3tools/client-runtime/connection";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
-import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -26,13 +25,11 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
-import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 
-let nextObservedRpcRequestId = 0;
 const RECONNECT_EVENT = "cox:connection-retry";
 
 export function requestApplicationReconnect(): void {
@@ -124,6 +121,9 @@ export function subscribeToApplicationWakeups(
   document.addEventListener("visibilitychange", listener);
   document.addEventListener("freeze", listener);
   document.addEventListener("resume", listener);
+  const unsubscribeResume = window.coxDesktop?.onSystemResume?.(() =>
+    listener(new Event("resume")),
+  );
   window.addEventListener("focus", listener);
   window.addEventListener("pageshow", listener);
   window.addEventListener("pagehide", listener);
@@ -133,6 +133,7 @@ export function subscribeToApplicationWakeups(
   return () => {
     document.removeEventListener("visibilitychange", listener);
     document.removeEventListener("freeze", listener);
+    unsubscribeResume?.();
     document.removeEventListener("resume", listener);
     window.removeEventListener("focus", listener);
     window.removeEventListener("pageshow", listener);
@@ -235,23 +236,6 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   }),
 );
 
-const layerRpcRequestObserver = Layer.succeed(
-  EnvironmentRpcRequestObserver,
-  EnvironmentRpcRequestObserver.of({
-    // Every RPC passes through this observer; the request owns its span.
-    observe: Effect.fnUntraced(function* ({ environmentId, environmentLabel, method }) {
-      return yield* Effect.sync(() => {
-        nextObservedRpcRequestId += 1;
-        const requestId = `${environmentId}:${nextObservedRpcRequestId}`;
-        trackRpcRequestSent(requestId, method, `${method} · ${environmentLabel}`);
-        return Effect.sync(() => {
-          acknowledgeRpcRequest(requestId);
-        });
-      });
-    }),
-  }),
-);
-
 export const layer = Layer.mergeAll(
   ConnectionStorage.layer,
   layerConnectivity,
@@ -259,5 +243,4 @@ export const layer = Layer.mergeAll(
   layerCapabilities,
   layerPlatformConnectionSource,
   layerEnvironmentOwnedDataCleanup,
-  layerRpcRequestObserver,
 );

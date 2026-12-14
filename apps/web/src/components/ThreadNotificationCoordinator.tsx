@@ -37,7 +37,6 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
   type ThreadListStatus,
@@ -252,6 +251,7 @@ export function startThreadNotifications(
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
         status === "input" ||
+        status === "action" ||
         status === "request" ||
         status === "approval" ||
         status === "failed" ||
@@ -284,7 +284,9 @@ export function startThreadNotifications(
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          state.raw.latestRunStopRequested === true ||
+          state.raw.latestRunQuiet === true ||
+          !inProjectScope(environmentId, state.thread),
       });
     }
   };

@@ -91,10 +91,12 @@ import {
   useState,
   useMemo,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 
 import {
@@ -339,11 +341,14 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
 const MemoSortableThreadRow = memo(SortableThreadRow);
 
+const IDLE_SORTING_STRATEGY = () => null;
+
 // A new strategy changes SortableContext's value, which re-renders every row. React Compiler can't
 // memoize one built from a rest-spread object, so destructure every prop explicitly.
 function SidebarSortableContext({
   children,
   items,
+  dragging,
   enabled,
   activeOrder,
   settledOrder,
@@ -354,6 +359,7 @@ function SidebarSortableContext({
 }: {
   readonly children: ReactNode;
   readonly items: readonly SidebarListItem[];
+  readonly dragging: boolean;
   readonly enabled: boolean;
   readonly activeOrder: readonly string[] | undefined;
   readonly settledOrder: readonly string[];
@@ -362,17 +368,19 @@ function SidebarSortableContext({
   readonly routeThreadKey: string | null;
   readonly snoozedThreadCount: number;
 }) {
-  const strategy = createSidebarSortingStrategy({
-    items,
-    enabled,
-    boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
-    settledOrder,
-    ...(activeOrder === undefined ? {} : { activeOrder }),
-    settledExpanded,
-    settledVisibleCount,
-    routeThreadKey,
-    snoozedThreadCount,
-  });
+  const strategy = dragging
+    ? createSidebarSortingStrategy({
+        items,
+        enabled,
+        boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
+        settledOrder,
+        ...(activeOrder === undefined ? {} : { activeOrder }),
+        settledExpanded,
+        settledVisibleCount,
+        routeThreadKey,
+        snoozedThreadCount,
+      })
+    : IDLE_SORTING_STRATEGY;
   return (
     <SortableContext items={items.map(sidebarListItemId)} strategy={strategy}>
       {children}
@@ -565,7 +573,10 @@ function useSidebarThreads(input: {
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
-  useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    shelves.listedSettledThreads,
+  );
   const {
     settledCount,
     hiddenSettledCount,
@@ -638,6 +649,7 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
+    olderSettledFailed,
     hiddenSettledCount,
     showMoreSettled: () =>
       setSettledTail((current) => ({
@@ -1036,6 +1048,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useBoringSidebarEnabled();
+  const manualProjectOrder = useClientSettings(
+    (settings) => settings.sidebarProjectSortOrder === "manual",
+  );
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const rowLayout = useMemo(() => resolveSidebarRowLayout(storedRowLayout), [storedRowLayout]);
   const legacySidebarEnabled = useClientSettings((settings) => settings.legacySidebarEnabled);
@@ -1108,6 +1123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly activationY: number | null;
     readonly targetSection: SidebarSection | null;
     readonly contextDrag: boolean;
+    readonly reach: number;
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
@@ -1310,6 +1326,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       openProjectSettings(projectGroup);
     },
   );
+  const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
+  const draggedProject =
+    draggedProjectKey === null
+      ? undefined
+      : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+  const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
+    if (!draggedProject) return;
+    useUiStateStore
+      .getState()
+      .reorderProjects(
+        projectGroups,
+        projectGroups.indexOf(draggedProject),
+        projectGroups.indexOf(target),
+      );
+    setDraggedProjectKey(null);
+  });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     const [entry] = buildSidebarProjectPickerEntries({
@@ -1383,6 +1415,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
+    olderSettledFailed,
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
@@ -1933,13 +1966,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       folderMove !== null ||
       searchResultsListRef.current !== null ||
       pointerOutsideThreadList(point);
-    setDragState((current) =>
-      current === null || current.contextDrag === contextDrag
-        ? current
-        : { ...current, contextDrag },
-    );
+    const scroll = dragScrollRef.current;
+    const updateDragState = () =>
+      setDragState((current) =>
+        current === null || current.contextDrag === contextDrag
+          ? current
+          : { ...current, contextDrag },
+      );
+    if (!contextDrag && scroll?.outside) flushSync(updateDragState);
+    else updateDragState();
     if (!contextDrag) {
-      const scroll = dragScrollRef.current;
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
@@ -2113,11 +2149,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } else {
       dragLabelOffsetRef.current = 0;
     }
+    const firstShelf = list?.querySelector(
+      '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
+    );
+    const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
+    const cardGrowth =
+      activeSection === "settled" || activeSection === "snoozed"
+        ? (list
+            ?.querySelector('[data-testid="sidebar-row-card"]')
+            ?.closest("li")
+            ?.getBoundingClientRect().height ?? 82 * scale) -
+          36 * scale
+        : 0;
+    const hints =
+      Number(
+        activeThreads.length === 0 || (activeSection === "active" && activeThreads.length === 1),
+      ) +
+      Number(
+        renderedSettledThreads.length === 0 ||
+          (activeSection === "settled" && renderedSettledThreads.length === 1),
+      );
     setDragState({
       activeKey,
       activeSection,
       targetSection: activeSection,
       contextDrag: false,
+      reach:
+        2 * labelHeight +
+        hints * (36 * scale + 1) +
+        cardGrowth -
+        (firstShelf ? Number.parseFloat(getComputedStyle(firstShelf).marginTop) : 0) -
+        (viewport && dragScrollRef.current
+          ? Math.max(
+              0,
+              viewport.clientHeight + dragScrollRef.current.labelHeight - viewport.scrollHeight,
+            )
+          : 0),
       occurredAt: new Date().toISOString(),
       activationY:
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
@@ -3310,7 +3377,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarChromeHeader />
       <SidebarContent
         ref={sidebarContentRef}
-        stretch
+        stretch={
+          dragState === null || isContextDrag
+            ? true
+            : dragState.activeSection === "pinned"
+              ? "pinned-drag"
+              : "thread-drag"
+        }
         fixedHeader={
           <SidebarGroup layer="header">
             <SidebarThreadHeader
@@ -3677,6 +3750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               >
                 <SidebarSortableContext
                   items={sidebarListItems}
+                  dragging={dragState !== null}
                   enabled={!isContextDrag}
                   activeOrder={draggedActiveOrder}
                   settledOrder={draggedSettledOrder}
@@ -3693,8 +3767,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
                       dragState !== null &&
-                        "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-30 after:h-px after:content-['']",
+                        !isContextDrag &&
+                        "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-(--sidebar-drag-reach) after:h-px after:content-['']",
                     )}
+                    style={
+                      dragState === null
+                        ? undefined
+                        : ({ "--sidebar-drag-reach": `${dragState.reach}px` } as CSSProperties)
+                    }
                   >
                     {(() => {
                       const renderThreadRow = (
@@ -3851,6 +3931,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 group={folder.group}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
+                                onDragProject={
+                                  manualProjectOrder ? setDraggedProjectKey : undefined
+                                }
+                                draggedProject={draggedProject}
+                                onDropProject={dropProject}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}
@@ -4014,7 +4099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onClick={() => {
                             if (olderSettledShelf.loading) return;
                             olderSettledShelf.retry();
-                            showMoreSettled();
+                            if (!olderSettledFailed) showMoreSettled();
                           }}
                           className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
                         >
@@ -4022,9 +4107,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
                           {olderSettledShelf.loading
                             ? t("Loading")
-                            : olderSettledShelf.failed
-                              ? "Could not load older threads. Retry"
-                              : `Show ${Math.min(hiddenSettledCount, SETTLED_TAIL_PAGE_COUNT)} more`}
+                            : olderSettledFailed
+                              ? t("Could not load older threads. Retry")
+                              : t("Show {count} more", {
+                                  count: Math.min(hiddenSettledCount, SETTLED_TAIL_PAGE_COUNT),
+                                })}
                         </button>
                       </li>
                     ) : null}

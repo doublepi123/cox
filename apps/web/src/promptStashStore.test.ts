@@ -141,34 +141,45 @@ describe("promptStashStore", () => {
 
   it("takeEntry returns images and drop metadata finalized after a menu snapshot", () => {
     const store = usePromptStashStore.getState();
-    store.stashEntry({ ...makeEntry({ id: "pending-restore" }), pendingImageCount: 1 });
+    const kept = "![shot.png](t3-context://v1/image/image_img-finalized)";
+    const dropped = "![shot.png](t3-context://v1/image/image_img-dropped)";
+    const unreadable = "![unreadable.png](t3-context://v1/image/image_img-unreadable)";
+    store.stashEntry({
+      ...makeEntry({
+        id: "pending-restore",
+        prompt: `Compare ${kept} ${dropped} ${unreadable} here`,
+      }),
+      pendingImageCount: 3,
+    });
     const menuSnapshot = usePromptStashStore.getState().entries[0];
     expect(menuSnapshot?.attachments).toEqual([]);
 
     store.finalizeEntryImages("pending-restore", {
+      sourceImageIds: ["img-finalized", "img-dropped", "img-unreadable"],
       attachments: [
         {
           id: "img-finalized",
-          name: "finalized.webp",
-          mimeType: "image/webp",
+          name: "shot.png",
+          mimeType: "image/png",
           sizeBytes: 12,
-          dataUrl: "data:image/webp;base64,BBBB",
+          dataUrl: "data:image/png;base64,BBBB",
         },
       ],
-      droppedImageNames: ["too-large.png"],
+      droppedImageNames: ["shot.png"],
       unreadableImageNames: ["unreadable.png"],
     });
 
     const { entry: taken } = store.takeEntry("pending-restore");
     expect(taken).not.toBe(menuSnapshot);
     expect(taken).toMatchObject({
+      prompt: `Compare ${kept} here`,
       attachments: [
         {
           id: "img-finalized",
-          name: "finalized.webp",
+          name: "shot.png",
         },
       ],
-      droppedImageNames: ["too-large.png"],
+      droppedImageNames: ["shot.png"],
       unreadableImageNames: ["unreadable.png"],
       pendingImageCount: 0,
     });
@@ -192,6 +203,7 @@ describe("promptStashStore", () => {
       }),
     );
     store.finalizeEntryImages("with-file", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],
@@ -206,6 +218,7 @@ describe("promptStashStore", () => {
     store.takeEntry("racing");
 
     const { attached } = store.finalizeEntryImages("racing", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],
@@ -323,7 +336,12 @@ it("preserves finalized stash images and concurrent changes across tabs", async 
       staleStore.getState().entries.find(({ id }) => id === "encoding")?.pendingImageCount,
     ).toBe(0);
     const { attachments } = makeEntry({ id: "encoding", attachmentChars: 12 });
-    const images = { attachments, droppedImageNames: [], unreadableImageNames: [] };
+    const images = {
+      sourceImageIds: attachments.map((image) => image.id),
+      attachments,
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    };
     expect(owner.finalizeEntryImages("removed", images).attached).toBe(false);
     expect(owner.finalizeEntryImages("encoding", images).durable).toBe(true);
     stale.stashEntry(makeEntry({ id: "second" }));

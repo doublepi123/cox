@@ -24,7 +24,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
     state.error
       ? [{ environmentId: EnvironmentId.make("other"), threadId: ThreadId.make("same-id") }]
       : [],
-  useThreadShell: (ref) =>
+  useQuietThreadShell: (ref) =>
     ref && ref.threadId === state.shellId && (!state.error || ref.environmentId === "other")
       ? makeThreadFixture({
           id: ref.threadId,

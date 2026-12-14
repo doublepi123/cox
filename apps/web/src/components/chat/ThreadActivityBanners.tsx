@@ -19,7 +19,6 @@ import {
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronDownIcon,
@@ -34,10 +33,11 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Fragment } from "react";
-import { useTranslation } from "../../i18n";
+import { useTranslation, translateCurrent } from "../../i18n";
 import { useIsCompactPhoneViewport } from "../../mobile/mobileShellBridge";
-import { tickTextContent } from "~/lib/tickTextContent";
+import { tickLiveDuration } from "~/lib/tickTextContent";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { UserRoundCheckIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
@@ -331,13 +331,7 @@ export function runStopNowItem(input: {
       : undefined,
     actions: (
       <>
-        <span
-          ref={tickTextContent(
-            (nowMs) => formatDuration(Math.max(1_000, nowMs - requestedAtMs)),
-            true,
-          )}
-          className="tabular-nums"
-        />
+        <span ref={tickLiveDuration(requestedAtMs)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
             {input.forceStopping ? "Force stopping..." : "Force stop"}
@@ -348,8 +342,22 @@ export function runStopNowItem(input: {
   };
 }
 
-/** Background commands and subagents, for the end of the timeline. */
-export function backgroundWorkNowItem(input: {
+export function backgroundWorkNowItems(input: BackgroundWorkNowInput): {
+  readonly userAction: ThreadNowItem | null;
+  readonly background: ThreadNowItem | null;
+} {
+  const forUser = input.tasks.filter((task) => task.needsUserAction === true);
+  const background = input.tasks.filter((task) => task.needsUserAction !== true);
+  return {
+    userAction: backgroundWorkNowItem(
+      { ...input, tasks: forUser, showStop: background.length === 0 },
+      true,
+    ),
+    background: backgroundWorkNowItem({ ...input, tasks: background, showStop: true }, false),
+  };
+}
+
+interface BackgroundWorkNowInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
@@ -362,7 +370,12 @@ export function backgroundWorkNowItem(input: {
     environmentId?: EnvironmentId,
     intent?: SideThreadOpenIntent,
   ) => void;
-}): ThreadNowItem | null {
+}
+
+function backgroundWorkNowItem(
+  input: BackgroundWorkNowInput & { readonly showStop: boolean },
+  forUser: boolean,
+): ThreadNowItem | null {
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(input.tasks);
   if (presentation === null) return null;
@@ -389,9 +402,17 @@ export function backgroundWorkNowItem(input: {
   const onlyThreadId = only?.childThreadId;
   const startedAtMs = only?.startedAtMs ?? null;
   return {
-    id: `background-work:${input.threadId}`,
-    icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
-    title: only ? (
+    id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
+    icon: forUser ? (
+      <UserRoundCheckIcon className="text-info-foreground" />
+    ) : rows.every(isCommand) ? (
+      <TerminalIcon />
+    ) : (
+      <CircleDashedIcon />
+    ),
+    title: forUser ? (
+      translateCurrent("Waiting on you")
+    ) : only ? (
       <>
         {verb}{" "}
         <span
@@ -405,7 +426,9 @@ export function backgroundWorkNowItem(input: {
     ) : (
       presentation.title
     ),
-    description: only ? (
+    description: forUser ? (
+      rows.map((row) => row.task.label).join(", ")
+    ) : only ? (
       only.activity
     ) : newest ? (
       `${newest.task.label}: ${newest.activity}`
@@ -417,13 +440,7 @@ export function backgroundWorkNowItem(input: {
     actions: (
       <>
         {startedAtMs === null ? null : (
-          <span
-            ref={tickTextContent(
-              (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs)),
-              true,
-            )}
-            className="tabular-nums"
-          />
+          <span ref={tickLiveDuration(startedAtMs)} className="tabular-nums" />
         )}
         <BackgroundWorkDetails
           environmentId={input.environmentId}
@@ -431,7 +448,7 @@ export function backgroundWorkNowItem(input: {
           tasks={input.tasks}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
-          lineLabel={only?.task.label}
+          lineLabel={forUser ? undefined : only?.task.label}
         />
         {onlyThreadId === undefined ? null : (
           <InlineButton
@@ -447,9 +464,11 @@ export function backgroundWorkNowItem(input: {
             Open
           </InlineButton>
         )}
-        <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-          {input.stopping ? "Stopping..." : "Stop"}
-        </InlineButton>
+        {input.showStop ? (
+          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
+            {input.stopping ? "Stopping..." : "Stop"}
+          </InlineButton>
+        ) : null}
       </>
     ),
   };

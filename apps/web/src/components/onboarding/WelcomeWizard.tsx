@@ -108,10 +108,12 @@ export function WelcomeWizard({
   onDone,
   resumeEnvironmentId,
   initialStep = "agents",
+  onCancel,
 }: {
   readonly localAvailable: boolean;
   readonly resumeEnvironmentId?: EnvironmentId | undefined;
   readonly initialStep?: WizardStep;
+  readonly onCancel?: (() => void) | undefined;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -192,7 +194,12 @@ export function WelcomeWizard({
       disablePointerDismissal
       onOpenChange={(_, event) => {
         event.cancel();
-        if (event.reason === "close-press" && !isImporting) void finish();
+        if (isImporting) return;
+        if (onCancel && (event.reason === "escape-key" || event.reason === "close-press")) {
+          onCancel();
+          return;
+        }
+        if (event.reason === "close-press") void finish();
       }}
     >
       <WizardPopup size="wide" bottomStickOnMobile={false} initialFocus={true}>
@@ -204,15 +211,21 @@ export function WelcomeWizard({
             </div>
           }
         >
-          <WizardSteps
-            steps={ONBOARDING_STAGES.map((label) => t(label))}
-            currentStep={stageIndex}
-            isStepDisabled={(index) => isImporting || index >= stageIndex}
-            onStepChange={(index) => {
-              if (isImporting || index > stageIndex) return;
-              setStep(index === 0 ? "agents" : "import");
-            }}
-          />
+          {onCancel ? (
+            <Button variant="outline" size="sm" disabled={isImporting} onClick={onCancel}>
+              {t("Back")}
+            </Button>
+          ) : (
+            <WizardSteps
+              steps={ONBOARDING_STAGES.map((label) => t(label))}
+              currentStep={stageIndex}
+              isStepDisabled={(index) => isImporting || index >= stageIndex}
+              onStepChange={(index) => {
+                if (isImporting || index > stageIndex) return;
+                setStep(index === 0 ? "agents" : "import");
+              }}
+            />
+          )}
         </WizardHeader>
 
         <WizardPanel holdHeight={isLoadingProjects}>

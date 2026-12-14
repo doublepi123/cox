@@ -302,17 +302,16 @@ export function buildThreadActionMenuItems(
           { id: "omo-history-export" as const, label: "Export HTML", icon: "download" },
         ]
       : []),
+    { id: "copy-thread", label: "Copy link", icon: "message-square", separatorBefore: true },
     {
       id: "copy",
-      label: "Copy",
+      label: "Copy other",
       icon: "copy",
-      separatorBefore: true,
       children: [
         { id: "copy-path", label: "Path", icon: "folder" },
         ...(state.branch
           ? [{ id: "copy-branch" as const, label: "Branch", icon: "git-branch" }]
           : []),
-        { id: "copy-thread", label: "Thread", icon: "message-square" },
         { id: "copy-thread-id", label: "Thread ID", icon: "hash" },
       ],
     },
@@ -362,7 +361,7 @@ export function buildThreadActionMenuItems(
   const children = enabled.filter((item) => organize.has(item.id));
   const compact = enabled.filter((item) => !organize.has(item.id));
   compact.splice(
-    compact.findIndex((item) => item.id === "copy"),
+    compact.findIndex((item) => item.id === "copy-thread"),
     0,
     ...(children.length > 1
       ? [{ id: "organize" as const, label: "Organize", icon: "folder", children }]

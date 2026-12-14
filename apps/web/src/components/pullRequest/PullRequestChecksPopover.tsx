@@ -140,6 +140,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  label,
   className,
   render,
 }: {
@@ -150,6 +151,7 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   variant?: "icon" | "count";
+  label?: React.ReactNode;
   className?: string;
   render?: React.ReactElement;
 }) {
@@ -162,9 +164,11 @@ export function PullRequestChecksPopover({
       <PopoverTrigger
         nativeButton={variant === "count"}
         aria-label={
-          variant === "count"
+          variant !== "icon"
             ? `Open checks: ${summary ?? presentation.label}`
-            : `Checks: ${presentation.label}`
+            : label === undefined
+              ? `Checks: ${presentation.label}`
+              : undefined
         }
         render={
           variant === "count" ? (
@@ -173,13 +177,29 @@ export function PullRequestChecksPopover({
             <span
               role="button"
               tabIndex={0}
-              className={cn("inline-flex shrink-0 cursor-pointer items-center", className)}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center",
+                label !== undefined && "min-w-0 shrink gap-1",
+                className,
+              )}
             />
           )
         }
         onClick={(event) => event.stopPropagation()}
       >
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
+        <presentation.Icon
+          aria-hidden
+          className={cn(
+            label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
+            presentation.toneClassName,
+          )}
+        />
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">Checks: {presentation.label}</span>
+          </>
+        ) : null}
         {variant === "count" && countLabel !== null ? (
           <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}

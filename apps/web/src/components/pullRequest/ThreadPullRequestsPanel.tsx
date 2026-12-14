@@ -38,7 +38,7 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
-import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
 import {
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
@@ -411,7 +411,7 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { t } = useTranslation();
-  const thread = useThreadShell(threadRef);
+  const thread = useQuietThreadShell(threadRef);
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const rawLinks = thread?.pullRequests ?? [];
@@ -516,13 +516,13 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           className="min-h-0 flex-1 overscroll-contain p-1.5"
         />
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
-          <span>
-            {openCount} open · {linkCount} linked
+          <span className="flex min-w-0 flex-wrap gap-x-2">
+            <span>{linkCount} linked</span>
+            <span>{openCount} open</span>
             {lastSynced ? (
-              <>
-                {" · synced "}
-                <RelativeTime timestamp={lastSynced} />
-              </>
+              <span>
+                synced <RelativeTime timestamp={lastSynced} />
+              </span>
             ) : null}
           </span>
           <Button size="xs" variant="ghost" onClick={openLinkDialog}>

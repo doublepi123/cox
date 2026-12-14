@@ -13,7 +13,11 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
+import {
+  useAssetUrlRefresh,
+  useAssetUrlState,
+  useShownImageAssetUrlState,
+} from "../../assets/assetUrls";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
@@ -453,7 +457,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const resource = props.resource;
-  const assetUrl = useAssetUrlState(
+  const liveAssetUrl = useAssetUrlState(
     props.environmentId,
     props.pending ? null : resource,
     props.workspaceMutationId !== undefined &&
@@ -464,6 +468,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       ? props.workspaceMutationId
       : undefined,
   );
+  const shownAssetUrl = useShownImageAssetUrlState(props.environmentId, resource, liveAssetUrl);
+  const assetUrl = props.kind === "video" ? liveAssetUrl : shownAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const fallbackSrc = assetUrl._tag === "Failure" ? props.fallbackSrc : undefined;
   const missingFileAccess =

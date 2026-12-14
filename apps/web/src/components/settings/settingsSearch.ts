@@ -1148,6 +1148,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "open-threads-at-last-user-message",
+    title: "Open threads at your last message",
+    to: "/settings/threads",
+    searchTerms: ["open last prompt reply position scroll history"],
+  },
+  {
     id: "side-thread-open-target",
     title: "Open subagents and side chats",
     to: "/settings/threads",

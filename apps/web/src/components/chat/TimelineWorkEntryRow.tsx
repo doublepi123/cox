@@ -9,10 +9,8 @@ import { useTranslation } from "../../i18n";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
-  getQuestionAnswerPreview,
-  getQuestionAnswerText,
+  getQuestionAnswerHistory,
   getQuestionTextPreview,
-  hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -57,7 +55,7 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import {
   threadReadLabelPrefix,
@@ -95,7 +93,7 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const target = threadReadTarget(entry.structuredPayload, environmentId);
-  const shell = useThreadShell(target?.ref ?? null);
+  const shell = useQuietThreadShell(target?.ref ?? null);
   const title = threadReadTargetTitle(shell) ?? target?.title;
   return target && title ? { ...target.ref, title } : null;
 }
@@ -483,10 +481,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         (questionHeading || displayLabel || workEntryDisplayLabel(workEntry, workspaceRoot)));
   const payload = workEntry.structuredPayload;
   const questions = userInputRequestQuestions(workEntry.structuredPayload);
-  const answerPreview =
-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer, questions)
-      ? getQuestionAnswerPreview(workEntry.questionAnswer, questions)
-      : null;
+  const answerPreview = workEntry.questionAnswer
+    ? getQuestionAnswerHistory(workEntry.questionAnswer, questions, () => t("None selected"))
+        .preview
+    : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const skill =
     payload?.type === "dynamic_tool"
@@ -663,11 +661,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  !expanded &&
-                    workEntry.questionAnswer &&
-                    hasQuestionAnswer(workEntry.questionAnswer, questions)
-                    ? "text-foreground"
-                    : "text-muted-foreground",
+                  expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
                 {answerPreview}
@@ -822,6 +816,8 @@ function QuestionAnswerHistory({
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { t } = useTranslation();
+  const { entries } = getQuestionAnswerHistory(answer, questions, () => t("None selected"));
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
@@ -830,29 +826,17 @@ function QuestionAnswerHistory({
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {[
-        ...new Set([
-          ...Object.keys(answer.questionTextById ?? {}),
-          ...Object.keys(answer.answers),
-          ...Object.keys(answer.attachmentsByQuestionId),
-        ]),
-      ].map((questionId) => {
-        const answerText = getQuestionAnswerText(
-          answer.answers[questionId],
-          questions?.find((question) => question.id === questionId),
-        );
+      {entries.map((entry) => {
         return (
-          <div key={questionId} className="space-y-1">
-            {answer.questionTextById?.[questionId] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[questionId]}
-              </p>
+          <div key={entry.id} className="space-y-1">
+            {entry.question ? (
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.question}</p>
             ) : null}
-            {answerText ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
+            {entry.text ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+              {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a

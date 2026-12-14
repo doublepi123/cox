@@ -7,6 +7,7 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   secretRequestReference,
@@ -49,6 +50,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
@@ -220,6 +222,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
+  const privacyNote = secretRequestPrivacyNote(item);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -252,21 +255,52 @@ function PendingSecretRequestForm(props: {
       // moves focus back off the input. A click that ends a text selection
       // leaves it alone so the reason can still be copied.
       onClick={(event) => {
-        if (!(event.target instanceof Element)) return;
+        if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target))
+          return;
         if (event.target.closest("input, button, a")) return;
         if (window.getSelection()?.isCollapsed === false) return;
         const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
         document.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
+        <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p className="text-sm font-medium text-foreground">{item.label}</p>
+          <p className="flex-1 truncate text-sm font-medium text-foreground">{item.label}</p>
         ) : (
-          <label htmlFor={inputId(0)} className="text-sm font-medium text-foreground">
+          <label
+            htmlFor={inputId(0)}
+            className="flex-1 truncate text-sm font-medium text-foreground"
+          >
             {item.label}
           </label>
         )}
+        <span id={privacyId} className="sr-only">
+          {privacyNote}
+        </span>
+        <Popover>
+          <span className="-mx-1 max-w-3/5">
+            <PopoverTrigger type="button" openOnHover aria-describedby={privacyId}>
+              <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
+                <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">{secretRequestPrivacyLabel(item)}</span>
+              </span>
+            </PopoverTrigger>
+          </span>
+          <PopoverPopup
+            aria-label={item.label}
+            side="top"
+            align="end"
+            width="sm"
+            padding="compact"
+            touchBackdrop
+          >
+            <p className="text-sm font-medium wrap-anywhere">{item.label}</p>
+            <p className="text-xs text-muted-foreground">{privacyNote}</p>
+          </PopoverPopup>
+        </Popover>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
         {item.reason.trim() || reason.link ? (
           <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
             {reason.before}
@@ -324,13 +358,6 @@ function PendingSecretRequestForm(props: {
         </p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <p
-          id={privacyId}
-          className="flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-          {secretRequestPrivacyNote(item)}
-        </p>
         <div className="ms-auto flex shrink-0 items-center gap-2">
           <Button
             type="button"

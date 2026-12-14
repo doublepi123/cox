@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
-import { useProject, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useProject, useServerConfigs, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { textDirection } from "~/textDirection";
@@ -22,7 +22,7 @@ export function ThreadContextChip(props: {
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { environmentId, threadId } = props.record;
-  const shell = useThreadShell({ environmentId, threadId });
+  const shell = useQuietThreadShell({ environmentId, threadId });
   const supportsMetadata = useServerConfigs().get(environmentId)?.threadLinkMetadata === true;
   const lookup = useEnvironmentQuery(
     shell === null && props.projectId === undefined && supportsMetadata

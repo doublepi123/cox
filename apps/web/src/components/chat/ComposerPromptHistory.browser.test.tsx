@@ -132,7 +132,7 @@ function PromptHistoryFixture({ store }: { readonly store: { current: HistorySto
       composerFilesRef={composerFilesRef}
       composerTerminalContextsRef={composerTerminalContextsRef}
       composerRef={composerRef}
-      onPageScrollKeyDown={() => {}}
+      onPageScrollKeyDown={() => false}
       onPageScrollKeyUp={() => {}}
       onPageScrollRelease={() => {}}
       editingQueuedAttachments={null}

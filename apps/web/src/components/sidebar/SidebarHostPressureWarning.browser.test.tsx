@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
@@ -74,27 +75,42 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
   );
 }
 
+function Warning() {
+  return (
+    <SidebarProvider>
+      <SidebarMenu>
+        <SidebarHostPressureWarning />
+      </SidebarMenu>
+    </SidebarProvider>
+  );
+}
+
 describe("SidebarHostPressureWarning", () => {
   it("names the machine when only one of several is strained", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<Warning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("cups is low on memory");
+    const trigger = screen.getByRole("button", { name: "cups is low on memory" });
+    expect(trigger.element().textContent).toBe("");
+    await trigger.click();
+    await expect
+      .element(page.getByRole("heading", { name: "cups is low on memory" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Dismiss notice" })).toBeVisible();
   });
 
-  it("reveals a truncated warning on hover and opens its details on click", async () => {
+  it("reveals a long warning on hover and opens its details on click", async () => {
     const label = "Build MacBook Pro for the integration team";
     const warning = `${label} is overloaded`;
     setup({ [label]: { cpu: "severe" }, spare: {} });
     await using screen = await render(
       <SharedTooltipProvider>
         <div className="w-44">
-          <SidebarHostPressureWarning />
+          <Warning />
         </div>
       </SharedTooltipProvider>,
     );
-    const title = screen.getByText(warning, { exact: true }).element();
-    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+    expect(screen.container.textContent).not.toContain(warning);
 
     const trigger = screen.getByRole("button", { name: warning });
     await userEvent.hover(trigger);
@@ -110,10 +126,10 @@ describe("SidebarHostPressureWarning", () => {
 
   it("collapses strained machines into one notice listing each", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" }, vps: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<Warning />);
     const pills = screen.container.querySelectorAll<HTMLButtonElement>("[data-host-pressure]");
     expect(pills).toHaveLength(1);
-    expect(pills[0]!.textContent).toBe("Memory is slowing agents on 2 machines");
+    expect(pills[0]!.getAttribute("aria-label")).toBe("2 machines are low on memory");
 
     await act(() => pills[0]!.click());
     await vi.waitFor(() => {
@@ -126,13 +142,15 @@ describe("SidebarHostPressureWarning", () => {
 
   it("falls back to a generic title when machines are strained differently", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { disk: "severe", diskFreeBytes: 1_000_000 } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("2 machines need attention");
+    await using screen = await render(<Warning />);
+    await expect
+      .element(screen.getByRole("button", { name: "2 machines need attention" }))
+      .toBeVisible();
   });
 
   it("names overload once when a machine is short on both CPU and I/O", async () => {
     setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<Warning />);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );
@@ -148,24 +166,38 @@ describe("SidebarHostPressureWarning", () => {
     expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
   });
 
+  it("shows local agent usage when macOS reports memory pressure", async () => {
+    setup({ mac: { memory: "elevated", macOSMemory: { since: 1000, agentBytes: 6_000_000_000 } } });
+    await using screen = await render(<Warning />);
+    await screen.getByRole("button", { name: "mac is low on memory" }).click();
+    await expect
+      .element(
+        page.getByText(/Local agents and their tools use about .*macOS can include this in Cox/),
+      )
+      .toBeVisible();
+  });
+
   it("dismisses the active warning without hiding a new episode", async () => {
     using _dismissals = {
       [Symbol.dispose]: () => localStorage.removeItem("cox:host-pressure-dismissals"),
     };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    const dismissal = screen.getByRole("button", { name: "Dismiss notice" });
+    await using screen = await render(<Warning />);
+    await screen.getByRole("button", { name: "cups is overloaded" }).click();
+    const dismissal = page.getByRole("button", { name: "Until it clears" });
     await userEvent.click(dismissal);
     expect(screen.container.querySelector("[data-host-pressure]")).toBeNull();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
-    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
+    await screen.rerender(<Warning key="returned" />);
     await expect.element(screen.getByRole("button", { name: "cups is overloaded" })).toBeVisible();
   });
 
   it("leaves out a disconnected machine's last reading", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    await using screen = await render(<Warning />);
+    await expect
+      .element(screen.getByRole("button", { name: "cups is low on memory" }))
+      .toBeVisible();
   });
 });

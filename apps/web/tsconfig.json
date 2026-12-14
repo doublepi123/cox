@@ -35,6 +35,7 @@
     "test",
     "scripts/answerImageResources.ts",
     "scripts/verify-built-boot.ts",
+    "scripts/verify-eager-chunks.ts",
     "scripts/warm-dep-cache.ts",
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",

@@ -10,6 +10,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useNavigate } from "@tanstack/react-router";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -96,8 +97,8 @@ export function V2LifecycleRow(props: {
         <TimelineSystemDivider
           label={t("Run interrupted")}
           detail={runStopReasonDetail(item.message, t)}
-          icon={CircleStopIcon}
           wrapDetail
+          icon={CircleStopIcon}
         />
         {props.onRetryWorkspacePreparation ? (
           <div className="flex justify-center pb-2">
@@ -623,15 +624,19 @@ export function FreshSessionRow() {
   return <TimelineSystemDivider label="New session" icon={EraserIcon} />;
 }
 
+const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
+
 /** A same-harness model or effort change. Shows only what changed. */
-export function ModelSwitchRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly modelSwitch: OrchestrationV2ModelSwitch;
-}) {
+export function useModelSwitchNote(
+  environmentId: EnvironmentId,
+  modelSwitch: OrchestrationV2ModelSwitch | undefined,
+) {
   const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
-    EMPTY_SERVER_PROVIDERS;
-  const change = resolveModelSwitchChange(props.modelSwitch, providers);
+    useAtomValue(
+      modelSwitch ? serverEnvironment.providersValueAtom(environmentId) : noSwitchProviders,
+    ) ?? EMPTY_SERVER_PROVIDERS;
+  if (!modelSwitch) return null;
+  const change = resolveModelSwitchChange(modelSwitch, providers);
   if (change === null) return null;
   const describe = (selection: ModelSelection, effort: string | undefined) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -639,11 +644,10 @@ export function ModelSwitchRow(props: {
     const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
-  const { from, to } = props.modelSwitch;
+  const { from, to } = modelSwitch;
+  const label = `${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`;
   return (
-    <TimelineSystemDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    />
+    <span className="min-w-0 text-end text-xs text-muted-foreground wrap-break-word">{label}</span>
   );
 }
 
@@ -662,10 +666,10 @@ export function HandoffRow(props: {
     <TimelineSystemDivider
       label={props.pending ? "Context handoff pending" : "Context handoff"}
       icon={ArrowRightLeftIcon}
-      showDetailSeparator={false}
+      centerDetail
       tone={props.failed ? "danger" : "neutral"}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
           {fromEndpoints.map((endpoint, index) => (
             <span
               key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
@@ -683,10 +687,12 @@ export function HandoffRow(props: {
               ) : null}
             </span>
           ))}
-          {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : null}
-          <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {fromEndpoints.length > 0 ? (
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            ) : null}
+            <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          </span>
         </span>
       }
     />

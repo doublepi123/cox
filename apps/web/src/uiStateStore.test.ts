@@ -82,15 +82,34 @@ describe("uiStateStore pure functions", () => {
   });
 
   it("moves grouped project members together", () => {
-    const keyALocal = "env-local:proj-a";
-    const keyARemote = "env-remote:proj-a";
-    const keyB = "env-local:proj-b";
-    const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
+    const group = (workspaceRoot: string, ...environments: string[]) => ({
+      memberProjects: environments.map((env) => ({
+        physicalProjectKey: `${env}:${workspaceRoot}`,
+        workspaceRoot,
+      })),
+    });
+    const groups = [group("a", "local", "remote"), group("b", "local"), group("c", "local")];
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
+    const next = reorderProjects(makeUiState(), groups, 0, 2);
 
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(next.projectOrder).toEqual(["local:b", "local:c", "local:a", "remote:a"]);
+    const saved = makeUiState({
+      projectOrder: [
+        legacyProjectCwdPreferenceKey("b"),
+        "offline:x",
+        "local:c",
+        "local:a",
+        "remote:a",
+      ],
+    });
+    expect(reorderProjects(saved, groups, 2, 0).projectOrder).toEqual([
+      "local:c",
+      "offline:x",
+      "local:a",
+      "remote:a",
+      "local:b",
+    ]);
+    expect(reorderProjects(saved, groups, 1, 1)).toBe(saved);
   });
 });
 

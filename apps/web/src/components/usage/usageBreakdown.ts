@@ -1,6 +1,7 @@
 import type { UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
+  splitOutputTokens,
   type CategoryCost,
   type ModelTotals,
   type SpeedCost,
@@ -78,14 +79,18 @@ export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
   ];
 }
 
-export function tokenTypeSegments(
-  tokens: Omit<UsageTokenTotals, "reasoningTokens">,
-): readonly ShareSegment[] {
+export function tokenTypeSegments(tokens: UsageTokenTotals): readonly ShareSegment[] {
+  const { thinking, otherOutput } = splitOutputTokens(tokens);
   return [
     { label: "Token input", value: tokens.uncachedInputTokens, color: TYPE_COLORS.input },
     { label: "Cache read", value: tokens.cachedInputTokens, color: TYPE_COLORS.cacheRead },
     { label: "Cache write", value: tokens.cacheCreationTokens, color: TYPE_COLORS.cacheWrite },
-    { label: "Output", value: tokens.outputTokens, color: TYPE_COLORS.output },
+    { label: "Thinking", value: thinking, color: TYPE_COLORS.other },
+    {
+      label: thinking > 0 ? "Other output" : "Output",
+      value: otherOutput,
+      color: TYPE_COLORS.output,
+    },
   ];
 }
 

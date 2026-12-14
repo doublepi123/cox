@@ -71,3 +71,17 @@ it("mounts archived thread rows near the viewport as the list scrolls", async ()
   await expect.element(last, { timeout: 3000 }).toBeVisible();
   await expect.element(first, { timeout: 3000 }).not.toBeInTheDocument();
 });
+
+it("finds a thread outside the mounted archive window and clears the filter", async () => {
+  await using screen = await render(<ArchivedThreadsPanel />);
+  const search = screen.getByRole("searchbox", { name: "Search archived threads" });
+  await search.fill("0000");
+  await expect.element(screen.getByText("Archived thread 0000", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("Archived thread 0999", { exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("absent-thread");
+  await expect.element(screen.getByText("No matching archived threads")).toBeVisible();
+  await screen.getByRole("button", { name: "Clear search" }).click();
+  await expect.element(screen.getByText("Archived thread 0999", { exact: true })).toBeVisible();
+});

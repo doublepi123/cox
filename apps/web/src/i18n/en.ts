@@ -1,4 +1,60 @@
 export const en = {
+  "Couldn't save. Try again.": "Couldn't save. Try again.",
+  "Labs features may change, break, or disappear in any update. Some can affect your threads and machines.":
+    "Labs features may change, break, or disappear in any update. Some can affect your threads and machines.",
+  "Enable only the features you want to try. You can turn them off here later.":
+    "Enable only the features you want to try. You can turn them off here later.",
+  "Labs features are not stable": "Labs features are not stable",
+  "Go back": "Go back",
+  "I understand": "I understand",
+  "Opening threads": "Opening threads",
+  "Show your last message at the top with the reply below it, instead of jumping to the end.":
+    "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "Reset open threads at your last message to default":
+    "Reset open threads at your last message to default",
+  "Open threads at your last message": "Open threads at your last message",
+  "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.":
+    "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.",
+  "Search archived threads": "Search archived threads",
+  "Clear search": "Clear search",
+  "No matching archived threads": "No matching archived threads",
+  Delivery: "Delivery",
+  "Steer or start": "Steer or start",
+  "Waits for the current turn to finish, then starts a new turn.":
+    "Waits for the current turn to finish, then starts a new turn.",
+  "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.":
+    "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "Waiting on you": "Waiting on you",
+  "Close right panel": "Close right panel",
+  Stack: "Stack",
+  "Close image preview": "Close image preview",
+  "Close video preview": "Close video preview",
+  "Local checkout or worktree": "Local checkout or worktree",
+  "Copy other": "Copy other",
+  "Copy thread link": "Copy thread link",
+  "Turn off boring sidebar": "Turn off boring sidebar",
+  "Turn on boring sidebar": "Turn on boring sidebar",
+  "Woke from snooze": "Woke from snooze",
+  "Could not load older threads. Retry": "Could not load older threads. Retry",
+  Approval: "Approval",
+  Request: "Request",
+  Limited: "Limited",
+  Goal: "Goal",
+  "Low on memory": "Low on memory",
+  "{name} is low on memory": "{name} is low on memory",
+  "{count} machines are low on memory": "{count} machines are low on memory",
+  "Force stop": "Force stop",
+  "Force stopping...": "Force stopping...",
+  "macOS can include local agents and their tools in Cox’s memory total.":
+    "macOS can include local agents and their tools in Cox’s memory total.",
+  "Local agents and their tools use about {usage}. macOS can include this in Cox’s memory total.":
+    "Local agents and their tools use about {usage}. macOS can include this in Cox’s memory total.",
+  "Create an API token": "Create an API token",
+  "Reaches every repository your Atlassian account can.":
+    "Reaches every repository your Atlassian account can.",
+  "Other output": "Other output",
+  "This setting no longer exists in the Cox version this environment runs.":
+    "This setting no longer exists in the Cox version this environment runs.",
   "Stashed thread mentions belong to another environment":
     "Stashed thread mentions belong to another environment",
   "Restore this prompt in an environment that can read those threads.":

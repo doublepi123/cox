@@ -203,8 +203,10 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
     (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
     !event.shiftKey &&
     !event.altKey &&
-    event.target instanceof Node &&
-    event.currentTarget.contains(event.target)
+    event.target !== null &&
+    typeof event.target === "object" &&
+    "nodeType" in event.target &&
+    event.currentTarget.contains(event.target as Node)
   );
 }
 
@@ -220,5 +222,5 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
     return;
   }
   event.preventDefault();
-  window.getSelection()?.selectAllChildren(event.currentTarget);
+  event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(event.currentTarget);
 }

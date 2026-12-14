@@ -1,6 +1,7 @@
 import { useTranslation } from "../i18n";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -19,6 +20,12 @@ import {
   useThreadShells,
 } from "../state/entities";
 
+import { useDeadlinePassed } from "../hooks/useDeadline";
+import { useConnectedEnvironmentIds, usePrimaryEnvironment } from "../state/environments";
+import { useEnvironmentShellHasSnapshot } from "../state/shell";
+
+const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
+
 function ChatIndexRouteView() {
   return <IndexDraftLanding />;
 }
@@ -26,18 +33,34 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const primary = usePrimaryEnvironment();
+  const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
+  const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
+  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const phase = primary?.connection.phase ?? "available";
+  const starting = phase === "available" || phase === "connecting";
+  const waitingForPrimary =
+    !bootstrapped && !primaryHasSnapshot && (starting || phase === "connected");
+  const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+
+  const recentProjects = sortScopedProjectsForSidebar(
+    projects.filter((project) => project.archivedAt == null),
+    threads,
+    "updated_at",
+  );
+  const availableProject = recentProjects.find(
+    (project) =>
+      connected.includes(project.environmentId) ||
+      (starting && project.environmentId === primary?.environmentId),
+  );
   const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
   const attempt = startState.retryRequest;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {

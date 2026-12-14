@@ -347,7 +347,8 @@ html[data-cox-desktop="macos"] [data-mobile="true"] [data-workspace-titlebar] {
   padding-inline-start: var(--workspace-controls-left);
 }
 
-html[data-cox-desktop] :is([data-workspace-titlebar], [data-chat-header]) {
+html[data-cox-desktop]
+  :is([data-workspace-titlebar], [data-chat-header], [data-sidebar-footer-drag]) {
   -webkit-app-region: drag;
 }
 
@@ -356,9 +357,13 @@ html[data-cox-desktop="windows"] [data-chat-header] {
 }
 
 html[data-cox-desktop]
-  :is([data-workspace-titlebar], [data-chat-header])
+  :is([data-workspace-titlebar], [data-chat-header], [data-sidebar-footer-drag])
   :is(button, a, input, select, textarea, [role="button"], [contenteditable="true"]) {
   -webkit-app-region: no-drag;
+}
+
+html[data-cox-desktop] [data-sidebar-footer-drag] [inert] * {
+  -webkit-app-region: initial;
 }
 
 html[data-cox-desktop] [data-drag-region-clipped-no-drag] {

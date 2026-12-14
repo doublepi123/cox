@@ -7,7 +7,7 @@
     "build:ghostty-wasm": "bash scripts/build-libghostty-wasm.sh",
     "dev": "vp dev",
     "dev:built": "vp build --watch",
-    "build": "vp build",
+    "build": "vp build && node scripts/verify-eager-chunks.ts",
     "preview": "vp preview",
     "typecheck": "tsc --noEmit",
     "test": "vp test run --passWithNoTests --project unit --project browser",

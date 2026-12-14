@@ -81,7 +81,8 @@ describe("buildThreadActionMenuItems", () => {
       "仅显示项目 Settings",
       "转换为项目",
       "自动标为已搞定",
-      "复制",
+      "复制链接",
+      "复制其他内容",
       "项目设置",
       "存档对话",
       "删除",
@@ -95,7 +96,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "copy")?.children?.map((item) => item.label)).toEqual([
       "路径",
       "分支",
-      "对话",
       "对话 ID",
     ]);
   });

@@ -47,9 +47,11 @@ import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
@@ -132,6 +134,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     serverConfig !== undefined &&
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+  const machine = props.availableEnvironments.find(
+    (entry) => entry.environmentId === props.environmentId,
+  );
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -192,6 +197,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
           environment: density === "full" && visible.environment,
+          workspace: density === "full" && visible.workspace,
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
@@ -208,7 +214,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         const sections = {
           environment:
-            show.environment || show.openIn || show.scripts ? (
+            show.environment || show.workspace || show.openIn || show.scripts ? (
               <ThreadDetailsSection
                 headingId="thread-details-workspace-heading"
                 title={t("Workspace")}
@@ -216,11 +222,26 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 showHeading={false}
               >
                 <div className="flex flex-col">
-                  {show.environment ? (
+                  {show.environment && machine ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center",
+                        THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
+                      )}
+                    >
+                      <EnvironmentMachineIcon
+                        kind={machine.machine}
+                        className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                      />
+                      <span className="min-w-0 truncate" dir="auto">
+                        {machine.label}
+                      </span>
+                    </span>
+                  ) : null}
+                  {show.workspace ? (
                     <BranchToolbar
                       layout="panel"
                       panelSection="workspace"
-                      availableEnvironments={props.availableEnvironments}
                       {...branchToolbarProps}
                       showGitControls={props.offersWorkspaceModes}
                     />

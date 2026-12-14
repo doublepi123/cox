@@ -24,10 +24,17 @@ export interface ReadOnlySourceQuoteSelection {
   readonly contents: string;
 }
 
+function eventElement(node: EventTarget | null): Element | null {
+  return node !== null && typeof node === "object" && "nodeType" in node && node.nodeType === 1
+    ? (node as Element)
+    : null;
+}
+
 function isEditableElement(node: EventTarget) {
+  const element = eventElement(node);
   return (
-    node instanceof Element &&
-    (node.matches("input, textarea") || (node instanceof HTMLElement && node.isContentEditable))
+    element !== null &&
+    (element.matches("input, textarea") || (element as HTMLElement).isContentEditable)
   );
 }
 
@@ -40,7 +47,7 @@ function isEditableOrSearchTarget(event: Event) {
     .composedPath()
     .some(
       (node) =>
-        isEditableElement(node) || (node instanceof Element && node.matches("[data-search-panel]")),
+        isEditableElement(node) || (eventElement(node)?.matches("[data-search-panel]") ?? false),
     );
 }
 
@@ -106,21 +113,22 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) selection.release(shadowRoot, text);
     };
-    document.addEventListener("selectionchange", sync);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
+    wrapper.current?.ownerDocument.addEventListener("selectionchange", sync);
+    const view = wrapper.current?.ownerDocument.defaultView;
+    view?.addEventListener("pointerup", release, true);
+    view?.addEventListener("pointercancel", release, true);
     return () => {
-      document.removeEventListener("selectionchange", sync);
-      window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", release, true);
+      wrapper.current?.ownerDocument.removeEventListener("selectionchange", sync);
+      view?.removeEventListener("pointerup", release, true);
+      view?.removeEventListener("pointercancel", release, true);
     };
   }, [selection, text]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
+    const target = eventElement(event.target);
     const root =
-      (event.target instanceof Element
-        ? event.target.closest("diffs-container")?.shadowRoot
-        : undefined) ?? wrapper.current?.querySelector("diffs-container")?.shadowRoot;
+      target?.closest("diffs-container")?.shadowRoot ??
+      wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const copied = root ? selection.copy(root, text) : undefined;
     if (copied === undefined) return;
     event.clipboardData.setData("text/plain", copied);
@@ -132,7 +140,7 @@ export default function ReadOnlySourcePreview(props: {
     const root = wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const pre = root?.querySelector("pre");
     if (!root || !pre || pre.childNodes.length === 0) return;
-    window.getSelection()?.selectAllChildren(pre);
+    root.ownerDocument.getSelection()?.selectAllChildren(pre);
     selection.sync(root, text);
   };
   const drawSelection = (
@@ -207,7 +215,7 @@ export default function ReadOnlySourcePreview(props: {
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
-        if (event.target instanceof Element && event.target.closest("[data-search-panel]")) return;
+        if (eventElement(event.target)?.closest("[data-search-panel]")) return;
         selection.press(event.button !== 0 || event.shiftKey);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.

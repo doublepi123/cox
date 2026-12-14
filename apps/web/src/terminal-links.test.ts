@@ -504,6 +504,19 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("offers the closing location in a bare C# compiler diagnostic as the fallback", () => {
+    const text = "Program.cs(12,5)";
+    expect(extractTerminalLinks(`${text}: error CS1002: ; expected`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "Program.cs:12:5", end: text.length },
+      },
+    ]);
+  });
+
   it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],

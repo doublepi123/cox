@@ -9,7 +9,7 @@ describe("TimelineMinimap pointer visibility", () => {
       <TimelineMinimap
         hasPersistentGutter={hasPersistentGutter}
         hitStrip={{ left: 32, width: 48 }}
-        currentIndex={0}
+        ref={null}
         items={[
           { id: "first", rowIndex: 0, userText: "First", assistantText: null },
           { id: "second", rowIndex: 1, userText: "Second", assistantText: null },

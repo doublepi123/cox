@@ -33,7 +33,7 @@ describe("resolveEffortGlyph", () => {
   });
 
   it("keeps Ultra named when ordinary effort levels use bars", () => {
-    const service = descriptor(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    const service = descriptor(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(resolveEffortGlyph(service, "xhigh")).toMatchObject({ count: 4, filled: 4 });
     expect(resolveEffortGlyph(service, "ultra")).toEqual({
       count: 4,

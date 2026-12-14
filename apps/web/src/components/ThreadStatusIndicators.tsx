@@ -15,6 +15,15 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
+  findNamedThreadPullRequest,
+  foldSearchQuery,
+  referencesNameLink,
+} from "@t3tools/shared/paletteSearch";
+import {
+  threadSearchPullRequests,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
+import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
@@ -30,13 +39,13 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
-  pullRequestListLines,
+  openFirstPullRequestListLines,
+  type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
-  resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
-import { type ReactNode, type AnimationEvent, type MouseEvent, type ReactElement } from "react";
+import { type AnimationEvent, type MouseEvent, type ReactElement } from "react";
 import { cn } from "../lib/utils";
 import { textDirection } from "../textDirection";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
@@ -209,6 +218,7 @@ export interface ThreadPullRequestBadgePresentation {
   readonly toneClassName: string;
   readonly label: string;
   readonly text: string | number;
+  readonly more: number;
 }
 
 function resolveThreadPullRequestBadgePresentation({
@@ -230,6 +240,7 @@ function resolveThreadPullRequestBadgePresentation({
       toneClassName: aggregate.toneClassName,
       label: `Stack of ${badge.layers} ${terminology.plural}, ${aggregate.label.toLowerCase()}`,
       text: badge.layers,
+      more: badge.layers - 1,
     };
   }
   if (number === undefined || url === undefined) return null;
@@ -242,6 +253,7 @@ function resolveThreadPullRequestBadgePresentation({
       toneClassName: aggregate.toneClassName,
       label: `${tooltip}, and ${badge.others} more linked; overall ${aggregate.label.toLowerCase()}`,
       text: `+${badge.others + 1}`,
+      more: badge.others,
     };
   }
   return {
@@ -249,6 +261,7 @@ function resolveThreadPullRequestBadgePresentation({
     toneClassName: status?.colorClass ?? "text-muted-foreground",
     label: tooltip,
     text: number,
+    more: 0,
   };
 }
 
@@ -412,22 +425,49 @@ export function ThreadPullRequestsMiniList({
   onShowAll?: () => void;
 }) {
   const { t } = useTranslation();
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(pullRequests));
-  if (lines.length === 0) return null;
+  const { shown, hiddenCount } = previewChains(openFirstPullRequestListLines(pullRequests));
+  if (shown.length === 0) return null;
+  const inset = onOpenPullRequest ? "px-1" : undefined;
+  const row = (line: PullRequestListLine) => (
+    <LinkedPullRequestMiniListItem
+      key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
+      environmentId={environmentId}
+      projectId={projectId}
+      line={line}
+      onOpenPullRequest={onOpenPullRequest}
+    />
+  );
   return (
     <>
-      <ul className="flex flex-col gap-1">
-        {lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT).map((line) => (
-          <LinkedPullRequestMiniListItem
-            key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
-            environmentId={environmentId}
-            projectId={projectId}
-            line={line}
-            onOpenPullRequest={onOpenPullRequest}
-          />
-        ))}
+      <ul className={cn("flex flex-col", onOpenPullRequest ? "gap-1" : "gap-1.5")}>
+        {shown.map((lines) =>
+          lines.length < 2 ? (
+            lines.map(row)
+          ) : (
+            <li
+              key={lines[0]!.chainKey}
+              className={cn(
+                "rounded-md outline outline-border/60",
+                onOpenPullRequest ? "py-0.5" : "-mx-1.5 px-1.5 py-1",
+              )}
+            >
+              <div className={cn("flex min-w-0 items-center gap-2 text-muted-foreground", inset)}>
+                <PullRequestGlyph.stack aria-hidden className="size-3 shrink-0" />
+                <span className="shrink-0 text-foreground">{t("Stack")}</span>
+                <span className="min-w-0 truncate">
+                  {lines.length} {changeRequestTerminologyForUrl(lines[0]!.link.url).plural}
+                </span>
+              </div>
+              <ul
+                className={cn("flex flex-col", onOpenPullRequest ? "mt-1 gap-1" : "mt-1.5 gap-1.5")}
+              >
+                {lines.map(row)}
+              </ul>
+            </li>
+          ),
+        )}
       </ul>
-      {lines.length > LINKED_ITEMS_PREVIEW_LIMIT &&
+      {hiddenCount > 0 &&
         (onShowAll ? (
           <div className="mt-1 flex">
             <Button
@@ -441,17 +481,27 @@ export function ThreadPullRequestsMiniList({
               }}
             >
               {t("+{count} more in Pull requests", {
-                count: lines.length - LINKED_ITEMS_PREVIEW_LIMIT,
+                count: hiddenCount,
               })}
             </Button>
           </div>
         ) : (
           <div className="px-1 pt-1 text-muted-foreground">
-            {t("+{count} more", { count: lines.length - LINKED_ITEMS_PREVIEW_LIMIT })}
+            {t("+{count} more", { count: hiddenCount })}
           </div>
         ))}
     </>
   );
+}
+
+function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
+  const shown: Array<Array<PullRequestListLine>> = [];
+  for (const line of lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)) {
+    const last = shown.at(-1);
+    if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
+    else shown.push([line]);
+  }
+  return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
 }
 
 function LinkedPullRequestMiniListItem({
@@ -462,7 +512,7 @@ function LinkedPullRequestMiniListItem({
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
-  line: ReturnType<typeof pullRequestListLines>[number];
+  line: PullRequestListLine;
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }) {
   const linked = useLinkedPullRequestStatus(environmentId, projectId, line.link);
@@ -477,15 +527,8 @@ function LinkedPullRequestMiniListItem({
           ? null
           : resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft ?? false })
       }
-      depth={line.depth}
       onOpenPullRequest={onOpenPullRequest}
-    >
-      {line.stack ? (
-        <span className="ml-auto shrink-0 pl-1 text-3xs">
-          {line.stack.kind === "native" ? "stack" : "chain"} · {line.stack.size}
-        </span>
-      ) : null}
-    </ThreadPullRequestMiniListItem>
+    />
   );
 }
 
@@ -494,17 +537,13 @@ function ThreadPullRequestMiniListItem({
   url,
   title,
   presentation,
-  depth = 0,
   onOpenPullRequest,
-  children,
 }: {
   number: number;
   url: string;
   title: string;
   presentation: Pick<ThreadPullRequestBadgePresentation, "Icon" | "toneClassName"> | null;
-  depth?: number;
   onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
-  children?: ReactNode;
 }) {
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
   const content = (
@@ -517,11 +556,10 @@ function ThreadPullRequestMiniListItem({
       <span className="min-w-0 truncate text-foreground/75" dir={textDirection(title)}>
         {title}
       </span>
-      {children}
     </>
   );
   return (
-    <li style={{ paddingLeft: `${Math.min(depth, 3) * 0.75}rem` }}>
+    <li>
       {onOpenPullRequest ? (
         <a
           href={url}
@@ -934,7 +972,11 @@ export function ThreadSearchPullRequestNumber({
   enabled?: boolean;
   settled?: boolean;
 }) {
-  const matched = pullRequestMatchesSearchQuery(thread, query);
+  const match = findNamedThreadPullRequest(
+    foldSearchQuery(query),
+    threadSearchPullRequests(thread),
+  );
+  const matched = match !== undefined || pullRequestMatchesSearchQuery(thread, query);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const linked = useLinkedThreadPullRequest(
     thread.environmentId,
@@ -959,36 +1001,67 @@ export function ThreadSearchPullRequestNumber({
     current ??
     [thread.linkedPullRequest, thread.branchPullRequest].find(
       (reference) =>
-        reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
+        reference != null &&
+        (match
+          ? referencesNameLink(match.references, reference.url)
+          : pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query)),
+    );
+  const currentNumber = pr?.number ?? stored?.number;
+  const number = match?.number ?? currentNumber;
+  const url = pr?.url ?? stored?.url;
+  const matchesCurrent =
+    match === undefined || (url !== undefined && referencesNameLink(match.references, url));
+  const inGroup =
+    matchesCurrent ||
+    visibleThreadPullRequests(thread.pullRequests ?? []).some(
+      (link) => match !== undefined && referencesNameLink(match.references, link.url),
     );
   const presentation = resolveThreadPullRequestBadgePresentation({
-    badge,
-    number: pr?.number ?? stored?.number,
-    url: pr?.url ?? stored?.url,
-    status: prStatusIndicator(pr, linked?.sourceControlProvider),
+    badge: inGroup ? badge : null,
+    number,
+    url: matchesCurrent
+      ? url
+      : match?.references.find((reference) => /^https?:\/\//.test(reference)),
+    status: matchesCurrent ? prStatusIndicator(pr, linked?.sourceControlProvider) : null,
   });
   if (presentation === null) return null;
-  const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
-  const state = aggregate
-    ? badge.state
-    : pr === null
-      ? null
-      : pr.state === "open" && pr.isDraft
-        ? "draft"
-        : pr.state;
+  const label =
+    number !== undefined && inGroup && badge?.kind === "stack"
+      ? `#${number}, ${presentation.label}`
+      : presentation.label;
+  const state =
+    badge && presentation.more > 0
+      ? badge.state
+      : pr === null || !matchesCurrent
+        ? null
+        : pr.state === "open" && pr.isDraft
+          ? "draft"
+          : pr.state;
   return (
     <span
-      aria-label={presentation.label}
+      role="img"
+      aria-label={label}
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
         settled
           ? cn("text-secondary-label transition-colors", state && settledPrHoverColorClass(state))
-          : presentation.toneClassName,
+          : state === null
+            ? "text-muted-foreground"
+            : presentation.toneClassName,
       )}
     >
-      {/* text-current opts out of the command palette's muted icon color. */}
-      <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
-      <span>{presentation.text}</span>
+      {number !== undefined ? (
+        <>
+          <span className="font-mono">#{number}</span>
+          {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
+        </>
+      ) : (
+        <>
+          {/* text-current opts out of the command palette's muted icon color. */}
+          <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
+          <span>{presentation.text}</span>
+        </>
+      )}
     </span>
   );
 }

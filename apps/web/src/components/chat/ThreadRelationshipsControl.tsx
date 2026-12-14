@@ -1,6 +1,10 @@
 import { partitionProjectionSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
-import { useRightPanelStore } from "../../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup, TooltipProvider } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
@@ -456,6 +460,22 @@ export function ThreadRelationshipsPanel(props: {
 }) {
   const { t: translateUi } = useTranslation();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
+  const subagentsOpen = useRightPanelStore((state) => {
+    const panel = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
+    return panel.isOpen && panel.activeSurfaceId === "subagents";
+  });
+  const panelLabel = subagentsOpen
+    ? translateUi("Close right panel")
+    : translateUi("Show subagents");
+  const toggleSubagents = () => {
+    const panels = useRightPanelStore.getState();
+    if (subagentsOpen) {
+      panels.setMaximized(rightPanelHostRef(ref), false);
+      panels.close(ref);
+    } else {
+      panels.open(ref, "subagents");
+    }
+  };
   const projection = useThreadProjection(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProviders();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
@@ -526,6 +546,7 @@ export function ThreadRelationshipsPanel(props: {
           runId: subagent.runId,
           nativeTaskRef: subagent.nativeTaskRef,
           nativeStatus: subagent.status,
+          parked: subagent.status === "idle" && subagent.parked === true,
           driver: subagent.driver,
           providerInstanceId: subagent.providerInstanceId,
           origin: subagent.origin,
@@ -779,6 +800,7 @@ export function ThreadRelationshipsPanel(props: {
       ? projectedAgent
       : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
     const failed = rowStatus === "failed" || rowStatus === "error";
+    const parked = projectedAgent?.parked === true;
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
@@ -821,7 +843,7 @@ export function ThreadRelationshipsPanel(props: {
         providers={providers}
         driver={providerDriver}
         elapsed={<AgentElapsed agent={agent} />}
-        status={agent.status}
+        status={parked ? "waiting" : agent.status}
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}
@@ -852,7 +874,10 @@ export function ThreadRelationshipsPanel(props: {
         {agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
-        {agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+        {agent &&
+        !failed &&
+        !parked &&
+        (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
           >
@@ -866,7 +891,7 @@ export function ThreadRelationshipsPanel(props: {
                 : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {threadRelationshipStatusLabel(rowStatus)}
+            {threadRelationshipStatusLabel(parked ? "waiting" : rowStatus)}
           </span>
         ) : null}
       </>
@@ -1035,11 +1060,13 @@ export function ThreadRelationshipsPanel(props: {
                         size="icon-xs"
                         variant="ghost"
                         part="icon"
-                        aria-label={translateUi("Show subagents")}
-                        onClick={() => useRightPanelStore.getState().open(ref, "subagents")}
+                        aria-label={panelLabel}
+                        data-lineage-subagents
+                        aria-expanded={subagentsOpen}
+                        onClick={toggleSubagents}
                       />
                     }
-                    label={translateUi("Show subagents")}
+                    label={panelLabel}
                     side="left"
                   >
                     <PanelRightIcon className="size-3.5" />

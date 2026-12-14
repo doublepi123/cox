@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildDiffFileTreeUpdates,
   diffFileTreeEntries,
+  diffFileTreeModel,
   orderDiffFilesLikeTree,
 } from "./diffFileTree.logic";
 
@@ -62,5 +63,18 @@ describe("buildDiffFileTreeUpdates", () => {
       { type: "remove", path: "src/lib/a.ts" },
       { type: "remove", path: "src/lib/", recursive: true },
     ]);
+  });
+});
+
+describe("diffFileTreeModel", () => {
+  it("keeps conflict-free paths as they are", () => {
+    const paths = ["src/a.ts", "README.md"];
+    expect(diffFileTreeModel(paths).paths).toBe(paths);
+  });
+
+  it("aliases a file that shares a directory's path away from names in other directories", () => {
+    const model = diffFileTreeModel(["docs", "docs/a.md", "lib/DOCS\u200b"]);
+    expect(model.paths[0]).toBe("docs\u200b\u200b");
+    expect(model.selectionPath("docs\u200b\u200b")).toBe("docs");
   });
 });

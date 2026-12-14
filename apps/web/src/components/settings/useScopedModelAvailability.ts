@@ -1,4 +1,8 @@
-import type { ProviderInstanceId, UnifiedSettings } from "@t3tools/contracts";
+import {
+  isProviderCheckoutInvestigationCapable,
+  type ProviderInstanceId,
+  type UnifiedSettings,
+} from "@t3tools/contracts";
 
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
@@ -13,6 +17,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
+  requireCheckoutInvestigation = false,
 ) {
   const { targets } = useSettingsScope();
   const { environments } = useEnvironments();
@@ -25,14 +30,17 @@ export function useScopedModelDisabledReason(
       );
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
+      const eligibleProviders = requireCheckoutInvestigation
+        ? providers.filter(isProviderCheckoutInvestigationCapable)
+        : providers;
       const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(providers),
+        deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
       const options = getCustomModelOptionsByInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
-        providers,
+        eligibleProviders,
       ).get(instanceId);
       if (
         !entry?.enabled ||

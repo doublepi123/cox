@@ -795,7 +795,7 @@ function SidebarFooter({
     <div
       className={cn(
         "flex flex-col gap-2 px-[var(--sidebar-content-inset)] pt-1 pb-[var(--sidebar-content-inset)]",
-        mobileNavigation && "shrink-0 border-t border-sidebar-border md:border-t-0",
+        mobileNavigation && "@container shrink-0 border-t border-sidebar-border md:border-t-0",
         className,
       )}
       data-sidebar="footer"
@@ -812,7 +812,7 @@ function SidebarContent({
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
-  stretch?: boolean;
+  stretch?: boolean | "pinned-drag" | "thread-drag";
 }) {
   return (
     <>
@@ -829,7 +829,9 @@ function SidebarContent({
             className={cn(
               "flex w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
               fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
-              stretch && "min-h-full",
+              stretch === true && "min-h-full",
+              stretch === "pinned-drag" && "min-h-[calc(100%+1.5rem)]",
+              stretch === "thread-drag" && "min-h-[calc(100%+3rem)]",
               className,
             )}
             data-sidebar="content"
@@ -874,7 +876,8 @@ function SidebarMenu({
     <ul
       className={cn(
         "flex w-full min-w-0 flex-col gap-1",
-        layout === "utilities" && "flex-row items-center",
+        layout === "utilities" &&
+          "flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=utility]]:md:max-w-6",
         className,
       )}
       data-sidebar="menu"
@@ -891,7 +894,7 @@ function SidebarMenuItem({
   ...props
 }: React.ComponentProps<"li"> & {
   grow?: boolean;
-  layout?: "default" | "undo";
+  layout?: "default" | "undo" | "trailing";
 }) {
   return (
     <li
@@ -899,6 +902,7 @@ function SidebarMenuItem({
         "group/menu-item relative",
         grow && "min-w-0 flex-1 md:flex-none",
         layout === "undo" && "flex flex-1",
+        layout === "trailing" && "ms-auto shrink-0",
         className,
       )}
       data-sidebar="menu-item"

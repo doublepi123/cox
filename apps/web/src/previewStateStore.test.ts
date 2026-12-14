@@ -13,6 +13,7 @@ import {
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
   readThreadPreviewState,
+  setActivePreviewTab,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
 } from "./previewStateStore";
@@ -153,13 +154,31 @@ describe("previewStateStore (single-tab)", () => {
   it("can restore a suppressed tab after a failed close", () => {
     const snapshot = makeSnapshot();
     applyPreviewServerSnapshot(ref, snapshot);
-    beginPreviewSessionClose(ref, snapshot.tabId);
+    const fallbackTabId = beginPreviewSessionClose(ref, snapshot.tabId);
 
-    cancelPreviewSessionClose(ref, snapshot, snapshot.tabId);
+    cancelPreviewSessionClose(ref, snapshot, snapshot.tabId, fallbackTabId);
 
     const state = readThreadPreviewState(ref);
     expect(state.sessions).toEqual({ [snapshot.tabId]: snapshot });
     expect(state.snapshot).toEqual(snapshot);
+  });
+
+  it("keeps the selected tab when another tab's close fails", () => {
+    const first = makeSnapshot({ tabId: "tab_a" });
+    const second = makeSnapshot({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:01.000Z" });
+    const third = makeSnapshot({ tabId: "tab_c", updatedAt: "2026-01-01T00:00:02.000Z" });
+    applyPreviewServerSnapshot(ref, first);
+    applyPreviewServerSnapshot(ref, second);
+    applyPreviewServerSnapshot(ref, third);
+    const fallbackTabId = beginPreviewSessionClose(ref, third.tabId);
+    setActivePreviewTab(ref, first.tabId);
+
+    cancelPreviewSessionClose(ref, third, third.tabId, fallbackTabId);
+
+    const state = readThreadPreviewState(ref);
+    expect(state.activeTabId).toBe(first.tabId);
+    expect(state.snapshot?.tabId).toBe(first.tabId);
+    expect(state.sessions[third.tabId]).toEqual(third);
   });
 
   it("keeps the state object when a refetched list changes nothing", () => {

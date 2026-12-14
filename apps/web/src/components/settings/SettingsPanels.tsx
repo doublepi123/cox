@@ -1314,7 +1314,7 @@ function PromptSuggestionsRow() {
       settingKeys={["promptSuggestionsEnabled"]}
       {...searchableSetting("prompt-suggestions")}
       description={t(
-        "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each suggestion makes an extra model request. Requires a compatible provider version.",
+        "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.",
       )}
       control={
         <ScopedSwitch
@@ -1389,6 +1389,38 @@ export function ThreadsSettingsPanel() {
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
   return (
     <SettingsPageContainer>
+      <SettingsSection id="opening-threads" title={t("Opening threads")}>
+        <SettingsRow
+          {...searchableSetting("open-threads-at-last-user-message")}
+          description={t(
+            "Show your last message at the top with the reply below it, instead of jumping to the end.",
+          )}
+          resetAction={
+            settings.openThreadsAtLastUserMessage !==
+            DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage ? (
+              <SettingResetButton
+                label={t("Reset open threads at your last message to default")}
+                onClick={() =>
+                  updateSettings({
+                    openThreadsAtLastUserMessage:
+                      DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.openThreadsAtLastUserMessage}
+              onCheckedChange={(checked) =>
+                updateSettings({ openThreadsAtLastUserMessage: Boolean(checked) })
+              }
+              aria-label={t("Open threads at your last message")}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="new-projects" title={t("New projects")}>
         <SettingsRow
           serverScoped

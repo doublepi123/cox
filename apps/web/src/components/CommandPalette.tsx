@@ -1,5 +1,7 @@
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import * as DateTime from "effect/DateTime";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { copyThreadReference } from "../lib/copyThreadReference";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useTranslation } from "../i18n";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -109,7 +111,7 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
@@ -440,6 +442,11 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const boringSidebarEnabled = useClientSettings((settings) =>
+    settings.labsWarningAccepted
+      ? settings.boringSidebarEnabled || settings.legacySidebarEnabled
+      : null,
+  );
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -1385,6 +1392,24 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const target = activeThread
+    ? threadChipCopyTarget(
+        scopeThreadRef(activeThread.environmentId, activeThread.id),
+        activeThread.title,
+      )
+    : null;
+  if (target !== null && target.value !== activeCopyTarget?.value) {
+    actionItems.push({
+      kind: "action",
+      value: "action:copy-thread-link",
+      searchTerms: ["copy thread link", "thread reference", t("Thread link")],
+      title: t("Copy thread link"),
+      description: target.description,
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => copyThreadReference(target),
+    });
+  }
+
   if (
     activeThread !== null &&
     activeThread.archivedAt === null &&
@@ -1575,6 +1600,26 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  if (boringSidebarEnabled !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-boring-sidebar",
+      title: boringSidebarEnabled ? t("Turn off boring sidebar") : t("Turn on boring sidebar"),
+      searchTerms: [
+        "toggle boring sidebar",
+        "group by project",
+        "project folders",
+        t("Boring sidebar (group by project)"),
+      ],
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      run: () =>
+        updateClientSettings({
+          boringSidebarEnabled: !boringSidebarEnabled,
+          legacySidebarEnabled: false,
+        }),
+    });
+  }
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

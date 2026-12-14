@@ -68,6 +68,7 @@ const descriptor = {
   capabilities: {
     repositoryIdentity: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     sideChats: true,
     isolatedSideChats: true,
   },

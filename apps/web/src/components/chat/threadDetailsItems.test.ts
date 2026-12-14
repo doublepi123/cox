@@ -10,6 +10,16 @@ const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 
 describe("thread details items", () => {
+  it("splits the workspace visibility from its previous environment setting", () => {
+    const settings = {
+      threadDetailsItems: { environment: false },
+      threadDetailsUsageEnabled: false,
+    };
+    expect(resolveThreadDetailsVisibility(settings).workspace).toBe(false);
+    expect(setThreadDetailsItem(settings, THREAD_DETAILS_ITEMS[0], true)).toEqual({
+      workspace: false,
+    });
+  });
   it("shows active subagents by default and respects explicit hiding", () => {
     const settings = { threadDetailsItems: {}, threadDetailsUsageEnabled: false };
     expect(resolveThreadDetailsVisibility(settings).subagents).toBe(true);

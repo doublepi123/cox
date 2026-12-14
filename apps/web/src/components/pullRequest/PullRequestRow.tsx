@@ -2,16 +2,17 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PullRequestAction } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { SearchIcon } from "lucide-react";
+import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import {
   PullRequestSpeedActions,
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
-import { memo, type RefCallback } from "react";
+import { memo, type ReactNode, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -24,7 +25,13 @@ import {
   PullRequestRowGlyph,
   PullRequestRowLines,
 } from "./PullRequestListRow";
-import { PullRequestLabelChip, PullRequestReviewDecisionGlyph } from "./pullRequestPresentation";
+import {
+  PullRequestLabelChip,
+  resolvePullRequestConflict,
+  resolvePullRequestState,
+  reviewDecisionPresentation,
+} from "./pullRequestPresentation";
+import type { PullRequestGlyphIcon } from "./pullRequestIcons";
 
 const LABEL_SLOTS = [
   { overflow: "@xl/pr-row-meta:hidden" },
@@ -61,6 +68,91 @@ function PullRequestRowLabels({ labels }: { labels: EnvironmentPullRequestEntry[
       })}
     </span>
   );
+}
+
+function PullRequestRowStatusWord({
+  Icon,
+  toneClassName,
+  children,
+}: {
+  Icon: LucideIcon | PullRequestGlyphIcon;
+  toneClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <Icon aria-hidden className={cn("size-3 shrink-0", toneClassName)} />
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, t: (message: string) => string) {
+  if (entry.state !== "open") return null;
+  const checks = (label: string) =>
+    entry.checksState === undefined ? null : (
+      <PullRequestChecksPopover
+        checksState={entry.checksState}
+        environmentId={entry.environmentId}
+        reference={{
+          projectId: entry.projectId,
+          host: entry.host,
+          repository: entry.repository,
+          number: entry.number,
+          allowStale: false,
+        }}
+        label={<span className="truncate">{t(label)}</span>}
+      />
+    );
+  if (entry.checksState === "failing") return checks("Checks failing");
+  const conflict = resolvePullRequestConflict({ ...entry, isDraft: false });
+  if (conflict) {
+    return (
+      <SharedTooltipTrigger
+        render={<span className="flex min-w-0 items-center gap-1" />}
+        label={conflict.label}
+      >
+        <conflict.Icon aria-hidden className={cn("size-3 shrink-0", conflict.toneClassName)} />
+        <span className="truncate">{conflict.label}</span>
+      </SharedTooltipTrigger>
+    );
+  }
+  const review =
+    entry.reviewDecision === undefined ? null : reviewDecisionPresentation(entry.reviewDecision);
+  if (review && entry.reviewDecision === "changes-requested") {
+    return (
+      <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>
+        {t(review.label)}
+      </PullRequestRowStatusWord>
+    );
+  }
+  if (entry.isDraft) {
+    const draft = resolvePullRequestState(entry);
+    return (
+      <PullRequestRowStatusWord Icon={draft.Icon} toneClassName={draft.toneClassName}>
+        {t(draft.label)}
+      </PullRequestRowStatusWord>
+    );
+  }
+  if (entry.viewerReviewRequested) {
+    return <PullRequestRowStatusWord Icon={EyeIcon}>{t("Your review")}</PullRequestRowStatusWord>;
+  }
+  if (entry.checksState === "pending") return checks("Checks running");
+  if (review && entry.reviewDecision === "review-required") {
+    return (
+      <PullRequestRowStatusWord Icon={review.Icon}>{t("Review required")}</PullRequestRowStatusWord>
+    );
+  }
+  if (review && entry.reviewDecision === "approved") {
+    return (
+      checks("Ready to merge") ?? (
+        <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>
+          {t(review.label)}
+        </PullRequestRowStatusWord>
+      )
+    );
+  }
+  return checks("Checks passing");
 }
 
 const PAGE_ROW_CLASS = "px-3 py-2.5";
@@ -106,6 +198,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+  const { t } = useTranslation();
   return (
     <div
       ref={statsRef}
@@ -162,24 +255,7 @@ function PullRequestRowImpl({
             </span>
           }
           title={entry.title}
-          signals={
-            <>
-              {entry.checksState === undefined ? null : (
-                <PullRequestChecksPopover
-                  checksState={entry.checksState}
-                  environmentId={entry.environmentId}
-                  reference={{
-                    projectId: entry.projectId,
-                    repository: entry.repository,
-                    number: entry.number,
-                  }}
-                />
-              )}
-              {entry.reviewDecision === undefined ? null : (
-                <PullRequestReviewDecisionGlyph decision={entry.reviewDecision} />
-              )}
-            </>
-          }
+          signals={null}
           status={
             <>
               {entry.stack ? (
@@ -249,6 +325,7 @@ function PullRequestRowImpl({
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
             </>
           }
+          metaStatus={pullRequestRowStatus(entry, t)}
           updatedAt={entry.updatedAt}
         />
       </button>

@@ -1,3 +1,4 @@
+import { textDirection } from "~/textDirection";
 import { useTranslation } from "../../i18n";
 import { Link } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -44,7 +45,7 @@ export function ProjectsSettings() {
         <div className="shrink-0 border-b border-border/60 px-6 py-3">
           <SettingsRow
             title={t("Import projects and their threads")}
-            description={environment.label}
+            description={<span dir={textDirection(environment.label)}>{environment.label}</span>}
             control={
               <Button
                 size="sm"

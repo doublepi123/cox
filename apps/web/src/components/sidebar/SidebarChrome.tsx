@@ -203,7 +203,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigateToMainApp();
   };
   return (
-    <SidebarMenu layout="utilities">
+    <SidebarMenu layout="utilities" data-sidebar-footer-drag="">
       {isOnUtilityPage ? (
         <SidebarMenuItem grow>
           <SidebarMenuButton onClick={handleBackClick}>
@@ -258,6 +258,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       <SidebarThreadUndoNotice />
+      <SidebarHostPressureWarning />
     </SidebarMenu>
   );
 });
@@ -266,7 +267,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
     <SidebarFooter mobileNavigation>
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarProviderUpdatePill />
-        <SidebarHostPressureWarning />
       </div>
       <SidebarUtilityMenu />
     </SidebarFooter>

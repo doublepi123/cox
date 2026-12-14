@@ -1,18 +1,26 @@
-import { secondTick } from "@t3tools/client-runtime/clock";
+import { type ClockStore, durationClock, secondTick } from "@t3tools/client-runtime/clock";
+import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 
-/**
- * Ref callback that writes `format(Date.now())` into a node and, while `live`,
- * rewrites it on the shared second tick. Running timers update through the DOM
- * so a ticking label never re-renders the timeline or composer around it.
- */
-export function tickTextContent(format: (nowMs: number) => string, live: boolean) {
+export function tickLiveDuration(startedAtMs: number) {
+  return tickTextContent(
+    (nowMs) => formatDuration(Math.max(0, nowMs - startedAtMs)),
+    true,
+    durationClock(startedAtMs),
+  );
+}
+
+export function tickTextContent(
+  format: (nowMs: number) => string,
+  live: boolean,
+  clock?: ClockStore<number>,
+) {
   return (node: HTMLElement | null) => {
     if (!node) return;
     const write = () => {
-      const text = format(Date.now());
+      const text = format(clock?.getSnapshot() ?? Date.now());
       if (node.textContent !== text) node.textContent = text;
     };
     write();
-    return live ? secondTick.subscribe(write) : undefined;
+    return live ? (clock ?? secondTick).subscribe(write) : undefined;
   };
 }

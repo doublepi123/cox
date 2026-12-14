@@ -45,6 +45,30 @@ it("coalesces focus, page restoration and visibility events for one foreground r
   expect(wakeup).toHaveBeenCalledTimes(2);
 });
 
+it("probes on desktop resume without waiting for a visibility change", () => {
+  const browser = new EventTarget();
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal(
+    "window",
+    Object.assign(browser, {
+      coxDesktop: {
+        onSystemResume(listener: () => void) {
+          browser.addEventListener("resume", listener);
+          return () => browser.removeEventListener("resume", listener);
+        },
+      },
+    }),
+  );
+  const wakeup = vi.fn();
+  const unsubscribe = subscribeToApplicationWakeups(wakeup);
+  browser.dispatchEvent(new Event("resume"));
+  browser.dispatchEvent(new Event("focus"));
+  expect(wakeup).toHaveBeenCalledExactlyOnceWith("application-active-long");
+  unsubscribe();
+  expect(browser.dispatchEvent(new Event("resume"))).toBe(true);
+  expect(wakeup).toHaveBeenCalledOnce();
+});
+
 it("uses the fast long-resume probe after a long background suspension", () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);

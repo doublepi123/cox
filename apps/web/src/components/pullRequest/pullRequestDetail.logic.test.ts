@@ -1,3 +1,4 @@
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import {
   pullRequestLinkedCommentExcerpt,
   samePullRequestReadExceptStamps,
@@ -60,7 +61,6 @@ import {
   checkoutFailureDescription,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
-  pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,

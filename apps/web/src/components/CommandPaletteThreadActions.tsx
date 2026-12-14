@@ -53,7 +53,7 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.
-const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["project-settings"]);
+const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["project-settings", "copy-thread"]);
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {

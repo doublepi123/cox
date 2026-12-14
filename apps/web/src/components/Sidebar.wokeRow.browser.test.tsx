@@ -29,11 +29,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // Narrow sidebars at the largest interface font: Woke, Snooze and Settle outgrow the row,
 // so the buttons sit wherever the Woke label pushes them.
 it.each([
@@ -64,7 +59,7 @@ it.each([
 
     // Hover shows the buttons, and hovering Snooze scrolls it into view before it is measured.
     await userEvent.hover(row);
-    const snooze = row.getByRole("button", { name: "Snooze thread" });
+    const snooze = row.getByRole("button", { name: "Woke from snooze" });
     await userEvent.hover(snooze);
     const hoveredLeft = snooze.element().getBoundingClientRect().left;
     await commands.pointerDown();

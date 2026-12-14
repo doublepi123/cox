@@ -14,6 +14,36 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
   };
 });
 
+// Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
+const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
+const textReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("./pdfDocument"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    openPdf: (bytes) => {
+      const task = actual.openPdf(bytes);
+      const promise = task.promise.then((document) => {
+        const getPage = document.getPage.bind(document);
+        document.getPage = async (number) => {
+          const page = await getPage(number);
+          // pdf.js returns the same page object on every call, so wrap it once.
+          if (Object.hasOwn(page, "getTextContent")) return page;
+          const getTextContent = page.getTextContent.bind(page);
+          page.getTextContent = async (params) => {
+            textReads.count++;
+            if (number === findGate.page) await findGate.opened;
+            return getTextContent(params);
+          };
+          return page;
+        };
+        return document;
+      });
+      return Object.defineProperty(task, "promise", { value: promise });
+    },
+  };
+});
+
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
@@ -53,6 +83,7 @@ function testPdf(
 }
 
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
+  textReads.count = 0;
   const url = URL.createObjectURL(testPdf());
   try {
     const container = document.createElement("div");
@@ -82,10 +113,13 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
         Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
       ).toEqual(["Quarter", "ly outlook"]),
     );
+    await vi.waitFor(() => expect(textReads.count).toBe(2));
 
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    // Refining the query reuses each page's text from the first search.
+    expect(textReads.count).toBe(2);
     const rotated = await vi.waitFor(() => {
       const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
         (node) => node.textContent === "Budget and risks",

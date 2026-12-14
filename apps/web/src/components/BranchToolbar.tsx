@@ -80,6 +80,7 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { useIsCompactPhoneViewport } from "../mobile/mobileShellBridge";
 import { useEnvironment } from "../state/environments";
+import { textDirection } from "~/textDirection";
 
 const MOBILE_BRANCH_OVERFLOW_EVENT = "cox:mobile-branch-overflow";
 const mobileBranchAvailabilityListeners = new Set<() => void>();
@@ -333,7 +334,13 @@ const RunContextSelector = memo(function RunContextSelector({
     <>
       {icon}
       <ComposerContextLabel displayMode={displayMode}>
-        {showEnvironmentIndicator ? (activeEnvironment?.label ?? t("Run on")) : workspaceLabel}
+        {showEnvironmentIndicator ? (
+          <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
+            {activeEnvironment?.label ?? t("Run on")}
+          </span>
+        ) : (
+          workspaceLabel
+        )}
       </ComposerContextLabel>
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? workspaceIcon : null}

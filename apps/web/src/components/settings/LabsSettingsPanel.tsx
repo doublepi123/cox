@@ -1,3 +1,13 @@
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { FlaskConicalIcon } from "lucide-react";
+import {
+  persistClientSettingsUpdate,
+  useClientSettings,
+  useClientSettingsHydrationStatus,
+} from "../../hooks/useSettings";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { useTranslation } from "../../i18n";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -24,6 +34,69 @@ import {
 } from "./useScopedSettings";
 
 export function LabsSettingsPanel() {
+  const hydrationStatus = useClientSettingsHydrationStatus();
+  const accepted = useClientSettings((settings) => settings.labsWarningAccepted);
+  const hash = useLocation({ select: (location) => location.hash });
+  const [targetHash, setTargetHash] = useState(hash);
+  if (hash !== "" && hash !== targetHash) setTargetHash(hash);
+  if (hydrationStatus === "pending") return null;
+  if (accepted) return <LabsSettings />;
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div inert aria-hidden className="flex min-h-0 flex-1 flex-col opacity-40 blur-xs">
+        <LabsSettings />
+      </div>
+      <LabsWarning targetHash={targetHash} />
+    </div>
+  );
+}
+
+function LabsWarning({ targetHash }: { readonly targetHash: string }) {
+  const navigate = useNavigate();
+  const { t } = useTranslation();
+  const accept = async () => {
+    try {
+      await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
+    } catch {
+      toastManager.add({ type: "error", title: t("Couldn't save. Try again.") });
+      return;
+    }
+    if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
+  };
+  return (
+    <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
+      <section
+        role="dialog"
+        aria-labelledby="labs-warning-title"
+        aria-describedby="labs-warning-description"
+        className="dialog-glass w-full max-w-md rounded-2xl border p-6"
+      >
+        <FlaskConicalIcon className="size-6 text-muted-foreground" aria-hidden />
+        <h2 id="labs-warning-title" className="mt-4 text-lg leading-tight font-semibold">
+          {t("Labs features are not stable")}
+        </h2>
+        <div id="labs-warning-description" className="mt-2 space-y-2 text-sm text-muted-foreground">
+          <p>
+            {t(
+              "Labs features may change, break, or disappear in any update. Some can affect your threads and machines.",
+            )}
+          </p>
+          <p>{t("Enable only the features you want to try. You can turn them off here later.")}</p>
+        </div>
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="outline" onClick={() => void navigate({ to: "/settings/general" })}>
+            {t("Go back")}
+          </Button>
+          <Button autoFocus onClick={() => void accept()}>
+            {t("I understand")}
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function LabsSettings() {
   const { t: translateUi } = useTranslation();
   return (
     <SettingsPageContainer>

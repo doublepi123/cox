@@ -201,7 +201,7 @@ function MobileChatComposerFixture() {
           composerFilesRef={composerFilesRef}
           composerTerminalContextsRef={composerTerminalContextsRef}
           composerRef={composerRef}
-          onPageScrollKeyDown={() => {}}
+          onPageScrollKeyDown={() => false}
           onPageScrollKeyUp={() => {}}
           onPageScrollRelease={() => {}}
           editingQueuedAttachments={null}

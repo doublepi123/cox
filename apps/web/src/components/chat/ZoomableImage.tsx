@@ -16,6 +16,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { cancelDetachedImage } from "../media/cancelDetachedImage";
 
 const MAX_ZOOM = 8;
 
@@ -67,6 +68,7 @@ export function ZoomableImage({
   ref?: Ref<ZoomableImageHandle>;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const viewerSize = useSyncExternalStore(subscribeViewerSize, getViewerSize);
   const [zoomState, setZoom] = useState(1);
@@ -155,6 +157,7 @@ export function ZoomableImage({
 
   const attachViewport = (viewport: HTMLDivElement) => {
     viewportRef.current = viewport;
+    setMounted(true);
     // Trackpad pinch arrives as a ctrlKey wheel; plain wheels pan through native overflow scrolling.
     // React's onWheel is passive and cannot stop the browser's own page zoom.
     const wheel = (event: WheelEvent) => {
@@ -256,9 +259,10 @@ export function ZoomableImage({
         }}
       >
         <AttachmentImage
+          ref={cancelDetachedImage}
           name={name}
           mimeType={mimeType}
-          src={src}
+          src={mounted ? src : undefined}
           alt={name}
           draggable={false}
           className="block max-w-none select-none"

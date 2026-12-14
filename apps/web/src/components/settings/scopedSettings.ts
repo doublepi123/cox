@@ -1,3 +1,5 @@
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import { APP_VERSION } from "../../branding";
 import { Atom } from "effect/reactivity";
 import { translate } from "../../i18n/language";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -38,6 +40,10 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
+    readonly environment?: {
+      readonly serverVersion?: string;
+      readonly capabilities?: { readonly projectSettingsOverrides?: boolean };
+    };
   } | null;
 }
 
@@ -255,6 +261,7 @@ export function scopedSettingsSource(
 interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly serverVersion: string | undefined;
   readonly patch: ServerSettingsPatch;
   readonly previous: ServerSettings;
 }
@@ -281,6 +288,7 @@ function projectOverrideWrites(
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -378,6 +386,7 @@ export function planScopedSettingsPatch(
                 {
                   environmentId: environment.environmentId,
                   label: environment.label,
+                  serverVersion: environment.serverConfig?.environment?.serverVersion,
                   previous,
                   patch: forDestination(
                     previous,
@@ -544,6 +553,7 @@ export function planProjectOverridesClear(
     writes.set(environmentId, {
       environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -759,7 +769,11 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-          message: "This environment does not support this setting. Update Cox on it.",
+          message:
+            environment.serverVersion &&
+            compareSemverVersions(environment.serverVersion, APP_VERSION) >= 0
+              ? "This setting no longer exists in the Cox version this environment runs."
+              : "This environment does not support this setting. Update Cox on it.",
         },
       ];
     }

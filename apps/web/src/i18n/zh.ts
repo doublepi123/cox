@@ -1,4 +1,59 @@
 export const zh = {
+  "Couldn't save. Try again.": "保存失败，请重试。",
+  "Labs features may change, break, or disappear in any update. Some can affect your threads and machines.":
+    "实验功能可能随版本更新而改变、失效或移除。部分功能会影响你的会话和设备。",
+  "Enable only the features you want to try. You can turn them off here later.":
+    "请只开启你想尝试的功能。之后可以随时在这里关闭。",
+  "Labs features are not stable": "实验功能尚不稳定",
+  "Go back": "返回",
+  "I understand": "我已了解",
+  "Opening threads": "打开会话",
+  "Show your last message at the top with the reply below it, instead of jumping to the end.":
+    "打开会话时，将你最后发送的消息置于顶部，下面显示回复。",
+  "Reset open threads at your last message to default": "打开会话时的定位",
+  "Open threads at your last message": "打开会话时定位到我最后发送的消息",
+  "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.":
+    "使用支持此功能的智能体时，在回合结束后建议下一条消息。按 Tab 接受。每条建议会额外发起一次模型请求。",
+  "Search archived threads": "搜索已归档会话",
+  "Clear search": "清除搜索",
+  "No matching archived threads": "没有匹配的已归档会话",
+  Delivery: "投递方式",
+  "Steer or start": "引导或启动",
+  "Waits for the current turn to finish, then starts a new turn.":
+    "等待当前回合结束，再启动新回合。",
+  "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.":
+    "当前回合可以接收新输入时直接发送，否则排队等待会话空闲后启动新回合。",
+  "Waiting on you": "等待你处理",
+  "Close right panel": "关闭右侧面板",
+  Stack: "堆叠",
+  "Close image preview": "关闭图片预览",
+  "Close video preview": "关闭视频预览",
+  "Local checkout or worktree": "本地检出或工作树",
+  "Copy other": "复制其他内容",
+  "Copy thread link": "复制对话链接",
+  "Turn off boring sidebar": "关闭简洁侧边栏",
+  "Turn on boring sidebar": "开启简洁侧边栏",
+  "Woke from snooze": "已从稍后处理回到收件箱",
+  "Could not load older threads. Retry": "无法加载更早的对话。重试",
+  Approval: "待批准",
+  Request: "访客请求",
+  Limited: "受限",
+  Goal: "目标",
+  "Low on memory": "内存不足",
+  "{name} is low on memory": "{name} 内存不足",
+  "{count} machines are low on memory": "{count} 台机器内存不足",
+  "Force stop": "强制停止",
+  "Force stopping...": "正在强制停止…",
+  "macOS can include local agents and their tools in Cox’s memory total.":
+    "macOS 可能会将本地智能体及其工具的内存用量计入 Cox 的内存总用量。",
+  "Local agents and their tools use about {usage}. macOS can include this in Cox’s memory total.":
+    "本地智能体及其工具约占用 {usage} 内存。macOS 可能会将这部分用量计入 Cox 的内存总用量。",
+  "Create an API token": "创建 API 令牌",
+  "Reaches every repository your Atlassian account can.":
+    "可访问你的 Atlassian 帐户能够访问的所有仓库。",
+  "Other output": "其他输出",
+  "This setting no longer exists in the Cox version this environment runs.":
+    "当前环境运行的 Cox 版本已移除此设置。",
   "Stashed thread mentions belong to another environment": "暂存的对话引用来自其他环境",
   "Restore this prompt in an environment that can read those threads.":
     "请在可以读取这些对话的环境中恢复此提示词。",

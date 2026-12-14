@@ -1,3 +1,10 @@
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
+import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useTranslation } from "../../i18n";
@@ -7,7 +14,7 @@ import { textDirection } from "~/textDirection";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveX, Trash2Icon, SearchIcon, XIcon } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -74,6 +81,12 @@ export function ArchivedThreadsPanel() {
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const deletingRef = useRef(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const clearSearch = () => {
+    setSearchQuery("");
+    searchInputRef.current?.focus();
+  };
   const {
     snapshots: archivedSnapshots,
     error: archiveError,
@@ -133,14 +146,20 @@ export function ArchivedThreadsPanel() {
       {
         readonly project: (typeof archivedProjects)[number];
         readonly title: string;
-        readonly threads: Array<(typeof threads)[number]>;
+        readonly threads: Array<
+          (typeof threads)[number] & { project: { title: string; searchPath: string } }
+        >;
       }
     >();
     for (const project of archivedProjects) {
-      const projectThreads: Array<(typeof threads)[number]> = [];
+      const projectThreads = [];
+      const source = {
+        title: project.title,
+        searchPath: projectSearchPathTerm(project.workspaceRoot),
+      };
       for (const thread of threads) {
         if (thread.projectId === project.id && thread.environmentId === project.environmentId) {
-          projectThreads.push(thread);
+          projectThreads.push({ ...thread, project: source });
         }
       }
       if (projectThreads.length > 0) {
@@ -161,22 +180,67 @@ export function ArchivedThreadsPanel() {
         }
       }
     }
-    let firstRow = 0;
+
     const sortedGroups = [];
     for (const [key, group] of groups) {
       sortedGroups.push({
         ...group,
         key,
-        firstRow,
+
         threads: group.threads.toSorted((left, right) => {
           const leftKey = left.archivedAt ?? left.createdAt;
           const rightKey = right.archivedAt ?? right.createdAt;
           return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
         }),
       });
-      firstRow += group.threads.length;
     }
     return { groups: sortedGroups, hasMultipleEnvironments };
+  })();
+
+  const filteredGroups = (() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const foldedQuery = foldSearchQuery(searchQuery);
+    const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+    const filtered = [];
+    let firstRow = 0;
+    for (const group of archivedGroups) {
+      let threads = group.threads;
+      if (query && !matches(group.title)) {
+        for (const typos of [false, true]) {
+          let strong = false;
+          threads = [];
+          for (const thread of group.threads) {
+            if (
+              matches(thread.project.title) ||
+              matches(thread.project.searchPath) ||
+              (hasMultipleEnvironments && matches(thread.environmentLabel))
+            ) {
+              strong = true;
+              threads.push(thread);
+              continue;
+            }
+            if (!foldedQuery) continue;
+            const match = scoreThreadSearch(
+              foldedQuery,
+              threadSearchSubject(
+                thread,
+                group.title,
+                hasMultipleEnvironments ? thread.environmentLabel : undefined,
+              ),
+              0,
+              { typos, picks: false },
+            );
+            if (match?.strong) strong = true;
+            if (match) threads.push(thread);
+          }
+          if (strong || !foldedQuery) break;
+        }
+      }
+      if (threads.length === 0) continue;
+      filtered.push({ ...group, threads, firstRow });
+      firstRow += threads.length;
+    }
+    return filtered;
   })();
 
   const deleteArchivedThread = async (threadRef: ScopedThreadRef, title?: string) => {
@@ -240,6 +304,52 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      {archivedGroups.length > 0 && (
+        <InputGroup
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+            if (composing) {
+              event.stopPropagation();
+              return;
+            }
+            if (searchQuery.length === 0 && !event.repeat) return;
+            event.preventDefault();
+            event.stopPropagation();
+            clearSearch();
+          }}
+        >
+          <InputGroupAddon>
+            <SearchIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={searchInputRef}
+            type="text"
+            role="searchbox"
+            enterKeyHint="search"
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={t("Search archived threads")}
+            placeholder={t("Search archived threads")}
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.currentTarget.value)}
+          />
+          {searchQuery.length > 0 ? (
+            <InputGroupAddon align="inline-end">
+              <Button
+                type="button"
+                size="icon-micro"
+                variant="ghost-muted"
+                aria-label={t("Clear search")}
+                onClick={clearSearch}
+              >
+                <XIcon className="size-3" />
+              </Button>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+      )}
       {archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
@@ -269,8 +379,12 @@ export function ArchivedThreadsPanel() {
             </Empty>
           )}
         </SettingsSection>
+      ) : filteredGroups.length === 0 ? (
+        <div role="status" className="py-8 text-center text-sm text-muted-foreground">
+          {t("No matching archived threads")}
+        </div>
       ) : (
-        archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
+        filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
           <SettingsSection
             key={key}
             id={index === 0 ? searchableSetting("archive").id : undefined}

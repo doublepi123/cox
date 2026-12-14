@@ -1,5 +1,7 @@
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { markdownMathRanges } from "./markdown/wordsHast";
+import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -242,6 +244,35 @@ describe("splitPromptIntoComposerSegments", () => {
       { type: "mention", path: "AGENTS.md", source: "@AGENTS.md" },
       { type: "text", text: " please" },
     ]);
+  });
+
+  it.each([
+    ["Paid $20 for [a.md](a.md) ($$x$$) ok", ["$$x$$"], ["mention"]],
+    ["Use $review on [a.md](a.md) and **$$x$$** now", ["$$x$$"], ["skill", "mention"]],
+    ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["skill", "mention"]],
+    ["$2 + ($$是$$x$$ and [a.md](a.md) ok", ["$2 + ($", "$是$", "$x$"], ["mention"]],
+  ])("keeps wrapped math after an amount or skill: %s", (text, formulas, chips) => {
+    const findInlineMath = (value: string) =>
+      markdownMathRanges(value).map(({ start, end }) => {
+        const source = value.slice(start, end);
+        const width = source.startsWith("$") ? 2 : 1;
+        return {
+          start,
+          end,
+          source,
+          tex: source.slice(width, -width),
+          display: false,
+          inTable: false,
+        };
+      });
+    expect(composerMathRanges(text, undefined, findInlineMath).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(
+      splitPromptIntoComposerSegments(text)
+        .map((segment) => segment.type)
+        .filter((type) => type !== "text"),
+    ).toEqual(chips);
   });
 });
 

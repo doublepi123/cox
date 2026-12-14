@@ -14,6 +14,7 @@ import {
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
+  waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
@@ -708,6 +709,7 @@ export interface ThreadStatusPill {
     | "Failed"
     | "Pending Approval"
     | "Awaiting Input"
+    | "Needs you"
     | "Guest Request"
     | "Waiting"
     | "Plan Ready";
@@ -719,6 +721,7 @@ export interface ThreadStatusPill {
 const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
   "Pending Approval": 5,
   "Awaiting Input": 4,
+  "Needs you": 4,
   "Guest Request": 3.75,
   Failed: 3.5,
   Working: 3,
@@ -744,6 +747,9 @@ type ThreadStatusInput = Pick<
 > & {
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  source?:
+    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
 
@@ -1007,6 +1013,8 @@ export function resolveWindowTitleThreadStatus(
       return resolve(WINDOW_THREAD_STATUS_TEXT.approval);
     case "input":
       return resolve(WINDOW_THREAD_STATUS_TEXT.input);
+    case "action":
+      return resolve("Needs you");
     case "preparing":
     case "working":
       return resolve(WINDOW_THREAD_STATUS_TEXT.working);
@@ -1030,6 +1038,7 @@ export function resolveSidebarFolderDot(
   const statuses = new Set(threads.map(resolveThreadListRowStatus));
   if (
     statuses.has("input") ||
+    statuses.has("action") ||
     statuses.has("approval") ||
     statuses.has("request") ||
     statuses.has("limited")
@@ -1185,7 +1194,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
-      label: "Awaiting Input",
+      label: waitsOnlyOnUserAction(thread) ? "Needs you" : "Awaiting Input",
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
@@ -1277,7 +1286,9 @@ export function resolveThreadStatusPill(input: {
 
   if (
     hasUnseenCompletion(thread) ||
-    (!thread.lastVisitedAt && thread.latestRun?.status === "completed")
+    (!thread.lastVisitedAt &&
+      thread.latestRun?.status === "completed" &&
+      !thread.source?.latestRunQuiet)
   ) {
     return {
       label: "Completed",

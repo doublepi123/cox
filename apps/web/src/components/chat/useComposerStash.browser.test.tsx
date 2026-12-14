@@ -1086,6 +1086,7 @@ it("leaves a stash entry in place until its pending images are saved", async () 
     .toBeVisible();
 
   usePromptStashStore.getState().finalizeEntryImages(entryId, {
+    sourceImageIds: [image.id],
     attachments: [image],
     droppedImageNames: [],
     unreadableImageNames: [],

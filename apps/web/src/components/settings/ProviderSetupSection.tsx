@@ -1,3 +1,4 @@
+import { textDirection } from "~/textDirection";
 import { useTranslation } from "../../i18n";
 import {
   isAtomCommandInterrupted,
@@ -59,7 +60,10 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
         description={t("Device that runs this provider.")}
         control={
           <div className="flex min-w-0 flex-col gap-2 sm:items-end">
-            <span className="text-muted-foreground [overflow-wrap:anywhere]">
+            <span
+              className="text-muted-foreground [overflow-wrap:anywhere]"
+              dir={textDirection(props.environmentLabel)}
+            >
               {props.environmentLabel}
             </span>
             {!props.enabled && !props.readOnly ? (

@@ -111,21 +111,6 @@ export function ThreadDetailsPrRows({
   return (
     <>
       {currentRow}
-      {expanded ? (
-        <div data-thread-details-pr-list className="flex flex-col">
-          {rest.map((link) => (
-            <ThreadDetailsPrLinkRow
-              key={threadPullRequestKeyOf(link)}
-              environmentId={row.environmentId}
-              projectId={projectId}
-              link={link}
-              onOpen={(event) => onOpenLink(event, link.url)}
-              onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
-            />
-          ))}
-        </div>
-      ) : null}
       <ThreadDetailsControl
         motion="none"
         fill
@@ -143,6 +128,21 @@ export function ThreadDetailsPrRows({
         />
         {expanded ? "Show less" : `Show ${rest.length} more`}
       </ThreadDetailsControl>
+      {expanded ? (
+        <div data-thread-details-pr-list className="flex flex-col">
+          {rest.map((link) => (
+            <ThreadDetailsPrLinkRow
+              key={threadPullRequestKeyOf(link)}
+              environmentId={row.environmentId}
+              projectId={projectId}
+              link={link}
+              onOpen={(event) => onOpenLink(event, link.url)}
+              onActed={row.onActed}
+              onStopWatching={stopWatching(link)}
+            />
+          ))}
+        </div>
+      ) : null}
     </>
   );
 }

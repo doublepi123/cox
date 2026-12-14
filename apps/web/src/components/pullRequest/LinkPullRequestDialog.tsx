@@ -1,5 +1,5 @@
 import { useTranslation } from "../../i18n";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   pullRequestLinkProject,
   resolveLinkPullRequestInput,
@@ -10,6 +10,11 @@ import { registerThreadOverlay } from "../chat/threadOverlayRetention";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
 
+import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
+import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
+import { useDebouncedValue } from "~/state/queries";
+import { useEnvironmentQuery } from "~/state/query";
+import { resolvePullRequestState } from "./pullRequestPresentation";
 import { useProjects, useThreadShell } from "~/state/entities";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -48,7 +53,7 @@ export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
 interface LinkPullRequestDialogProps {
   open: boolean;
   threadRef: ScopedThreadRef;
-  projectId: string | null;
+  projectId: ProjectId | null;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -69,6 +74,58 @@ export function LinkPullRequestDialogHost() {
         }
       }}
     />
+  );
+}
+
+interface ResolvedLink {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+}
+
+function LinkPullRequestPreview({
+  environmentId,
+  projectId,
+  link,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | undefined;
+  link: ResolvedLink;
+}) {
+  const settledUrl = useDebouncedValue(link.url, 300);
+  const target = usePullRequestPreviewTarget(environmentId, settledUrl, projectId);
+  const preview = useEnvironmentQuery(
+    target !== null && settledUrl === link.url ? linkedPullRequestDetailAtom(target) : null,
+  ).data;
+  const identity = (
+    <p className="flex min-w-0 items-baseline gap-1 text-muted-foreground text-xs">
+      <span className="truncate">
+        {link.host}/{link.repository}
+      </span>
+      <span className="shrink-0 tabular-nums">#{link.number}</span>
+    </p>
+  );
+  if (preview === null) return identity;
+  const state = resolvePullRequestState({
+    state: preview.state,
+    isDraft: preview.isDraft ?? false,
+  });
+  const author = preview.author?.login ?? "ghost";
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5">
+      <state.Icon aria-hidden className={`size-4 shrink-0 ${state.toneClassName}`} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="truncate text-foreground text-sm" dir="auto">
+          {preview.title}
+        </p>
+        {identity}
+        <p className="truncate text-muted-foreground text-xs">
+          @{author} → {preview.baseBranch}
+        </p>
+      </div>
+      <span className="shrink-0 text-muted-foreground text-xs">{state.label}</span>
+    </div>
   );
 }
 
@@ -177,9 +234,11 @@ function LinkPullRequestDialog({
             }}
           />
           {resolved !== null && "link" in resolved ? (
-            <p className="truncate text-muted-foreground text-xs">
-              {resolved.link.host}/{resolved.link.repository} #{resolved.link.number}
-            </p>
+            <LinkPullRequestPreview
+              environmentId={threadRef.environmentId}
+              projectId={projectId ?? undefined}
+              link={resolved.link}
+            />
           ) : null}
           {(validation ?? submitError) ? (
             <p className="text-destructive text-xs">{validation ?? submitError}</p>

@@ -1,7 +1,7 @@
 import * as NodeZlib from "node:zlib";
 import JSZip from "jszip";
 import { expect, it, vi } from "vite-plus/test";
-import { formatArchiveModifiedDate } from "./binaryPreviewProtocol";
+import { createArchiveModifiedDateFormatter } from "./binaryPreviewProtocol";
 
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -53,18 +53,21 @@ it.each(["Asia/Tokyo", "America/Chicago", "America/Nuuk"])(
         });
       const result = await request({ type: "open", kind: "archive", name: "times.zip", bytes });
       if (result.type !== "archive") throw new Error("Expected archive");
+      const formatArchiveModifiedDate = createArchiveModifiedDateFormatter("en-US");
       expect(result.entries.map(({ modified }) => modified)).toEqual([
         "2026-11-25T20:00:00.000",
         "2026-11-25T01:30:00.000",
         "2026-03-28T23:30:00.000",
       ]);
-      expect(
-        result.entries.map(({ modified }) => formatArchiveModifiedDate(modified, "en-US")),
-      ).toEqual(["11/25/2026", "11/25/2026", "3/28/2026"]);
-      expect(formatArchiveModifiedDate("2026-11-25T20:00:00.000Z", "en-US")).toBe(
+      expect(result.entries.map(({ modified }) => formatArchiveModifiedDate(modified))).toEqual([
+        "11/25/2026",
+        "11/25/2026",
+        "3/28/2026",
+      ]);
+      expect(formatArchiveModifiedDate("2026-11-25T20:00:00.000Z")).toBe(
         timeZone === "Asia/Tokyo" ? "11/26/2026" : "11/25/2026",
       );
-      expect(formatArchiveModifiedDate(null, "en-US")).toBe("-");
+      expect(formatArchiveModifiedDate(null)).toBe("-");
     } finally {
       if (previous === undefined) delete process.env.TZ;
       else process.env.TZ = previous;

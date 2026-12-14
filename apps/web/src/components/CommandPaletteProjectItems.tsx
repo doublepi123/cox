@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 
@@ -12,6 +13,7 @@ import {
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
+import { textDirection } from "~/textDirection";
 
 export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
@@ -69,7 +71,14 @@ export function buildProjectSearchItems(input: ProjectItemsInput) {
         locationByEnvironmentId: input.locationByEnvironmentId,
       });
       return members.length > 1 ? (
-        <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
+        <span className="truncate">
+          {metadata.environmentLabels.map((label, index) => (
+            <Fragment key={label}>
+              {index > 0 ? " · " : null}
+              <bdi dir={textDirection(label)}>{label}</bdi>
+            </Fragment>
+          ))}
+        </span>
       ) : (
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
@@ -123,7 +132,9 @@ function ProjectLocationDescription(props: {
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}
-        <span className="truncate">{location.label}</span>
+        <span className="truncate" dir={textDirection(location.label)}>
+          {location.label}
+        </span>
       </span>
       <CommandPaletteMetaDot />
       <span className="truncate">{props.workspaceRoot}</span>

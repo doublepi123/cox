@@ -1,3 +1,4 @@
+import { base64Bytes } from "~/lib/base64";
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */
@@ -31,7 +32,7 @@ function readDataUrlBlob(src: string): Blob {
     if (comma < 0) throw new Error("Missing data URL payload.");
     const isBase64 = /;\s*base64\s*$/i.test(header);
     const bytes = isBase64
-      ? Uint8Array.from(atob(decodeURIComponent(payload)), (char) => char.charCodeAt(0))
+      ? base64Bytes(payload.includes("%") ? decodeURIComponent(payload) : payload)
       : decodePercentBytes(payload);
     return new Blob([bytes], { type: mimeType || "text/plain" });
   } catch (cause) {

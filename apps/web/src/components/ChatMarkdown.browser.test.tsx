@@ -132,8 +132,46 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
   return { ...actual, useClientSettings };
 });
 
-import ChatMarkdown from "./ChatMarkdown";
 import { AudioPreview } from "./files/AudioPreview";
+import { createPortal } from "react-dom";
+import ChatMarkdown from "./ChatMarkdown";
+
+it("copies the Markdown selected in the reply's own document", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const doc = frame.contentDocument!;
+  await using _screen = await render(
+    createPortal(<ChatMarkdown cwd={undefined} text="Selected **answer**." />, doc.body),
+  );
+  const paragraph = doc.querySelector("p")!;
+  const range = doc.createRange();
+  range.selectNodeContents(paragraph);
+  doc.getSelection()!.addRange(range);
+  const clipboardData = new DataTransfer();
+  paragraph.dispatchEvent(
+    new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+  );
+  expect(clipboardData.getData("text/plain")).toBe("Selected **answer**.");
+});
+
+it("keeps selected text when a streamed reply completes", async () => {
+  const reply = (isStreaming: boolean) => (
+    <ChatMarkdown
+      cwd={undefined}
+      text={"First paragraph.\n\nSecond paragraph."}
+      streamingId="reply"
+      isStreaming={isStreaming}
+    />
+  );
+  await using screen = await render(reply(true));
+  const range = document.createRange();
+  range.selectNodeContents(screen.container.querySelector("p")!);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  await screen.rerender(reply(false));
+  expect(selection.toString()).toBe("First paragraph.");
+});
 
 it("keeps compact audio playback loaded across signed URL renewals", async () => {
   const original =

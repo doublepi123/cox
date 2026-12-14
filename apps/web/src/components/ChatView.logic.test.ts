@@ -1464,6 +1464,9 @@ describe("planComposerTurn", () => {
       missingWorktreeBaseBranch: true,
       baseBranchForWorktree: null,
     });
+    expect(
+      planComposerTurn({ ...base, activeThreadBranch: null, projectIsGitRepo: undefined }),
+    ).toMatchObject({ missingWorktreeBaseBranch: false, baseBranchForWorktree: undefined });
     // A plain folder that tracks repositories has no branch of its own to start from.
     expect(
       planComposerTurn({ ...base, activeThreadBranch: null, projectIsGitRepo: false }),

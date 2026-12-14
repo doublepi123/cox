@@ -35,6 +35,11 @@ function WelcomeRouteView() {
           localAvailable={localAvailable}
           resumeEnvironmentId={resumeEnvironmentId}
           initialStep={entry?.[1] === "projects" && resumeEnvironmentId ? "import" : "agents"}
+          onCancel={
+            entry?.[1] === "projects"
+              ? () => void navigate({ to: "/settings/projects", replace: true })
+              : undefined
+          }
           onDone={async (projectRef) => {
             setDismissed(true);
             if (projectRef !== undefined) {

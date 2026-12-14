@@ -1,3 +1,6 @@
+import * as Schema from "effect/Schema";
+import { ChevronDownIcon } from "lucide-react";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useTranslation } from "../../i18n";
 import {
   AuthProvidersManageScope,
@@ -72,7 +75,17 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const [collapsed, setCollapsed] = useLocalStorage(
+    `cox:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    false,
+    Schema.Boolean,
+  );
   if (!resolved && quotas.length === 0) return null;
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const windows = resolved?.kind === "pool" ? resolved.windows : (resolved?.limits.windows ?? []);
+  const weekly = windows.find((window) => window.kind === "weekly");
+  const count = windows.length + quotas.length;
+  const summary = collapsed && count > 1;
 
   return (
     <ThreadDetailsSection
@@ -82,8 +95,30 @@ export function ThreadDetailsUsage({
       data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        {resolved?.kind === "pool" ? (
-          resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+        {count > 1 ? (
+          <button
+            type="button"
+            className="col-span-3 flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2.5 text-start hover:bg-accent"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {provider?.displayName ?? provider?.driver ?? t("Usage limits")}
+            </span>
+            {collapsed ? <span className="text-muted-foreground">+{count - 1}</span> : null}
+            <ChevronDownIcon aria-hidden className={cn("size-3.5", collapsed && "-rotate-90")} />
+          </button>
+        ) : null}
+        {summary && weekly ? (
+          "members" in weekly ? (
+            <PoolRow window={weekly} now={now} />
+          ) : (
+            <LimitRow window={weekly} now={now} />
+          )
+        ) : resolved?.kind === "pool" ? (
+          (summary ? resolved.windows.slice(0, 1) : resolved.windows).map((window) => (
+            <PoolRow key={window.id} window={window} now={now} />
+          ))
         ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
           <UsageAccessRow
             environmentId={environmentId}
@@ -93,12 +128,21 @@ export function ThreadDetailsUsage({
         ) : (
           resolved &&
           (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
+            <InstanceRows
+              limits={
+                summary
+                  ? { ...resolved.limits, windows: resolved.limits.windows.slice(0, 1) }
+                  : resolved.limits
+              }
+              now={now}
+            />
           )
         )}
-        {quotas.map(({ key, accountLabel, window }) => (
-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
-        ))}
+        {(summary ? quotas.slice(0, windows.length ? 0 : 1) : quotas).map(
+          ({ key, accountLabel, window }) => (
+            <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+          ),
+        )}
       </div>
     </ThreadDetailsSection>
   );
@@ -289,7 +333,17 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const { t: gt } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const left = window.remainingPercent;
+  const weeklyMembers =
+    window.kind === "weekly" && window.columns.length > 1
+      ? window.columns.filter((column) => column.window !== null)
+      : [];
+  const left = weeklyMembers.length
+    ? Math.round(
+        100 -
+          weeklyMembers.reduce((sum, member) => sum + member.window.usedPercent, 0) /
+            weeklyMembers.length,
+      )
+    : window.remainingPercent;
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const accounts = window.members.length;
   const from = poolSources(window);
