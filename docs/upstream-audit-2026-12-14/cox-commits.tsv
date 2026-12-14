@@ -1,0 +1,5 @@
+cox_sha	subject	files
+955c36e942f557ebe76b013ce56794cfdd196ea5	feat(runtime): support scheduled delivery, history gaps and provider lifecycle updates	193
+6bfa92ab3079d329c61a8da3ebe3343d6408eb99	feat(server): improve history reads, queued turns, scheduled tasks and storage cleanup	229
+a6be226396c32f124dc0796cab3f6ed45cf4ccd8	feat(web): improve thread history, archive search, file previews and pull request details	230
+9d9b3129897fbfbf1350515a804aee4fa6f2211a	feat(desktop): forward system resume and show database migration progress	5
