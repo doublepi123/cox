@@ -103,7 +103,7 @@ function LinkPullRequestPreview({
       <span className="truncate">
         {link.host}/{link.repository}
       </span>
-      <span className="shrink-0 tabular-nums">#{link.number}</span>
+      <span className="shrink-0 tabular-nums">{` #${link.number}`}</span>
     </p>
   );
   if (preview === null) return identity;
