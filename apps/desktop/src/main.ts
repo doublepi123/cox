@@ -3339,6 +3339,13 @@ if (
     .whenReady()
     .then(() => {
       if (process.versions.electron) process.stderr.write("cox: ready\n");
+      powerMonitor.on("resume", () => {
+        for (const target of BrowserWindow.getAllWindows()) {
+          if (!target.isDestroyed() && readyWindows.has(target.webContents.id)) {
+            target.webContents.send("cox:system-resume");
+          }
+        }
+      });
       return start();
     })
     .catch(async (error: unknown) => {

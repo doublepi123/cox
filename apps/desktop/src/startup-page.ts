@@ -22,6 +22,7 @@ export function createStartupPage(
         validating: "正在验证安装…",
         starting: "正在启动 Cox…",
         migration: "正在升级数据库（{current}/{total}）",
+        delay: "聊天历史较多时，这一步可能需要一些时间。完成后 Cox 将自动打开。",
         remaining: "预计还需 {seconds} 秒",
         error: "准备未完成，请重试。",
       }
@@ -34,6 +35,7 @@ export function createStartupPage(
         validating: "Verifying installation…",
         starting: "Starting Cox…",
         migration: "Upgrading database ({current} of {total})",
+        delay: "Large chat histories can take a while. Cox opens when this step finishes.",
         remaining: "About {seconds}s remaining",
         error: "Setup could not finish. Please retry.",
       };

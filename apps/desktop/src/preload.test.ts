@@ -43,6 +43,57 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
 }
 
 describe("desktop preload connection roles", () => {
+  it("tracks migration time and releases the clock when the backend starts", () => {
+    const status = { textContent: "" };
+    const hint = { textContent: "" };
+    const elapsed = { textContent: "" };
+    const bar = { style: { width: "" }, classList: { toggle: vi.fn() } };
+    const meter = { setAttribute: vi.fn(), removeAttribute: vi.fn() };
+    const elements: Record<string, unknown> = {
+      "cox-startup": {
+        dataset: {
+          migration: "Step {current}/{total}",
+          starting: "Starting",
+          delay: "Large history",
+        },
+      },
+      "cox-startup-status": status,
+      "cox-startup-size": hint,
+      "cox-startup-speed": elapsed,
+      "cox-startup-progress": meter,
+      "cox-startup-bar": bar,
+    };
+    let now = 0;
+    const setInterval = vi.fn((_tick: () => void) => 7);
+    const clearInterval = vi.fn();
+    const { listeners } = loadBridge(
+      [],
+      {
+        performance: { now: () => now },
+        window: { location: { protocol: "data:" }, setInterval, clearInterval },
+        document: { getElementById: (id: string) => elements[id], addEventListener: vi.fn() },
+      },
+      "data:",
+    );
+    const update = listeners.get("cox:database-migration-progress")!;
+    update({}, { current: 2, total: 4 });
+    expect(status.textContent).toBe("Step 2/4");
+    expect(bar.style.width).toBe("25%");
+    expect(hint.textContent).toBe("");
+    now = 65000;
+    setInterval.mock.calls[0]![0]();
+    expect(hint.textContent).toBe("Large history");
+    expect(elapsed.textContent).toBe("1:05");
+    update({}, { current: 3, total: 4, long: true });
+    expect(elapsed.textContent).toBe("");
+    expect(hint.textContent).toBe("Large history");
+    update({}, null);
+    expect(clearInterval).toHaveBeenLastCalledWith(7);
+    expect(status.textContent).toBe("Starting");
+    expect(hint.textContent).toBe("");
+    expect(meter.removeAttribute).toHaveBeenCalledWith("aria-valuenow");
+  });
+
   it("shows the archive size, speed and progress correctly during Windows startup", () => {
     const status = { textContent: "" };
     const size = { textContent: "" };

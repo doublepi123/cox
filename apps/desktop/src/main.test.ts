@@ -162,6 +162,7 @@ const fixture = {
   handlers: new Map<string, (event: unknown, input?: unknown) => Promise<unknown>>(),
   listeners: new Map<string, (event: unknown, input?: unknown) => void>(),
   events: new EventEmitter(),
+  power: new EventEmitter(),
   started: Promise.resolve() as Promise<unknown>,
   loadURL: vi.fn(async (_url: string) => {}),
   launchBackend: vi.fn(async (_start: (directory: string) => Promise<string>) => localOrigin),
@@ -221,6 +222,7 @@ vi.mock("node:fs", () => ({
   createWriteStream: () => ({ on: vi.fn(), write: fixture.logWrite }),
 }));
 vi.mock("electron", () => ({
+  powerMonitor: Object.assign(fixture.power, { getSystemIdleTime: () => 0 }),
   app: {
     isPackaged: true,
     setPath: vi.fn(),
@@ -390,6 +392,22 @@ async function start() {
   expect(fixture.errors).not.toHaveBeenCalled();
 }
 
+it("forwards system resume only after a window reports ready", async () => {
+  fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+  await start();
+  await invoke("cox:connections-show", primary());
+  await invoke("cox:connections-connect", manager(), {
+    origin: inspection.origin,
+    openInNewWindow: true,
+  });
+  const target = satellites()[0]!;
+  fixture.power.emit("resume");
+  expect(target.webContents.send).not.toHaveBeenCalledWith("cox:system-resume");
+  send("cox:desktop-ready", target);
+  fixture.power.emit("resume");
+  expect(target.webContents.send).toHaveBeenCalledWith("cox:system-resume");
+});
+
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
@@ -402,6 +420,7 @@ beforeEach(() => {
   fixture.handlers.clear();
   fixture.listeners.clear();
   fixture.events.removeAllListeners();
+  fixture.power.removeAllListeners();
   fixture.launchBackend.mockReset().mockResolvedValue(localOrigin);
   fixture.backendExit = undefined;
   fixture.backendConstructed = 0;

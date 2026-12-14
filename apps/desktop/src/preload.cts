@@ -42,6 +42,11 @@ const shellBridge: DesktopShellBridge = {
   answerQuit: (confirmed) => ipcRenderer.send("cox:quit-answer", confirmed),
   setWindowColors: (background, foreground) =>
     ipcRenderer.send("cox:window-colors", background, foreground),
+  onSystemResume: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("cox:system-resume", handler);
+    return () => ipcRenderer.removeListener("cox:system-resume", handler);
+  },
   onWindowState: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: DesktopWindowState) =>
       listener(state);
@@ -261,13 +266,39 @@ if (window.location.protocol === "data:") {
   });
 }
 
+let migrationTimer: number | undefined;
 ipcRenderer.on(
   "cox:database-migration-progress",
   (_event, progress: DatabaseMigrationProgress | null) => {
     if (window.location.protocol !== "data:" || bridge.windowKind !== "main") return;
     const root = document.getElementById("cox-startup");
     const status = document.getElementById("cox-startup-status");
-    if (!root || !status) return;
+    const meter = document.getElementById("cox-startup-progress");
+    const bar = document.getElementById("cox-startup-bar");
+    const hint = document.getElementById("cox-startup-size");
+    const elapsed = document.getElementById("cox-startup-speed");
+    if (!root || !status || !meter || !bar || !hint || !elapsed) return;
+    window.clearInterval(migrationTimer);
+    hint.textContent = elapsed.textContent = "";
+    bar.classList.toggle("indeterminate", !progress);
+    if (progress) {
+      const percent = ((progress.current - 1) / progress.total) * 100;
+      meter.setAttribute("aria-valuenow", String(Math.floor(percent)));
+      bar.style.width = String(percent) + "%";
+      const started = performance.now();
+      const tick = () => {
+        const seconds = Math.floor((performance.now() - started) / 1000);
+        if (seconds >= 3)
+          elapsed.textContent =
+            Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+        if (progress.long || seconds >= 15) hint.textContent = root.dataset.delay ?? "";
+      };
+      tick();
+      migrationTimer = window.setInterval(tick, 1000);
+    } else {
+      meter.removeAttribute("aria-valuenow");
+      bar.style.width = "33%";
+    }
     status.textContent =
       (progress === null
         ? root.dataset.starting
