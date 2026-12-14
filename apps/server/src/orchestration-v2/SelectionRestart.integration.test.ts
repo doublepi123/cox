@@ -987,9 +987,13 @@ it.live(
           const eventSink = yield* EventSink.EventSinkV2;
           const dispatch = (step: string, modelSelection: ModelSelection) =>
             Effect.gen(function* () {
+              const messageId = MessageId.make(`${name}:${step}`);
               const terminal = yield* orchestrator.streamDomainEvents.pipe(
                 Stream.filter(
-                  (event) => event.type === "run.updated" && event.payload.status === "completed",
+                  (event) =>
+                    event.type === "run.updated" &&
+                    event.payload.userMessageId === messageId &&
+                    event.payload.status === "completed",
                 ),
                 Stream.take(1),
                 Stream.runDrain,
@@ -1001,7 +1005,7 @@ it.live(
                 creationSource: "web",
                 commandId: CommandId.make(`${name}:${step}`),
                 threadId,
-                messageId: MessageId.make(`${name}:${step}`),
+                messageId,
                 text: step,
                 attachments: [],
                 modelSelection,
