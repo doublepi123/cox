@@ -110,6 +110,8 @@ it.effect.each(["initial", "waiting"])(
           Layer.mock(EventSink.EventSinkV2)({}),
           IdAllocator.layer,
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThread,
             getCheckpointRollbackContext,
             getShellSnapshot: () =>
@@ -282,6 +284,8 @@ it.effect.each([
           }),
           IdAllocator.layer,
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
             getShellSnapshot: () =>

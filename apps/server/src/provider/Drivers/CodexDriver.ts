@@ -22,6 +22,7 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  codexViewedIdlePolicy,
   createCodexAdapterV2,
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -230,6 +231,7 @@ export const CodexDriver: ProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    let loginChanged = Deferred.makeUnsafe<void>();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampIdentity = withInstanceIdentity({
       instanceId,
@@ -350,6 +352,7 @@ export const CodexDriver: ProviderDriver<
         environment,
         enabled,
         config: homeConfig,
+        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -568,6 +571,13 @@ export const CodexDriver: ProviderDriver<
     );
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
+        Stream.tap(() =>
+          Effect.sync(() => {
+            const previous = loginChanged;
+            loginChanged = Deferred.makeUnsafe<void>();
+            Deferred.doneUnsafe(previous, Exit.void);
+          }),
+        ),
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
@@ -591,6 +601,7 @@ export const CodexDriver: ProviderDriver<
       consumeResetCredit,
       orchestrationAdapter,
       textGeneration,
+      investigatesCheckout: true,
       ...(gatewayModels
         ? { refreshModels: () => gatewayModels.refresh, refreshModelsWhenUninstalled: true }
         : {}),

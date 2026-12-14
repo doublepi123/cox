@@ -19,7 +19,13 @@ import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
-import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@t3tools/contracts";
+import {
+  CheckpointRef,
+  GitCommandError,
+  type VcsError,
+  VcsProcessExitError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
@@ -666,6 +672,43 @@ it.effect("captures the opened repository when the server inherited GIT_DIR", ()
       allowNonZeroExit: true,
     });
     assert.equal(otherRef.exitCode, 1);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a linked worktree reuses its index scan across clean-head probes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clean-head-worktree-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["config", "core.autocrlf", "false"]);
+    const worktree = path.join(sandbox, "linked");
+    yield* git(["worktree", "add", "-b", "linked", worktree]);
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* git(["-C", worktree, "update-index", "--no-assume-unchanged", "file.txt"]);
+
+    let scans = 0;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const countingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("ls-files") && input.args.includes("-v")) scans += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.strictEqual(scans, 1);
+
+    const index = path.join(cwd, ".git", "worktrees", "linked", "index");
+    const before = yield* fs.stat(index);
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* fs.utimes(index, Option.getOrThrow(before.atime), Option.getOrThrow(before.mtime));
+    assert.strictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2933,5 +2976,60 @@ it.effect("restores files renamed afterwards to a lowercase spelling", () =>
       "card\n",
     );
     assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "Utils.ts")), "utils\n");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a timed-out first checkpoint prepares blobs without publishing a stale snapshot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    yield* runGit(cwd, ["init"]);
+    const file = path.join(cwd, "work.txt");
+    yield* fs.writeFileString(file, "first");
+    const live = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          input.args.includes("add") && (input.timeoutMs ?? 30_000) <= 30_000
+            ? Effect.fail(
+                new VcsProcessTimeoutError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd,
+                  timeoutMs: 30_000,
+                }),
+              )
+            : live.run(input),
+      }),
+    );
+    const git = (args: string[]) =>
+      driver
+        .execute({ operation: "test", cwd, args })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const oid = yield* git(["hash-object", "work.txt"]);
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/first");
+    const jobs: Array<Effect.Effect<void, VcsError>> = [];
+    const failed = yield* Effect.flip(
+      driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef,
+        onStagingTimeout: (job) => jobs.push(job),
+      }),
+    );
+    assert.strictEqual(failed._tag, "VcsProcessTimeoutError");
+    assert.lengthOf(jobs, 1);
+    yield* jobs[0]!;
+    assert.strictEqual(yield* git(["cat-file", "blob", oid]), "first");
+    assert.strictEqual(yield* git(["for-each-ref"]), "");
+    assert.strictEqual(yield* git(["ls-files"]), "");
+
+    yield* fs.writeFileString(file, "edited since preparation");
+    const next = yield* GitVcsDriver.makeVcsDriverShape();
+    yield* next.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.strictEqual(
+      yield* git(["show", `${checkpointRef}:work.txt`]),
+      "edited since preparation",
+    );
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

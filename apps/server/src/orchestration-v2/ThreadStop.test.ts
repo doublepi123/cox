@@ -2499,6 +2499,17 @@ it.effect.each([
             "Force stop detached the thread the follow-up runs on as if its session were shared",
           );
 
+          const completed = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === followUp.runId &&
+                event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          );
           yield* Queue.offer(eventQueues.get(providerSessionId)!, {
             type: "turn.terminal",
             driver,
@@ -2510,6 +2521,7 @@ it.effect.each([
             threadDisposition: "reusable",
           });
           yield* worker.drain();
+          yield* Fiber.join(completed);
           yield* TestClock.adjust("31 minutes");
           assert.equal(
             (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.status,

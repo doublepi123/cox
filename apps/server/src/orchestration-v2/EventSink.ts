@@ -23,6 +23,8 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -78,6 +80,7 @@ export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
+  readonly projection: ProjectionStore.ProviderBatchProjection;
   eventCount: number;
 }
 const CurrentProviderBatch = Context.Reference<ProviderBatchPublication | undefined>(
@@ -91,6 +94,11 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       ? [event.threadId, event.payload.appThreadId]
       : [event.threadId],
   );
+
+type EffectCancellation = Omit<
+  Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
+  "threadId"
+>;
 
 export interface EventSinkV2Shape {
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
@@ -111,6 +119,7 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly onlyIf?: Effect.Effect<boolean>;
+    readonly skipUnchangedNode?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
@@ -149,6 +158,7 @@ export interface EventSinkV2Shape {
     readonly expectedStatus: OrchestrationV2Run["status"];
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
   }) => Effect.Effect<
@@ -200,11 +210,7 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-    readonly cancelUnsettledEffects?: {
-      readonly threadIds?: ReadonlyArray<ThreadId>;
-      readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
-      readonly reason: string;
-    };
+    readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<
@@ -330,8 +336,11 @@ const layerBase: Layer.Layer<
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublishNow = <A, E, R>(
-      transaction: Effect.Effect<A, E, R>,
+    const publishInOrder = <A, E, R>(
+      commit: (
+        takeLane: Effect.Effect<void>,
+        restore: typeof Effect.interruptible,
+      ) => Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
     ) =>
       Effect.uninterruptibleMask((restore) => {
@@ -347,15 +356,21 @@ const layerBase: Layer.Layer<
         // Cancellation may roll back the transaction's work. Once it commits,
         // every subscriber must hear about it before this writer can exit.
         // Otherwise a failed child run can leave its parent's task running.
-        return sql
-          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
-          .pipe(
-            Effect.tap(publish),
-            Effect.ensuring(
-              Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
-            ),
-          );
+        return commit(takeLane, restore).pipe(
+          Effect.tap(publish),
+          Effect.ensuring(Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void))),
+        );
       });
+
+    const commitThenPublishNow = <A, E, R>(
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      publishInOrder(
+        (takeLane, restore) =>
+          sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)),
+        publish,
+      );
 
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.
@@ -530,32 +545,7 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
-          concurrency: 1,
-        });
-        const sequence = storedEvents.at(-1)?.sequence;
-        if (sequence !== undefined) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_metadata (
-              projection_name,
-              schema_version,
-              last_sequence,
-              updated_at
-            )
-            VALUES (
-              'thread-projections',
-              ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
-              ${sequence},
-              ${now}
-            )
-            ON CONFLICT(projection_name)
-            DO UPDATE SET
-              schema_version = excluded.schema_version,
-              last_sequence = excluded.last_sequence,
-              updated_at = excluded.updated_at
-          `;
-        }
+        yield* projectionStore.applyStoredEvents(storedEvents);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -582,9 +572,105 @@ const layerBase: Layer.Layer<
       );
     });
 
+    interface ProgressWrite {
+      readonly event: OrchestrationV2DomainEvent;
+      readonly prefix: ReadonlyArray<Statement.Statement<unknown>>;
+      readonly insert: Statement.Statement<{
+        readonly sequence: number;
+        readonly ordinal?: number;
+      }>;
+      readonly projections: ReadonlyArray<Statement.Statement<unknown>>;
+      readonly payloadLength: number;
+    }
+    type ProgressResult = OrchestrationV2StoredEvent | undefined | SqlError.SqlError;
+    interface ProgressGroup {
+      readonly writes: ProgressWrite[];
+      length: number;
+      readonly done: Deferred.Deferred<ReadonlyArray<ProgressResult>, SqlError.SqlError>;
+    }
+    let waiting: ProgressGroup | undefined;
+    const commitProgress = (group: ProgressGroup) =>
+      publishInOrder(
+        (takeLane) =>
+          sql.withTransaction(
+            Effect.gen(function* () {
+              if (waiting === group) waiting = undefined;
+              const highWater = yield* ProjectionStore.finishProgress(sql);
+              const execute = (writes: ProgressWrite[]) => {
+                const statements: Statement.Statement<unknown>[] = [];
+                const rows: number[] = [];
+                for (const write of writes) {
+                  statements.push(...write.prefix);
+                  rows.push(statements.length);
+                  statements.push(write.insert);
+                  statements.push(...write.projections);
+                }
+                statements.push(highWater);
+                return sql
+                  .withTransaction(Effect.forEach(statements, (statement) => statement))
+                  .pipe(
+                    Effect.map((results) =>
+                      writes.map(({ event }, i) => {
+                        const row = results[rows[i]!]![0] as
+                          | { sequence: number; ordinal?: number }
+                          | undefined;
+                        if (!row) return undefined;
+                        const normalized =
+                          event.type === "turn-item.updated" && row.ordinal !== undefined
+                            ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
+                            : event;
+                        return { sequence: row.sequence, commandId: null, event: normalized };
+                      }),
+                    ),
+                  );
+              };
+              yield* takeLane;
+              return yield* execute(group.writes).pipe(
+                Effect.catchIf(
+                  (error) =>
+                    group.writes.length > 1 &&
+                    (error.reason._tag === "UniqueViolation" ||
+                      error.reason._tag === "ConstraintError"),
+                  () =>
+                    Effect.forEach(group.writes, (write) =>
+                      execute([write]).pipe(
+                        Effect.match({
+                          onFailure: (error) => error,
+                          onSuccess: (events) => events[0],
+                        }),
+                      ),
+                    ),
+                ),
+              );
+            }),
+          ),
+        (events: ReadonlyArray<ProgressResult>) => {
+          const committed = events.filter((event) => event !== undefined && "sequence" in event);
+          return committed.length > 0 ? publishStoredEvents(committed, []) : Effect.void;
+        },
+      );
+
+    const writeProgress = Effect.fnUntraced(function* (write: ProgressWrite) {
+      let group = waiting;
+      if (!group || group.writes.length >= 16 || group.length + write.payloadLength > 256 * 1024) {
+        group = { writes: [], length: 0, done: Deferred.makeUnsafe() };
+        waiting = group;
+      }
+      const index = group.writes.push(write) - 1;
+      group.length += write.payloadLength;
+      if (index === 0) {
+        const exit = yield* Effect.exit(commitProgress(group));
+        if (waiting === group) waiting = undefined;
+        Deferred.doneUnsafe(group.done, exit);
+      }
+      const result = (yield* Deferred.await(group.done))[index];
+      if (SqlError.isSqlError(result)) return yield* result;
+      return result === undefined ? [] : [result];
+    }, Effect.uninterruptible);
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
+        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "skipUnchangedNode">,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -594,9 +680,66 @@ const layerBase: Layer.Layer<
 
       const batch = yield* CurrentProviderBatch;
       if (batch !== undefined) batch.eventCount += input.events.length;
+      const event = input.events[0];
+      const prepareInsert = eventStore.prepareProgressInsert;
+      if (
+        batch === undefined &&
+        event !== undefined &&
+        input.events.length === 1 &&
+        input.effects.length === 0 &&
+        input.onlyIf === undefined &&
+        input.commandId === undefined &&
+        input.unlessNativeThreadOwned === undefined &&
+        prepareInsert &&
+        projectionStore.prepareProgress &&
+        Option.isNone(yield* Effect.serviceOption(sql.transactionService))
+      ) {
+        const position =
+          event.type === "turn-item.updated" &&
+          (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
+          input.moveTurnItemToEnd === undefined
+            ? TurnItemPositionStore.preparePosition(sql, {
+                threadId: event.payload.threadId,
+                turnItemId: event.payload.id,
+                runId: event.payload.runId,
+                keepExisting: event.payload.status === "pending",
+              })
+            : undefined;
+        if (
+          position ||
+          event.type === "node.updated" ||
+          event.type === "message.updated" ||
+          event.type === "plan.updated" ||
+          (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+        ) {
+          const insert = yield* prepareInsert(event, position?.ordinal, input.skipUnchangedNode);
+          const projections = yield* projectionStore.prepareProgress(
+            event,
+            insert.payloadJson,
+            position?.ordinal,
+          );
+          return yield* coordinator.barrier(
+            writeProgress({
+              event,
+              prefix: position?.writes ?? [],
+              insert: insert.statement,
+              payloadLength: insert.payloadJson.length,
+              projections,
+            }),
+            [event.threadId],
+          );
+        }
+      }
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
+          if (
+            input.skipUnchangedNode &&
+            event?.type === "node.updated" &&
+            input.events.length === 1 &&
+            (yield* projectionStore.isNodeStored(event.payload))
+          )
+            return { committed: [], outcomes: [] };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
@@ -644,6 +787,11 @@ const layerBase: Layer.Layer<
       );
       return committed;
     });
+
+    const cancelUnsettledEffects = (threadId: ThreadId, cancellation?: EffectCancellation) =>
+      cancellation === undefined
+        ? Effect.succeed([])
+        : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
 
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
@@ -693,12 +841,19 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
+            const cancelledEffectIds = yield* cancelUnsettledEffects(
+              input.threadId,
+              input.cancelUnsettledEffects,
+            );
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes };
+            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
           }),
           (result) =>
             Effect.gen(function* () {
               if (!result.committed) return;
+              if (result.cancelledEffectIds.length > 0) {
+                yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
+              }
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(input.effects.length);
               }
@@ -769,7 +924,10 @@ const layerBase: Layer.Layer<
     });
 
     const writeIfPayloadUnchanged = (
-      select: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, SqlError.SqlError>,
+      select: Effect.Effect<
+        ReadonlyArray<{ readonly payload_json: string }>,
+        SqlError.SqlError | Schema.SchemaError
+      >,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
@@ -808,7 +966,16 @@ const layerBase: Layer.Layer<
           FROM orchestration_v2_projection_provider_threads
           WHERE provider_thread_id = ${input.expected.id}
           LIMIT 1
-        `,
+        `.pipe(
+          Effect.flatMap((rows) =>
+            Effect.forEach(rows, (row) =>
+              ProjectionStore.decodeProviderThreadPayload(row.payload_json).pipe(
+                Effect.flatMap(ProjectionStore.encodeProviderThreadPayload),
+                Effect.map((payload_json) => ({ payload_json })),
+              ),
+            ),
+          ),
+        ),
         yield* ProjectionStore.encodeProviderThreadPayload(input.expected),
         input.events,
       );
@@ -881,13 +1048,10 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
-          const cancelledEffectIds =
-            input.cancelUnsettledEffects === undefined
-              ? []
-              : yield* effectOutbox.cancelUnsettled({
-                  threadId: input.threadId,
-                  ...input.cancelUnsettledEffects,
-                });
+          const cancelledEffectIds = yield* cancelUnsettledEffects(
+            input.threadId,
+            input.cancelUnsettledEffects,
+          );
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -909,6 +1073,7 @@ const layerBase: Layer.Layer<
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
+        "command",
       );
       return {
         receipt: result.receipt,
@@ -981,6 +1146,7 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+        "command",
       );
       return { receipt: result.receipt, committed: result.event !== undefined };
     });
@@ -1122,13 +1288,18 @@ const layerBase: Layer.Layer<
       threadIds: ReadonlyArray<ThreadId>,
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      priority: "command" | "background" = "background",
     ) =>
       Effect.flatMap(CurrentProviderBatch, (batch) =>
         batch === undefined
           ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
               Option.isSome(existing)
                 ? commitThenPublishNow(transaction, publish)
-                : coordinator.barrier(commitThenPublishNow(transaction, publish), threadIds),
+                : coordinator.barrier(
+                    commitThenPublishNow(transaction, publish),
+                    threadIds,
+                    priority,
+                  ),
             )
           : transaction.pipe(
               Effect.tap((committed) =>
@@ -1143,12 +1314,28 @@ const layerBase: Layer.Layer<
       "orchestrationV2.EventSink.providerBatch",
     )(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
-      const batch: ProviderBatchPublication = { publish: [], eventCount: 0 };
+      const batch: ProviderBatchPublication = {
+        publish: [],
+        eventCount: 0,
+        projection: {
+          nodeReads: new Map(),
+          threadTouches: new Map(),
+          projectedSequence: undefined,
+        },
+      };
       let started = false;
       const result = yield* commitThenPublishNow(
         Effect.sync(() => {
           started = true;
-        }).pipe(Effect.andThen(Effect.provideService(effect, CurrentProviderBatch, batch))),
+        }).pipe(
+          Effect.andThen(
+            effect.pipe(
+              Effect.provideService(CurrentProviderBatch, batch),
+              Effect.provideService(ProjectionStore.ProviderBatchProjectionState, batch.projection),
+              Effect.tap(() => ProjectionStore.finishProviderBatch(sql, batch.projection)),
+            ),
+          ),
+        ),
         () => Effect.forEach(batch.publish, (publish) => publish, { discard: true }),
       ).pipe(
         Effect.retry({
@@ -1185,12 +1372,19 @@ const layerBase: Layer.Layer<
         const batch = yield* CurrentProviderBatch;
         const publicationCount = batch?.publish.length ?? 0;
         const eventCount = batch?.eventCount ?? 0;
+        const projectedSequence = batch?.projection.projectedSequence;
+        const threadTouches = new Map(batch?.projection.threadTouches);
         return yield* sql.withTransaction(work).pipe(
           Effect.onError(() =>
             Effect.sync(() => {
               if (batch !== undefined) {
                 batch.publish.length = publicationCount;
                 batch.eventCount = eventCount;
+                batch.projection.projectedSequence = projectedSequence;
+                batch.projection.nodeReads.clear();
+                batch.projection.threadTouches.clear();
+                for (const [threadId, updatedAt] of threadTouches)
+                  batch.projection.threadTouches.set(threadId, updatedAt);
               }
             }),
           ),

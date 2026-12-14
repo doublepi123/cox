@@ -6,7 +6,6 @@ import {
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  isListedThreadLineage,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -46,6 +45,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -294,7 +294,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const randomUUID = crypto.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
 
@@ -309,10 +309,8 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
       title: path.basename(serverConfig.cwd) || "project",
       workspaceRoot: serverConfig.cwd,
     });
-    const existingThread = (yield* threads.listActiveShellIndex()).find(
-      (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
-    );
-    if (existingThread === undefined) {
+    const existingThreadId = yield* threads.findWelcomeThreadId(project.id);
+    if (existingThreadId === null) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
       const launched = yield* threadLaunch
@@ -349,7 +347,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
       bootstrapThreadId = launched?.threadId;
     } else {
       bootstrapProjectId = project.id;
-      bootstrapThreadId = existingThread.id;
+      bootstrapThreadId = existingThreadId;
     }
   }
 

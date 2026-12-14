@@ -1,10 +1,14 @@
 import type {
+  HostPressureAgent,
   ResourceMonitorProcessSample,
+  ResourceMonitorProcessTableEntry,
   ResourceMonitorSnapshotEvent,
   ResourceTelemetryAggregate,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessCategory,
 } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
+import type { AgentProcess } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -23,6 +27,49 @@ export function providerProcessGroup(name: string, command: string) {
   const lowerName = name.toLowerCase();
   const label = SCRIPT_RUNTIME.test(lowerName) ? command.toLowerCase() : lowerName;
   return PROVIDER_GROUPS.find(([pattern]) => pattern.test(label))?.[1];
+}
+
+export function macAgentUsage(
+  roots: ReadonlyMap<number, AgentProcess>,
+  processes: ReadonlyArray<ResourceMonitorProcessTableEntry>,
+): ReadonlyArray<HostPressureAgent> {
+  const children = new Map<number, ResourceMonitorProcessTableEntry[]>();
+  const agentRoots: ResourceMonitorProcessTableEntry[] = [];
+  for (const process of processes) {
+    const root = roots.get(process.pid);
+    if (
+      root &&
+      process.startTimeMicros !== undefined &&
+      Math.floor(process.startTimeMicros / 1000) <= root.registeredAt
+    ) {
+      agentRoots.push(process);
+    } else {
+      const siblings = children.get(process.ppid) ?? [];
+      siblings.push(process);
+      children.set(process.ppid, siblings);
+    }
+  }
+
+  const totals = new Map<string, HostPressureAgent>();
+  for (const root of agentRoots) {
+    const { agent, threadId } = roots.get(root.pid)!;
+    const key = threadId === undefined ? `shared:${agent}` : `thread:${threadId}`;
+    let memoryBytes = totals.get(key)?.memoryBytes ?? 0;
+    const tree = [root];
+    for (const process of tree) {
+      memoryBytes += process.footprintBytes ?? 0;
+      for (const child of children.get(process.pid) ?? []) {
+        tree.push(child);
+      }
+    }
+    totals.set(key, {
+      agent,
+      threadId: threadId === undefined ? null : ThreadId.make(threadId),
+      memoryBytes,
+      cpuCores: null,
+    });
+  }
+  return [...totals.values()].filter((agent) => agent.memoryBytes > 0);
 }
 
 export interface ProcessState {

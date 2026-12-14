@@ -2584,7 +2584,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           }
           yield* steering;
 
-          assert.equal(offeredMessages[1]?.priority, "now");
+          assert.equal(offeredMessages[1]?.priority, "next");
           assert.deepEqual(offeredMessages[1]?.message.content, expectedContent);
           const documentPath = path.join(attachmentsDir, attachmentRelativePath(document)!);
           for (const scenario of [
@@ -3076,7 +3076,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
   });
 
   it.effect(
-    "compacts a fork mid-turn, then moves the thread to it with the work done after the cut",
+    "compacts a fork after the turn, then moves the thread to it with the work done after the cut",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -3143,7 +3143,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
             attachment: { type: "queued_command", prompt: [document] },
           }),
         ];
-        yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        yield* fileSystem.writeFileString(sourcePath, `${beforeCut[0]}\n`);
 
         const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
           Effect.provide(
@@ -3209,16 +3209,30 @@ describe("ClaudeAdapterV2 background compaction", () => {
                   );
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
-                const head = JSON.parse(copied.at(-1)!).uuid;
+                const head = copied
+                  .map((line) => JSON.parse(line))
+                  .findLast((row) => row.forkedFrom)?.uuid;
                 yield* fileSystem.writeFileString(
                   copyPath,
                   `${[
+                    {
+                      type: "assistant",
+                      uuid: uuid(99),
+                      parentUuid: head,
+                      sessionId: copyId,
+                      message: {
+                        model: "<synthetic>",
+                        stop_reason: "stop_sequence",
+                        content: [{ type: "text", text: "No response requested." }],
+                      },
+                    },
+                    { type: "last-prompt", leafUuid: uuid(99), sessionId: copyId },
                     {
                       type: "system",
                       subtype: "compact_boundary",
                       uuid: uuid(100),
                       parentUuid: null,
-                      logicalParentUuid: head,
+                      logicalParentUuid: uuid(99),
                       compactMetadata: {
                         preservedMessages: { uuids: [JSON.parse(copied[0]!).uuid] },
                       },
@@ -3297,10 +3311,44 @@ describe("ClaudeAdapterV2 background compaction", () => {
           }),
         );
 
+        yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        const firstTerminal = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(
+          liveMessages,
+          frame({
+            type: "result",
+            subtype: "success",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            is_error: false,
+            num_turns: 1,
+            result: "done",
+            stop_reason: "end_turn",
+            total_cost_usd: 0,
+            usage: {
+              input_tokens: 1,
+              output_tokens: 1,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+            modelUsage: {},
+            permission_denials: [],
+            uuid: uuid(199),
+            session_id: sourceSessionId,
+            terminal_reason: "completed",
+          }),
+        );
+        yield* Fiber.join(firstTerminal);
+
         const prepared = yield* runtime.prepareCompaction!({
           providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        assert(prepared !== null);
         const applyInput = {
           providerThread: {
             ...providerThread,
@@ -3337,6 +3385,17 @@ describe("ClaudeAdapterV2 background compaction", () => {
           compactionPrompts.map((message) => message.message.content),
           ["/compact"],
         );
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-bg-compaction-next"),
+            text: "Continue the steps",
+            attachments: [],
+          }),
+        );
+
         assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
 
         yield* fileSystem.writeFileString(
@@ -3969,6 +4028,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
 
   const makeWakeHarnessWithOptions = (options?: {
+    readonly beforeOffer?: Effect.Effect<void>;
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
     readonly setPermissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"];
@@ -4126,9 +4186,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               return {
                 messages,
                 offer: (message) =>
-                  Effect.sync(() => {
+                  Effect.gen(function* () {
+                    if (offeredMessages.length > 0 && options?.beforeOffer)
+                      yield* options.beforeOffer;
                     offeredMessages.push(message);
-                  }).pipe(Effect.andThen(changes.notify)),
+                    yield* changes.notify;
+                  }),
                 setModel: (model) =>
                   Effect.sync(() => {
                     liveSelectionChanges.push({ model });
@@ -5705,11 +5768,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const backgrounding = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const harness = yield* makeWakeHarnessWithOptions({
-          backgroundTasks: () =>
-            Deferred.succeed(backgrounding, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.as(true),
-            ),
+          beforeOffer: Deferred.succeed(backgrounding, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
         });
         const document = ChatFileAttachment.make({
           type: "file",
@@ -5797,6 +5858,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (outcome === "cancel-after") {
           yield* Fiber.interrupt(pending);
           assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(pending)));
+          yield* Deferred.succeed(release, undefined);
         } else if (outcome === "release-after") {
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(pending);
@@ -7520,7 +7582,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.lengthOf(harness.offeredMessages, 1);
 
       yield* steer("plain-steer", "also check $HOME/cache and $unknown-skill");
-      assert.equal(harness.offeredMessages[1]?.priority, "now");
+      assert.equal(harness.offeredMessages[1]?.priority, "next");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -9154,7 +9216,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               attachments: [],
             },
           });
-          assert.equal(harness.offeredMessages[1]?.priority, "now");
+          assert.equal(harness.offeredMessages[1]?.priority, "next");
         }
         yield* harness.offerAndWait(
           makeResultFrame({
@@ -22164,6 +22226,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly prompt?: string;
     readonly model?: string;
     readonly attempt?: number;
+    readonly cached?: boolean;
     readonly omitResult?: boolean;
   }) =>
     claudeSdkFrame({
@@ -22188,6 +22251,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ...(input.lastProgressAt === undefined ? {} : { lastProgressAt: input.lastProgressAt }),
           ...(input.durationMs === undefined ? {} : { durationMs: input.durationMs }),
           ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          ...(input.cached === true ? { cached: true } : {}),
           ...(input.state === "done" && input.omitResult !== true
             ? { resultPreview: "A1 excerpt" }
             : {}),

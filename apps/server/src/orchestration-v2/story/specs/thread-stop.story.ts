@@ -31,6 +31,8 @@ describe("Spec: Thread Stop & Held Queues", () => {
       const t1 = Thread.ref("unconfirmed-stop-wake");
       return story(
         Story.runningTurn(t1, "start dev server"),
+        Story.when(Thread.steer(t1, "progress?")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
         Story.when(Thread.queue(t1, "follow-up")),
 
         // The queued runs remain held while the interrupt call is pending.
@@ -53,6 +55,9 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.advance("1 millis"),
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
+
+        Story.when(Thread.send(t1, "resume")),
+        Story.turnStarts(t1, "resume"),
       );
     },
   );
@@ -104,10 +109,9 @@ describe("Spec: Thread Stop & Held Queues", () => {
 
         // Stop must NOT wait for steerTurn to return; interruptTurn reaches the provider immediately.
         Story.when(Thread.stop(t1)),
-        Story.turnInterrupts(t1),
-
-        // Once the slow steer RPC eventually returns, the thread stays cleanly interrupted.
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
         Story.succeed(Provider.steerTurn),
+        Story.succeed(Provider.interruptTurn),
         Story.runs(t1, ["interrupted"]),
       );
     },

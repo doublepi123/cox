@@ -19,6 +19,7 @@ export interface VcsCaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
 }
 
 /**

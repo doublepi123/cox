@@ -63,6 +63,7 @@ import {
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
+  scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -129,6 +130,7 @@ import {
   threadLinkFor,
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   interactionModeRank,
   refuseAgentModePick,
@@ -302,9 +304,12 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
-    lastRunStatus: task.lastRunStatus,
+    lastRunStatus:
+      task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+    ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
     ...(task.webhook?.url == null || !mayRun ? {} : { webhookUrl: task.webhook.url }),
     ...(task.webhook === undefined
       ? {}
@@ -1323,6 +1328,7 @@ function fitTimelineItem(input: Parameters<typeof timelineItem>[0], maxBytes: nu
 }
 
 const make = Effect.gen(function* () {
+  const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2078,6 +2084,7 @@ const make = Effect.gen(function* () {
           ),
         );
     }
+    if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
     return response;
   });
 
@@ -2283,6 +2290,7 @@ const make = Effect.gen(function* () {
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
@@ -2404,6 +2412,7 @@ const make = Effect.gen(function* () {
                   ? "new_thread"
                   : "continue",
           workspaceStrategy,
+          ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
@@ -3371,10 +3380,17 @@ const make = Effect.gen(function* () {
       const projectId = input.allProjects
         ? null
         : yield* resolveProjectTarget(parent, input.projectId);
+      const statuses =
+        input.statuses === undefined || input.statuses.length === 0
+          ? null
+          : new Set(input.statuses);
       const projectThreads = yield* threadManagement
         .listProjectThreads({
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          liveCandidatesOnly:
+            statuses !== null &&
+            [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
         })
         .pipe(
           Effect.mapError((error) =>
@@ -3382,31 +3398,10 @@ const make = Effect.gen(function* () {
           ),
         );
       const nowMs = yield* Clock.currentTimeMillis;
-      // An empty list is no filter: clients that fill every optional field send `[]`.
-      const statuses =
-        input.statuses === undefined || input.statuses.length === 0
-          ? null
-          : new Set(input.statuses);
       const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
-      const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to list threads: ${errorMessage(error)}`,
-                    ),
-                  ),
-                )).flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])),
-            )
-          : null;
-      const candidates = projectThreads
-        .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
-        .filter((thread) => statuses === null || statuses.has(threadStatus(thread)));
+      const candidates = projectThreads.filter(
+        (thread) => statuses === null || statuses.has(threadStatus(thread)),
+      );
       const filtered = candidates
         .filter(
           (thread) =>
@@ -3566,6 +3561,13 @@ const make = Effect.gen(function* () {
             );
           }
         }
+      }
+      if (
+        input.itemId !== undefined ||
+        input.beforePosition !== undefined ||
+        input.afterPosition !== undefined
+      ) {
+        observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       }
       return {
         thread,

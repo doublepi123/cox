@@ -132,6 +132,11 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
+      applyStoredEvents: () => Effect.die("unused applyStoredEvents"),
+      listActiveThreads: () => Effect.die("unused listActiveThreads"),
+      findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),
+      getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
+      getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
       getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),
@@ -309,6 +314,11 @@ it.effect(
         ProjectionStore.ProjectionStoreV2,
         ProjectionStore.ProjectionStoreV2.of({
           apply: () => Effect.void,
+          applyStoredEvents: () => Effect.die("unused applyStoredEvents"),
+          listActiveThreads: () => Effect.die("unused listActiveThreads"),
+          findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),
+          getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
+          getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
           hasProviderThread: () => Effect.succeed(false),
           hasRunInterruptRequest: () => Effect.succeed(false),

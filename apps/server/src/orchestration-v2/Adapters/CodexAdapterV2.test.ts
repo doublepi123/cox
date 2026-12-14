@@ -1,3 +1,4 @@
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
@@ -2665,7 +2666,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             params: {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
-              prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+              prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             },
           },
@@ -2775,7 +2776,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 params: {
                   threadId: nativeThreadId,
                   expectedTurnId: nativeTurnId,
-                  prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+                  prompt: PROMPT_SUGGESTION_INSTRUCTION,
                   effort: "low",
                 },
               },

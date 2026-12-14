@@ -1210,11 +1210,14 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
           });
           const dispatch = (step: string, modelSelection: ModelSelection, targetRunId?: RunId) =>
             Effect.gen(function* () {
+              const messageId = MessageId.make(`${name}:${step}`);
               const terminal = yield* orchestrator.streamDomainEvents.pipe(
                 Stream.filter((event) =>
                   mode === "active" && step === "first"
                     ? event.type === "provider-turn.updated" && event.payload.status === "running"
-                    : event.type === "run.updated" && event.payload.status === "completed",
+                    : event.type === "run.updated" &&
+                      event.payload.userMessageId === messageId &&
+                      event.payload.status === "completed",
                 ),
                 Stream.take(1),
                 Stream.runDrain,
@@ -1224,7 +1227,7 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
                 type: "message.dispatch",
                 commandId: CommandId.make(`${name}:${step}`),
                 threadId,
-                messageId: MessageId.make(`${name}:${step}`),
+                messageId,
                 text: step,
                 attachments: [],
                 modelSelection,

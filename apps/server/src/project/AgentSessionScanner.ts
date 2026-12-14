@@ -233,6 +233,7 @@ export type AgentSessionRecentThread =
   | {
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
+      readonly worktree?: { readonly path: string; readonly branch: string | null };
       readonly source: AgentSessionImportSource;
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
@@ -807,9 +808,11 @@ function parseAgentSessionRecords(
   };
 }
 
+const nonBlankCwd = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value : null;
+
 function extractDecodedCwd(record: DecodedTranscriptRecord): string | null {
-  const cwd = record.cwd?.trim() || record.payload?.cwd?.trim();
-  return cwd && cwd.length > 0 ? cwd : null;
+  return nonBlankCwd(record.cwd) ?? nonBlankCwd(record.payload?.cwd);
 }
 
 function shouldRetainDecodedRecord(
@@ -864,9 +867,7 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
 
   const record = parsed as Record<string, unknown>;
   if (isPiSessionSource(source)) {
-    return record.type === "session" && typeof record.cwd === "string"
-      ? record.cwd.trim() || null
-      : null;
+    return record.type === "session" ? nonBlankCwd(record.cwd) : null;
   }
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
     return record.cwd;
@@ -1588,7 +1589,7 @@ export const make = Effect.gen(function* () {
     projectRoots: ReadonlyArray<string> | undefined,
   ) {
     if (projectRoots === undefined) return cwd;
-    const resolved = path.resolve(expandHomePath(cwd.trim(), homeDir));
+    const resolved = path.resolve(expandHomePath(cwd, homeDir));
     if (!isScratchPath(resolved) || isCoxOwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isCoxOwnedPath(realCwd, realCoxDirs) ? cwd : projectRoots[0]!;
@@ -1774,14 +1775,15 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
-    const raw: Array<RawCandidate> = [];
-    let truncated = false;
-
+    const bySource = new Map<
+      AgentSessionSource,
+      Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
+    >();
     for (const source of ["claudeAgent", "codex", "pi", "omo"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
@@ -1900,6 +1902,17 @@ export const make = Effect.gen(function* () {
         homes.push({ homePath, providerInstanceId: instanceId });
       }
 
+      bySource.set(source, homes);
+    }
+    return bySource;
+  });
+
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+    const homesBySource = yield* resolveHomes();
+    const raw: Array<RawCandidate> = [];
+    let truncated = false;
+
+    for (const [source, homes] of homesBySource) {
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
         source === "claudeAgent"
@@ -1985,7 +1998,7 @@ export const make = Effect.gen(function* () {
     // Resolve every candidate directory first so one batch reads all git identities.
     const directories = new Map<string, Option.Option<FileSystem.File.Info>>();
     for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       if (directories.has(resolved)) continue;
@@ -2007,7 +2020,7 @@ export const make = Effect.gen(function* () {
     >();
 
     for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       const stats = directories.get(resolved);
@@ -2052,6 +2065,7 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
+      if (existing.path !== existing.path.trim()) existing.path = project.path;
       if (!existing.sources.includes(candidate.source)) {
         existing.sources.push(candidate.source);
       }
@@ -2079,9 +2093,12 @@ export const make = Effect.gen(function* () {
 
     const candidates: Array<AgentSessionProjectCandidate> = [];
     for (const [key, entry] of merged.entries()) {
+      const storedPath = entry.path === entry.path.trim();
       const importedProject =
-        importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path)) ??
-        importedProjectsByRoot.get(key);
+        (storedPath
+          ? importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path))
+          : undefined) ?? importedProjectsByRoot.get(key);
+      if (!storedPath && importedProject === undefined) continue;
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
       candidates.push({
         path: candidatePath,
@@ -2125,18 +2142,64 @@ export const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
-    const candidates = cachedCandidates ?? (yield* collectCandidates()).candidates;
-    cachedCandidates = candidates;
+    const homes = yield* resolveHomes();
+    cachedCandidates ??= (yield* collectCandidates()).candidates;
+    const candidates = cachedCandidates.filter((candidate) =>
+      homes
+        .get(candidate.source)
+        ?.some(
+          (home) =>
+            home.providerInstanceId === candidate.providerInstanceId &&
+            home.homePath === candidate.homePath,
+        ),
+    );
 
+    const worktrees = new Map<string, { path: string; branch: string | null }>();
+    const linked = new Set<string>();
+    for (const candidate of candidates) {
+      const expanded = expandHomePath(candidate.cwd, homeDir);
+      if (!path.isAbsolute(expanded)) continue;
+      const resolved = path.resolve(expanded);
+      if ((yield* directoryIdentity(resolved)) !== rootIdentity && !isExcludedProjectPath(resolved))
+        linked.add(resolved);
+    }
+    if (linked.size > 0) {
+      const identities = yield* readGitIdentities([...linked]);
+      for (const [directory, identity] of identities) {
+        if (
+          identity._tag !== "Worktree" ||
+          identity.mainCheckout === null ||
+          (yield* directoryIdentity(identity.mainCheckout)) !== rootIdentity
+        )
+          continue;
+        const real = yield* fileSystem
+          .realPath(directory)
+          .pipe(Effect.orElseSucceed(() => directory));
+        if (isExcludedProjectPath(real, realCoxDirs)) continue;
+        const pointer = yield* fileSystem
+          .readFileString(path.join(directory, ".git"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        const target = parseGitfileTarget(pointer);
+        if (!target) continue;
+        const head = yield* fileSystem
+          .readFileString(path.resolve(directory, target, "HEAD"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        worktrees.set(directory, {
+          path: directory,
+          branch: /^ref: refs\/heads\/(.+)/.exec(head)?.[1] ?? null,
+        });
+      }
+    }
     const eligibleTranscripts: Array<{
       readonly candidate: RawCandidate;
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
-      if ((yield* directoryIdentity(resolved)) !== rootIdentity) continue;
+      if (!worktrees.has(resolved) && (yield* directoryIdentity(resolved)) !== rootIdentity)
+        continue;
 
       for (const transcript of candidate.transcripts) {
         if (
@@ -2286,12 +2349,13 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const expandedCwd = expandHomePath(
-            (yield* projectCwd(snapshot.cwd.value, transcript.projectRoots)).trim(),
+            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
             homeDir,
           );
+          const worktree = worktrees.get(path.resolve(expandedCwd));
           if (
             !path.isAbsolute(expandedCwd) ||
-            (yield* directoryIdentity(path.resolve(expandedCwd))) !== rootIdentity
+            (!worktree && (yield* directoryIdentity(path.resolve(expandedCwd))) !== rootIdentity)
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
@@ -2348,6 +2412,7 @@ export const make = Effect.gen(function* () {
           importedSessions.add(sessionKey);
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
+            ...(worktree && { worktree }),
             thread:
               savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
             source,

@@ -968,6 +968,21 @@ describe("pull request toolkit handlers", () => {
   });
 
   describe("pull_request_read", () => {
+    it.effect("uses a unique visible link to resolve a number without a project host", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          project: { ...makeProject(), repositoryIdentity: null },
+          thread: makeThread([
+            makeLink(43, { source: "stack-dismissed", repository: "other/repo" }),
+            makeLink(43),
+          ]),
+          git: { pullRequestDetail: () => Effect.succeed(DETAIL) },
+        });
+        const result = yield* harness.call("pull_request_read", { number: 43 });
+        expect(result).toMatchObject({ number: 43, url: OPEN_PR.url, host: "github.com" });
+      }),
+    );
+
     it.effect("reads the detail through the thread's checkout", () =>
       Effect.gen(function* () {
         const asked: Array<{ readonly cwd: string; readonly reference: PullRequestRef }> = [];

@@ -1,3 +1,7 @@
+import { CheckpointScopeId } from "@t3tools/contracts";
+import * as Base64Url from "effect/encoding/Base64Url";
+import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
+import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as Exit from "effect/Exit";
 import { readWorkspaceDirents } from "./workspace/WorkspaceEntries.ts";
 import {
@@ -64,7 +68,7 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -1911,6 +1915,185 @@ const make = Effect.gen(function* () {
     return { waiting, kept };
   });
 
+  const CHECKPOINT_ROW_BATCH_SIZE = 50;
+  const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
+    const rows = yield* sql<{
+      threadId: string;
+      worktreePath: string | null;
+      workspaceRoot: string | null;
+      scopeId: string | null;
+      cwd: string | null;
+      repositoryScope: number | null;
+    }>`
+      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        UNION
+        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        FROM orchestration_v2_projection_threads t
+        JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
+        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+      )
+      SELECT t.thread_id AS "threadId",
+        json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
+        p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
+        json_extract(s.payload_json, '$.cwd') AS cwd,
+        json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope"
+      FROM orchestration_v2_projection_threads t
+      LEFT JOIN projection_projects p ON p.project_id = t.project_id
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
+      WHERE t.deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox e
+          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+        )
+    `;
+    const targets = new Map<string, Set<string>>();
+    const scopeIdByPrefix = new Map<string, string>();
+    const checkouts = new Map<string, Array<{ scopeId: string; removedWorktree: string | null }>>();
+    const cleanedScopeIds = new Set<string>();
+    for (const row of rows) {
+      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      if (row.scopeId !== null) {
+        prefixes.push(
+          (yield* checkpointRefForScopeOrdinal({
+            scopeId: CheckpointScopeId.make(row.scopeId),
+            ordinalWithinScope: 0,
+          })).slice(0, -1),
+        );
+        scopeIdByPrefix.set(prefixes[1]!, row.scopeId);
+        if (row.cwd !== null && !isWslSharePath(row.cwd)) {
+          const scopeCwd = path.resolve(row.cwd);
+          const own = checkouts.get(scopeCwd) ?? [];
+          own.push({ scopeId: row.scopeId, removedWorktree: null });
+          checkouts.set(scopeCwd, own);
+          if (
+            !row.repositoryScope &&
+            row.worktreePath !== null &&
+            row.workspaceRoot !== null &&
+            !isWslSharePath(row.workspaceRoot) &&
+            path.resolve(row.worktreePath) === scopeCwd
+          ) {
+            const root = path.resolve(row.workspaceRoot);
+            const shared = checkouts.get(root) ?? [];
+            shared.push({ scopeId: row.scopeId, removedWorktree: scopeCwd });
+            checkouts.set(root, shared);
+          }
+        }
+      }
+      for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
+        if (cwd === null || isWslSharePath(cwd)) continue;
+        const key = path.resolve(cwd);
+        const owned = targets.get(key) ?? new Set<string>();
+        for (const prefix of prefixes) owned.add(prefix);
+        targets.set(key, owned);
+      }
+    }
+    const repositories = new Map<
+      string,
+      { cwd: string; prefixes: Set<string>; scopeIds: Set<string> }
+    >();
+    for (const [cwd, prefixes] of targets) {
+      yield* Effect.gen(function* () {
+        if (!(yield* fs.exists(cwd))) return;
+        const result = yield* git.execute({
+          operation: "StorageCleanup.checkpointRepository",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          allowNonZeroExit: true,
+        });
+        if (result.exitCode !== 0 || result.stdoutTruncated) return;
+        const commonDir = yield* fs.realPath(result.stdout.replace(/\r?\n$/, ""));
+        const repository = repositories.get(commonDir) ?? {
+          cwd,
+          prefixes: new Set<string>(),
+          scopeIds: new Set<string>(),
+        };
+        for (const prefix of prefixes) repository.prefixes.add(prefix);
+        repositories.set(commonDir, repository);
+        const scopes = checkouts.get(cwd);
+        if (scopes === undefined) return;
+        const root = yield* git.execute({
+          operation: "StorageCleanup.checkpointCheckoutRoot",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--show-toplevel"],
+          allowNonZeroExit: true,
+        });
+        if (root.exitCode !== 0 || root.stdoutTruncated) return;
+        if ((yield* fs.realPath(root.stdout.replace(/\r?\n$/, ""))) !== (yield* fs.realPath(cwd)))
+          return;
+        for (const { scopeId, removedWorktree } of scopes) {
+          if (removedWorktree === null || !(yield* fs.exists(removedWorktree)))
+            repository.scopeIds.add(scopeId);
+        }
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("checkpoint repository inspection failed", { cause }),
+        ),
+      );
+    }
+    for (const [commonDir, { cwd, prefixes, scopeIds }] of repositories) {
+      yield* Effect.gen(function* () {
+        yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
+        const patterns =
+          prefixes.size <= 64
+            ? [...prefixes].map((prefix) => prefix.slice(0, -1))
+            : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+        const result = yield* git.execute({
+          operation: "StorageCleanup.listCheckpointRefs",
+          cwd,
+          args: ["for-each-ref", "--format=%(refname)", ...patterns],
+          maxOutputBytes: 16 * 1024 * 1024,
+        });
+        const refs = result.stdout.split("\n").filter((ref) => {
+          const ordinalStart = ref.lastIndexOf("/") + 1;
+          return (
+            prefixes.has(ref.slice(0, ordinalStart)) &&
+            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
+          );
+        });
+        if (refs.length > 0) {
+          yield* git.execute({
+            operation: "StorageCleanup.deleteCheckpointRefs",
+            cwd,
+            args: ["update-ref", "--no-deref", "-z", "--stdin"],
+            stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
+          });
+          yield* Effect.logInfo("storage cleanup removed checkpoint refs", {
+            refCount: refs.length,
+          });
+        }
+        if (result.stdoutTruncated) return;
+        for (const scopeId of scopeIds) cleanedScopeIds.add(scopeId);
+        for (const ref of refs) {
+          const scopeId = scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
+          if (scopeId !== undefined) cleanedScopeIds.add(scopeId);
+        }
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+      );
+    }
+    const cleaned = [...cleanedScopeIds];
+    for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
+      const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
+      const stillDeleted = sql`thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )`;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM orchestration_v2_projection_checkpoints
+            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+          `;
+          yield* sql`
+            DELETE FROM orchestration_v2_projection_checkpoint_scopes
+            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+          `;
+        }),
+      );
+      yield* Effect.yieldNow;
+    }
+  });
   // A deleted thread's base provider log is never rotated, so only its tombstone marks it as expired.
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
@@ -1997,6 +2180,9 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
+    yield* cleanCheckpointRefs().pipe(
+      Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+    );
     yield* retryLeftovers(entries).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {

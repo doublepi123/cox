@@ -4,9 +4,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
-  DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import { DatabaseMigrationProgress } from "./DatabaseMigrationProgress.ts";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
@@ -134,6 +134,12 @@ import Migration0118 from "./Migrations/118_ReadableMessageSearchText.ts";
 import Migration0119 from "./Migrations/119_ScheduledTaskGateScript.ts";
 import Migration0120 from "./Migrations/120_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0121 from "./Migrations/121_TurnItemConversationIndex.ts";
+import Migration0122 from "./Migrations/122_EffectClaimIndex.ts";
+import Migration0123 from "./Migrations/123_ActiveShellIndexDelegatedFrom.ts";
+import Migration0124 from "./Migrations/124_TurnItemFoldPlanningIndexes.ts";
+import Migration0125 from "./Migrations/125_LimitRecoveryWakeIndex.ts";
+import Migration0126 from "./Migrations/126_ThreadWorktreeLookupIndex.ts";
+import Migration0127 from "./Migrations/127_ScheduledTaskSendMode.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -258,9 +264,19 @@ const migrationEntries = [
   [119, "ScheduledTaskGateScript", Migration0119],
   [120, "DropUnusedNodeAndTurnItemIndexes", Migration0120],
   [121, "TurnItemConversationIndex", Migration0121],
+  [122, "EffectClaimIndex", Migration0122],
+  [123, "ActiveShellIndexDelegatedFrom", Migration0123],
+  [124, "TurnItemFoldPlanningIndexes", Migration0124],
+  [125, "LimitRecoveryWakeIndex", Migration0125],
+  [126, "ThreadWorktreeLookupIndex", Migration0126],
+  [127, "ScheduledTaskSendMode", Migration0127],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
+  60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124,
+]);
 
 const FIRST_V2_MIGRATION_ID = 55;
 
@@ -324,7 +340,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       ([id]) => id > latest && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
     );
     return pending.map(([id, name, migration], index) => {
-      const step = { current: index + 1, total: pending.length };
+      const step = {
+        current: index + 1,
+        total: pending.length,
+        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+      };
       return [
         id,
         name,
@@ -334,9 +354,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
               yield* Ref.set(progress.value.current, step);
               yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
             }
-            yield* Effect.log(
-              `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${step.current} of ${step.total})`,
-            );
+            yield* Effect.log(formatDatabaseMigrationProgress(step));
             return yield* migration;
           }),
         ),

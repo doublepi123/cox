@@ -96,9 +96,10 @@ describe("runMigrations", () => {
       );
       assert.deepStrictEqual(yield* migrate, v2Migrations);
       assert.deepStrictEqual(
-        steps,
+        steps.map((step) => step && { current: step.current, total: step.total }),
         v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
       );
+      assert.isTrue(steps.some((step) => step?.long));
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
       assert.deepStrictEqual(yield* migrate, []);
@@ -155,6 +156,12 @@ describe("runMigrations", () => {
         [119, "ScheduledTaskGateScript"],
         [120, "DropUnusedNodeAndTurnItemIndexes"],
         [121, "TurnItemConversationIndex"],
+        [122, "EffectClaimIndex"],
+        [123, "ActiveShellIndexDelegatedFrom"],
+        [124, "TurnItemFoldPlanningIndexes"],
+        [125, "LimitRecoveryWakeIndex"],
+        [126, "ThreadWorktreeLookupIndex"],
+        [127, "ScheduledTaskSendMode"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

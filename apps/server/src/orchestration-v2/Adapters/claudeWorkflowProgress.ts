@@ -72,6 +72,11 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     index,
     label,
     state,
+    ...optional(
+      "stopped",
+      state === "failed" && field(entry, "endedWithRun") === "stopped" ? true : undefined,
+    ),
+    ...optional("cached", field(entry, "cached") === true ? true : undefined),
     ...optional("agentId", text(field(entry, "agentId"))),
     ...optional("phaseIndex", count(field(entry, "phaseIndex"))),
     ...optional("phaseTitle", text(field(entry, "phaseTitle"))),
@@ -133,11 +138,22 @@ function parseClaudeWorkflowProgress(message: unknown): {
   return phases.length === 0 && agents.length === 0 ? null : { phases, agents };
 }
 
+const attemptKey = (agent: OrchestrationV2WorkflowAgent) => `${agent.index}:${agent.attempt ?? 1}`;
+
+export function failedClaudeWorkflowAttempts(
+  workflow: OrchestrationV2SubagentWorkflow,
+): ReadonlySet<string> {
+  return new Set(
+    workflow.agents.flatMap((agent) => (agent.state === "failed" ? [attemptKey(agent)] : [])),
+  );
+}
+
 /** Returns undefined without workflow evidence; progress frames omit task_type and ordinary subagents also emit usage. */
 export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
+  readonly failedBeforeStop?: ReadonlySet<string> | undefined;
   readonly message: unknown;
 }): OrchestrationV2SubagentWorkflow | undefined {
   const { previous } = input;
@@ -173,20 +189,30 @@ export function mergeClaudeWorkflowProgress(input: {
       (((prior?.state === "completed" || prior?.state === "failed") &&
         agent.state !== prior.state) ||
         (prior?.state === "running" && agent.state === "queued"));
-    agentsByIndex.set(
-      agent.index,
-      regressed
-        ? { ...agent, ...prior }
-        : {
-            ...(restarted
-              ? {
-                  ...optional("phaseIndex", prior.phaseIndex),
-                  ...optional("phaseTitle", prior.phaseTitle),
-                }
-              : prior),
-            ...agent,
-          },
-    );
+    const { stopped: _reported, ...merged } = regressed
+      ? { ...agent, ...prior }
+      : {
+          ...(restarted
+            ? {
+                ...optional("phaseIndex", prior.phaseIndex),
+                ...optional("phaseTitle", prior.phaseTitle),
+              }
+            : prior),
+          ...agent,
+        };
+    const stopped =
+      merged.state === "failed" &&
+      (agent.stopped === true || (!restarted && prior?.stopped === true));
+    agentsByIndex.set(agent.index, stopped ? { ...merged, stopped } : merged);
+  }
+  for (const member of agentsByIndex.values()) {
+    if (
+      member.state === "failed" &&
+      member.stopped !== true &&
+      input.failedBeforeStop?.has(attemptKey(member)) === false
+    ) {
+      agentsByIndex.set(member.index, { ...member, stopped: true });
+    }
   }
   const runHandles =
     input.runHandles === undefined

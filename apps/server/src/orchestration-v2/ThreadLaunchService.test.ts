@@ -394,6 +394,19 @@ const forkSideChat = (
     .pipe(Effect.as(targetThreadId));
 };
 
+it.effect("resolves a missing worktree base only in plain folders", () =>
+  Effect.gen(function* () {
+    const request = { projectId, workspaceStrategy: { type: "worktree" } } as const;
+    const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+      launches.resolveClientWorkspaceStrategy(request),
+    );
+    const plain = makeHarness({ git: { isRepository: () => Effect.succeed(false) } });
+    assert.deepEqual(yield* resolve.pipe(Effect.provide(plain.layer)), { type: "root" });
+    const failure = yield* resolve.pipe(Effect.provide(makeHarness().layer), Effect.flip);
+    assert.instanceOf(failure, ThreadLaunch.ThreadLaunchBaseRefRequiredError);
+  }),
+);
+
 it.effect.each(
   (["new", "existing"] as const).flatMap((target) =>
     (["user", "agent"] as const).map((createdBy) => ({ target, createdBy })),
@@ -2737,6 +2750,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
           ),
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
+        resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         childWorktreeRepositories: launches.childWorktreeRepositories,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
@@ -3268,7 +3282,7 @@ it.effect.each([0, 1])("releases an async setup before its completion with exit 
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
-      yield* tracker.stream(launched.threadId).pipe(
+      yield* tracker.stream({ threadId: launched.threadId }).pipe(
         Stream.filter(
           (snapshot) =>
             snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
@@ -3285,7 +3299,7 @@ it.effect.each([0, 1])("releases an async setup before its completion with exit 
         running.thread.worktreePath,
       );
       yield* Deferred.succeed(completion, { exitCode, durationMs: 1 });
-      yield* tracker.stream(launched.threadId).pipe(
+      yield* tracker.stream({ threadId: launched.threadId }).pipe(
         Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
       );

@@ -48,6 +48,8 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import { ThreadViewers, layer as viewerLayer } from "./ThreadViewers.ts";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -774,10 +776,15 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
+    const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const backgroundCompactionEnabled = serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.backgroundCompactionEnabled),
+      Effect.orElseSucceed(() => true),
+    );
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -870,6 +877,13 @@ export const layer: Layer.Layer<
             yield* input.refreshAfterTurn;
           }
           return;
+        }
+        if (input.terminal.promptDropped && input.run.restartContinuationOfRunId !== undefined) {
+          yield* Effect.logWarning("orchestration-v2.restart-continuation.prompt-dropped", {
+            threadId: input.run.threadId,
+            sourceRunId: input.run.restartContinuationOfRunId,
+            runId: input.run.id,
+          });
         }
         const reason =
           input.terminal.status === "interrupted"
@@ -1094,6 +1108,14 @@ export const layer: Layer.Layer<
             expectedStatus: input.writeIfRunCurrent.expectedStatus,
             events: finalization.events,
             effects: finalization.effects,
+            ...(persistedStatus === "failed"
+              ? {
+                  cancelUnsettledEffects: {
+                    effectTypes: ["provider-turn.steer"],
+                    reason: `Run ${input.run.id} failed during steer delivery.`,
+                  },
+                }
+              : {}),
             keepStoredContextUsage: true,
           });
           if (!result.committed) {
@@ -1296,6 +1318,7 @@ export const layer: Layer.Layer<
         >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         let rootTurnOwnershipChecked = false;
+        const usage = makeTurnUsageCheckpoints();
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
         const openRootToolCalls = new Set<TurnItemId>();
         // The last stored root snapshot's pendingBackgroundWork; adapters that omit it leave it false.
@@ -1857,32 +1880,58 @@ export const layer: Layer.Layer<
           }
           return storedEventCount;
         });
+        let flushingUsage: OrchestrationV2ProviderTurn | undefined;
+        const flushUsage = Effect.fnUntraced(function* (
+          update: NonNullable<ReturnType<typeof usage.finish>>,
+        ) {
+          flushingUsage = update.providerTurn;
+          yield* ingestDelivered(update, update);
+          flushingUsage = undefined;
+        });
         // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
         // batch, so it stays ordered with routing and snapshots, and a write has committed when
         // it returns.
-        const idleFlushTicks = yield* Queue.dropping<{
+        const idleFlushTicks = yield* Queue.sliding<{
           readonly type: "idle_flush";
-          readonly at: number;
+          readonly at: number | "view";
         }>(1);
-        let idleFlushWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
+        let idleFlushWake:
+          | {
+              readonly at: number;
+              readonly watchesUsage: boolean;
+              readonly fiber: Fiber.Fiber<void>;
+            }
+          | undefined;
         const scheduleIdleFlush = Effect.suspend(() => {
-          const at = assistantStreaming.nextIdleFlushAt();
+          const at = Math.min(assistantStreaming.nextIdleFlushAt() ?? Infinity, usage.dueAt());
+          const watchesUsage = usage.dueAt() !== Infinity;
           if (
             idleFlushClosed ||
-            at === null ||
-            (idleFlushWake !== undefined && idleFlushWake.at <= at)
+            at === Infinity ||
+            (idleFlushWake !== undefined &&
+              idleFlushWake.at <= at &&
+              (!watchesUsage || idleFlushWake.watchesUsage))
           )
             return Effect.void;
           const previous = idleFlushWake?.fiber;
           return Effect.gen(function* () {
             if (previous !== undefined) yield* Fiber.interrupt(previous);
             const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const fiber = yield* Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(
-              Effect.andThen(Queue.offer(idleFlushTicks, { type: "idle_flush", at })),
+            const timer = Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(Effect.as(at));
+            const wake = watchesUsage
+              ? Effect.raceFirst(
+                  timer,
+                  viewers.whenViewed(input.run.threadId).pipe(Effect.as("view" as const)),
+                )
+              : timer;
+            const fiber = yield* wake.pipe(
+              Effect.flatMap((scheduled) =>
+                Queue.offer(idleFlushTicks, { type: "idle_flush", at: scheduled }),
+              ),
               Effect.asVoid,
               Effect.forkDetach,
             );
-            idleFlushWake = { at, fiber };
+            idleFlushWake = { at, watchesUsage, fiber };
           });
         });
         const closeIdleFlush = Effect.suspend(() => {
@@ -1892,13 +1941,21 @@ export const layer: Layer.Layer<
           return wake === undefined ? Effect.void : Fiber.interrupt(wake.fiber);
         });
         // Per-tick ingestion avoids adding a span for every idle wake.
-        const flushIdleAssistantText = Effect.fnUntraced(function* (wokeAt: number) {
+        const flushIdleSnapshots = Effect.fnUntraced(function* (wokeAt: number | "view") {
           // A tick means its timer slept until `wokeAt`, but the wall clock can still read up
           // to a millisecond earlier; trusting it would keep the finished wake and never re-arm.
-          const now = Math.max(DateTime.toEpochMillis(yield* DateTime.now), wokeAt);
-          // A wake due by now has fired; a later deadline needs a new one.
-          if (idleFlushWake !== undefined && idleFlushWake.at <= now) idleFlushWake = undefined;
+          const now = Math.max(
+            DateTime.toEpochMillis(yield* DateTime.now),
+            wokeAt === "view" ? 0 : wokeAt,
+          );
+          if (idleFlushWake) yield* Fiber.interrupt(idleFlushWake.fiber);
+          idleFlushWake = undefined;
           if (idleFlushClosed) return;
+          const pending =
+            wokeAt === "view" || viewers.isViewed(input.run.threadId)
+              ? usage.finish()
+              : usage.takeDue(now);
+          if (pending) yield* flushUsage(pending);
           const rootSettled = yield* Ref.get(rootRunFinalized);
           for (const event of assistantStreaming.takeIdleFlushes(now)) {
             // Settling the root run closed its messages; only children may still stream.
@@ -1920,18 +1977,30 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          if (event.type === "turn.terminal") {
+            yield* Ref.set(terminalEvent, event);
+            const pending = usage.finish();
+            if (pending) yield* flushUsage(pending);
+          }
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
             event.providerTurn.providerThreadId === input.providerThread.id
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
+            const immediate =
+              viewers.isViewed(input.run.threadId) ||
+              (input.session.prepareCompaction !== undefined &&
+                event.providerTurn.status === "running" &&
+                event.providerTurn.tokenUsage !== undefined &&
+                (yield* backgroundCompactionEnabled));
+            const { flush, hold } = usage.offer(event, now, immediate);
+            if (flush) yield* flushUsage(flush);
+            if (hold) return yield* scheduleIdleFlush;
           }
           let storedEventCount = 0;
-          const deliveredEvent = assistantStreaming.filter(
-            event,
-            DateTime.toEpochMillis(yield* DateTime.now),
-          );
+          const deliveredEvent = assistantStreaming.filter(event, now);
           if (deliveredEvent) {
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
           } else if (
@@ -1964,7 +2033,6 @@ export const layer: Layer.Layer<
             );
           }
           if (event.type === "turn.terminal") {
-            yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
             yield* finalizeRootRun(event);
           }
@@ -1990,7 +2058,7 @@ export const layer: Layer.Layer<
             ),
             (event) =>
               event.type === "idle_flush"
-                ? flushIdleAssistantText(event.at)
+                ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
                     yield* ingestEvent(yield* routeEvent(event));
                   }),
@@ -2005,7 +2073,14 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
               if (event.type === "turn_item.updated") {
+                if (
+                  processBoundToolCallTypes.has(event.turnItem.type) &&
+                  (isSettledTurnItemStatus(event.turnItem.status) ||
+                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
+                )
+                  return false;
                 // Completing an inherited item revokes its route. A later replay must not
                 // coalesce away that transition when unrelated snapshots no longer intervene.
                 if (
@@ -2069,7 +2144,15 @@ export const layer: Layer.Layer<
                   }
                   const providerThread = yield* Ref.get(latestProviderThread);
                   const routing = yield* Ref.get(eventRouting);
-                  const rootProviderTurn = yield* Ref.get(latestRootProviderTurn);
+                  const latestTurn = yield* Ref.get(latestRootProviderTurn);
+                  const rootProviderTurn =
+                    flushingUsage?.tokenUsage &&
+                    latestTurn?.id === flushingUsage.id &&
+                    !latestTurn.tokenUsage
+                      ? { ...latestTurn, tokenUsage: flushingUsage.tokenUsage }
+                      : latestTurn;
+                  const terminal = yield* Ref.get(terminalEvent);
+                  const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
                     routing.rootProviderTurnId !== null && !routing.rootTurnEnded
@@ -2089,13 +2172,11 @@ export const layer: Layer.Layer<
                                 { runId: input.run.id, cause: interruptCause },
                               ).pipe(Effect.as(false)),
                             ),
-                            // A failed interrupt leaves the stored turn running so the next start
-                            // retries it. The snapshot is cached before it is published, so it may
-                            // not be stored: replay a terminal one as-is.
                             Effect.map((interrupted) =>
-                              !interrupted || rootProviderTurn === null
-                                ? null
-                                : isTerminalProviderTurnStatus(rootProviderTurn.status)
+                              !interrupted
+                                ? (pendingTurn ?? null)
+                                : rootProviderTurn === null ||
+                                    isTerminalProviderTurnStatus(rootProviderTurn.status)
                                   ? rootProviderTurn
                                   : {
                                       ...rootProviderTurn,
@@ -2104,12 +2185,18 @@ export const layer: Layer.Layer<
                                     },
                             ),
                           )
-                      : null;
+                      : terminal && pendingTurn?.id === terminal.providerTurnId
+                        ? {
+                            ...pendingTurn,
+                            status: terminal.status,
+                            completedAt,
+                            ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                          }
+                        : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const droppedPrompt =
-                    (yield* Ref.get(terminalEvent))?.promptDropped === true ||
-                    rootProviderTurn?.promptDropped === true;
+                    terminal?.promptDropped === true || rootProviderTurn?.promptDropped === true;
                   const recoveredHandoffs =
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
@@ -2210,13 +2297,13 @@ export const layer: Layer.Layer<
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
           );
-        const providerEventFiber = yield* acquireWake.pipe(
+        const acquireConsumer = acquireWake.pipe(
           Effect.onError(() => eventSubscription.close.pipe(Effect.ensuring(endPreviewActivity))),
           Effect.flatMap((release) =>
             providerEvents.pipe(
               Effect.ensuring(Effect.sync(release)),
               Effect.interruptible,
-              Effect.forkDetach,
+              Effect.forkDetach({ startImmediately: true }),
             ),
           ),
           Effect.uninterruptible,
@@ -2231,23 +2318,39 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        yield* touchMcpCredential;
-        const appContext = (yield* mcpAppModelContext
-          .forThread(input.run.threadId)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
-                Effect.as([]),
-              ),
-            ),
-          )).map((entry) => ({
-          // The item id alone is unique and needs no escaping; server and
-          // tool names are free text that would break the tag Codex wraps
-          // the context in.
-          key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
-          text: entry.text,
-          updatedAt: entry.updatedAt,
-        }));
+        const prepared = yield* Effect.acquireUseRelease(
+          acquireConsumer,
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              yield* touchMcpCredential;
+              const appContext = (yield* mcpAppModelContext
+                .forThread(input.run.threadId)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
+                      Effect.as([]),
+                    ),
+                  ),
+                )).map((entry) => ({
+                // The item id alone is unique and needs no escaping; server and
+                // tool names are free text that would break the tag Codex wraps
+                // the context in.
+                key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
+                text: entry.text,
+                updatedAt: entry.updatedAt,
+              }));
+              const shouldStart =
+                input.shouldStartProviderTurn === undefined
+                  ? Exit.succeed(true)
+                  : yield* Effect.exit(input.shouldStartProviderTurn());
+              if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
+              return { providerEventFiber, appContext, shouldStart };
+            }),
+          (fiber, exit) =>
+            Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
+        );
+        if (prepared === null) return;
+        const { providerEventFiber, appContext, shouldStart } = prepared;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2273,17 +2376,6 @@ export const layer: Layer.Layer<
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        // Check after the context read: ingestion can settle the run while
-        // it awaits. A failed ownership read fails the start below.
-        const shouldStart =
-          input.shouldStartProviderTurn === undefined
-            ? Exit.succeed(true)
-            : yield* Effect.exit(input.shouldStartProviderTurn());
-        if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-          yield* Fiber.interrupt(providerEventFiber);
-          return;
-        }
-
         const compact =
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";
@@ -2376,4 +2468,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(viewerLayer));

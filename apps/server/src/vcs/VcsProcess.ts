@@ -73,6 +73,10 @@ export const BackgroundForgeRead = Context.Reference<boolean>("cox/vcs/Backgroun
   defaultValue: () => false,
 });
 
+export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
+  defaultValue: () => false,
+});
+
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
@@ -233,7 +237,8 @@ export const make = Effect.gen(function* () {
   const hostPlatform = yield* HostProcess.Platform;
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
-  const backgroundForgeReads = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  const backgroundGitProcesses = yield* Semaphore.make(2);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
@@ -430,7 +435,9 @@ export const make = Effect.gen(function* () {
           ? runUnbounded(input)
           : nonGitProcesses.withPermits(1)(bounded);
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
-    return yield* background ? backgroundForgeReads.withPermits(1)(keyed) : keyed;
+    if (input.command === "git" && (yield* BackgroundGitWork))
+      return yield* backgroundGitProcesses.withPermit(keyed);
+    return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
   });
 
   return VcsProcess.of({ run });

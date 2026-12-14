@@ -28,6 +28,8 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
+import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 
@@ -85,8 +87,6 @@ const LSOF_TIMEOUT_MS = 5_000;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
-/** `netstat -ano` lists every connection, not just listeners; ~80 bytes per row, sized for ~200k rows. */
-const WINDOWS_NETSTAT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const WEB_PROBE_TIMEOUT = Duration.seconds(1);
 const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
 /** Bounds how long a cached Windows image name can outlive its process if Windows reuses the PID. */
@@ -281,53 +281,6 @@ const parsePortFromLsofName = (name: string): number | null => {
   return port;
 };
 
-const parseWindowsListenerLine = (
-  line: string,
-): {
-  readonly host: string;
-  readonly port: number;
-  readonly pid: number | null;
-  readonly processName: string | null;
-} | null => {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) return null;
-
-  if (trimmed.includes("|")) {
-    const [hostRaw, portRaw, pidRaw, processNameRaw] = trimmed.split("|", 4);
-    const host = hostRaw?.trim() ?? "";
-    if (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") return null;
-    const port = Number(portRaw);
-    const pid = Number(pidRaw);
-    if (!Number.isInteger(port) || port <= 0 || port >= 65536) return null;
-    return {
-      host,
-      port,
-      pid: Number.isInteger(pid) && pid > 0 ? pid : null,
-      processName: processNameRaw?.trim() || null,
-    };
-  }
-
-  // Foreign port `:0` identifies a listening TCP socket regardless of Windows locale.
-  const fields = trimmed.split(/\s+/);
-  if (fields.length < 4 || fields[0]?.toUpperCase() !== "TCP") return null;
-  const localEndpoint = fields[1] ?? "";
-  const foreignEndpoint = fields[2] ?? "";
-  if (!foreignEndpoint.endsWith(":0")) return null;
-  const lastColon = localEndpoint.lastIndexOf(":");
-  if (lastColon <= 0) return null;
-  const host = localEndpoint.slice(0, lastColon);
-  if (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") return null;
-  const port = Number(localEndpoint.slice(lastColon + 1));
-  if (!Number.isInteger(port) || port <= 0 || port >= 65536) return null;
-  const pid = Number(fields.at(-1));
-  return {
-    host,
-    port,
-    pid: Number.isInteger(pid) && pid > 0 ? pid : null,
-    processName: null,
-  };
-};
-
 const exitedWithError = (result: ProcessRunner.ProcessRunOutput): boolean =>
   result.code !== null && result.code !== 0;
 
@@ -339,15 +292,12 @@ const parseTasklistProcessName = (raw: string, pid: number): string | null => {
   return null;
 };
 
-const parseWindowsListenerOutput = (
-  raw: string,
+const windowsListenerServers = (
+  listeners: ReadonlyArray<WindowsTcpListeners.WindowsTcpListener>,
   owners: ReadonlyMap<number, ServerOwner> = new Map(),
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
-  for (const line of raw.split(/\r?\n/g)) {
-    const parsed = parseWindowsListenerLine(line);
-    if (!parsed) continue;
-    const { port, pid: normalizedPid, processName } = parsed;
+  for (const { port, pid: normalizedPid, processName = null } of listeners) {
     const owner = normalizedPid === null ? undefined : owners.get(normalizedPid);
     const existing = seen.get(port);
     if (existing) {
@@ -932,7 +882,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
   });
 
-  // tasklist costs 200-300ms per PID; query visible servers with bounded concurrency and cache names.
   const withWindowsProcessNames = Effect.fn("PortDiscovery.withWindowsProcessNames")(function* (
     snapshot: WebProbeSnapshot,
   ) {
@@ -944,9 +893,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     );
     const cachedPids = new Set(cached.map(([pid]) => pid));
     const expiresAtMillis = nowMillis + WINDOWS_PROCESS_NAME_TTL_MS;
+    const missingPids = [...pids].filter((pid) => !cachedPids.has(pid));
+    const nativeNames = yield* WindowsProcessNames.readWindowsProcessNamesNative(missingPids);
     const tasklist = windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe");
     const fetched = yield* Effect.forEach(
-      [...pids].filter((pid) => !cachedPids.has(pid)),
+      missingPids.filter((pid) => !nativeNames.has(pid)),
       (pid) =>
         processRunner
           .run({
@@ -970,7 +921,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
       { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
     );
-    const names = new Map([...cached, ...fetched.flat()]);
+    const native = [...nativeNames].map(([pid, name]) => [pid, { name, expiresAtMillis }] as const);
+    const names = new Map([...cached, ...native, ...fetched.flat()]);
     yield* Ref.set(windowsProcessNamesRef, names);
     const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer =>
       server.pid === null || server.processName !== null
@@ -1048,24 +1000,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return withoutLsof ?? emptyUnixScanResult();
   });
 
-  const readWindowsListeners = Effect.gen(function* () {
-    const netstat = windowsSystem32Path(hostEnvironment, "netstat.exe");
-    const runNetstat = (protocol: "tcp" | "tcpv6") =>
-      processRunner.run({
-        command: netstat,
-        args: ["-ano", "-p", protocol],
-        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
-        maxOutputBytes: WINDOWS_NETSTAT_MAX_OUTPUT_BYTES,
-      });
-    return yield* Effect.all([runNetstat("tcp"), runNetstat("tcpv6")], {
-      concurrency: 2,
-    }).pipe(
-      // Failed queries can hide other IPv4/IPv6 listeners on the port; fall back to configured URLs.
-      Effect.map(([tcp4, tcp6]) =>
-        exitedWithError(tcp4) || exitedWithError(tcp6) ? null : `${tcp4.stdout}\n${tcp6.stdout}`,
-      ),
-    );
-  });
+  const readWindowsListeners = WindowsTcpListeners.queryWindowsTcpListeners(
+    processRunner,
+    windowsSystem32Path(hostEnvironment, "netstat.exe"),
+  );
 
   // Routine polling helpers share operation/probe spans instead of tracing every tick.
   const scanUnlocked = Effect.fnUntraced(function* (configuredUrls: ReadonlyArray<string>) {
@@ -1088,7 +1026,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const recoverWindowsProbeFailure = recoverProcessProbeFailure("windows-listeners");
       const listeners = yield* readWindowsListeners.pipe(
         Effect.map((output) =>
-          output === null ? null : parseWindowsListenerOutput(output, terminalOwners),
+          output === null ? null : windowsListenerServers(output, terminalOwners),
         ),
         Effect.catchTags({
           ProcessSpawnError: recoverWindowsProbeFailure,
@@ -1133,12 +1071,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 Effect.orElseSucceed(() => null),
                 Effect.flatMap((output) =>
                   resolveOwners([
-                    ...new Set(
-                      (output ?? "").split(/\r?\n/).flatMap((line) => {
-                        const pid = parseWindowsListenerLine(line)?.pid;
-                        return pid == null ? [] : [pid];
-                      }),
-                    ),
+                    ...new Set((output ?? []).flatMap(({ pid }) => (pid === null ? [] : [pid]))),
                   ]),
                 ),
               )

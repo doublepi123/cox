@@ -71,6 +71,12 @@ enum Command {
         request_id: String,
     },
     ProcessTable {
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        identities: bool,
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        footprints: bool,
         version: u32,
         request_id: String,
     },
@@ -119,6 +125,8 @@ struct Capabilities {
     io_bytes: bool,
     process_start_time: bool,
     process_tree: bool,
+    process_identities: bool,
+    process_footprints: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -190,12 +198,127 @@ struct ProcessTableEntry {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProcessTableEvent<'a> {
+struct ProcessTableEvent<'a, T> {
     version: u32,
     #[serde(rename = "type")]
     event_type: &'static str,
     request_id: &'a str,
-    processes: Vec<ProcessTableEntry>,
+    processes: Vec<T>,
+}
+
+#[cfg(target_os = "macos")]
+mod mac_process_identities {
+    use serde::Serialize;
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Identity {
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        footprint_bytes: Option<u64>,
+        name: String,
+    }
+
+    unsafe extern "C" {
+        fn t3_physical_footprint(pid: i32) -> u64;
+        fn t3_process_identities(
+            context: *mut c_void,
+            visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
+        ) -> i32;
+    }
+
+    extern "C" fn visit(
+        context: *mut c_void,
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        name: *const c_char,
+    ) {
+        let rows = unsafe { &mut *context.cast::<Vec<Identity>>() };
+        rows.push(Identity {
+            pid,
+            ppid,
+            pgid,
+            start_time_micros,
+            footprint_bytes: None,
+            name: unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned(),
+        });
+    }
+
+    pub fn read(footprints: Option<&super::CollectorConfig>) -> Vec<Identity> {
+        let mut rows = Vec::<Identity>::new();
+        if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
+            rows.clear();
+        }
+        if let Some(config) = footprints {
+            let mut roots = std::collections::HashSet::from([config.root_pid]);
+            for row in &rows {
+                let pid = row.pid as u32;
+                if let Some(expected) = config.external_processes.get(&pid) {
+                    let start_ms = row.start_time_micros as u64 / 1_000_000 * 1_000;
+                    if super::matches_external_identity(start_ms, *expected) {
+                        roots.insert(pid);
+                    }
+                }
+            }
+            let identities = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.pid as u32,
+                        row.ppid as u32,
+                        row.start_time_micros as u64,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let tracked = super::select_tracked_pids(&identities, &roots);
+            rows.retain(|row| tracked.contains(&(row.pid as u32)));
+            for row in &mut rows {
+                let bytes = unsafe { t3_physical_footprint(row.pid) };
+                row.footprint_bytes = (bytes > 0).then_some(bytes);
+            }
+        }
+        rows
+    }
+    #[test]
+    fn reports_the_same_process_group_and_start_second_as_ps() {
+        use std::process::{Command, id};
+        let row = read(None)
+            .into_iter()
+            .find(|row| row.pid == id() as i32)
+            .unwrap();
+        let output = Command::new("ps")
+            .env("TZ", "UTC0")
+            .env("LC_ALL", "C")
+            .args(["-p", &id().to_string(), "-o", "ppid=,pgid=,lstart="])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let mut fields = text.split_whitespace();
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.ppid);
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.pgid);
+        let date = Command::new("date")
+            .env("LC_ALL", "C")
+            .args([
+                "-u",
+                "-r",
+                &(row.start_time_micros / 1_000_000).to_string(),
+                "+%a %b %e %T %Y",
+            ])
+            .output()
+            .unwrap();
+        assert!(date.status.success());
+        let utc = String::from_utf8(date.stdout).unwrap();
+        assert!(fields.eq(utc.split_whitespace()));
+    }
 }
 
 impl ProcessSample {
@@ -1096,6 +1219,8 @@ fn main() -> io::Result<()> {
                 io_bytes: true,
                 process_start_time: true,
                 process_tree: true,
+                process_identities: cfg!(target_os = "macos"),
+                process_footprints: cfg!(target_os = "macos"),
             },
         },
     )?;
@@ -1222,6 +1347,29 @@ fn main() -> io::Result<()> {
                                 true,
                             )?;
                         }
+                    }
+                    #[cfg(target_os = "macos")]
+                    Command::ProcessTable {
+                        identities: true,
+                        footprints,
+                        request_id,
+                        ..
+                    } => {
+                        write_event(
+                            &mut writer,
+                            &ProcessTableEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "processTable",
+                                request_id: &request_id,
+                                processes: if footprints {
+                                    config.as_ref().map_or_else(Vec::new, |c| {
+                                        mac_process_identities::read(Some(c))
+                                    })
+                                } else {
+                                    mac_process_identities::read(None)
+                                },
+                            },
+                        )?;
                     }
                     Command::ProcessTable { request_id, .. } => {
                         let event = ProcessTableEvent {

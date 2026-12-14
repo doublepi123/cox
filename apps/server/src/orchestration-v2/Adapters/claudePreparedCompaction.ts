@@ -73,13 +73,38 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
 }
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string) {
+export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
   const entries = parseTranscript(text);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
-  return entries.every((entry) => {
+  return entries.every((entry, index) => {
     if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
-    if (queuedCommand(entry) || field(entry, "type") === "assistant") return false;
+    if (queuedCommand(entry)) return false;
+    if (field(entry, "type") === "assistant") {
+      const message = field(entry, "message");
+      const content = field(message, "content");
+      const boundary = entries.slice(index + 1).find(isChainEntry);
+      const copied = boundary === undefined ? entries.slice(0, index).filter(isChainEntry) : [];
+      const cut = copied.at(-1);
+      return (
+        field(message, "model") === "<synthetic>" &&
+        field(message, "stop_reason") === "stop_sequence" &&
+        Array.isArray(content) &&
+        content.length === 1 &&
+        field(content[0], "type") === "text" &&
+        field(content[0], "text") === "No response requested." &&
+        uuidOf(entry) !== undefined &&
+        (boundary === undefined
+          ? interruptedCut !== undefined &&
+            cut !== undefined &&
+            copied.every((row) => field(row, "forkedFrom") != null) &&
+            field(field(cut, "forkedFrom"), "messageUuid") === interruptedCut &&
+            field(entry, "parentUuid") === uuidOf(cut)
+          : field(boundary, "type") === "system" &&
+            field(boundary, "subtype") === "compact_boundary" &&
+            field(boundary, "logicalParentUuid") === uuidOf(entry))
+      );
+    }
     if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
       return field(entry, "content") === "/compact";
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;

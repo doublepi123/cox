@@ -101,6 +101,12 @@ describe("V2 preview upgrade", () => {
         [119, "ScheduledTaskGateScript"],
         [120, "DropUnusedNodeAndTurnItemIndexes"],
         [121, "TurnItemConversationIndex"],
+        [122, "EffectClaimIndex"],
+        [123, "ActiveShellIndexDelegatedFrom"],
+        [124, "TurnItemFoldPlanningIndexes"],
+        [125, "LimitRecoveryWakeIndex"],
+        [126, "ThreadWorktreeLookupIndex"],
+        [127, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -245,6 +251,12 @@ describe("V2 preview upgrade", () => {
         [119, "ScheduledTaskGateScript"],
         [120, "DropUnusedNodeAndTurnItemIndexes"],
         [121, "TurnItemConversationIndex"],
+        [122, "EffectClaimIndex"],
+        [123, "ActiveShellIndexDelegatedFrom"],
+        [124, "TurnItemFoldPlanningIndexes"],
+        [125, "LimitRecoveryWakeIndex"],
+        [126, "ThreadWorktreeLookupIndex"],
+        [127, "ScheduledTaskSendMode"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

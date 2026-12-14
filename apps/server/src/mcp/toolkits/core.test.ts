@@ -879,6 +879,7 @@ it.effect("refuses act-as-caller tools to a client caller", () =>
   ),
 );
 
+const upserts: Array<unknown> = [];
 it.effect("a caller cannot rewrite a scheduled task that runs above its own modes", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -901,6 +902,12 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
       enabled: false,
     });
     expect(allowed.isError).toBe(false);
+    const steering = yield* call("schedule_task", {
+      scheduledTaskId: "task-auto",
+      sendMode: "auto",
+    });
+    expect(upserts.at(-1)).toMatchObject({ sendMode: "auto" });
+    expect(steering.structuredContent).toMatchObject({ sendMode: "queue" });
     const incomplete = yield* call("schedule_task", { prompt: "Run nightly" });
     expect(declaredFailure(incomplete)).toMatchObject({ code: "invalid_request" });
   }).pipe(
@@ -922,9 +929,12 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
                 ],
               }),
             upsert: (input) =>
-              Effect.succeed({
-                task: { ...(scheduledTask(input.id ?? "task-auto", "auto") as object), ...input },
-              } as never),
+              Effect.sync(() => {
+                upserts.push(input);
+                return {
+                  task: { ...(scheduledTask(input.id ?? "task-auto", "auto") as object), ...input },
+                } as never;
+              }),
           }),
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -1001,6 +1011,7 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
     enabled: true,
     projectId: "project-a",
     threadId: null,
+    sendMode: "queue",
     schedule: { type: "interval", everyMs: 3_600_000 },
     workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
     modelSelection: { instanceId: "codex", model: "gpt-5" },

@@ -342,6 +342,12 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
         assert.equal(before.status, "running");
         assert.equal(before.workState, "waiting_for_children");
 
+        const settled = yield* watch(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === task.id &&
+            event.payload.status === "interrupted",
+        );
         const cancelled = yield* service.cancelTask(scope, {
           taskId: task.id,
           clientRequestId: "cancel-task",
@@ -363,9 +369,17 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
           "interrupted",
         );
 
+        yield* Fiber.join(settled);
         const after = yield* service.taskStatus(scope, task.id);
-        assert.equal(after.status, "completed");
-        assert.notEqual(after.workState, "waiting_for_children");
+        assert.equal(after.latestTerminalStatus, "completed");
+        assert.equal(after.status, "interrupted");
+        assert.equal(after.workState, "result_available");
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (entry) => entry.id === task.id,
+          )?.status,
+          "interrupted",
+        );
       }).pipe(Effect.provide(layerTest));
     }),
   ),

@@ -373,7 +373,7 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedOnceRun = (accepted: boolean) =>
+const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -385,7 +385,10 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
         next: runAt,
         enabled: 1,
         status: "running",
-        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+        scheduleJson:
+          schedule === "once"
+            ? `{"type":"once","runAt":"${runAt}"}`
+            : '{"type":"interval","everyMs":3600000}',
       },
       runAt,
     );
@@ -440,7 +443,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
 
 it.effect("a one-time run a restart interrupted before dispatch still sends its prompt", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(false);
+    const { launches, row } = yield* restartAfterInterruptedRun(false);
     assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
   }),
@@ -448,9 +451,25 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
 
 it.effect("a one-time run a restart interrupted after dispatch is not sent again", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(true);
+    const { launches, row } = yield* restartAfterInterruptedRun(true);
     assert.deepEqual(launches, []);
     assert.equal(row?.next_run_at, null);
+  }),
+);
+
+it.effect("an interval run a restart interrupted before dispatch still sends its prompt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(false, "interval");
+    assert.deepEqual(launches, ["Run task"]);
+    assert.notEqual(row?.last_run_status, "failed");
+  }),
+);
+
+it.effect("a restart does not resend an interval run with an accepted receipt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(true, "interval");
+    assert.deepEqual(launches, []);
+    assert.isNotNull(row?.next_run_at);
   }),
 );
 
@@ -613,7 +632,11 @@ it.effect.each([
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
-    const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
+    const run = {
+      id: "joinedRun" in outcome ? outcome.joinedRun : "run:2",
+      status: "joinedRun" in outcome ? "completed" : outcome.status,
+      rootNodeId: "node:root",
+    };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -621,6 +644,8 @@ it.effect.each([
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
@@ -1173,6 +1198,8 @@ it.effect.each([
                 sendToThread: (input) =>
                   Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
                 getThreadShell: () => Effect.succeed(threadShell(projectId)),
+                getThreadEventSequence: () => Effect.succeed(0),
+                streamStoredEventsFrom: () => Stream.never,
                 getProjectThreadRecords: () =>
                   Effect.gen(function* () {
                     const run = {
@@ -1246,4 +1273,121 @@ it.effect.each([
         }
       }).pipe(Effect.provide(makeLayer()));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const sent = yield* Ref.make("");
+    const messageRun = yield* Ref.make("run:active");
+    const requeuedStatus = yield* Ref.make("queued");
+    const declined = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const queuedWaits = yield* Ref.make(0);
+    const waitingAgain = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) =>
+              Ref.set(sent, input.messageId).pipe(Effect.as({ delivery: "steered" } as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () =>
+              Stream.fromEffect(
+                Deferred.await(declined).pipe(
+                  Effect.andThen(Ref.get(sent)),
+                  Effect.map(
+                    (userMessageId) =>
+                      ({
+                        event: { type: "run.created", payload: { id: "run:3", userMessageId } },
+                      }) as never,
+                  ),
+                ),
+              ).pipe(Stream.concat(Stream.never)),
+            getProjectThreadRecords: (_thread, _kinds, filter) =>
+              Effect.map(
+                Effect.all([Ref.get(sent), Ref.get(messageRun), Ref.get(requeuedStatus)]),
+                ([userMessageId, runId, status]) =>
+                  ({
+                    runs: [
+                      { id: "run:active", status: "running", userMessageId: "message:active" },
+                      { id: "run:3", status, userMessageId },
+                    ].filter((run) => filter?.runIds?.includes(run.id as never) ?? true),
+                    messages: [{ id: userMessageId, runId }],
+                  }) as never,
+              ),
+            waitForThread: (input) =>
+              input.untilStarted === true
+                ? // The first queued wait times out after a day; the watch waits again.
+                  Ref.getAndUpdate(queuedWaits, (count) => count + 1).pipe(
+                    Effect.flatMap((count) =>
+                      count === 0
+                        ? Effect.succeed("queued")
+                        : Deferred.succeed(waitingAgain, undefined).pipe(
+                            Effect.andThen(Deferred.await(started)),
+                            Effect.andThen(Ref.get(requeuedStatus)),
+                          ),
+                    ),
+                    Effect.map(
+                      (status) =>
+                        ({
+                          threadId: input.threadId,
+                          run: { id: input.runId, status },
+                          timedOut: status === "queued",
+                        }) as never,
+                    ),
+                  )
+                : Effect.never,
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:watchdog"),
+        title: "Watchdog",
+        sendMode: "auto",
+        prompt: "Check on the subagents",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 1_200_000 },
+        projectId,
+        threadId: ThreadId.make("thread:coordinator"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const until = (predicate: (queued: boolean) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => predicate(current?.lastRunQueued === true)),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* service.runNow({ id: task.id });
+      assert.notEqual((yield* service.list()).tasks[0]?.lastRunQueued, true);
+
+      const queued = yield* until((isQueued) => isQueued);
+      yield* Ref.set(messageRun, "run:3");
+      yield* Deferred.succeed(declined, undefined);
+      yield* Fiber.join(queued);
+
+      const delivered = yield* until((isQueued) => !isQueued);
+      yield* Deferred.await(waitingAgain);
+      yield* Ref.set(requeuedStatus, "running");
+      yield* Deferred.succeed(started, undefined);
+      yield* Fiber.join(delivered);
+      assert.equal((yield* service.list()).tasks[0]?.lastRunStatus, "succeeded");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

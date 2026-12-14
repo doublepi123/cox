@@ -95,6 +95,8 @@ import { createdPullRequestKey } from "./createdPullRequestKey.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Semaphore from "effect/Semaphore";
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import { GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -330,6 +332,18 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .map(trimAsciiWhitespace)
     .filter((name) => name.length > 0);
 }
+
+function configuredFetchUrl(urls: readonly string[], emptyResets: boolean): string | null {
+  const start = emptyResets ? urls.lastIndexOf("") + 1 : 0;
+  return urls[start]?.split("\n", 1)[0]?.trim() || null;
+}
+
+const gitResetsRemoteUrls = (versionOutput: string): boolean => {
+  const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
+  if (match === null) return false;
+  const major = Number(match[1]);
+  return major > 2 || (major === 2 && Number(match[2]) >= 46);
+};
 
 interface OpenPrInfo {
   number: number;
@@ -577,17 +591,6 @@ function shortenSha(sha: string | undefined): string | null {
   return sha.slice(0, SHORT_SHA_LENGTH);
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-function cutText(value: string, end: number): string {
-  const segments = graphemeSegmenter.segment(value);
-  let boundary = segments.containing(end)?.index ?? Math.min(end, value.length);
-  while (boundary > 0 && /^\p{M}/u.test(value.slice(boundary, boundary + 2))) {
-    boundary = segments.containing(boundary - 1)?.index ?? 0;
-  }
-  return value.slice(0, boundary);
-}
-
 function truncateText(
   value: string | undefined,
   maxLength = TOAST_DESCRIPTION_MAX,
@@ -595,7 +598,7 @@ function truncateText(
   if (!value) return undefined;
   if (value.length <= maxLength) return value;
   if (maxLength <= 3) return "...".slice(0, maxLength);
-  return `${cutText(value, maxLength - 3).trimEnd()}...`;
+  return `${graphemePrefix(value, maxLength - 3).trimEnd()}...`;
 }
 
 function withDescription(title: string, description: string | undefined) {
@@ -667,7 +670,7 @@ function sanitizeProgressText(value: string): string | null {
   if (trimmed.length <= MAX_PROGRESS_TEXT_LENGTH) {
     return trimmed;
   }
-  return cutText(trimmed, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
+  return graphemePrefix(trimmed, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
 }
 
 interface CommitAndBranchSuggestion {
@@ -727,6 +730,7 @@ function headBranchProbe(
     provider.headBranchProbe?.({ headSelectors, state, ownerHeadSelector }) ?? {
       headSelectors,
       limit: state === "open" ? 1 : 20,
+      batches: false,
     }
   );
 }
@@ -846,18 +850,36 @@ export const make = Effect.gen(function* () {
       ? yield* sourceControlProviders.get(targetKind)
       : provider;
   });
-  // Git fetches from a remote's first URL; `config --get` returns the last of several.
+  let emptyRemoteUrlResets: boolean | undefined;
+  const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
+    cwd: string,
+    urls: readonly string[],
+  ) {
+    if (!urls.includes("")) return configuredFetchUrl(urls, false);
+    if (emptyRemoteUrlResets === undefined) {
+      const version = yield* gitCore
+        .execute({ operation: "GitManager.gitVersion", cwd, args: ["version"] })
+        .pipe(Effect.option);
+      if (Option.isNone(version)) return configuredFetchUrl(urls, false);
+      emptyRemoteUrlResets = gitResetsRemoteUrls(version.value.stdout);
+    }
+    return configuredFetchUrl(urls, emptyRemoteUrlResets);
+  });
   const readRemoteUrl = (cwd: string, remoteName: string) =>
     gitCore
       .execute({
         operation: "GitManager.readRemoteUrl",
         cwd,
-        args: ["config", "--get-all", `remote.${remoteName}.url`],
+        args: ["config", "-z", "--get-all", `remote.${remoteName}.url`],
         allowNonZeroExit: true,
       })
-      .pipe(Effect.map((result) => result.stdout.split("\n", 1)[0]?.trim() || null));
-  const readRemoteUrlNullable = (cwd: string, remoteName: string) =>
-    readRemoteUrl(cwd, remoteName).pipe(Effect.orElseSucceed(() => null));
+      .pipe(
+        Effect.flatMap((result) =>
+          result.stdoutTruncated
+            ? Effect.succeed(null)
+            : fetchUrlFrom(cwd, result.stdout.split("\0").slice(0, -1)),
+        ),
+      );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
     cwd: string,
   ) {
@@ -1854,6 +1876,10 @@ export const make = Effect.gen(function* () {
           ),
         );
     });
+  const readConfigOrRemoteUrl = (cwd: string, key: string) =>
+    key.startsWith("remote.") && key.endsWith(".url")
+      ? readRemoteUrl(cwd, key.slice(7, -4))
+      : gitCore.readConfigValue(cwd, key);
   const readLookupConfigValue = (cwd: string, key: string) =>
     Effect.flatMap(prLookupGitReads, (shared) => {
       if (isActivePrLookupGitReads(shared, cwd)) {
@@ -1862,7 +1888,7 @@ export const make = Effect.gen(function* () {
       }
       return Clock.currentTimeMillis.pipe(
         Effect.flatMap((readAtMs) =>
-          gitCore.readConfigValue(cwd, key).pipe(
+          readConfigOrRemoteUrl(cwd, key).pipe(
             Effect.tap((value) =>
               Effect.sync(() => {
                 if (isActivePrLookupGitReads(shared, cwd)) {
@@ -1932,7 +1958,31 @@ export const make = Effect.gen(function* () {
         remotes: undefined,
         configValues: new Map(),
       };
-      return resolveHostingProvider(cwd, branch).pipe(
+      const preload = Effect.gen(function* () {
+        if (branch === null) return;
+        const readAtMs = yield* Clock.currentTimeMillis;
+        const result = yield* gitCore
+          .execute({
+            operation: "GitManager.readHostingConfig",
+            cwd,
+            args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..*\\.url)$"],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
+        const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
+        const branchKey = `branch.${branch}.remote`;
+        const remote = trimAsciiWhitespace(
+          entries.findLast(([key]) => key === branchKey)?.[1] ?? "",
+        );
+        reads.configValues.set(branchKey, { readAtMs, value: remote || null });
+        for (const name of new Set([remote || "origin", "origin"])) {
+          const urlKey = `remote.${name}.url`;
+          const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
+          reads.configValues.set(urlKey, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
+        }
+      });
+      return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(
         Effect.provideService(prLookupGitReads, reads),
         Effect.ensuring(
           Effect.sync(() => {
@@ -2306,7 +2356,7 @@ export const make = Effect.gen(function* () {
     function* (cwd: string, remoteName: string | null) {
       const provider = yield* sourceControlProvider(cwd);
       if (remoteName === null) return provider;
-      const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+      const remoteUrl = yield* readConfigValueNullable(cwd, `remote.${remoteName}.url`);
       const sourceUrl =
         remoteUrl !== null && /^https?:\/\/source\.tanstack\.com(?:\/|$)/i.test(remoteUrl);
       const remoteProvider =
@@ -2401,6 +2451,15 @@ export const make = Effect.gen(function* () {
     return Arr.sort(merged, pullRequestUpdatedAtDescOrder)[0] ?? null;
   });
 
+  const branchPrLookups = yield* Semaphore.make(4);
+  const withCleanupPermit = <A, E, R>(lookup: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? lookup : branchPrLookups.withPermit(lookup),
+    );
+  const withBackgroundPermit = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? branchPrLookups.withPermit(read) : read,
+    );
   const findLatestPrForHeadContext = Effect.fn("findLatestPrForHeadContext")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -2419,12 +2478,13 @@ export const make = Effect.gen(function* () {
     );
     let pageWasFull = false;
     for (const headSelector of probe.headSelectors) {
-      const pullRequests = yield* provider.listChangeRequests({
+      const read = provider.listChangeRequests({
         cwd,
         headSelector,
         state: "all",
         limit: probe.limit,
       });
+      const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;
 
       for (const pr of pullRequests.map(toPullRequestInfo)) {
@@ -2442,13 +2502,14 @@ export const make = Effect.gen(function* () {
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
     if (pageWasFull) {
-      const openPr = yield* findOpenPr(
+      const read = findOpenPr(
         cwd,
         headContext,
         headContext.headRepositoryOwnerLogin
           ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
           : undefined,
       );
+      const openPr = yield* withBackgroundPermit(read);
       if (openPr) return openPr;
     }
     return parsed[0] ?? null;
@@ -2925,7 +2986,7 @@ export const make = Effect.gen(function* () {
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* gitCore.statusDetails(cwd);
+    const details = yield* gitCore.statusDetails(cwd, { includeNumstat: false });
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
     const branch = details.branch;
     if (!branch) {
@@ -3111,7 +3172,7 @@ export const make = Effect.gen(function* () {
   const pushAndOpenPullRequest = Effect.fn("GitManager.pushAndOpenPullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
   ) {
-    const status = yield* gitCore.statusDetails(input.cwd);
+    const status = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
     yield* requireHeadBranch(input, status.branch);
     const needsPush = status.branch !== null && (!status.hasUpstream || status.aheadCount > 0);
     if (needsPush && status.branch) {
@@ -3221,6 +3282,8 @@ export const make = Effect.gen(function* () {
     return worktree;
   });
 
+  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
+
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
   )(function* (request) {
@@ -3249,7 +3312,7 @@ export const make = Effect.gen(function* () {
           ),
         ));
     return { ...result, labelsAdded };
-  });
+  }, asUserAction);
 
   const projectIdentity = Effect.fn("GitManager.projectIdentity")(function* (projectId: ProjectId) {
     return Option.getOrUndefined(
@@ -3308,7 +3371,7 @@ export const make = Effect.gen(function* () {
     key: string,
     fresh: boolean,
     read: Effect.Effect<string | null, E>,
-    memoized?: RememberedPrLookupValue,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
   ) {
     const entryKey = `${cwd}\u0000${key}`;
     const now = yield* Clock.currentTimeMillis;
@@ -3323,6 +3386,7 @@ export const make = Effect.gen(function* () {
     // invalidateStatus bumps the epoch. A read that started before a T3 git
     // action, or before a newer read finished, must not replace their state.
     const epoch = prLookupEpoch(cwd);
+    const memoized = getMemoized?.();
     const useMemoized =
       memoized !== undefined &&
       (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
@@ -3339,7 +3403,7 @@ export const make = Effect.gen(function* () {
     }
     prLookupGitStateByKey.set(entryKey, { readAtMs, value });
     return value;
-  });
+  }, withBackgroundPermit);
   const forgetPrLookupGitState = (cwd: string) =>
     normalizeStatusCacheKey(cwd).pipe(
       Effect.map((cacheCwd) => {
@@ -3363,8 +3427,8 @@ export const make = Effect.gen(function* () {
             cwd,
             `config\u0000${key}`,
             fresh,
-            gitCore.readConfigValue(cwd, key),
-            active && !shared.queriedProvider ? shared.configValues.get(key) : undefined,
+            readConfigOrRemoteUrl(cwd, key),
+            () => (active && !shared.queriedProvider ? shared.configValues.get(key) : undefined),
           );
         }).pipe(Effect.orElseSucceed(() => null));
       const readRemoteUrlKey = (remoteName: string | null) =>
@@ -3567,7 +3631,7 @@ export const make = Effect.gen(function* () {
     const latest =
       cached.latest ??
       (options.includeHeadRepository === true
-        ? yield* findMergedPrInHeadRepository(cacheCwd, cached.headContext)
+        ? yield* withBackgroundPermit(findMergedPrInHeadRepository(cacheCwd, cached.headContext))
         : null);
     if (latest === null) return null;
     if (
@@ -3624,7 +3688,7 @@ export const make = Effect.gen(function* () {
       headSha: pullRequest.headSha ?? null,
       repositoryKey: pullRequestRepositoryKey(pullRequest.url),
     };
-  });
+  }, withCleanupPermit);
   const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.cox-pull-request`;
 
   const checkedOutPullRequest: GitManager["Service"]["checkedOutPullRequest"] = Effect.fn(
@@ -3726,9 +3790,6 @@ export const make = Effect.gen(function* () {
     return yield* read;
   });
 
-  // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
-  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
-
   const resolvePullRequest: GitManager["Service"]["resolvePullRequest"] = Effect.fn(
     "resolvePullRequest",
   )(function* (input) {
@@ -3808,7 +3869,7 @@ export const make = Effect.gen(function* () {
           cwd: input.cwd,
           reference: normalizedReference,
         });
-        const details = yield* gitCore.statusDetails(input.cwd);
+        const details = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
         const branch = details.branch ?? pullRequest.headBranch;
         yield* configurePullRequestHeadUpstream(
           input.cwd,
@@ -4303,7 +4364,7 @@ export const make = Effect.gen(function* () {
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
-        const initialStatus = yield* gitCore.statusDetails(input.cwd);
+        const initialStatus = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
         if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch) {
           return yield* new GitManagerError({
             operation: "runStackedAction",

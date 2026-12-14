@@ -6,7 +6,6 @@ import * as NodeHttp from "node:http";
 // @effect-diagnostics nodeBuiltinImport:off -- this fixture writes a native session database.
 import * as NodeSqlite from "node:sqlite";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -3353,7 +3353,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
                               Effect.tap((working) =>
                                 Effect.gen(function* () {
                                   if (
-                                    working.length > 0 &&
+                                    working.atWork.length > 0 &&
                                     (yield* Deferred.isDone(trailingTranscriptGate.reached))
                                   ) {
                                     yield* Deferred.succeed(

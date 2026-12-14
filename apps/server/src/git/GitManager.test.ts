@@ -89,10 +89,7 @@ type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt">
 };
 
 interface FakeProviderScenario {
-  prListGate?: {
-    readonly started: Deferred.Deferred<void>;
-    readonly release: Deferred.Deferred<void>;
-  };
+  prListGate?: (head: string) => Effect.Effect<void>;
   /** The kind the fake host reports itself as. */
   kind?: string;
   /** Answers to successive change request listings, whatever their head selector. */
@@ -483,13 +480,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
                 [])
             ).map(toChangeRequest),
           ),
-          Effect.tap(() =>
-            scenario.prListGate
-              ? Deferred.succeed(scenario.prListGate.started, undefined).pipe(
-                  Effect.andThen(Deferred.await(scenario.prListGate.release)),
-                )
-              : Effect.void,
-          ),
+          Effect.tap(() => scenario.prListGate?.(input.headSelector) ?? Effect.void),
         ),
       createChangeRequest: (input) =>
         record(input.cwd, {
@@ -643,6 +634,7 @@ function makeManager(input?: {
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
+  defaultBranchRead?: Deferred.Deferred<void>;
   gitCommands?: string[];
   gitSpawnGate?: {
     readonly matches: (args: ReadonlyArray<string>) => boolean;
@@ -699,15 +691,21 @@ function makeManager(input?: {
         }),
       ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)))
     : Layer.empty;
-  const gitVcsDriver = input?.gitConfigReads
+  const defaultBranchRead = input?.defaultBranchRead
+    ? Deferred.succeed(input.defaultBranchRead, undefined)
+    : Effect.void;
+  const watchGitReads = input?.gitConfigReads || input?.defaultBranchRead;
+  const gitVcsDriver = watchGitReads
     ? Layer.effect(
         GitVcsDriver.GitVcsDriver,
         GitVcsDriver.make.pipe(
           Effect.map((service) =>
             GitVcsDriver.GitVcsDriver.of({
               ...service,
+              resolveDefaultBranchName: (cwd, remote) =>
+                service.resolveDefaultBranchName(cwd, remote).pipe(Effect.tap(defaultBranchRead)),
               readConfigValue: (cwd, key) =>
-                Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
+                Effect.sync(() => input?.gitConfigReads?.push(key)).pipe(
                   Effect.andThen(service.readConfigValue(cwd, key)),
                 ),
             }),
@@ -1088,7 +1086,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           started: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
-        providerScenario.prListGate = gate;
+        providerScenario.prListGate = () =>
+          Deferred.succeed(gate.started, undefined).pipe(
+            Effect.andThen(Deferred.await(gate.release)),
+          );
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(NodePath.join(repoDir, "README.md"), "changed before refresh\n");
         const completed = yield* Deferred.make<void>();
@@ -1308,8 +1309,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
 
       expect(remote?.pr ?? null).toBeNull();
-      expect(count("config --get branch.feature/turn-end.remote")).toBe(1);
-      expect(count("config --get remote.origin.url")).toBe(1);
+      const hostingConfigReads = (commands: ReadonlyArray<string>) =>
+        commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
+      expect(hostingConfigReads(gitCommands)).toBe(1);
+      expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
+      expect(count("config -z --get-all remote.origin.url")).toBe(0);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
@@ -1320,10 +1324,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir },
         { refreshUpstream: false, refreshMissingPullRequest: true },
       );
+      expect(hostingConfigReads(backfillCommands)).toBe(1);
       expect(
         backfillCommands.filter((args) => args === "config --get branch.feature/turn-end.remote")
           .length,
-      ).toBe(1);
+      ).toBe(0);
 
       // A fresh identity check reads git itself, not what local status just read.
       yield* manager.invalidateLocalStatus(repoDir);
@@ -1333,7 +1338,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir, branch: "feature/turn-end" },
         { freshGitState: true },
       );
-      expect(count("config --get remote.origin.url")).toBe(1);
+      expect(count("config -z --get-all remote.origin.url")).toBe(1);
     }),
   );
 
@@ -2220,7 +2225,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
         ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(1);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.origin.url")).toBe(1);
         expect(gitCommands.length).toBeLessThanOrEqual(11);
 
         // Unpublished refresh lookup does not query the provider, so it keeps the 11-git budget.
@@ -2235,7 +2240,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
         ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(1);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.origin.url")).toBe(1);
         expect(gitCommands.length).toBeLessThanOrEqual(11);
 
         // External remote added while remembered remotes TTL (<5m) is still warm must still be seen
@@ -2265,9 +2270,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           countMatching((cmd) => cmd === "config --get branch.feature/fork-no-upstream.remote"),
         ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(1);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.origin.url")).toBe(1);
         // Fork URL is cold in the TTL map, so post-provider identity re-reads it to catch repoints.
-        expect(countMatching((cmd) => cmd === "config --get remote.fork.url")).toBe(2);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.fork.url")).toBe(2);
 
         // Published refresh lookup re-reads remote URLs after querying the provider so external
         // remote repoints during the network call are still caught.
@@ -2285,8 +2290,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
         ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get remote.origin.url")).toBe(2);
-        expect(countMatching((cmd) => cmd === "config --get remote.fork.url")).toBe(2);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.origin.url")).toBe(2);
+        expect(countMatching((cmd) => cmd === "config -z --get-all remote.fork.url")).toBe(2);
       }),
   );
 
@@ -2362,7 +2367,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const raced = yield* Fiber.join(inFlight);
         expect(raced?.number).toBe(512);
         expect(raced?.repositoryKey).toBe("github.com/new-owner/new-repository");
-        expect(gitCommands).toContain("config --get remote.origin.url");
+        expect(gitCommands).toContain("config -z --get-all remote.origin.url");
       }),
   );
 
@@ -7923,7 +7928,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("refreshes a reused PR worktree that has no upstream from the pull request ref", () =>
+  it.effect("refreshes a reused PR worktree without an upstream while another fetch runs", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -7938,7 +7943,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["checkout", "main"]);
       yield* runGit(repoDir, ["branch", "-D", "feature/pr-ref-only"]);
 
+      let reopening = false;
+      const gate = {
+        matches: (args: ReadonlyArray<string>) =>
+          reopening && args[0] === "fetch" && args.some((arg) => arg.includes("refs/pull/90/head")),
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
       const { manager } = yield* makeManager({
+        gitSpawnGate: gate,
         providerScenario: {
           pullRequest: {
             number: 90,
@@ -7968,18 +7981,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["commit", "-m", "New pull ref head"]);
       yield* runGit(repoDir, ["push", "origin", "ref-only-author:refs/pull/90/head"]);
       const updatedHead = (yield* runGit(repoDir, ["rev-parse", "ref-only-author"])).stdout.trim();
+      NodeFS.writeFileSync(NodePath.join(repoDir, "ref-only.txt"), "changes from PR 91\n");
+      yield* runGit(repoDir, ["commit", "-am", "Another pull request"]);
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/91/head"]);
       yield* runGit(repoDir, ["checkout", "main"]);
 
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "90",
-        mode: "worktree",
-      });
+      reopening = true;
+      const preparing = yield* Effect.forkChild(
+        preparePullRequestThread(manager, { cwd: repoDir, reference: "90", mode: "worktree" }),
+      );
+      yield* Deferred.await(gate.reached);
+      yield* runGit(worktreePath, ["fetch", "origin", "refs/pull/91/head"]);
+      yield* Deferred.succeed(gate.release, undefined);
+      const result = yield* Fiber.join(preparing);
 
       expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
         NodeFS.realpathSync.native(worktreePath),
       );
       expect(result.isOnPullRequestHead).toBe(true);
+      expect(NodeFS.readFileSync(NodePath.join(worktreePath, "ref-only.txt"), "utf8")).toBe(
+        "ref only again\n",
+      );
       expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(updatedHead);
     }),
   );

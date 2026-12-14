@@ -42,6 +42,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import {
@@ -217,6 +218,9 @@ it.effect("dispatch rejects a message when its managed worktree cannot be recrea
     restore,
   });
   const layer = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(
+      Layer.mock(CommandOutputHub.CommandOutputHub)({ withLiveOutput: Effect.succeed }),
+    ),
     Layer.provide(restoration),
     Layer.provide(
       Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
@@ -290,6 +294,9 @@ it.effect.each([
   const threadId = ThreadId.make("thread:thread-management:worktree-gone");
   const dispatched: Array<string> = [];
   const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(
+      Layer.mock(CommandOutputHub.CommandOutputHub)({ withLiveOutput: Effect.succeed }),
+    ),
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
         markSetupPending: () => Effect.void,

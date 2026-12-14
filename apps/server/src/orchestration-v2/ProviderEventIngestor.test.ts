@@ -711,7 +711,7 @@ it.effect(
           },
         ],
       });
-      const update = (phases: unknown) =>
+      const update = (phases: unknown, reportedByRunId = runId) =>
         Effect.gen(function* () {
           const snapshot = omoTodoSnapshot({
             sessionFile: "/fixture/root.jsonl",
@@ -725,6 +725,7 @@ it.effect(
             providerSessionId: sessionId,
             providerInstanceId: modelSelection.instanceId,
             threadId,
+            runId: reportedByRunId,
             event: {
               type: "plan.updated",
               driver,
@@ -777,7 +778,12 @@ it.effect(
         ["completed", "running"],
       );
       assert.lengthOf(next.subagents, 0);
-      const cleared = yield* update([]);
+      const laterRun = RunId.make("run:omo-later");
+      const cleared = yield* update([], laterRun);
+      const latest = cleared.plans[0];
+      if (latest?.kind !== "todo_list") return assert.fail("Expected a todo list");
+      assert.equal(latest.reportedByRunId, laterRun);
+      assert.equal(cleared.plans[0]?.runId, runId);
       assert.isNull(deriveCurrentTodoList(cleared));
       assert.lengthOf(cleared.plans, 1);
       assert.equal((yield* projections.getPlan(threadId, planId))?.kind, "todo_list");

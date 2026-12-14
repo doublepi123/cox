@@ -4516,6 +4516,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   required: name === "lint",
                 })),
               })),
+            invalidate: () => Effect.void,
             activity: () =>
               Effect.fail(
                 new PullRequestOperationError({
@@ -5187,6 +5188,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
+              invalidate: () => Effect.void,
               activity: () =>
                 Effect.succeed({
                   comments:

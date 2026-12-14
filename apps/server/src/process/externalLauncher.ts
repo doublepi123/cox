@@ -5,6 +5,7 @@ import {
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherRevealTargetMissingError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
@@ -36,12 +37,14 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { toWslDrivePath } from "../workspace/wslDrivePath.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 export {
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
@@ -401,10 +404,37 @@ const fileManagerRevealKindForPlatform = Effect.fn(
   return hasGraphicalLinuxSession(env) ? "files" : undefined;
 });
 
-function resolveWslFileManagerPath(target: string, distroName: string): string {
+function wslUncFallbackPath(target: string, distroName: string): string {
   const relativePath = target.replace(/^\/+/, "").replaceAll("/", "\\");
   return `\\\\wsl.localhost\\${distroName}${relativePath.length > 0 ? `\\${relativePath}` : ""}`;
 }
+
+const resolveWslFileManagerPath = Effect.fn("externalLauncher.resolveWslFileManagerPath")(
+  function* (
+    target: string,
+    distroName: string,
+  ): Effect.fn.Return<string, never, ChildProcessSpawner.ChildProcessSpawner> {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    return yield* spawner
+      .spawn(ChildProcess.make("wslpath", ["-w", target], { stdin: "ignore", stderr: "ignore" }))
+      .pipe(
+        Effect.flatMap((handle) =>
+          Effect.all([handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode], {
+            concurrency: "unbounded",
+          }),
+        ),
+        Effect.map(([stdout, exitCode]) => {
+          const translated = stdout.replace(/\r?\n$/, "");
+          return exitCode === 0 && translated.length > 0
+            ? translated
+            : wslUncFallbackPath(target, distroName);
+        }),
+        Effect.scoped,
+        Effect.timeout("2 seconds"),
+        Effect.orElseSucceed(() => wslUncFallbackPath(target, distroName)),
+      );
+  },
+);
 
 function buildBrowserLaunch(
   target: string,
@@ -578,29 +608,30 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
 
+  const fileManagerTarget = yield* toWslDrivePath(input.cwd);
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.
     const fs = yield* FileSystem.FileSystem;
-    if (!(yield* fs.exists(input.cwd).pipe(Effect.orElseSucceed(() => true)))) {
+    if (!(yield* fs.exists(fileManagerTarget).pipe(Effect.orElseSucceed(() => true)))) {
       return yield* new ExternalLauncherRevealTargetMissingError({
         editor: editorDef.id,
         target: input.cwd,
       });
     }
-    return yield* resolveFileManagerRevealLaunch(input.cwd, platform, env, command);
+    return yield* resolveFileManagerRevealLaunch(fileManagerTarget, platform, env, command);
   }
 
   return {
     editor: editorDef.id,
-    target: input.cwd,
+    target: fileManagerTarget,
     command,
     args:
       command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
-        ? [resolveWslFileManagerPath(input.cwd, env.WSL_DISTRO_NAME)]
+        ? [yield* resolveWslFileManagerPath(fileManagerTarget, env.WSL_DISTRO_NAME)]
         : platform === "win32"
           ? // Explorer interprets / as a switch and silently opens a fallback folder.
-            [normalizeWindowsFileManagerPath(input.cwd)]
-          : [input.cwd],
+            [normalizeWindowsFileManagerPath(fileManagerTarget)]
+          : [fileManagerTarget],
   };
 });
 
@@ -668,13 +699,13 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
     shouldUseWindowsHostFromWsl(platform, env) &&
     env.WSL_DISTRO_NAME !== undefined
   ) {
-    const explorerTarget = resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME);
     if (yield* isCommandAvailable(WSL_POWERSHELL_COMMAND, { env })) {
+      const explorerTarget = yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME);
       // WSL names may contain quotes that Explorer's /select cannot encode.
       // Open the parent through the shell so replacement managers still apply.
       const path = yield* Path.Path;
       // .NET path parsing rejects characters that are legal in WSL filenames.
-      const parent = resolveWslFileManagerPath(path.dirname(target), env.WSL_DISTRO_NAME);
+      const parent = yield* resolveWslFileManagerPath(path.dirname(target), env.WSL_DISTRO_NAME);
       const source = explorerTarget.includes('"')
         ? `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)}`
         : buildFileManagerRevealPowerShellSource(explorerTarget, parent);
@@ -689,7 +720,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
       editor: "file-manager",
       target,
       command: "explorer.exe",
-      args: [resolveWslFileManagerPath(path.dirname(target), env.WSL_DISTRO_NAME)],
+      args: [yield* resolveWslFileManagerPath(path.dirname(target), env.WSL_DISTRO_NAME)],
     };
   }
 
@@ -811,9 +842,26 @@ const windowsFolderHandlers = Effect.fn("externalLauncher.windowsFolderHandlers"
   Effect.orElseSucceed((): WindowsFolderHandlers => new Map()),
 );
 
+const isWindowsServiceSession = Effect.fn("externalLauncher.isWindowsServiceSession")(
+  function* () {
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
+    const output = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).string(
+      ChildProcess.make(
+        `${systemRoot}\\System32\\tasklist.exe`,
+        ["/fi", `PID eq ${process.pid}`, "/fo", "csv", "/nh"],
+        { stdin: "ignore", stderr: "ignore" },
+      ),
+    );
+    return /^"[^"]*","\d+","[^"]*","0"/m.test(output);
+  },
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => false),
+);
+
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
   folderHandlers: Effect.Effect<WindowsFolderHandlers>,
+  serviceSession: Effect.Effect<boolean>,
   openFolder: WindowsShellOpen.WindowsFolderOpener,
 ) {
   const home = yield* HostProcess.HomeDirectory;
@@ -831,6 +879,12 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       return;
     }
     if (platform === "win32") {
+      if (yield* serviceSession) {
+        return yield* new ExternalLauncherNoDesktopSessionError({
+          editor: "file-manager",
+          target: launch.target,
+        });
+      }
       // Mirror the PowerShell reveal: Folder plus the class of the folder being opened.
       const handlers = yield* folderHandlers;
       const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
@@ -1123,6 +1177,12 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const cachedWindowsServiceSession = yield* Effect.cached(
+    isWindowsServiceSession().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+  );
+
   const openFolder =
     (yield* WindowsShellOpen.Opener) ??
     (yield* Effect.acquireRelease(
@@ -1157,7 +1217,7 @@ export const make = Effect.gen(function* () {
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedWindowsFolderHandlers, openFolder),
+          launchEditor(input, cachedWindowsFolderHandlers, cachedWindowsServiceSession, openFolder),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

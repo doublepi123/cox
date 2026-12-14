@@ -118,6 +118,9 @@ it.effect.each([
           Layer.mock(ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () =>
+              Effect.succeed(new Map([[otherId, owner === "provider" ? [{ cwd: nested }] : []]])),
             getShellSnapshot: () =>
               Effect.succeed({
                 schemaVersion: 1,
@@ -209,6 +212,8 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
         fileSystem,
         path,
         projections: {
+          getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+          getLiveSessionCwds: () => Effect.succeed(new Map()),
           getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
         } as never,
         projects: {} as never,
@@ -255,6 +260,8 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
           fileSystem,
           path,
           projections: {
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
@@ -303,6 +310,8 @@ it.effect.each([
           fileSystem,
           path,
           projections: {
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getShellSnapshot: () => Effect.succeed({ threads: [sideChat], archivedThreads: [] }),
             getThreadRecords: () =>
               Effect.succeed({
@@ -403,6 +412,8 @@ it.effect.each([
         ? [child, ancestor]
         : [child];
     const projections = {
+      getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+      getLiveSessionCwds: () => Effect.succeed(new Map()),
       getShellSnapshot: () =>
         Effect.succeed({
           threads: children,
@@ -567,6 +578,8 @@ it.effect(
             Layer.mock(ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
+              getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+              getLiveSessionCwds: () => Effect.succeed(new Map()),
               getShellSnapshot: () =>
                 Effect.succeed({
                   schemaVersion: 1,

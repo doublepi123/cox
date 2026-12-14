@@ -129,12 +129,29 @@ export const make = Effect.gen(function* () {
 
   const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
     threadId === null
-      ? orchestrator
-          .getShellSnapshot({
-            location: "active",
-            unsettledOnly: !(backfill || pendingBackfill.size > 0),
-          })
-          .pipe(NodeSqliteClient.readOnly)
+      ? Effect.gen(function* () {
+          const snapshot = yield* orchestrator
+            .getShellSnapshot({
+              location: "active",
+              unsettledOnly: !backfill,
+            })
+            .pipe(NodeSqliteClient.readOnly);
+          if (backfill || pendingBackfill.size === 0) return snapshot;
+          const active = new Set(snapshot.threads.map((thread) => thread.id));
+          const settled = yield* Effect.forEach(
+            [...pendingBackfill.keys()].filter((id) => !active.has(id)),
+            (id) => orchestrator.getThreadShell(id),
+          );
+          return {
+            ...snapshot,
+            threads: [
+              ...snapshot.threads,
+              ...settled.flatMap((thread) =>
+                thread !== null && thread.archivedAt === null ? [thread] : [],
+              ),
+            ],
+          };
+        })
       : Effect.gen(function* () {
           // Read sequence first so guarded sync rejects intervening changes.
           const snapshotSequence = yield* orchestrator.getThreadEventSequence(threadId);

@@ -520,6 +520,19 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2ThreadShell,
     project: OrchestrationProjectShell | undefined,
   ) {
+    if (input.url === undefined && input.number !== undefined) {
+      const host = (input.host ?? projectHostAndProvider(project).host)?.toLowerCase();
+      const matches = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
+        (link) =>
+          link.number === input.number &&
+          (host === undefined || link.host.toLowerCase() === host) &&
+          (input.repository === undefined ||
+            link.repository.toLowerCase() === input.repository.toLowerCase()),
+      );
+      if (matches.length === 1 && matches[0] !== undefined) {
+        return yield* resolveTarget({ url: matches[0].url }, project);
+      }
+    }
     if (input.url !== undefined || input.repository !== undefined || input.number !== undefined) {
       return yield* resolveTarget(input, project);
     }
