@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.92 — 2026-12-14
+
+- Threads and history: search archived conversations, open a thread at your last message, and keep long histories responsive when loading earlier pages.
+- Agents and scheduling: choose how scheduled messages reach an active conversation, recover unread steering messages after interruptions, and preserve native history when queued turns switch between compatible accounts.
+- Repository tools: preview pull requests before linking them, see what each PR is waiting for, and follow C# compiler locations from the terminal.
+- Storage and reliability: clean up checkpoints for deleted threads, reduce repeated SQLite work, and add migrations 122–127.
+- Desktop 0.2.50: refresh connected windows on system resume and show elapsed time during database upgrades.
+
 ## 0.2.91 — 2026-12-13
 
 - Threads and history: page long timelines from either end, bound history reads between user messages, count fork history without reading later parent runs, and add the conversation paging index (Migration 121).
