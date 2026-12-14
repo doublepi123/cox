@@ -30,6 +30,19 @@ export interface MacUpdateAdapter {
   close(): Promise<void>;
 }
 
+export async function stageMacUpdateHelper(source: string, destination: string) {
+  for (const name of [
+    "mac-update-helper.js",
+    "mac-update-platform.js",
+    "mac-update-transaction.js",
+    "userdata-backup.js",
+  ])
+    await writeFile(join(destination, name), await readFile(join(source, name)), { mode: 0o600 });
+  await writeFile(join(destination, "package.json"), JSON.stringify({ type: "module" }), {
+    mode: 0o600,
+  });
+}
+
 export class MacAppUpdate implements MacUpdateAdapter {
   private transaction: MacUpdateTransaction | undefined;
   private handedOff = false;
@@ -107,19 +120,7 @@ export class MacAppUpdate implements MacUpdateAdapter {
       await macCommand("ditto", [application, paths.staged]);
       await verifyMacApplication(paths.staged, transaction, target);
       await copyFile(this.options.node, join(paths.directory, "node"));
-      for (const name of [
-        "mac-update-helper.js",
-        "mac-update-platform.js",
-        "mac-update-transaction.js",
-      ])
-        await writeFile(
-          join(paths.directory, name),
-          await readFile(join(this.options.helperDirectory, name)),
-          { mode: 0o600 },
-        );
-      await writeFile(join(paths.directory, "package.json"), JSON.stringify({ type: "module" }), {
-        mode: 0o600,
-      });
+      await stageMacUpdateHelper(this.options.helperDirectory, paths.directory);
       await writeFile(join(paths.directory, "transaction.json"), JSON.stringify(transaction), {
         mode: 0o600,
         flag: "wx",

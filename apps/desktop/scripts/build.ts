@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { stageMacUpdateHelper } from "../src/mac-update.ts";
 
 const directory = resolve(import.meta.dirname, "..");
 const compiler = join(
@@ -51,6 +52,10 @@ try {
       await writeFile(output, emitted);
     }
   }
+  const helper = join(temporary, "mac-update-check");
+  await mkdir(helper);
+  await stageMacUpdateHelper(dist, helper);
+  await import(pathToFileURL(join(helper, "mac-update-helper.js")).href);
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }

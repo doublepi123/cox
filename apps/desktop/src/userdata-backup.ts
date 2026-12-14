@@ -12,7 +12,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
-import { record } from "./backend-install.ts";
 
 const suffixes = ["-wal", "-shm", "-journal"] as const;
 
@@ -30,11 +29,16 @@ function isErrnoCode(error: unknown, codes: ReadonlyArray<string>): boolean {
 function parseManifest(raw: string): ReadonlyArray<BackupEntry> {
   const parsed: unknown = JSON.parse(raw);
   if (!Array.isArray(parsed)) throw new Error("Invalid symlinked userdata backup manifest.");
-  return parsed.map((item) => {
-    const obj = record(item);
+  return parsed.map((obj: unknown) => {
     if (
+      !obj ||
+      typeof obj !== "object" ||
+      Array.isArray(obj) ||
+      !("path" in obj) ||
       typeof obj.path !== "string" ||
+      !("mode" in obj) ||
       typeof obj.mode !== "number" ||
+      !("files" in obj) ||
       !Array.isArray(obj.files) ||
       !obj.files.every((f) => f === null || typeof f === "string")
     ) {

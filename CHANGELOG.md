@@ -8,7 +8,7 @@
 - Agents and scheduling: choose how scheduled messages reach an active conversation, recover unread steering messages after interruptions, and preserve native history when queued turns switch between compatible accounts.
 - Repository tools: preview pull requests before linking them, see what each PR is waiting for, and follow C# compiler locations from the terminal.
 - Storage and reliability: clean up checkpoints for deleted threads, reduce repeated SQLite work, and add migrations 122–127.
-- Desktop 0.2.50: refresh connected windows on system resume and show elapsed time during database upgrades.
+- Desktop 0.2.51: refresh connected windows on system resume and show elapsed time during database upgrades. Include the symlink backup module in the macOS update helper and verify its isolated startup during the desktop build. This fixes the missing dependency found during 0.2.50 release testing.
 
 ## 0.2.91 — 2026-12-13
 
