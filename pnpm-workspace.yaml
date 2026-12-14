@@ -12,6 +12,7 @@ allowBuilds:
   core-js: false
   esbuild: true
   electron-winstaller: false
+  koffi: false
   msgpackr-extract: true
   msw: false
   node-pty: true

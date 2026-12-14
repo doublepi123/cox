@@ -25,7 +25,12 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily } from "./assets.ts";
+import {
+  createAssetEnvironmentAtoms,
+  createProjectFaviconUrlAtomFamily,
+  isAssetUrlRefused,
+  retainShownAssetUrl,
+} from "./assets.ts";
 
 describe("project favicon URL cache", () => {
   it("does not reuse another environment, workspace, or selected icon's cached URL", () => {
@@ -169,4 +174,36 @@ describe("desktop-local media fallback", () => {
       }),
     ),
   );
+
+  it("keeps a shown URL while its query cannot reach the host", () => {
+    const state = { _tag: "Success", url: "https://host.example/image.png", expiresAt: 1 } as const;
+    const shown = { key: "image", state };
+    expect(retainShownAssetUrl(null, "image", state, false)).toEqual(shown);
+    expect(retainShownAssetUrl(shown, "image", { ...state }, false)).toBe(shown);
+    for (const phase of ["offline", "reconnecting", "connecting", "available", "error"] as const) {
+      for (const lost of [{ _tag: "Loading" }, { _tag: "Failure" }] as const) {
+        expect(
+          retainShownAssetUrl(shown, "image", lost, isAssetUrlRefused(lost, phase, false)),
+        ).toBe(shown);
+      }
+    }
+    const failure = { _tag: "Failure" } as const;
+    expect(
+      retainShownAssetUrl(shown, "image", failure, isAssetUrlRefused(failure, "connected", true)),
+    ).toBe(shown);
+  });
+
+  it("drops a shown URL when the host refuses it or the image changes", () => {
+    const state = { _tag: "Success", url: "https://host.example/image.png", expiresAt: 1 } as const;
+    const shown = { key: "image", state };
+    const failure = { _tag: "Failure" } as const;
+    expect(
+      retainShownAssetUrl(shown, "image", failure, isAssetUrlRefused(failure, "connected", false)),
+    ).toBeNull();
+    const denied = { _tag: "Failure", reason: "missing-file-access" } as const;
+    expect(
+      retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
+    ).toBeNull();
+    expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
+  });
 });

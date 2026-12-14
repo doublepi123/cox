@@ -76,6 +76,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Every protocol-2 server sends this; older mobile builds still read it. */
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
+  worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
@@ -138,6 +139,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   triage: Schema.optionalKey(Schema.Boolean),
   freshContext: Schema.optionalKey(Schema.Boolean),
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
+  scheduledTaskSendMode: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */
   scheduledTaskGateScripts: Schema.optionalKey(Schema.Boolean),
   localServiceUpdate: Schema.optionalKey(Schema.Boolean),

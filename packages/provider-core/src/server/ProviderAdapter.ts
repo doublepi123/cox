@@ -171,6 +171,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     subagent: OrchestrationV2Subagent,
     nativeChildSessionId: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
     nativeTranscript: Schema.optional(ProviderNativeSubagentTranscript),
+    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
@@ -215,6 +216,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    replace: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime_request.updated"),
@@ -805,15 +807,14 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
   /** A pinned head means rewind on this provider. Others advance it after every turn. */
   readonly compactionRequiresUnpinnedHead?: boolean;
-  /**
-   * Copies the native session at its latest completed point and runs the provider's own
-   * compaction on the copy, without touching the live session or its turn. Absent when the
-   * provider cannot, or compacts in the background by itself. The prepare scope owns cleanup on failure or interruption.
-   */
   readonly prepareCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2PreparedCompaction, ProviderAdapterV2Error, Scope.Scope>;
+  }) => Effect.Effect<
+    ProviderAdapterV2PreparedCompaction | null,
+    ProviderAdapterV2Error,
+    Scope.Scope
+  >;
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the
@@ -930,6 +931,11 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+export interface ViewedIdlePolicy {
+  readonly timeoutMs: number;
+  readonly invalidated: Effect.Effect<void>;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -938,6 +944,7 @@ export class ProviderAdapterV2 extends Context.Service<
     /** Completes when the configured provider instance owning this adapter is torn down. */
     readonly retired?: Effect.Effect<void>;
     readonly configuredModelContextWindow?: (model: string) => number | undefined;
+    readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

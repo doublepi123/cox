@@ -7,6 +7,7 @@ export type ThreadListStatus =
   | "offline"
   | "approval"
   | "input"
+  | "action"
   | "request"
   | "preparing"
   | "working"
@@ -27,6 +28,7 @@ export type ThreadListStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly remoteWorking?: boolean | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -49,17 +51,33 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   return completedAtMs > lastVisitedAtMs;
 }
 
-export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+export function waitsOnlyOnUserAction(
+  thread: Pick<
+    ThreadListStatusInput,
+    "pendingSubagentRequest" | "source" | "pendingBackgroundTasks"
+  >,
+): boolean {
+  return (
+    thread.pendingSubagentRequest !== "user_input" &&
+    thread.source?.pendingRuntimeRequest?.kind !== "user_input" &&
+    (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true)
+  );
+}
+
+export function resolveThreadRequest(thread: ThreadListStatusInput) {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return "input";
+    return waitsOnlyOnUserAction(thread) ? "action" : "input";
   }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
-  }
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return "request";
+  return null;
+}
+
+export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+  const request = resolveThreadRequest(thread);
+  if (request !== null) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
@@ -104,6 +122,7 @@ export function shouldRecedeThreadListRow(input: {
     input.isActive ||
     input.isSelected ||
     input.status === "input" ||
+    input.status === "action" ||
     input.status === "request"
   ) {
     return false;

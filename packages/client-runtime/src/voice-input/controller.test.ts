@@ -82,6 +82,8 @@ describe("resolveTranscriptCommit", () => {
     ["ouvert", 0, "ferme\u0301", "auto", "ferme\u0301 ouvert"],
     ["hello", 5, "世界", "auto", "hello世界"],
     ["你好", 2, "世界", "auto", "你好世界"],
+    ["আগে", 3, "কোড দেখো", "auto", "আগে কোড দেখো"],
+    ["কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
     ["hello", 5, "world", "en-US", "hello world"],
   ])("spaces %s at offset %i when inserting %s (%s)", (text, caret, spoken, locale, expected) => {
     const captured = draft({ text, selection: { start: caret, end: caret } });

@@ -65,15 +65,31 @@ const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 // Cache only successful authenticated probes so sign-in changes remain visible.
 const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
-const PROBE_PROVISIONAL_TTL_MS = 30_000;
-const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60_000;
+const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
+const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
+const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
+
+function hasProvisionalCatalog(provider: ServerProvider): boolean {
+  return provider.models.filter((model) => !model.isCustom).length <= 1;
+}
+
+export function acpRegistryProbeTtlMs(provider: ServerProvider, provisionalProbes = 0): number {
+  if (!hasProvisionalCatalog(provider)) return PROBE_SUCCESS_TTL_MS;
+  const streak = Math.max(1, provisionalProbes);
+  return Math.min(
+    PROBE_PROVISIONAL_TTL_MS * 2 ** Math.min(streak - 1, 10),
+    PROBE_PROVISIONAL_MAX_TTL_MS,
+  );
+}
 
 interface AcpRegistryEnrichmentCache {
   readonly generation: number;
   readonly entry: {
     readonly provider: ServerProvider;
+    readonly probeStartLiveRevision?: number;
     readonly launchIdentity?: string;
     readonly expiresAt: number;
+    readonly provisionalProbes?: number;
   } | null;
 }
 
@@ -81,10 +97,6 @@ const builtInModels = (provider: ServerProvider) =>
   provider.models.filter((model) => !model.isCustom);
 const isAuthoritativeCatalog = (models: ReadonlyArray<ServerProviderModel>, fromSelect: boolean) =>
   models.length > 1 || (models.length === 1 && fromSelect);
-const probeTtl = (provider: ServerProvider) =>
-  builtInModels(provider).every(({ slug }) => slug === "default")
-    ? PROBE_PROVISIONAL_TTL_MS
-    : PROBE_SUCCESS_TTL_MS;
 
 export function isAcpRegistryCacheValid(
   entry: NonNullable<AcpRegistryEnrichmentCache["entry"]>,
@@ -124,12 +136,16 @@ export function updateAcpRegistryEnrichmentCache(input: {
     builtInModels(entry.provider).map(({ slug }) => slug),
     builtInModels(provider).map(({ slug }) => slug),
   );
+  const provisionalProbes = hasProvisionalCatalog(provider) ? (entry.provisionalProbes ?? 0) : 0;
   return {
     generation: cache.generation + Number(catalogChanged),
     entry: {
       ...entry,
       provider,
-      expiresAt: catalogChanged ? now + probeTtl(provider) : entry.expiresAt,
+      provisionalProbes,
+      expiresAt: catalogChanged
+        ? now + acpRegistryProbeTtlMs(provider, provisionalProbes)
+        : entry.expiresAt,
     },
   };
 }
@@ -183,6 +199,16 @@ function modelsFromDiscovery(
           };
         });
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
+}
+
+function withAudioInput(
+  models: ReadonlyArray<ServerProviderModel>,
+  supported: boolean,
+): ReadonlyArray<ServerProviderModel> {
+  if (models.every((model) => (model.supportsAudioInput === true) === supported)) return models;
+  return models.map(({ supportsAudioInput: _previous, ...model }) =>
+    supported ? { ...model, supportsAudioInput: true } : model,
+  );
 }
 
 function acpRegistrySnapshotReadiness(
@@ -316,7 +342,7 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models,
+    models: withAudioInput(models, input.probe?.supportsAudioInput === true),
     ...(input.probe === undefined
       ? {}
       : {
@@ -368,16 +394,18 @@ export function applyAcpRegistryLiveConfiguration(
   return {
     ...snapshot,
     status: provider.enabled ? "ready" : provider.status,
-    models:
+    models: withAudioInput(
       configuration.models.length === 0 && configuration.configOptions.length === 0
         ? provider.models.map((model) =>
             model.isCustom ||
             discovery.currentModelId === null ||
-            model.isDefault === (model.slug === discovery.currentModelId)
+            (model.isDefault === true) === (model.slug === discovery.currentModelId)
               ? model
               : { ...model, isDefault: model.slug === discovery.currentModelId },
           )
         : modelsFromDiscovery(discovery, customModels, previousModels),
+      configuration.supportsAudioInput === true,
+    ),
   };
 }
 
@@ -665,6 +693,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       });
     const lastObservedLiveRevision = yield* Ref.make(0);
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
+    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
+      generation: 0,
+      entry: null,
+    });
     const observeLiveRevision = (revision: number) =>
       Ref.update(lastObservedLiveRevision, (current) => Math.max(current, revision));
     const withLiveRuntimeState = Effect.fn("AcpRegistryDriver.withLiveRuntimeState")(function* (
@@ -674,6 +706,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         yield* confirmedAuthentication.set(false);
         yield* Ref.set(lastAcceptedCatalog, null);
       }
+      const cached = (yield* Ref.get(enrichmentCache)).entry;
       const accepted = yield* Ref.get(lastAcceptedCatalog);
       const models =
         accepted !== null &&
@@ -681,7 +714,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         input.installed &&
         input.auth.status !== "unauthenticated" &&
         builtInModels(input).every(({ slug }) => slug === "default")
-          ? [...accepted, ...input.models.filter((model) => model.isCustom)]
+          ? withAudioInput(
+              [...accepted, ...input.models.filter((model) => model.isCustom)],
+              (cached?.provider.models ?? accepted)[0]?.supportsAudioInput === true,
+            )
           : input.models;
       const provider = {
         ...input,
@@ -704,7 +740,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       yield* observeLiveRevision(live.revision);
       const withCommands = applyAcpRegistryAvailableCommands(provider, commands);
       const withConfiguration = Option.isSome(live.configuration)
-        ? yield* applyLiveConfiguration(withCommands, live.configuration.value)
+        ? yield* applyLiveConfiguration(
+            withCommands,
+            cached?.probeStartLiveRevision === live.revision
+              ? {
+                  ...live.configuration.value,
+                  supportsAudioInput: cached.provider.models[0]?.supportsAudioInput === true,
+                }
+              : live.configuration.value,
+          )
         : withCommands;
       return applyAcpRegistryUrlAuthAction(withConfiguration, authAction);
     });
@@ -722,10 +766,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         failureBackoffMs: REGISTRY_REFRESH_FAILURE_BACKOFF_MS,
       })
       .pipe(Effect.orElseSucceed(() => false));
-    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
-      generation: 0,
-      entry: null,
-    });
     const liveSnapshotSemaphore = yield* Semaphore.make(1);
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
@@ -796,7 +836,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(SecureRandom.SecureRandom, crypto),
       );
       if (provider.status === "ready") {
-        const expiresAt = (yield* Clock.currentTimeMillis) + probeTtl(provider);
+        const sameRuntime = !runtimeChanged && cached?.provider.version === provider.version;
+        const provisionalProbes = hasProvisionalCatalog(provider)
+          ? (sameRuntime ? (cached?.provisionalProbes ?? 0) : 0) + 1
+          : 0;
+        const expiresAt =
+          (yield* Clock.currentTimeMillis) + acpRegistryProbeTtlMs(provider, provisionalProbes);
         yield* Ref.update(enrichmentCache, (current) =>
           current.generation === cache.generation
             ? {
@@ -804,6 +849,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 entry: {
                   provider,
                   expiresAt,
+                  probeStartLiveRevision: revision,
+                  provisionalProbes,
                   ...(launchIdentity === undefined ? {} : { launchIdentity }),
                 },
               }

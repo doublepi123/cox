@@ -32,6 +32,63 @@ export const PI_ANTHROPIC_FAST_MODE_MODELS = [
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
+export const T3_PI_CACHE_SESSION_ID_ENV = "T3_PI_CACHE_SESSION_ID";
+
+export const PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE = `\
+const LIVE_SESSION_ID = process.env[${JSON.stringify("T3_PI_CACHE_SESSION_ID")}];
+
+export default function t3SuggestionGuard(pi) {
+  pi.on("tool_call", () => ({
+    block: true,
+    reason: "Tools are unavailable while predicting the next prompt.",
+  }));
+  if (!LIVE_SESSION_ID) return;
+  const own = (ctx) => ctx.sessionManager.getSessionId();
+  pi.on("before_provider_request", (event, ctx) =>
+    event.payload?.prompt_cache_key === own(ctx)
+      ? { ...event.payload, prompt_cache_key: LIVE_SESSION_ID }
+      : undefined,
+  );
+  pi.on("before_provider_headers", (event, ctx) => {
+    for (const [name, value] of Object.entries(event.headers)) {
+      if (value === own(ctx)) event.headers[name] = LIVE_SESSION_ID;
+    }
+  });
+}
+`;
+
+export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
+import * as Pi from "@earendil-works/pi-coding-agent";
+
+function preserveToolOutput(preparation) {
+  const withTail = (message) => {
+    if (message.role !== "toolResult" || !Array.isArray(message.content) ||
+        !message.content.every((part) => part?.type === "text" && typeof part.text === "string")) return [message];
+    const output = message.content.map((part) => part.text).join("");
+    if (output.length <= 2000 || Pi.serializeConversation?.([message])?.includes(output)) return [message];
+    const tail = output.slice(Math.max(2000, output.length - 750)).toWellFormed();
+    const text = "[end of preceding tool result]\\n" + tail;
+    return [message, { ...message, content: [{ type: "text", text }] }];
+  };
+  preparation.messagesToSummarize = preparation.messagesToSummarize.flatMap(withTail);
+  preparation.turnPrefixMessages = preparation.turnPrefixMessages.flatMap(withTail);
+}
+
+export default function t3Compaction(pi: Pi.ExtensionAPI) {
+  pi.on("session_before_compact", ({ preparation }) => {
+    const { messagesToSummarize, turnPrefixMessages, settings, tokensBefore } = preparation;
+    const messages = [...messagesToSummarize, ...turnPrefixMessages];
+    // With a large new prompt Pi may only be summarizing a tiny preceding turn.
+    // Wait until the cut advances past enough history to leave space for another step.
+    const minimum = Math.min(settings?.keepRecentTokens ?? 0, tokensBefore / 10);
+    if (Pi.estimateTokens && messages.reduce((sum, message) => sum + Pi.estimateTokens(message), 0) < minimum) {
+      return { cancel: true };
+    }
+    preserveToolOutput(preparation);
+  });
+}
+`;
+
 export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeFSP from "node:fs/promises";
@@ -468,8 +525,9 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
     preparedCompaction = undefined;
   });
   pi.on("session_before_compact", (event, ctx) => {
+    if (event.customInstructions) return;
     const prepared = preparedCompaction;
-    if (prepared === undefined || event.customInstructions) return;
+    if (prepared === undefined) return;
     if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
     if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
     const entries = event.branchEntries;
@@ -487,7 +545,11 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
     const reserve = event.preparation.settings?.reserveTokens;
     if (!Number.isFinite(reserve) || reserve < 0) return;
     // Written so a missing or non-numeric value never counts as fitting.
-    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    const point = (contextWindow ?? Number.NaN) - reserve;
+    const room = event.reason === "threshold"
+      ? Math.min(event.preparation.settings.keepRecentTokens ?? 0, point / 10)
+      : 0;
+    if (!(after < point - room)) return;
     return {
       compaction: {
         summary: prepared.summary,

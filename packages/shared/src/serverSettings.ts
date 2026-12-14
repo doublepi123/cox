@@ -8,6 +8,7 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
+  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   isProviderTextGenerationCapable,
@@ -325,7 +326,8 @@ export function resolveReviewGuideModelSelection(
       providers === undefined ||
       (provider?.enabled === true &&
         isProviderAvailable(provider) &&
-        isProviderTextGenerationCapable(provider))
+        isProviderTextGenerationCapable(provider) &&
+        isProviderCheckoutInvestigationCapable(provider))
     ) {
       return selection;
     }

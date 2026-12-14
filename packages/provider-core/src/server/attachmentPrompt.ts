@@ -157,6 +157,17 @@ export function isProviderNativeImageAttachment(attachment: ChatAttachment): boo
   );
 }
 
+export function hasWavHeader(bytes: Buffer, size: number): boolean {
+  if (
+    size <= 44 ||
+    bytes.toString("latin1", 0, 4) !== "RIFF" ||
+    bytes.toString("latin1", 8, 12) !== "WAVE"
+  )
+    return false;
+  const length = bytes.readUInt32LE(4);
+  return length === 0xffffffff || length + 8 <= size;
+}
+
 export const providerMessageTextWithAttachmentPaths = Effect.fn(
   "providerMessageTextWithAttachmentPaths",
 )(function* (input: {

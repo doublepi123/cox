@@ -41,6 +41,10 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
+  it("keeps long plain text output across the live line window", () => {
+    const text = Array.from({ length: 100 }, (_, index) => `line ${index}`).join("\n");
+    expect(terminalOutputPlainText(feed([text]).text)).toBe(text);
+  });
   const red = "\u001b[0;31mX\u001b[0m";
   it.each([
     ["abc\u001b[\r31mX", red + "bc"],
@@ -101,6 +105,12 @@ describe("appendTerminalOutput", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("places the cursor by display width after Unicode and CRLF output", () => {
+    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
+    expect(state.text).toBe("进度\n完x ");
+    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
   });
 
   it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {

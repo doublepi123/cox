@@ -4,7 +4,6 @@ import {
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
-import { mFallback, msg, type M } from "gt-i18n";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -41,7 +40,7 @@ export function getQuestionAnswerText(
 export function getQuestionAnswerHistory(
   answer: UserInputAttachmentAnswerPayload,
   questions: ReturnType<typeof userInputRequestQuestions>,
-  resolve: M = mFallback,
+  noneSelected: () => string = () => "None selected",
 ) {
   const ids = new Set([
     ...Object.keys(answer.questionTextById ?? {}),
@@ -56,7 +55,7 @@ export function getQuestionAnswerHistory(
       question: answer.questionTextById?.[id] || question?.question,
       text:
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
-          ? resolve(msg("None selected"))
+          ? noneSelected()
           : getQuestionAnswerText(value, question),
       attachments: answer.attachmentsByQuestionId[id] ?? [],
     };

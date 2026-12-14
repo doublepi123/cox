@@ -714,6 +714,46 @@ const startTurn = Effect.fnUntraced(function* (
 });
 
 describe("PiAdapterV2", () => {
+  it.effect("records usage across all assistant messages in a Pi turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      for (const usage of [
+        { input: 10, cacheRead: 0, cacheWrite: 41825, output: 130 },
+        { input: 8, cacheRead: 41825, cacheWrite: 173, output: 46 },
+      ]) {
+        yield* fake.emit({
+          type: "message_end",
+          message: { role: "assistant", content: [], usage },
+        });
+      }
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert(completed.type === "provider_turn.updated");
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 83841,
+        cachedInputTokens: 41825,
+        cacheCreationTokens: 41998,
+        outputTokens: 176,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("fails a subagent whose launch the provider refuses", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -7838,6 +7878,7 @@ describe("PiAdapterV2", () => {
           providerThread,
           modelSelection: modelSelection("default"),
         });
+        assert(prepared !== null);
         assert.isTrue(prepared.isInstalled?.());
         assert.deepInclude(prepared, {
           nativeThreadId: sessionFile,
@@ -7930,6 +7971,7 @@ describe("PiAdapterV2", () => {
         });
         yield* reportPoint({ model: "extension/model-x", tokens: 32_000 - 16_384, cleared: true });
         yield* reportUsage(12_000);
+        assert(installed !== null);
         assert.isFalse(installed.isInstalled?.());
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 32_000 - 16_384);
         const extensionModel = { provider: "extension", id: "model-x", contextWindow: 32_000 };

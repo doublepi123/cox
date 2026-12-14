@@ -17,6 +17,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
   modelSelectionsEqual,
+  modelSelectionForReuse,
   withCodexUltraCapabilities,
   withClaudeUltracodeCapabilities,
 } from "./model.ts";
@@ -42,6 +43,18 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("keeps Persistent for the current thread and drops it from reused selections", () => {
+    const original = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "persistent" },
+      { id: "fastMode", value: true },
+    ]);
+    expect(modelSelectionForReuse(original)).toEqual(
+      createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+        { id: "fastMode", value: true },
+      ]),
+    );
+    expect(original.options).toHaveLength(2);
+  });
   it("treats reordered repeated option ids as a change when the first value differs", () => {
     const left = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
       { id: "reasoningEffort", value: "low" },

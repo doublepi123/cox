@@ -48,6 +48,7 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 
 const LIVE_LINES = 64;
+const MAX_PLAIN_LINES = 65_536;
 
 const MAX_PENDING_ESCAPE = 64;
 
@@ -584,7 +585,11 @@ class Terminal {
   }
 
   settle(line: Line): void {
-    this.settledTail += `${serializeLine(line)}\n`;
+    this.settleText(serializeLine(line));
+  }
+
+  private settleText(text: string): void {
+    this.settledTail += `${text}\n`;
     if (this.settledHead.length + this.settledTail.length > 2 * this.maxChars) {
       [this.settledHead, this.settledTail = ""] = terminalOutputTailParts(
         [this.settledHead, this.settledTail],
@@ -691,8 +696,34 @@ class Terminal {
     return true;
   }
 
+  private feedPlainLines(input: string): boolean {
+    const lines = input.split("\n", MAX_PLAIN_LINES);
+    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars))
+      return false;
+    if (lines[0]) this.write(lines[0]);
+    const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
+    for (const line of this.lines.splice(0, overflow)) this.settle(line);
+    for (let index = 1; index < lines.length; index += 1) {
+      const text = lines[index]!;
+      if (index < lines.length - LIVE_LINES) this.settleText(text);
+      else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
+    }
+    this.row = this.lines.length - 1;
+    this.col = lines.at(-1)!.length;
+    return true;
+  }
+
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    if (
+      this.pen === "" &&
+      this.saved === null &&
+      this.row === this.lines.length - 1 &&
+      input.includes("\n") &&
+      !/[^\t\n -~]/u.test(input) &&
+      this.feedPlainLines(input)
+    )
+      return "";
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
@@ -1230,6 +1261,12 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
     col = next;
   };
 
+  const restoreColumn = () => {
+    if (savedCol === undefined) return;
+    if (savedCol !== col) plainParts = undefined;
+    moveTo(savedCol);
+  };
+
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
     suffixes.delete(at - 1);
@@ -1287,7 +1324,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
         } else if (command === "s") savedCol = col;
-        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
@@ -1325,7 +1362,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
         if (introducer === "7") savedCol = col;
-        else if (introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        else if (introducer === "8") restoreColumn();
         const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;

@@ -20,9 +20,10 @@ export {
   type ThreadPullRequestChain,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
 
+const threadPullRequestRuntime = makeThreadPullRequests(sourceControlClients);
+
 export const {
   normalizeThreadPullRequestKey,
-  legacyThreadPullRequestKey,
   threadPullRequestKeysEqual,
   threadPullRequestKeyOf,
   resolveThreadCurrentPullRequest,
@@ -32,7 +33,17 @@ export const {
   threadPullRequestsOf,
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
-} = makeThreadPullRequests(sourceControlClients);
+} = threadPullRequestRuntime;
+
+export function legacyThreadPullRequestKey(
+  linked: Parameters<typeof threadPullRequestRuntime.legacyThreadPullRequestKey>[0],
+  fallbackHost?: string,
+): ReturnType<typeof threadPullRequestRuntime.legacyThreadPullRequestKey> {
+  const key = threadPullRequestRuntime.legacyThreadPullRequestKey(linked, fallbackHost);
+  return /^https:\/\/cursor\.com\/codebase\/.+\/pull\/\d+(?:[?#]|$)/i.test(linked.url)
+    ? { ...key, host: "origin.cursor.com" }
+    : key;
+}
 
 const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
 export const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;

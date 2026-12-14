@@ -94,18 +94,20 @@ export function resolveTranscriptCommit(
   if (isEmptySelection && (auto || usesEnglishSpacing)) {
     const { start } = captured.selection;
     const { text } = captured;
-    const left = text[start - 1];
+    let leftBase = start;
+    while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
+    const left = text.slice(Math.max(0, leftBase - 2), start);
     const right = text.slice(start, start + 2);
     const leftMatches = auto
-      ? /^[\p{Script=Latin}\p{N}]/u.test(replacement) &&
-        /(?:[\p{Script=Latin}0-9]\p{M}*|[.!?,:;)\]}'"])$/u.test(text.slice(0, start))
-      : left !== undefined && /[A-Za-z0-9.!?,:;)\]}'"]/.test(left);
+      ? /^[\p{Script=Latin}\p{Script=Bengali}\p{N}]/u.test(replacement) &&
+        /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}0-9]\p{M}*|[.!?,:;)\]}'"])$/u.test(left)
+      : text[start - 1] !== undefined && /[A-Za-z0-9.!?,:;)\]}'"]/.test(text[start - 1]!);
     const rightMatches = auto
-      ? /[\p{Script=Latin}\p{N}]\p{M}*$/u.test(replacement) &&
-        /^[\p{Script=Latin}0-9([{'"]/u.test(right)
+      ? /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{N}]\p{M}*$/u.test(replacement) &&
+        /^[\p{Script=Latin}\p{Script=Bengali}0-9([{'"]/u.test(right)
       : /^[A-Za-z0-9([{'"]/.test(right);
     const leftNeedsBoundary = leftMatches && (!right || /^\s/.test(right));
-    const rightNeedsBoundary = rightMatches && (left === undefined || /\s/.test(left));
+    const rightNeedsBoundary = rightMatches && (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 

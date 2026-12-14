@@ -1,5 +1,6 @@
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ThreadId,
@@ -144,7 +145,7 @@ export function deriveThreadRelationshipGraph(input: {
           child?.activityRunStatus ??
           (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
             ? child.status
-            : subagent.status),
+            : orchestrationV2SubagentDisplayStatus(subagent)),
       });
     }
     for (const transfer of input.projection.contextTransfers) {
@@ -156,7 +157,8 @@ export function deriveThreadRelationshipGraph(input: {
         sourceThreadId: transfer.sourceThreadId,
         targetThreadId: transfer.targetThreadId,
         kind: "transfer",
-        status: transfer.status,
+        status:
+          transfer.type === "fork" && transfer.status === "pending" ? "idle" : transfer.status,
       });
     }
   }

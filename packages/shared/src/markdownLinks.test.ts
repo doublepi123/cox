@@ -117,6 +117,9 @@ describe("inlineCodeFilePathCandidate", () => {
     ["clips/<name>.mp4", null],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
+    ["~/src/C#/Program.cs", null],
+    ["/Users/me/What?.md", null],
+    ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
     ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
@@ -635,6 +638,12 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
+
+  it("rejects rooted names with routing punctuation and keeps line anchors", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~/src/C#/Program.cs")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -647,6 +656,14 @@ describe("absoluteFilePathMatches", () => {
     [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
   ])("finds %s as %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([
+    ["see /home/u/issue#12/log.txt now", []],
+    ["see /Users/me/What?.md now", []],
+    ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
+  ])("handles routing punctuation in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 
   it("ends a path at an ellipsis", () => {

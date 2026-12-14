@@ -11,6 +11,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
+  resolveThreadRequest,
 } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -277,6 +278,24 @@ describe("sortWorkingThreadsBySend", () => {
 });
 
 describe("resolveThreadListStatus", () => {
+  it("resolves request state independently from passive runtime status", () => {
+    expect(
+      resolveThreadRequest({
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        pendingGuestMessageCount: 1,
+        runtime: null,
+      }),
+    ).toBe("request");
+    expect(
+      resolveThreadRequest({
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        pendingGuestMessageCount: 0,
+        runtime: null,
+      }),
+    ).toBeNull();
+  });
   const runtime = {
     status: "running" as const,
     activeRunId: null,

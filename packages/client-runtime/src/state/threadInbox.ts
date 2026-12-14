@@ -41,8 +41,17 @@ type InboxThreadInput = Pick<
   Partial<Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt">>;
 
 const ORDER_CLOCK_SKEW_MS = 60_000;
+const inboxKeys = new WeakMap<InboxThreadInput, { at: number | undefined; key: string }>();
 
 export function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
+  const cached = inboxKeys.get(thread);
+  if (cached !== undefined && cached.at === observedReturnAt) return cached.key;
+  const key = computeInboxThreadSortKey(thread, observedReturnAt);
+  inboxKeys.set(thread, { at: observedReturnAt, key });
+  return key;
+}
+
+function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
   const returnedAt = Math.max(
     toSortableTimestamp(thread.createdAt) ?? 0,
     toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,

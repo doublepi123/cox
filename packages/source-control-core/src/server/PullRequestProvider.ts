@@ -4,6 +4,7 @@ import type {
   PullRequestStackMembership,
   PullRequestAction,
   PullRequestStackHead,
+  PullRequestActivity,
   PullRequestActor,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
@@ -12,9 +13,7 @@ import type {
   PullRequestChecksState,
   PullRequestCheck,
   PullRequestChecks,
-  PullRequestComment,
   PullRequestFileViewed,
-  PullRequestCommit,
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
@@ -24,11 +23,9 @@ import type {
   PullRequestMergeQueueEntry,
   PullRequestMergeability,
   PullRequestOmittedFileStat,
-  PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
-  PullRequestReviewThread,
   PullRequestThreadCommentsResult,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
@@ -57,6 +54,7 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
     ]),
     detail: Schema.String,
     retryAt: Schema.optional(Schema.Number),
+    rateLimitResource: Schema.optional(Schema.String),
     /**
      * Why the host would not return a repository and what to change, in the reader's terms.
      * Shown beside that repository in the list; `detail` is about the failed call instead.
@@ -78,6 +76,7 @@ export interface ProviderChangeRequestWatchFingerprint {
 export interface PullRequestProviderFailure {
   readonly reason: PullRequestProviderError["reason"];
   readonly retryAt?: number | undefined;
+  readonly rateLimitResource?: string | undefined;
   readonly accessHint?: string | undefined;
 }
 
@@ -242,16 +241,14 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly workflowApprovalsRequired?: number;
 }
 
-export interface ProviderChangeRequestActivity {
-  readonly author?: PullRequestActor | null;
-  readonly reviewers?: ReadonlyArray<PullRequestActor>;
-  readonly comments: ReadonlyArray<PullRequestComment>;
-  readonly commentCount: number;
-  readonly commentsTruncated: boolean;
-  readonly reviewThreadsTruncated?: boolean;
-  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
-  readonly commits: ReadonlyArray<PullRequestCommit>;
-  readonly reactions?: ReadonlyArray<PullRequestReaction>;
+export interface ProviderRemarkCursor {
+  readonly commentsAfter: string | null;
+  readonly reviewsAfter: string | null;
+}
+
+export interface ProviderChangeRequestActivity extends PullRequestActivity {
+  readonly remarksReadAt?: number;
+  readonly nextRemarks?: ProviderRemarkCursor;
 }
 
 export interface ProviderDiffSlice {
@@ -451,6 +448,7 @@ export interface PullRequestProviderApi {
 
   readonly getChangeRequestActivity: (
     input: ProviderRepositoryRef & { readonly number: number },
+    mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (
@@ -459,6 +457,7 @@ export interface PullRequestProviderApi {
       readonly threadId: string;
       readonly cursor: string;
     },
+    mode?: "conversation",
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 
   /** Read fresh before writes; client permissions may be stale or bypassed. */

@@ -354,6 +354,13 @@ export const OpenCodeDriver: ProviderDriver<
         serverPassword: effectiveConfig.serverPassword,
         directory: host.paths.cwd,
         environment,
+        disableBackgroundCompaction: Effect.gen(function* () {
+          const runtime = yield* runtimeProbe.lastSuccess;
+          if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
+            return false;
+          }
+          return !(yield* host.settings.get).backgroundCompactionEnabled;
+        }).pipe(Effect.orElseSucceed(() => true)),
       }).pipe(
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
         Effect.provideService(SecureRandom.SecureRandom, random),

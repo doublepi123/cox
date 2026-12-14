@@ -323,6 +323,9 @@ export function toolOutputIndicatesFailure(text: string): boolean {
     (/is not recognized/i.test(text) && /the term '/i.test(text)) ||
     /<exited with exit code\s+[1-9]\d*\s*>/i.test(text) ||
     /exit(?:ed)? with exit code\s+[1-9]\d*/i.test(text) ||
+    /^[ \t]*(?:(?:command|process)[ \t]+)?exit(?:ed)? with code[ \t]+[1-9]\d*\.?[ \t]*\r?$/im.test(
+      text,
+    ) ||
     /exit code\s*[:\s]\s*[1-9]\d*\b/i.test(text)
   );
 }

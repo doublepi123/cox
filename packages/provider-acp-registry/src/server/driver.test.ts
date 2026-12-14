@@ -29,6 +29,7 @@ import {
   applyAcpRegistryAvailableCommands,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
+  acpRegistryProbeTtlMs,
   checkAcpRegistryProviderReadiness,
   checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
@@ -1017,4 +1018,36 @@ describe("acpRegistrySnapshotReadiness", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("acpRegistryProbeTtlMs", () => {
+  const providerWith = (modelCount: number) =>
+    ({
+      models: Array.from({ length: modelCount }, (_, index) => ({
+        slug: `model-${index}`,
+        isCustom: false,
+      })),
+    }) as unknown as ServerProvider;
+
+  it("backs off while an agent reports one model", () => {
+    const one = providerWith(1);
+    expect(acpRegistryProbeTtlMs(one, 1)).toBe(30_000);
+    expect(acpRegistryProbeTtlMs(one, 2)).toBe(60_000);
+    expect(acpRegistryProbeTtlMs(one, 4)).toBe(240_000);
+    expect(acpRegistryProbeTtlMs(one, 10)).toBe(300_000);
+    expect(acpRegistryProbeTtlMs(providerWith(2), 5)).toBe(15 * 60_000);
+  });
+});
+
+it("updates audio support on the retained live catalog", () => {
+  const initial = providerWithModels(cacheModels, "auto");
+  const update = (provider: typeof initial, supportsAudioInput: boolean) =>
+    applyAcpRegistryLiveConfiguration(
+      provider,
+      { models: [], currentModelId: null, configOptions: [], supportsAudioInput },
+      [],
+    );
+  const enabled = update(initial, true);
+  expect(enabled.models.map((model) => model.supportsAudioInput)).toEqual([true, true]);
+  expect(update(enabled, false).models).toEqual(initial.models);
 });

@@ -230,7 +230,18 @@ function upsertVisibleTurnItem(
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   let index = rows.length - 1;
-  while (index >= 0 && !matchesVisibleTurnItem(rows[index]!, item)) index -= 1;
+  let canAppend = true;
+  while (index >= 0) {
+    const row = rows[index]!;
+    if (matchesVisibleTurnItem(row, item)) break;
+    if (
+      row.position !== index ||
+      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
+    ) {
+      canAppend = false;
+    }
+    index -= 1;
+  }
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -256,6 +267,7 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
+  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.

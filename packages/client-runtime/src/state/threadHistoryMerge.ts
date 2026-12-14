@@ -126,6 +126,7 @@ export function mergeOlderHistoryIntoProjection(
   const currentByKey = new Map(currentRows.map((row) => [projectedItemKey(row), row]));
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
+  let overlapsCurrent = false;
   const earlierWork =
     work &&
     !work.deferredTurn &&
@@ -167,6 +168,7 @@ export function mergeOlderHistoryIntoProjection(
       }
     }
     pageKeys.add(key);
+    if (currentByKey.has(key)) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -210,7 +212,9 @@ export function mergeOlderHistoryIntoProjection(
   } else {
     visible = detached
       ? placeByOrdinal(currentRows, page)
-      : [...page, ...currentRows.filter((row) => !pageKeys.has(projectedItemKey(row)))];
+      : overlapsCurrent
+        ? [...page, ...currentRows.filter((row) => !pageKeys.has(projectedItemKey(row)))]
+        : [...page, ...currentRows];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&

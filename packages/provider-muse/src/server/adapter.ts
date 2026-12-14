@@ -27,7 +27,7 @@ import {
 import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -1814,9 +1814,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
-              ...(scopeUnit === undefined
-                ? {}
-                : { onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)) }),
+              onProcessSpawn: (pid) =>
+                runSync(
+                  scopeUnit === undefined
+                    ? trackAgentProcess(agentScope, scope, pid, "muse", input.threadId)
+                    : agentScope.hold(scopeUnit, pid),
+                ),
             },
             options.createHost,
           ).pipe(

@@ -32,6 +32,7 @@ import {
   formatProviderSubagentStatus,
   formatSubagentEffort,
   presentPendingBackgroundWork,
+  splitPendingBackgroundWork,
   presentProviderGoal,
   presentRunStop,
   readSelectedEffortValue,
@@ -518,6 +519,21 @@ describe("thread execution presentation", () => {
 });
 
 describe("presentPendingBackgroundWork", () => {
+  it("separates work waiting only on the user from background tasks", () => {
+    const presentation = splitPendingBackgroundWork([
+      {
+        taskId: "unlock",
+        kind: "background_task",
+        description: "Unlock the phone",
+        needsUserAction: true,
+      },
+      { taskId: "build", kind: "command", description: "Build the app" },
+    ]);
+    expect(presentation.userAction?.title).toBe("Waiting on you · Unlock the phone");
+    expect(presentation.userAction?.items.map((item) => item.taskId)).toEqual(["unlock"]);
+    expect(presentation.background?.items.map((item) => item.taskId)).toEqual(["build"]);
+  });
+
   it("names a command by its script, not the shell that wraps it", () => {
     const presentation = presentPendingBackgroundWork([
       {

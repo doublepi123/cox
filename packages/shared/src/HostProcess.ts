@@ -15,14 +15,19 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   },
 );
 
+let cachedGlibcVersionRuntime: string | undefined;
+
 function readGlibcVersionRuntime(): string | undefined {
+  if (cachedGlibcVersionRuntime !== undefined) return cachedGlibcVersionRuntime;
   const report = process.report as (NodeJS.ProcessReport & { excludeNetwork: boolean }) | undefined;
   if (!report) return undefined;
   const excludeNetwork = report.excludeNetwork;
   try {
     report.excludeNetwork = true;
     const header = (report.getReport() as { header?: { glibcVersionRuntime?: unknown } }).header;
-    return typeof header?.glibcVersionRuntime === "string" ? header.glibcVersionRuntime : undefined;
+    if (typeof header?.glibcVersionRuntime !== "string") return undefined;
+    cachedGlibcVersionRuntime = header.glibcVersionRuntime;
+    return cachedGlibcVersionRuntime;
   } catch {
     return undefined;
   } finally {

@@ -71,6 +71,7 @@ export interface DesktopShellBridge extends DesktopComputerBridge {
   onQuitRequested(listener: (reason?: "quit" | "update") => void): () => void;
   answerQuit(confirmed: boolean): void;
   setWindowColors(background: string, foreground: string): void;
+  onSystemResume?(listener: () => void): () => void;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   syncWindowControls(): void;
   openConnections?(): Promise<void>;

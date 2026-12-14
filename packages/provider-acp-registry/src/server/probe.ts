@@ -177,6 +177,7 @@ export interface AcpRegistryAvailableCommands {
 }
 
 export interface AcpRegistryLiveConfiguration {
+  readonly supportsAudioInput?: boolean;
   readonly models: ReadonlyArray<AcpRegistryProbeModel>;
   readonly currentModelId: string | null;
   readonly configOptions: AcpRegistryProbeResult["configOptions"];
@@ -340,6 +341,7 @@ type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly modelConfigurations?: ReadonlyArray<AcpRegistryLiveConfiguration>;
+  readonly supportsAudioInput?: boolean;
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
@@ -576,6 +578,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         slashCommands: result.commands.slashCommands,
         skills: result.commands.skills,
         modelConfigurations,
+        supportsAudioInput:
+          result.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect:
           findModelConfigOption(result.started.sessionSetupResult.configOptions ?? []) !==
           undefined,

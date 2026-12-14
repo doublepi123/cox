@@ -122,6 +122,7 @@ export function makeThreadPullRequests(
     if (parsed !== null && parsed.number === linked.number) {
       if (
         parsed.authority !== undefined ||
+        parsed.host !== new URL(linked.url).hostname.toLowerCase() ||
         registry.findByRepositoryKey(`${parsed.host}/${parsed.repository}`) !== undefined
       ) {
         return normalizeThreadPullRequestKey(parsed);

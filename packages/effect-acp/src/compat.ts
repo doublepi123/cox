@@ -62,7 +62,11 @@ export type ToolKind = V2.ToolKind;
 export type ClientCapabilities = {
   readonly fs?: { readonly readTextFile?: boolean; readonly writeTextFile?: boolean };
   readonly terminal?: boolean;
-  readonly session?: { readonly list?: Meta; readonly notices?: Meta } | null;
+  readonly session?: {
+    readonly list?: Meta;
+    readonly notices?: Meta;
+    readonly promptSuggestions?: Meta;
+  } | null;
   readonly plan?: Meta;
   readonly auth?: { readonly terminal?: boolean };
   readonly elicitation?: V2.ElicitationCapabilities | null;
@@ -364,6 +368,11 @@ export type SessionUpdate =
     }
   | { readonly sessionUpdate: "plan"; readonly entries: ReadonlyArray<V2.PlanEntry> }
   | { readonly sessionUpdate: "current_mode_update"; readonly currentModeId: string }
+  | {
+      readonly sessionUpdate: "prompt_suggestions_update";
+      readonly suggestions: ReadonlyArray<{ readonly prompt: ReadonlyArray<ContentBlock> }>;
+      readonly _meta?: Meta;
+    }
   | {
       readonly sessionUpdate: "notice";
       readonly severity: string;

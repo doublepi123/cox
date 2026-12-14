@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
@@ -113,6 +114,43 @@ export function assetUrlStateFromResult(
       ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
       : {}),
   };
+}
+
+type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
+
+export interface ShownAssetUrl {
+  readonly key: string;
+  readonly state: ResolvedAssetUrl;
+}
+
+export function isAssetUrlRefused(
+  state: AssetUrlState,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+  waiting: boolean,
+): boolean {
+  return (
+    state._tag === "Failure" &&
+    (state.reason === "missing-file-access" || (connectionPhase === "connected" && !waiting))
+  );
+}
+
+export function retainShownAssetUrl(
+  shown: ShownAssetUrl | null,
+  key: string,
+  state: { readonly _tag: "Loading" | "Failure" } | ResolvedAssetUrl,
+  refused: boolean,
+): ShownAssetUrl | null {
+  const kept = shown?.key === key ? shown : null;
+  if (state._tag === "Success") {
+    return kept !== null &&
+      kept.state.url === state.url &&
+      kept.state.expiresAt === state.expiresAt &&
+      kept.state.fileRevision === state.fileRevision &&
+      kept.state.imageDimensions === state.imageDimensions
+      ? kept
+      : { key, state };
+  }
+  return refused ? null : kept;
 }
 
 export function createAssetEnvironmentAtoms<R, E>(

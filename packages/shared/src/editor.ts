@@ -49,7 +49,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
@@ -96,7 +96,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         );
         if (found !== null) {
           const resolved = (yield* Path.Path).resolve(found);
-          const ide = yield* isKiroIdeLauncher(resolved);
+          const ide = yield* isIdeLauncher(resolved);
           return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
         }
         continue;
@@ -116,6 +116,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const names = installNames[editor.id] ?? [editor.label];
   const command = editor.commands[0];
   const jetbrains = editor.launchStyle === "line-column";
+  let toolboxDir: string | undefined;
   const candidates: string[] = probeCursor ? [...editor.commands] : [];
 
   if (platform === "darwin") {
@@ -197,7 +198,10 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     ];
     if (jetbrains) {
       const dataHome = env.XDG_DATA_HOME || (home ? path.join(home, ".local/share") : undefined);
-      if (dataHome) dirs.push(path.join(dataHome, "JetBrains/Toolbox/scripts"));
+      if (dataHome) {
+        toolboxDir = path.join(dataHome, "JetBrains/Toolbox/scripts");
+        dirs.push(toolboxDir);
+      }
     }
     if (preferZeditor) {
       // Linux packages use zeditor because OpenZFS owns the zed command.
@@ -211,7 +215,20 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     }
   }
 
+  if (toolboxDir) {
+    const dir = toolboxDir;
+    const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+    candidates.push(
+      ...entries
+        .filter((entry) => entry.startsWith(command) && /^\d+$/.test(entry.slice(command.length)))
+        .sort((a, b) => a.length - b.length || a.localeCompare(b))
+        .map((name) => path.join(dir, name)),
+    );
+  }
+  if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
   if (preferBundle) candidates.push(...editor.commands);
+  const isWsl =
+    platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
   const probeZed = preferBundle || preferZeditor;
   const rejected = new Set<string>();
   for (const candidate of candidates) {
@@ -225,14 +242,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     for (const command of paths) {
       if (rejected.has(command) || !(yield* isCommandAvailable(command, { env }))) continue;
       const probed = probeCursor || (probeZed && path.basename(command) === "zed");
-      if (probed && !(yield* isEditorCommand(command, probeZed))) {
+      if (
+        probed &&
+        !(probeCursor && isWsl && (yield* isIdeLauncher(command))) &&
+        !(yield* isEditorCommand(command, probeZed))
+      ) {
         rejected.add(command);
         continue;
       }
       return Option.some({
         command,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(command)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(command)))
             ? []
             : baseArgs,
       });
