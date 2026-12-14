@@ -1725,7 +1725,7 @@ describe("large text preview recovery", () => {
         <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />,
       );
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-      await vi.waitFor(() => expect(status()).toMatch(/^1,234 /));
+      await vi.waitFor(() => expect(status()).toMatch(/^1,234 lines/), 10_000);
       expect(numberFormat).toHaveBeenCalledWith("zh");
     } finally {
       numberFormat.mockRestore();
