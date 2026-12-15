@@ -278,18 +278,18 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
-  // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
+  // folders such as `src` or `packages`. Mix clones git dependencies into `deps`. Dot-folders
+  // (`.venv`, `.cache`) are never looked inside, but one that owns its `.git` is offered.
   const isMixProject = names.includes("mix.exs");
   const children = yield* Effect.forEach(
     names.filter(
-      (name) =>
-        !name.startsWith(".") && name !== "node_modules" && !(isMixProject && name === "deps"),
+      (name) => name !== ".git" && name !== "node_modules" && !(isMixProject && name === "deps"),
     ),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         if (yield* ownsHistory(folderPath)) return [{ path: folderPath, name: boundedName(name) }];
-        if (yield* exists(path.join(folderPath, ".git"))) return [];
+        if (name.startsWith(".") || (yield* exists(path.join(folderPath, ".git")))) return [];
         const nested = yield* Effect.forEach(
           yield* childFolders(folderPath),
           (nestedPath) =>
