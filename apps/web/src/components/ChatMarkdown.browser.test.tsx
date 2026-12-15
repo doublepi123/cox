@@ -1709,6 +1709,25 @@ describe("ChatMarkdown footnote copy", () => {
     selection.addRange(range);
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("[^2]: Second.");
   });
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
+  });
 });
 describe("ChatMarkdown code block language", () => {
   it("labels a gitignore fence as gitignore while it highlights as ini", async () => {
