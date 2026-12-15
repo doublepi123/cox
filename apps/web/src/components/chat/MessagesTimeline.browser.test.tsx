@@ -2247,6 +2247,27 @@ describe("MessagesTimeline automation prompts", () => {
     expect(screen.buttons(/copy/i)).not.toHaveLength(0);
   });
 
+  it.each([
+    { label: "automation prompt", options: { scheduledTaskId: TASK_ID }, toggle: /^Automation/ },
+    {
+      label: "agent message",
+      options: { createdBy: "agent" as const, senderThreadId: SENDER_THREAD_ID },
+      toggle: /^Agent/,
+    },
+  ])("clips the expanded $label scroller inside the bubble's rounded corner", async (input) => {
+    setup();
+    await using screen = await renderTimeline([message(AUTOMATION_PROMPT, input.options)]);
+    await click(screen.button(input.toggle));
+    const scroller = [...screen.container.querySelectorAll<HTMLElement>(".max-h-96")].find(
+      (element) => !element.hidden,
+    );
+    const clip = scroller?.parentElement;
+    expect(clip).toBeDefined();
+    const style = getComputedStyle(clip!);
+    expect(style.overflow).toBe("hidden");
+    expect(Number.parseFloat(style.borderBottomRightRadius)).toBeGreaterThan(0);
+  });
+
   it("falls back to the prompt's first line without a task title", async () => {
     setup();
     await using screen = await renderTimeline([
