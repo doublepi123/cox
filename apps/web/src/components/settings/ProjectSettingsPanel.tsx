@@ -54,6 +54,9 @@ import {
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentShell } from "../../state/shell";
+import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
@@ -248,14 +251,19 @@ function ProjectDetail({
     const api = readLocalApi();
     if (!api) return;
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval({
-      members,
-      groupMemberCount: group.memberProjects.length,
-      hasOtherMembers,
-      displayName: group.displayName,
-      threads,
-      unloadedThreadCount: readUnloadedThreadCount(members, threads),
-    });
+    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
+      planProjectRemoval({
+        members,
+        groupMemberCount: group.memberProjects.length,
+        hasOtherMembers,
+        displayName: group.displayName,
+        threads,
+        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
+      });
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
@@ -280,6 +288,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            ...confirmedThreads(member),
           },
         }),
         () => undefined,

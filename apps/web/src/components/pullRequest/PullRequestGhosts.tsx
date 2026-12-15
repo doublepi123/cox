@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
@@ -105,6 +105,7 @@ export function PullRequestDetailGhost({
   onCheckoutError?: ((error: Error) => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const openLink = useOpenLink(threadRef);
   const seed = summary
     ? {
@@ -272,7 +273,7 @@ export function PullRequestDetailGhost({
                 changedFiles === null ? (
                   <GhostBar className="h-3 w-10" />
                 ) : (
-                  `${changedFiles.toLocaleString()} ${changedFiles === 1 ? "file" : "files"}`
+                  `${formatCount(changedFiles)} ${changedFiles === 1 ? "file" : "files"}`
                 )
               }
               diffStat={

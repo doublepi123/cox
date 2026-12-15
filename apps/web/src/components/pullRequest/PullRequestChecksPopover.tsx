@@ -140,6 +140,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  align = "start",
   label,
   className,
   render,
@@ -150,6 +151,7 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
+  align?: "start" | "end";
   variant?: "icon" | "count";
   label?: React.ReactNode;
   className?: string;
@@ -157,10 +159,19 @@ export function PullRequestChecksPopover({
 }) {
   const presentation = pullRequestChecksStatePresentation(checksState);
   const { t } = useTranslation();
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, t);
   const summary = checks === undefined || stale ? null : summarizePullRequestChecks(checks);
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open, details) => {
+        if (!open || !details.trigger) return;
+        const view = details.trigger.ownerDocument.defaultView;
+        if (!view) return;
+        const bounds = details.trigger.getBoundingClientRect();
+        setSide(bounds.top > view.innerHeight - bounds.bottom ? "top" : "bottom");
+      }}
+    >
       <PopoverTrigger
         nativeButton={variant === "count"}
         aria-label={
@@ -205,9 +216,10 @@ export function PullRequestChecksPopover({
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
-        align="start"
+        align={align}
         width="md"
-        side="bottom"
+        side={side}
+        collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>

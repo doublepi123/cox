@@ -86,6 +86,7 @@ export function pdfPageText(
 function foldPdfFindCharacters(text: string) {
   return text
     .toLowerCase()
+    .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"');
@@ -118,6 +119,8 @@ function pdfFindText(runs: readonly string[]) {
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
+    } else if (char === "\u0307" && last === "i") {
+      continue;
     } else {
       text += char;
       last = char;

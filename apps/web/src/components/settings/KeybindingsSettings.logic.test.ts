@@ -92,6 +92,9 @@ describe("KeybindingsSettings.logic", () => {
     expect(filterKeybindingRows(rows, "Ctrl+K").map((row) => row.command)).toEqual([
       "commandPalette.toggle",
     ]);
+    expect(filterKeybindingRows(rows, "shift control o").map((row) => row.command)).toEqual([
+      "chat.new",
+    ]);
     expect(filterKeybindingRows(rows, "ctrl+shift+o").map((row) => row.command)).toEqual([
       "chat.new",
     ]);
@@ -643,4 +646,11 @@ describe("KeybindingsSettings.logic", () => {
 
     expect(rows.map((row) => row.conflicts)).toEqual([[], []]);
   });
+});
+
+it("finds a command with no binding in the settings list", () => {
+  const rows = buildKeybindingRows([], "Win32", "enter", true);
+  expect(filterKeybindingRows(rows, "Recent Threads: Previous")).toMatchObject([
+    { command: "thread.recent.previous", binding: null },
+  ]);
 });

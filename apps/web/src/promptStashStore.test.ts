@@ -242,6 +242,30 @@ describe("promptStashStore", () => {
     expect(entry?.unreadableImageNames).toHaveLength(2);
   });
 
+  it("drops inline image references when a pending image is lost across reload", async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const beforeReload = await import("./promptStashStore");
+      beforeReload.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({
+          id: "pending-image",
+          prompt:
+            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here",
+        }),
+        pendingImageCount: 1,
+      });
+      vi.resetModules();
+      const afterReload = await import("./promptStashStore");
+      const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
+      expect(entry?.pendingImageCount).toBe(0);
+      expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
   it("ignores an unreadable v1 payload seeded under the current key", () => {
     writePromptStashStorageForTest(
       JSON.stringify({

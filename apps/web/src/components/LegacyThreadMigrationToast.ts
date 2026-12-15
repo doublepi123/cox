@@ -1,3 +1,4 @@
+import { getFormattingLocale } from "../i18n";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerLegacyThreadMigrationAtom } from "../state/server";
 import { toastManager } from "./ui/toast";
@@ -16,7 +17,7 @@ export function startLegacyThreadMigrationToast(): () => void {
         toastId = toastManager.add({
           type: "loading",
           title: "Restoring your threads…",
-          description: `Migrating ${migration.totalThreadCount.toLocaleString()} ${
+          description: `Migrating ${migration.totalThreadCount.toLocaleString(getFormattingLocale())} ${
             migration.totalThreadCount === 1 ? "thread" : "threads"
           } from the previous version. You can keep working while this finishes.`,
           timeout: 0,

@@ -7,7 +7,7 @@ import {
   type ProjectIconColor,
   type ProjectIconOverride,
 } from "@t3tools/contracts";
-import { createElement, useState } from "react";
+import { createElement, useState, type KeyboardEvent } from "react";
 import {
   filterProjectIconNames,
   firstEmoji,
@@ -134,6 +134,18 @@ function ProjectIconPickerBody({
     onClose();
   };
 
+  const saveOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.key !== "Enter" ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
+    event.preventDefault();
+    save();
+  };
+
   return (
     <>
       <DialogHeader>
@@ -245,6 +257,7 @@ function ProjectIconPickerBody({
               <Input
                 id="project-monogram"
                 value={letters}
+                onKeyDown={saveOnEnter}
                 onChange={(event) => setLetters(event.currentTarget.value)}
                 aria-describedby="project-monogram-hint"
                 aria-invalid={!validMonogram}
@@ -288,6 +301,7 @@ function ProjectIconPickerBody({
                 aria-invalid={invalidCustomEmoji}
                 aria-label={t("Custom emoji")}
                 placeholder={t("Paste an emoji")}
+                onKeyDown={saveOnEnter}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   setCustomEmoji(value);

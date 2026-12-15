@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
 
@@ -109,6 +109,7 @@ function OpenContentSearchDialog(props: {
   readonly target: ActiveProjectTarget;
 }) {
   const { t: translateUi } = useTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const { target } = props;
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
@@ -246,7 +247,7 @@ function OpenContentSearchDialog(props: {
           ) : search.invalidRegex ? (
             <span className="text-destructive">{translateUi("Invalid regular expression")}</span>
           ) : (
-            `${matches.length.toLocaleString()}${search.truncated ? "+" : ""} results in ${fileCount.toLocaleString()} files`
+            `${formatCount(matches.length)}${search.truncated ? "+" : ""} results in ${formatCount(fileCount)} files`
           )}
         </div>
       ) : null}

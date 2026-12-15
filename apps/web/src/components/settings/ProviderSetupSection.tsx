@@ -1,5 +1,5 @@
 import { textDirection } from "~/textDirection";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -115,6 +115,10 @@ function ProviderSetupActions({
   readonly authMethod: AntigravityAuthMethod;
 }) {
   const { t } = useTranslation();
+  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const target = { environmentId, input: { instanceId } };
   const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
   const installQuery = useEnvironmentQuery(serverEnvironment.providerInstallState(target));
@@ -146,11 +150,11 @@ function ProviderSetupActions({
       ? t("Checking the Antigravity runtime.")
       : installation?.phase === "downloading"
         ? t("Downloading {size} MB{total}.", {
-            size: (installation.downloadedBytes / 1_000_000).toFixed(1),
+            size: megabytes.format(installation.downloadedBytes / 1_000_000),
             total:
               installation.totalBytes === null
                 ? ""
-                : ` of ${(installation.totalBytes / 1_000_000).toFixed(1)} MB`,
+                : ` of ${megabytes.format(installation.totalBytes / 1_000_000)} MB`,
           })
         : installation?.phase === "extracting"
           ? t("Extracting Antigravity.")

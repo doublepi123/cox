@@ -211,6 +211,12 @@ export const zh = {
   "Grok Build account": "Grok Build 账号",
   "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.":
     "当前实例使用 XAI_API_KEY。如需登录 Grok Build 账号，请先从此提供商的环境变量中移除它。",
+  "Automatically update provider CLIs": "自动更新供应商命令行工具",
+  "Recent threads": "最近会话",
+  "Release to open": "松开按键打开",
+  "{position} of {count}": "第 {position} 项，共 {count} 项",
+  "Recent Threads: Next": "最近会话：下一个",
+  "Recent Threads: Previous": "最近会话：上一个",
   "Automatically update Grok Build": "自动更新 Grok Build",
   "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.":
     "有新版且没有正在运行的 Grok Build 会话时，自动更新 Cox 管理的运行时，不修改全局或自定义安装。",

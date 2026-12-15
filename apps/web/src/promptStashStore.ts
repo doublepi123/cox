@@ -1,5 +1,8 @@
 import { ComposerContextRecord, ForwardCompatibleArray } from "@t3tools/contracts";
-import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
@@ -42,8 +45,13 @@ const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPrompt
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
   const lostCount = entry.pendingImageCount;
+  let prompt = entry.prompt;
+  for (const { kind, contextId } of collectComposerContextReferences(entry.prompt)) {
+    if (kind === "image") prompt = removeInlineContextReference(prompt, contextId).prompt;
+  }
   return {
     ...entry,
+    prompt,
     pendingImageCount: 0,
     unreadableImageNames: [
       ...(entry.unreadableImageNames ?? []),

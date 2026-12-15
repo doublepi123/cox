@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
+import { serverEnvironment } from "../../state/server";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -56,6 +59,8 @@ function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
 }
 
 interface LinkBase {
+  readonly windowsDrivePaths?: boolean | undefined;
+  readonly homeDirectory?: string | undefined;
   readonly cwd: string;
   readonly dir: string;
 }
@@ -71,17 +76,25 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
-    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
+    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    const meta = resolveInlineCodeFileLinkMeta(
+      plainText(node),
+      base.cwd,
+      base.dir,
+      base.homeDirectory,
+    );
+    return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
+      ? null
+      : meta;
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
     if (!source) return null;
     const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
     return image._tag === "WorkspaceFile" && mediaKindFromPath(source.classifiedSrc) === null
-      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir)
+      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir, base.homeDirectory)
       : null;
   }
   return null;
@@ -182,7 +195,7 @@ export function renderedMarkdownText(
 
 // A piece's shown text for find and its fragment ids, parsed once. Splitting a file again makes
 // new chunk and footnote objects, so entries for old text are dropped with them.
-const findTextByPiece = new WeakMap<object, string>();
+const findTextByPiece = new WeakMap<object, { base: LinkBase; math: boolean; text: string }>();
 const fragmentsByPiece = new WeakMap<object, readonly PieceFragment[]>();
 
 /** An id a piece renders; `slug` is set when a heading's id was derived from its text. */
@@ -272,6 +285,7 @@ export function ChunkedMarkdown(props: {
   }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
@@ -291,6 +305,8 @@ export function ChunkedMarkdown(props: {
 
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
   const linkBase: LinkBase = {
+    homeDirectory: config?.homeDirectory,
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
   };
@@ -298,8 +314,17 @@ export function ChunkedMarkdown(props: {
     const item = items[row];
     const piece = item?.kind === "footnotes" ? props.footnotes : item?.chunk;
     if (!item || !piece) return "";
-    let text = findTextByPiece.get(piece);
-    if (text !== undefined) return text;
+    const cached = findTextByPiece.get(piece);
+    if (
+      cached &&
+      cached.math === math &&
+      cached.base.cwd === linkBase.cwd &&
+      cached.base.dir === linkBase.dir &&
+      cached.base.windowsDrivePaths === linkBase.windowsDrivePaths &&
+      cached.base.homeDirectory === linkBase.homeDirectory
+    )
+      return cached.text;
+    let text: string;
     if (item.kind === "footnotes") {
       text = renderedMarkdownText(item.section.text, math, linkBase, CHUNK_FOOTNOTES_ONLY);
     } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
@@ -318,7 +343,7 @@ export function ChunkedMarkdown(props: {
         chunkExtensions(prepared.footnotesMode),
       );
     }
-    findTextByPiece.set(piece, text);
+    findTextByPiece.set(piece, { base: linkBase, math, text });
     return text;
   };
 

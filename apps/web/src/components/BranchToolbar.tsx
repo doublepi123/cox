@@ -1,3 +1,5 @@
+import { Atom } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { translateCurrent, useTranslation } from "../i18n";
@@ -32,10 +34,12 @@ import { flushSync } from "react-dom";
 
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
 import {
   type EnvMode,
   type EnvironmentOption,
+  type PreviousWorktreeSeed,
   resolveContextStripLabelsCompact,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
@@ -82,6 +86,31 @@ import { useIsCompactPhoneViewport } from "../mobile/mobileShellBridge";
 import { useEnvironment } from "../state/environments";
 import { textDirection } from "~/textDirection";
 
+const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
+const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId,
+    string | null,
+  ];
+  const projectRefs = [scopeProjectRef(environmentId, projectId)];
+  return Atom.make((get) =>
+    resolvePreviousWorktreeSeed({
+      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
+      currentWorktreePath,
+    }),
+  ).pipe(
+    Atom.withEquality<PreviousWorktreeSeed | null>(
+      (previous, next) =>
+        previous === next ||
+        (previous !== null &&
+          next !== null &&
+          previous.branch === next.branch &&
+          previous.worktreePath === next.worktreePath),
+    ),
+    Atom.setIdleTTL(5 * 60_000),
+  );
+});
 const MOBILE_BRANCH_OVERFLOW_EVENT = "cox:mobile-branch-overflow";
 const mobileBranchAvailabilityListeners = new Set<() => void>();
 let mobileBranchPickerAvailable = false;
@@ -662,14 +691,13 @@ export const BranchToolbar = memo(function BranchToolbar({
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
-  const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-  const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
-  const previousWorktreeSeed = canUsePreviousWorktree
-    ? resolvePreviousWorktreeSeed({
-        threads: projectThreads,
-        currentWorktreePath: activeWorktreePath,
-      })
-    : null;
+  const previousWorktreeSeed = useAtomValue(
+    canUsePreviousWorktree
+      ? previousWorktreeSeedAtomFamily(
+          JSON.stringify([environmentId, projectId, activeWorktreePath]),
+        )
+      : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
+  );
   const previousWorktreeLabel = previousWorktreeSeed
     ? previousWorktreeSeed.branch
       ? t("Previous worktree ({branch})", { branch: previousWorktreeSeed.branch })
@@ -741,9 +769,14 @@ export const BranchToolbar = memo(function BranchToolbar({
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
   if (layout === "panel") {
+    const showRunContextRow =
+      panelSection !== "branch" &&
+      (panelSection === "workspace" || showGitControls || activeEnvironmentOption !== null);
+    const showBranchRow = panelSection !== "workspace" && showGitControls;
+    if (!showRunContextRow && !showBranchRow) return null;
     return (
       <div className="flex w-full flex-col" data-thread-panel-run-context>
-        {panelSection !== "branch" ? (
+        {showRunContextRow ? (
           <RunContextSelector
             displayMode="panel"
             workspaceRoot={activeProject.workspaceRoot}
@@ -762,7 +795,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             onUsePreviousWorktree={onUsePreviousWorktree}
           />
         ) : null}
-        {panelSection !== "workspace" ? (
+        {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
             forceNewWorktree={forceNewWorktree}
@@ -783,7 +816,6 @@ export const BranchToolbar = memo(function BranchToolbar({
       </div>
     );
   }
-
   return (
     <ComposerSurface.ContextStrip
       ref={attachStrip}

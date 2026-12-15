@@ -18,6 +18,7 @@ import {
 
 import {
   formatShortcutLabel,
+  formatShortcutKeyParts,
   shortcutConflictKey,
   shortcutForContext,
   shortcutKeyFromEvent,
@@ -60,7 +61,8 @@ export interface KeybindingRow {
   readonly source: KeybindingSource;
   readonly defaultKey: string | null;
   readonly defaultWhen: string;
-  readonly binding: ResolvedKeybindingRule;
+  /** Null for a command that has no shortcut at all. */
+  readonly binding: ResolvedKeybindingRule | null;
   readonly conflicts: ReadonlyArray<string>;
   readonly previewLabels: ReadonlyArray<string>;
 }
@@ -224,6 +226,7 @@ export function keybindingConflictLabels(
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
+      candidate.binding &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
       conflictsWithWhen(candidate.when, input.when)
     ) {
@@ -290,6 +293,7 @@ export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
+  includeUnassigned = false,
 ): ReadonlyArray<KeybindingRow> {
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
@@ -330,6 +334,24 @@ export function buildKeybindingRows(
       previewLabels: [...previewLabels[index]!],
     });
   }
+  // List commands with no shortcut so search finds them and they can be assigned in place.
+  const boundCommands = new Set(keybindings.map((binding) => binding.command));
+  for (const command of includeUnassigned ? STATIC_KEYBINDING_COMMANDS : []) {
+    if (boundCommands.has(command)) continue;
+    const id = keybindingRowId(command, "", "");
+    rowsById.set(id, {
+      id,
+      command,
+      key: "",
+      when: "",
+      source: "Default",
+      defaultKey: null,
+      defaultWhen: "",
+      binding: null,
+      conflicts: [],
+      previewLabels: [],
+    });
+  }
   const rows = [...rowsById.values()];
 
   const rowsWithConflicts = rows.map((row) => {
@@ -368,6 +390,36 @@ export function commandMatchesQuery(
   );
 }
 
+const shortcutSearchAliases = new Map([
+  ["cmd", "meta"],
+  ["command", "meta"],
+  ["⌘", "meta"],
+  ["control", "ctrl"],
+  ["⌃", "ctrl"],
+  ["option", "alt"],
+  ["⌥", "alt"],
+  ["⇧", "shift"],
+  ["escape", "esc"],
+]);
+
+function shortcutSearchToken(part: string): string {
+  const token = foldSearchText(part);
+  return shortcutSearchAliases.get(token) ?? token;
+}
+
+function shortcutMatchesQuery(
+  shortcut: KeybindingShortcut,
+  tokens: ReadonlyArray<string>,
+  platform: string,
+): boolean {
+  if (tokens.length === 0) return false;
+  const parts = [
+    ...shortcutToKeybindingParts(shortcut),
+    ...formatShortcutKeyParts(shortcut, platform),
+  ].map(shortcutSearchToken);
+  return tokens.every((token) => parts.includes(token));
+}
+
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
@@ -375,9 +427,20 @@ export function filterKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const normalizedQuery = foldSearchText(query.trim());
   if (normalizedQuery.length === 0) return rows;
+  if (normalizedQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  const shortcutTokens = normalizedQuery
+    .replace(/[⌘⌃⌥⇧]/g, " $& ")
+    .split(/[+\s]+/)
+    .filter(Boolean)
+    .map(shortcutSearchToken);
+  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
+  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(normalizedQuery)) shortcutTokens.push("+");
+
   return rows.filter((row) => {
     return (
       commandMatchesQuery(row.command, normalizedQuery, translateMessage) ||
+      (row.binding !== null &&
+        shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, navigator.platform)) ||
       row.key.toLowerCase().includes(normalizedQuery) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
@@ -453,6 +516,8 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "composer.sendAndNewThread") return "Composer: Send and Start New Thread";
   if (command === "thread.steerQueuedMessage") return "Queue: Send First Queued Message";
   if (command === "thread.editQueuedMessage") return "Queue: Edit Last Queued Message";
+  if (command === "thread.recent.next") return "Recent Threads: Next";
+  if (command === "thread.recent.previous") return "Recent Threads: Previous";
   if (command === "thread.copyReference") return "Pull Request: Copy Link or Thread";
   if (command === "usage.open") return "Usage: Toggle";
   const usageMetric = METRIC_OPTIONS.find((option) => option.command === command);

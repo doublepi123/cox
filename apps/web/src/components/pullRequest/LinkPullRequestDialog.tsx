@@ -15,7 +15,8 @@ import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { resolvePullRequestState } from "./pullRequestPresentation";
-import { useProjects, useThreadShell } from "~/state/entities";
+import { useProjects } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { Atom } from "effect/reactivity";
@@ -53,13 +54,11 @@ export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
 interface LinkPullRequestDialogProps {
   open: boolean;
   threadRef: ScopedThreadRef;
-  projectId: ProjectId | null;
   onOpenChange: (open: boolean) => void;
 }
 
 export function LinkPullRequestDialogHost() {
   const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
-  const thread = useThreadShell(threadRef);
   const linking = usePullRequestLinking(threadRef?.environmentId);
   if (threadRef === null || linking.mode === "unsupported") return null;
   return (
@@ -67,7 +66,6 @@ export function LinkPullRequestDialogHost() {
       key={scopedThreadKey(threadRef)}
       open
       threadRef={threadRef}
-      projectId={thread?.projectId ?? null}
       onOpenChange={(open) => {
         if (!open && appAtomRegistry.get(linkPullRequestDialogThreadAtom) === threadRef) {
           appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
@@ -129,18 +127,15 @@ function LinkPullRequestPreview({
   );
 }
 
-function LinkPullRequestDialog({
-  open,
-  threadRef,
-  projectId,
-  onOpenChange,
-}: LinkPullRequestDialogProps) {
+function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullRequestDialogProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const [reference, setReference] = useState("");
   const [dirty, setDirty] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const projectId =
+    useAtomValue(environmentThreadShells.threadWorkspaceAtom(threadRef))?.projectId ?? null;
   const projects = useProjects();
   const ownProject = pullRequestLinkProject(
     projects.find(

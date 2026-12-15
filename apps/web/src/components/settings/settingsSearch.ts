@@ -900,6 +900,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["API base URL key protocol gateway provider models responses anthropic gemini"],
   },
   {
+    id: "provider-auto-update",
+    title: "Automatically update provider CLIs",
+    to: "/settings/providers",
+    searchTerms: ["install update newer provider CLI automatically idle background opt in"],
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-health-check-interval",
     title: "Health check interval",
     to: "/settings/providers",

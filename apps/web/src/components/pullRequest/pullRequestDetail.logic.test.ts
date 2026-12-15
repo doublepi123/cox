@@ -2234,4 +2234,26 @@ describe("pullRequestLinkedCommentExcerpt", () => {
     });
     expect(excerpt).toBe("Looks good 🎉 but keep :tada: in code.");
   });
+
+  it("keeps flags and joined emoji whole at the excerpt limit", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = (body: string) =>
+      pullRequestLinkedCommentExcerpt("issuecomment-5", {
+        comments: [
+          {
+            id: "c5",
+            kind: "issue-comment",
+            author: null,
+            body,
+            createdAt: "2026-12-01T00:00:00Z",
+            url,
+            path: null,
+            reviewState: null,
+          },
+        ],
+        reviewThreads: [],
+      });
+    expect(excerpt(`${"x".repeat(275)}🇧🇩tail`)).toBe(`${"x".repeat(275)}🇧🇩…`);
+    expect(excerpt(`${"x".repeat(272)}👨‍👩‍👧tail`)).toBe(`${"x".repeat(272)}…`);
+  });
 });

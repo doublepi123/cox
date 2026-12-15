@@ -132,7 +132,9 @@ describe("modified Backspace in a list", () => {
 
   it("joins a line after a numbered list into its last item, like Backspace", () => {
     for (const spec of ["Backspace", "Mod-Backspace"]) {
-      const editor = createEditor("1. a\n\nb");
+      const editor = createEditor("1. a\n\n\nb");
+      expect(editor.state.doc.child(1).textContent).toBe("");
+      expect(editor.state.doc.child(2).textContent).toBe("b");
       const blank = editor.state.doc.child(0).nodeSize;
       const tr = editor.state.tr.delete(blank, blank + editor.state.doc.child(1).nodeSize);
       editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, blank + 1)));

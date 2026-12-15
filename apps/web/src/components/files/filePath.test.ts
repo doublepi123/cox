@@ -4,6 +4,7 @@ import {
   breadcrumbPathOf,
   fileBreadcrumbChildren,
   fileBreadcrumbs,
+  joinHostPath,
   isListableHostFolder,
   retainedBreadcrumbTrail,
 } from "./filePath";
@@ -39,6 +40,9 @@ describe("fileBreadcrumbs", () => {
 
   it("keeps a project folder named ~ inside the project", () => {
     expect(fileBreadcrumbs("t3code", "~").map((crumb) => crumb.path)).toEqual(["", "~"]);
+  });
+  it("joins Windows drive root paths with one separator", () => {
+    expect(joinHostPath("C:/", "Users/me/file.txt")).toBe("C:\\Users\\me\\file.txt");
   });
 });
 

@@ -1,3 +1,4 @@
+import { textDirection } from "../../textDirection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useTranslation } from "../../i18n";
@@ -412,6 +413,7 @@ export function ComposerAttachmentFileList({
               type="button"
               disabled={needsReattach}
               className="min-w-0 flex-1 truncate text-left hover:underline focus-visible:outline-2"
+              dir={textDirection(file.name)}
               onClick={() => onPreviewFile(file.id)}
             >
               {file.name}

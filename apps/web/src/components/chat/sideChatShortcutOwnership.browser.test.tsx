@@ -26,6 +26,7 @@ const keybindings: ResolvedKeybindingsConfig = compileResolvedKeybindingsConfig(
 ]);
 
 const baseComposerHandle: ChatComposerHandle = {
+  ownerDocument: () => document,
   focusAtEnd: () => {},
   focusAt: () => {},
   addDroppedFiles: () => {},

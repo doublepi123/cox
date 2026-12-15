@@ -49,6 +49,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 
 const LINK_EXCERPT_LENGTH = 280;
 
@@ -99,11 +100,16 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
-  let end = LINK_EXCERPT_LENGTH - 1;
-  // Never end on a lone high surrogate.
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, end).trimEnd()}…`;
+  const characters = Array.from(text);
+  let end = 0;
+  let units = 0;
+  while (end < characters.length && units + characters[end]!.length <= LINK_EXCERPT_LENGTH - 1) {
+    units += characters[end]!.length;
+    end += 1;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
+  return `${kept}…`;
 }
 
 export function pullRequestLinkedCommentExcerpt(
@@ -882,15 +888,18 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  const boundary = FINDING_BODY_MAX_LENGTH - 3;
-  const end =
-    trimmed.charCodeAt(boundary - 1) >= 0xd800 &&
-    trimmed.charCodeAt(boundary - 1) <= 0xdbff &&
-    trimmed.charCodeAt(boundary) >= 0xdc00 &&
-    trimmed.charCodeAt(boundary) <= 0xdfff
-      ? boundary - 1
-      : boundary;
-  return `${trimmed.slice(0, end).trimEnd()}...`;
+  const characters = Array.from(trimmed);
+  let end = 0;
+  let units = 0;
+  while (
+    end < characters.length &&
+    units + characters[end]!.length <= FINDING_BODY_MAX_LENGTH - 3
+  ) {
+    units += characters[end]!.length;
+    end += 1;
+  }
+  end = graphemeCutIndex(characters, end);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
 function boundedField(value: string): string {

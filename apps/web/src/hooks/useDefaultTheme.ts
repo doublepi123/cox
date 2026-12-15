@@ -1,8 +1,16 @@
+import {
+  newestAgentSidebarRowLayout,
+  sidebarRowLayoutEditedAt,
+} from "@t3tools/client-runtime/thread-row-layout";
+
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { primaryServerSettingsAtom } from "../state/server";
+import { environmentServerConfigsAtom, primaryServerSettingsAtom } from "../state/server";
+import { getClientSettings, persistClientSettingsUpdate } from "./useSettings";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
 import { setAppearanceMode, setTheme } from "./useTheme";
+
+let pendingSidebarRowLayoutSetAt = "";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "cox:default-theme-applied:v2:";
 
@@ -67,19 +75,47 @@ function adoptDefaultTheme(): void {
   writeAppliedGeneration(storageKey, generation);
 }
 
-/**
- * Applies the primary environment's default theme once per generation. Start it after the
- * environment theme sync so a first-run client adopting the environment's own theme finds it
- * already in the library; it re-checks when published or custom palettes change, so a theme
- * that resolves late still applies.
- */
+export function applySidebarRowLayout<
+  T extends Pick<
+    ReturnType<typeof getClientSettings>,
+    "sidebarRowLayoutSetAt" | "sidebarRowLayout"
+  >,
+>(settings: T, newest: NonNullable<ReturnType<typeof newestAgentSidebarRowLayout>>) {
+  return settings.sidebarRowLayoutSetAt >= newest.setAt
+    ? settings
+    : { ...settings, sidebarRowLayout: newest.layout, sidebarRowLayoutSetAt: newest.setAt };
+}
+
+function adoptAgentSidebarRowLayout(): void {
+  const newest = newestAgentSidebarRowLayout(
+    appAtomRegistry.get(environmentServerConfigsAtom).values(),
+    getClientSettings().sidebarRowLayoutSetAt,
+  );
+  if (newest === null || newest.setAt <= pendingSidebarRowLayoutSetAt) return;
+  pendingSidebarRowLayoutSetAt = newest.setAt;
+  void persistClientSettingsUpdate((settings) => applySidebarRowLayout(settings, newest)).catch(
+    () => {
+      if (pendingSidebarRowLayoutSetAt === newest.setAt) pendingSidebarRowLayoutSetAt = "";
+    },
+  );
+}
+
+export function localSidebarRowLayoutSetAt(): string {
+  return sidebarRowLayoutEditedAt(
+    getClientSettings().sidebarRowLayoutSetAt,
+    new Date().toISOString(),
+  );
+}
+
 export function startDefaultThemeAdoption(): () => void {
   const unsubscribes = [
     appAtomRegistry.subscribe(primaryEnvironmentIdAtom, adoptDefaultTheme),
     appAtomRegistry.subscribe(primaryServerSettingsAtom, adoptDefaultTheme),
+    appAtomRegistry.subscribe(environmentServerConfigsAtom, adoptAgentSidebarRowLayout),
     subscribeToCustomThemes(adoptDefaultTheme),
   ];
   adoptDefaultTheme();
+  adoptAgentSidebarRowLayout();
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };

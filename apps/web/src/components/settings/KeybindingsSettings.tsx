@@ -693,7 +693,7 @@ type KeybindingRowDraftState = {
 function createKeybindingRowDraft(row: KeybindingRow): KeybindingRowDraftState {
   return {
     keyDraft: row.key,
-    whenDraft: row.binding.whenAst,
+    whenDraft: row.binding?.whenAst,
     isRecording: false,
     isWhenDraftValid: true,
   };
@@ -741,7 +741,7 @@ function useKeybindingRowEditor({
       command: row.command,
       key: keyDraft,
       when: whenDraftExpression.trim().length > 0 ? whenDraftExpression : undefined,
-      replace: rowKeybindingTarget(row),
+      ...(row.binding ? { replace: rowKeybindingTarget(row) } : {}),
     });
   };
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -810,7 +810,7 @@ function KeybindingKeyControl({
     captureKeybinding,
     pillRef,
   } = editor;
-  const showPill = !isRecording && keyDraft === row.key && row.key.length > 0 && !isDirty;
+  const showPill = !isRecording && !isDirty;
   return (
     <>
       {isDirty ? (
@@ -829,14 +829,14 @@ function KeybindingKeyControl({
           onClick={() => setDraft({ isRecording: true })}
           aria-label={t("Edit shortcut for {command}: {shortcut}", {
             command: t(commandLabel(row.command)),
-            shortcut: formatShortcutLabel(row.binding.shortcut),
+            shortcut: row.binding ? formatShortcutLabel(row.binding.shortcut) : t("Unassigned"),
           })}
           className={cn(
             "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
             pillClassName,
           )}
         >
-          <KeybindingPill shortcut={row.binding.shortcut} />
+          {row.binding ? <KeybindingPill shortcut={row.binding.shortcut} /> : t("Unassigned")}
         </button>
       ) : (
         <div className="min-w-0 w-44">
@@ -1358,7 +1358,7 @@ function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   return {
     commandOptions: buildKeybindingCommandOptions(merged),
-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut),
+    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, true),
   };
 }
 export function KeybindingsSettingsPanel() {

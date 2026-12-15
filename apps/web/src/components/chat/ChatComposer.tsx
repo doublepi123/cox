@@ -324,6 +324,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   return armed;
 }
 export interface ChatComposerHandle {
+  ownerDocument?: () => Document;
   isRightPanelOpen?: () => boolean;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
@@ -3152,6 +3153,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      ownerDocument: () => composerFormRef.current?.ownerDocument ?? document,
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
       },

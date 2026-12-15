@@ -44,7 +44,7 @@ import {
 } from "@tiptap/pm/state";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
+import { contentColumn, indentWidth, nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
@@ -303,7 +303,6 @@ export function surroundSelectionWithMark(
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
   const rebuilt = buildTiptapContent(markdown, () => null, {
     blocks: false,
-    underscoreEmphasis: false,
   });
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
@@ -910,7 +909,6 @@ export function buildTiptapContent(
     blocks?: boolean;
     literalText?: boolean;
     literalLength?: number;
-    underscoreEmphasis?: boolean;
   },
 ): Record<string, unknown>[] {
   if (options?.literalText) {
@@ -966,9 +964,7 @@ export function buildTiptapContent(
     .join("");
   let atomIndex = 0;
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling
-      ? parseInlineMarkdown(content, options?.underscoreEmphasis)
-      : [{ text: content, marks: [] }];
+    const spans = styling ? parseInlineMarkdown(content, false) : [{ text: content, marks: [] }];
     const inline: InlineJson[] = [];
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
@@ -1093,11 +1089,28 @@ export function buildTiptapContent(
       openQuote.content.push(entry.quote.inline);
       continue;
     }
-    // The serializer separates a quote from the prose after it with one blank line; it is not an empty paragraph.
-    const quoteSeparator =
-      openQuote !== null && isProseLine(entry, true) && isProseLine(entries[entryIndex + 1], false);
+    const blank = isProseLine(entry, true);
+    const afterProse = blank && isProseLine(entries[entryIndex - 1], false);
+    let nextIndex = entryIndex + 1;
+    if (afterProse || (blank && rootLists.at(-1)?.items[0]?.prefix.kind === "ordered")) {
+      while (isProseLine(entries[nextIndex], true)) nextIndex += 1;
+    }
+    const next = entries[nextIndex];
+    const blockSeparator =
+      blank &&
+      (openQuote !== null || rootLists.at(-1)?.items[0]?.prefix.kind === "ordered") &&
+      isProseLine(next, false);
+    const orderedSeparator =
+      afterProse &&
+      next !== undefined &&
+      "line" in next &&
+      next.line.list?.kind === "ordered" &&
+      Number.parseInt(next.line.list.marker, 10) !== 1;
     flushQuote();
-    if (quoteSeparator) continue;
+    if (blockSeparator || orderedSeparator) {
+      flushLists();
+      continue;
+    }
     if ("code" in entry) {
       flushLists();
       blocks.push(entry.code);
@@ -1168,10 +1181,7 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean },
 ) {
-  const content = buildTiptapContent(value, skillLabelFor, {
-    ...options,
-    underscoreEmphasis: false,
-  });
+  const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
@@ -1415,6 +1425,17 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     attrs.marker = index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker;
   }
   tr.setNodeMarkup($pos.before(-1), undefined, attrs);
+  // Nested items must reach the item's content column. A wider marker (`9.` to `10.`) needs it for
+  // split-off items, and a lifted item adopts later siblings that keep their narrower indent.
+  let nested = Number.POSITIVE_INFINITY;
+  item.forEach((list) => {
+    if (!LIST_NODE_NAMES.has(list.type.name)) return;
+    list.forEach((child) => {
+      nested = Math.min(nested, indentWidth(itemIndent(child.attrs)));
+    });
+  });
+  const shift = itemContentColumn(item.type.name, attrs) - nested;
+  if (shift > 0) shiftNestedItems(tr, item, $pos.before(-1), itemIndent(attrs), shift);
   if (typeof attrs.marker === "string" && /^\d+[.)]$/.test(attrs.marker)) {
     renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker);
   }
@@ -1434,10 +1455,57 @@ export function renumberFollowingItems(
     if (childIndex > index) {
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
-        tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
+        const attrs = { ...child.attrs, marker: previous };
+        tr.setNodeMarkup(pos, undefined, attrs);
+        const shift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        // A narrower marker leaves them in place: they still nest, and moving left can un-nest them.
+        if (shift > 0) shiftNestedItems(tr, child, pos, itemIndent(child.attrs), shift);
       }
     }
     pos += child.nodeSize;
+  });
+}
+
+function itemIndent(attrs: ProseMirrorNode["attrs"]): string {
+  return typeof attrs.indent === "string" ? attrs.indent : "";
+}
+
+function itemContentColumn(typeName: string, attrs: ProseMirrorNode["attrs"]): number {
+  const task = typeName === "taskItem";
+  const marker = !task && typeof attrs.marker === "string" && attrs.marker ? attrs.marker : "-";
+  const space = task ? attrs.markerSpace : attrs.space;
+  return contentColumn(itemIndent(attrs), marker.length, typeof space === "string" ? space : " ");
+}
+
+// A nested indent is literal whitespace, so it does not follow an ancestor's marker width.
+// Reload nests by literal prefix: every moved indent keeps `prefix` and pads the rest with spaces.
+function shiftNestedItems(
+  tr: Transaction,
+  item: ProseMirrorNode,
+  itemPos: number,
+  prefix: string,
+  shift: number,
+): void {
+  const prefixWidth = indentWidth(prefix);
+  let pos = itemPos + 1;
+  item.forEach((list) => {
+    if (LIST_NODE_NAMES.has(list.type.name)) {
+      let childPos = pos + 1;
+      list.forEach((child) => {
+        const indent = itemIndent(child.attrs);
+        const padding = indentWidth(indent) + shift - prefixWidth;
+        const attrs = { ...child.attrs, indent: prefix + " ".repeat(padding) };
+        if (attrs.indent !== indent) tr.setNodeMarkup(childPos, undefined, attrs);
+        const childShift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        shiftNestedItems(tr, child, childPos, prefix, childShift);
+        childPos += child.nodeSize;
+      });
+    }
+    pos += list.nodeSize;
   });
 }
 
@@ -1710,6 +1778,23 @@ export function serializeEditorDoc(doc: ProseMirrorNode): RichDocMap {
   return map;
 }
 
+function needsListSeparator(blocks: readonly ProseMirrorNode[], index: number): boolean {
+  const previous = blocks[index - 1];
+  if (
+    !previous ||
+    (previous.type.name !== "orderedList" &&
+      (previous.type.name !== "paragraph" || previous.content.size === 0))
+  )
+    return false;
+  let next = index;
+  while (blocks[next]?.type.name === "paragraph" && blocks[next]?.content.size === 0) next += 1;
+  const block = blocks[next];
+  if (previous.type.name === "orderedList") return block?.type.name === "paragraph";
+  return (
+    block?.type.name === "orderedList" &&
+    Number.parseInt(String(block.firstChild?.attrs.marker), 10) !== 1
+  );
+}
 function serializeDoc(doc: ProseMirrorNode): RichDocMap {
   const acc: RichAccumulator = { runs: [], value: "", flat: 0, md: 0 };
   const blocks: ProseMirrorNode[] = [];
@@ -1720,7 +1805,11 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
   let pmBlockStart = 0;
   blocks.forEach((block, blockIndex) => {
     if (blockIndex > 0 && !isTrailingLineAfterRule(doc, blockIndex)) pushBreakRun(acc);
-    if (blockIndex > 0 && needsBlankLineAfterQuote(blocks[blockIndex - 1]!, block)) {
+    if (
+      blockIndex > 0 &&
+      (needsBlankLineAfterQuote(blocks[blockIndex - 1]!, block) ||
+        needsListSeparator(blocks, blockIndex))
+    ) {
       pushBlankLineRun(acc, pmBlockStart + 1);
     }
     if (LIST_NODE_NAMES.has(block.type.name)) {

@@ -223,6 +223,12 @@ export const en = {
   "Grok Build account": "Grok Build account",
   "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.":
     "This instance uses XAI_API_KEY. Remove it from the provider environment to sign in with a Grok Build account.",
+  "Automatically update provider CLIs": "Automatically update provider CLIs",
+  "Recent threads": "Recent threads",
+  "Release to open": "Release to open",
+  "{position} of {count}": "{position} of {count}",
+  "Recent Threads: Next": "Recent Threads: Next",
+  "Recent Threads: Previous": "Recent Threads: Previous",
   "Automatically update Grok Build": "Automatically update Grok Build",
   "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.":
     "Update the Cox-managed runtime when a newer stable version is available and no Grok Build session is running. Never changes a system-wide or custom installation.",

@@ -7,7 +7,8 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
-import { ORCHESTRATION_V2_WS_METHODS, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { WS_METHODS, ORCHESTRATION_V2_WS_METHODS, ProjectId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -434,7 +435,6 @@ it("a new draft does not load its reserved thread before the server lists it", a
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
@@ -714,7 +714,6 @@ it("Cmd+W closes the selected right-panel tabs together", async () => {
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
 
@@ -746,7 +745,6 @@ it("opening Settings without a page event closes the composer model picker and p
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
@@ -818,7 +816,6 @@ it("a new thread on a branch with changes opens them from thread details", async
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
   await page.getByRole("button", { name: "Toggle thread details panel" }).click();
@@ -1051,7 +1048,6 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -1118,7 +1114,6 @@ it("shows and accepts a suggested prompt on a fine-pointer composer", async () =
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
 
@@ -1149,7 +1144,6 @@ it("leaves a deleted thread's link when the environment has no other threads", a
     });
   });
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
 
@@ -1165,7 +1159,6 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
@@ -1199,4 +1192,58 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await userEvent.keyboard("/");
   // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+});
+
+it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
+  using _drafts = isolateComposerDrafts();
+  const thread = threadWithHistory("thread-56383", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+    Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(editor);
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    ),
+    (character) => character.charCodeAt(0),
+  );
+  const pasted = new DataTransfer();
+  pasted.items.add(new File([png], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }),
+    );
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("Summarise the slowest steps");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(_send).toHaveBeenCalled());
+
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toContain(
+    "Summarise the slowest steps",
+  );
 });

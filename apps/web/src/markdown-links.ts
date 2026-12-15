@@ -5,7 +5,7 @@ import {
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-  resolveMarkdownFileLinkTarget,
+  resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 
@@ -59,6 +59,7 @@ export function resolveInlineCodeFileLinkMeta(
   codeText: string,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
 ): MarkdownFileLinkMeta | null {
   const candidate = inlineCodeFilePathCandidate(codeText);
   if (candidate === null) return null;
@@ -67,6 +68,7 @@ export function resolveInlineCodeFileLinkMeta(
     candidate,
     cwd,
     inlineCodePathNamesFromWorkspaceRoot(candidate, cwd, baseDir) ? cwd : baseDir,
+    homeDirectory,
   );
 }
 
@@ -85,8 +87,9 @@ export function resolveMarkdownFileLinkMeta(
   href: string | undefined,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
 ): MarkdownFileLinkMeta | null {
-  const targetPath = resolveMarkdownFileLinkTarget(href, cwd, baseDir);
+  const targetPath = resolveMarkdownFileLink(href, cwd, baseDir, homeDirectory)?.targetPath;
   if (!targetPath) return null;
   const source = href ? parseMarkdownFileLink(href) : null;
   return {

@@ -1,4 +1,4 @@
-import { translateCurrent, useTranslation } from "../../i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "../../i18n";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
@@ -57,6 +57,7 @@ export default function OfficeViewer(
 
 function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
   const { t } = useTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
@@ -292,8 +293,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
           role="status"
         >
-          Sheet {page + 1} of {count} · {sheet.rowCount.toLocaleString()} rows ·{" "}
-          {sheet.columns.toLocaleString()} columns
+          Sheet {page + 1} of {count} · {formatCount(sheet.rowCount)} rows ·{" "}
+          {formatCount(sheet.columns)} columns
           {fileSize !== undefined
             ? ` · ${fileSize === 0 ? "0 bytes" : formatAttachmentSize(fileSize)}`
             : ""}

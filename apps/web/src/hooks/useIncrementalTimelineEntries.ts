@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "../i18n";
 import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   type TimelineEntriesInput,
@@ -27,7 +28,8 @@ function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boo
     sameOptionalMap(left.attachmentUrlById, right.attachmentUrlById) &&
     left.attempts === right.attempts &&
     left.nodes === right.nodes &&
-    left.plans === right.plans
+    left.plans === right.plans &&
+    left.locale === right.locale
   );
 }
 
@@ -35,15 +37,17 @@ export function useIncrementalTimelineEntries(
   threadKey: string | null,
   input: TimelineEntriesInput,
 ): TimelineEntriesProjection["entries"] {
+  const { language } = useTranslation();
+  const localizedInput = { ...input, locale: input.locale ?? language };
   const [state, setState] = useState(() => ({
     threadKey,
-    projection: deriveTimelineEntriesFromVisibleTurnItemsWithState(input),
+    projection: deriveTimelineEntriesFromVisibleTurnItemsWithState(localizedInput),
   }));
-  if (state.threadKey === threadKey && sameInput(state.projection.input, input)) {
+  if (state.threadKey === threadKey && sameInput(state.projection.input, localizedInput)) {
     return state.projection.entries;
   }
   const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-    input,
+    localizedInput,
     state.threadKey === threadKey ? state.projection : null,
   );
   setState({ threadKey, projection });

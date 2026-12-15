@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -391,6 +391,7 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const [open, setOpenState] = useState(
     () =>
       (reactions.revealAnchor !== null &&
@@ -418,10 +419,10 @@ function ConversationGroup({
           <CollapsibleTrigger variant="review-thread" emphasized={open}>
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
-                {events.length.toLocaleString()} {events.length === 1 ? "comment" : "comments"}
+                {formatCount(events.length)} {events.length === 1 ? "comment" : "comments"}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
-                {actors.length.toLocaleString()} {actors.length === 1 ? "author" : "authors"} ·{" "}
+                {formatCount(actors.length)} {actors.length === 1 ? "author" : "authors"} ·{" "}
                 <RelativeTime timestamp={first.at} />
               </span>
             </span>
@@ -474,6 +475,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const { t } = useTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -521,7 +523,7 @@ function ReviewThreadEvent({
             {replyCount > 0 ? (
               <>
                 {" "}
-                · {replyCount.toLocaleString()} {replyCount === 1 ? "reply" : "replies"}
+                · {formatCount(replyCount)} {replyCount === 1 ? "reply" : "replies"}
               </>
             ) : null}
           </span>

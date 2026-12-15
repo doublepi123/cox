@@ -151,6 +151,13 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
 
+  it("finds Turkish dotted capital I as plain i", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+  });
+
   it("highlights nothing for a blank or missing query", () => {
     expect(pdfFindMatchRuns(["a b", "c"], " ")).toEqual([false, false]);
     expect(pdfFindMatchRuns(["a b", "c"], "")).toEqual([false, false]);

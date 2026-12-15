@@ -69,3 +69,30 @@ it("keeps the icon search in place as matches narrow and disappear", async () =>
   await expect.element(page.getByText("No icons found.")).toBeVisible();
   expect(search.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
 });
+
+it.each(["letters", "custom emoji"])("Enter in %s saves the icon", async (field) => {
+  const onSelect = vi.fn();
+  const onOpenChange = vi.fn();
+  await using _screen = await render(
+    <ProjectIconPickerDialog
+      current={null}
+      projectName="Project"
+      open
+      onOpenChange={onOpenChange}
+      onSelect={onSelect}
+    />,
+  );
+  if (field === "letters") {
+    await userEvent.click(page.getByRole("button", { name: "Monogram" }));
+    await userEvent.fill(page.getByLabelText("Letters"), "C");
+    await userEvent.keyboard("{Enter}");
+    expect(onSelect.mock.calls[0]?.[0]).toMatchObject({ kind: "monogram", text: "C" });
+  } else {
+    await userEvent.click(page.getByRole("button", { name: "Emoji" }));
+    const input = page.getByLabelText("Custom emoji");
+    await userEvent.fill(input, "🧪");
+    await userEvent.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledWith({ kind: "emoji", emoji: "🧪" });
+  }
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});

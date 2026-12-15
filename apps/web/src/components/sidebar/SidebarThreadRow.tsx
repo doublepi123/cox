@@ -175,7 +175,7 @@ export type SidebarProviderEntry = Pick<
 >;
 // Subscribes to the minute tick itself, so only the label re-renders each
 // minute. The minute is passed as the clock so it is the formatter's input.
-function RelativeTimeLabel(props: { timestamp: string | null }) {
+export function RelativeTimeLabel(props: { timestamp: string | null }) {
   const { language } = useTranslation();
   const nowMinute = useNowMinute();
   return props.timestamp === null
@@ -213,7 +213,7 @@ function terminalProcessLabel(count: number): string {
   return `${count} terminal ${count === 1 ? "process" : "processes"} running`;
 }
 
-function SidebarProviderStack(props: {
+export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
 }) {
@@ -713,6 +713,32 @@ export function resolveThreadStatusPresentation(
                           className: "text-success-foreground",
                         }
                       : null;
+}
+
+export function resolveSidebarThreadStatus(
+  thread: SidebarThreadSummary,
+  lastVisitedAt: string | undefined,
+  wokeAt: string | null,
+  t: (key: string) => string,
+) {
+  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
+  const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
+  const isWoke =
+    wokeAtDate !== null &&
+    (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
+    thread.settledOverride !== "settled";
+  const statusPresentation = resolveThreadStatusPresentation(
+    status,
+    thread.goal?.status === "active",
+    isWoke,
+    isUnread,
+  );
+  const topStatus = statusPresentation
+    ? { ...statusPresentation, label: t(statusPresentation.label) }
+    : null;
+  return { status, topStatus, isWoke, isUnread };
 }
 
 type SidebarThreadRowProps = {

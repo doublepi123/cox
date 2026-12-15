@@ -1,6 +1,6 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useTranslation } from "../i18n";
+import { useFormattingLocale, useTranslation } from "../i18n";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -68,6 +68,7 @@ import {
   resolveQuickAction,
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
+import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -118,7 +119,7 @@ import {
 } from "./chat/threadDetailsPanelStyles";
 import { getSourceControlPresentation, sourceControlIcon } from "~/sourceControlPresentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+
 import { useOpenLink } from "~/browser/useOpenLink";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
@@ -997,6 +998,7 @@ function CheckoutGitActionsControl({
   onOpenChanges,
 }: GitActionsControlProps) {
   const { t } = useTranslation();
+  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const gitCwd = target?.cwd ?? null;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
   const activeEnvironmentId = activeThreadRef?.environmentId ?? null;
@@ -1245,7 +1247,7 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: "Action failed",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          description: toBranchActionErrorMessage(error),
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
         }),
@@ -1327,7 +1329,7 @@ function CheckoutGitActionsControl({
             stackedThreadToast({
               type: "error",
               title: "Pull failed",
-              description: error instanceof Error ? error.message : "An error occurred.",
+              description: toBranchActionErrorMessage(error),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
             }),

@@ -40,6 +40,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
+import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import { MobileBranchStatus } from "./BranchToolbar";
 import { MobileServerSwitcherCapability } from "./mobile/MobileServerSwitcher";
 import { useIsCompactPhoneViewport } from "../mobile/mobileShellBridge";
@@ -409,6 +410,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         <MobileServerSwitcherCapability />
         {children}
         <BackgroundThreadAnnouncer />
+        <RecentThreadSwitcher />
         <SidebarControl />
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

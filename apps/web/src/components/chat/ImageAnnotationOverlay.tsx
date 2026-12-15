@@ -371,7 +371,8 @@ export function ImageAnnotationOverlay({
       doneButtonRef.current?.focus({ preventScroll: true });
       return;
     }
-    if (event.target instanceof HTMLInputElement) return;
+    const targetTag = event.target && "tagName" in event.target ? event.target.tagName : null;
+    if (targetTag === "INPUT") return;
     const isMac = isMacPlatform(navigator.platform);
     const mod = isMac ? event.metaKey : event.ctrlKey;
     const otherMod = isMac ? event.ctrlKey : event.metaKey;
@@ -383,7 +384,7 @@ export function ImageAnnotationOverlay({
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+    if (event.key === "Enter" && targetTag !== "BUTTON") {
       event.preventDefault();
       void done();
       return;
@@ -398,11 +399,14 @@ export function ImageAnnotationOverlay({
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") handleKey(event);
     };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keydown", onEscape, true);
+    const ownerDocument =
+      doneButtonRef.current?.ownerDocument ?? liveLayerRef.current?.ownerDocument;
+    if (!ownerDocument) return;
+    ownerDocument.addEventListener("keydown", onKeyDown);
+    ownerDocument.addEventListener("keydown", onEscape, true);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("keydown", onEscape, true);
+      ownerDocument.removeEventListener("keydown", onKeyDown);
+      ownerDocument.removeEventListener("keydown", onEscape, true);
     };
   }, []);
 

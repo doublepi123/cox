@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useMemo } from "react";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
@@ -364,6 +364,7 @@ export function PullRequestDetailPanel({
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
@@ -1785,18 +1786,19 @@ export function PullRequestDetailPanel({
                     <span className="ml-auto inline-flex shrink-0 items-baseline justify-end gap-2 text-2xs">
                       <span
                         className="inline-flex items-baseline gap-1 tabular-nums"
-                        aria-label={`${detail.changedFiles.toLocaleString()} changed ${
+                        aria-label={`${formatCount(detail.changedFiles)} changed ${
                           detail.changedFiles === 1 ? "file" : "files"
                         }`}
                       >
                         <FileDiffIcon aria-hidden className="size-3 self-center" />
-                        {detail.changedFiles.toLocaleString()}
+                        {formatCount(detail.changedFiles)}
                       </span>
                       <PullRequestChangeBreakdownStat
                         environmentId={environmentId}
                         reference={reference}
                         additions={detail.additions}
                         deletions={detail.deletions}
+                        formatCount={formatCount}
                         className="shrink-0 font-mono text-2xs"
                         eager
                       />
@@ -1883,13 +1885,14 @@ export function PullRequestDetailPanel({
                       copiedLabel="Branch name copied"
                     />
                   }
-                  files={`${detail.changedFiles.toLocaleString()} ${detail.changedFiles === 1 ? "file" : "files"}`}
+                  files={`${formatCount(detail.changedFiles)} ${detail.changedFiles === 1 ? "file" : "files"}`}
                   diffStat={
                     <PullRequestChangeBreakdownStat
                       environmentId={environmentId}
                       reference={reference}
                       additions={detail.additions}
                       deletions={detail.deletions}
+                      formatCount={formatCount}
                       className="shrink-0 font-mono text-xs"
                       eager
                     />
@@ -1969,7 +1972,7 @@ export function PullRequestDetailPanel({
                       aria-label={
                         activityError
                           ? "Comments unavailable"
-                          : `${detail.commentCount.toLocaleString()} ${
+                          : `${formatCount(detail.commentCount)} ${
                               detail.commentCount === 1 ? "comment" : "comments"
                             }`
                       }
@@ -1979,14 +1982,14 @@ export function PullRequestDetailPanel({
                         ? "-"
                         : activityPending
                           ? "…"
-                          : detail.commentCount.toLocaleString()}
+                          : formatCount(detail.commentCount)}
                     </span>
                     <span
                       className="inline-flex items-center gap-1"
                       aria-label={
                         activityError
                           ? "Commits unavailable"
-                          : `${detail.commits.length.toLocaleString()} ${
+                          : `${formatCount(detail.commits.length)} ${
                               detail.commits.length === 1 ? "commit" : "commits"
                             }`
                       }
@@ -1996,7 +1999,7 @@ export function PullRequestDetailPanel({
                         ? "-"
                         : activityPending
                           ? "…"
-                          : detail.commits.length.toLocaleString()}
+                          : formatCount(detail.commits.length)}
                     </span>
                     {detail.reviewDecision ? (
                       <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
@@ -2008,7 +2011,7 @@ export function PullRequestDetailPanel({
                         )}
                       >
                         <PullRequestReviewOutcomeIcon outcome="approved" className="size-3" />
-                        {approvalCount.toLocaleString()}
+                        {formatCount(approvalCount)}
                         <span className="sr-only">
                           {approvalCount === 1 ? "approval" : "approvals"}
                         </span>

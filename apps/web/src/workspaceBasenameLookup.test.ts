@@ -168,6 +168,7 @@ describe("agentWorkingDirectories", () => {
         item: { type: "command_execution", input },
       })),
       { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
     );
 
   it("lists the folders commands above the reply changed into, the latest first", () => {
@@ -182,8 +183,10 @@ describe("agentWorkingDirectories", () => {
         'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         'cat <<< "text"; cd /work/repo-c\npwd',
+        "cd ~/repo-f:1-2 && cd '~/quoted' && cd ~other/repo",
       ),
     ).toEqual([
+      "/home/user/repo-f:1-2",
       "/work/repo-c",
       "/work/repo-a",
       "/work/repo-e",
@@ -196,7 +199,7 @@ describe("agentWorkingDirectories", () => {
   it("skips operands only the shell can resolve and words that are not the command", () => {
     expect(
       directories(
-        "cd docs && cd ../other && cd ~/repo && cd $ROOT/x && cd /work/*/src",
+        "cd docs && cd ../other && cd ~/repo && cd ~other/repo && cd $ROOT/x && cd /work/*/src",
         "abcd /work/a; echo cd /work/b; git -C /work/c status; cd /work/d",
         `echo "cd /work/g"; echo 'x; cd /work/h' && grep -c "cd /work/i" notes`,
         "echo bash -c 'cd /work/j'; cd -",
@@ -205,7 +208,7 @@ describe("agentWorkingDirectories", () => {
         "cat <<<text; cat <<-EOF\n\tcd /work/m\n\tEOF",
         "cd /work/e\\ f && cd `pwd`/x",
       ),
-    ).toEqual(["/work/d"]);
+    ).toEqual(["/work/d", "/home/user/repo"]);
   });
 
   it("reads cd through every sh-family wrapper an agent runs", () => {

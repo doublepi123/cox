@@ -9,7 +9,6 @@ import { BranchToolbar } from "./BranchToolbar";
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProject: () => ({ workspaceRoot: "/scratch", trackedFolders: [] }),
-  useThreadShellsForProjectRefs: () => [],
 }));
 vi.mock("../worktreeRepositoryChoiceStore", async (original) => ({
   ...(await original<typeof import("../worktreeRepositoryChoiceStore")>()),

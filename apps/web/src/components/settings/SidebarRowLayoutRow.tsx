@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import {
@@ -47,7 +48,10 @@ export function SidebarRowLayoutRow() {
   const [dragged, setDragged] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const save = (next: SidebarRowLayout) =>
-    updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(next) });
+    updateClientSettings({
+      sidebarRowLayout: storedSidebarRowLayout(next),
+      sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
+    });
   const label = (id: string) => t(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? id);
   const cancelOnEscape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || dragged === null) return;
@@ -264,7 +268,12 @@ export function SidebarRowLayoutRow() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void updateClientSettings({ sidebarRowLayout: {} })}
+                    onClick={() =>
+                      void updateClientSettings({
+                        sidebarRowLayout: {},
+                        sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
+                      })
+                    }
                   >
                     {t("Reset")}
                   </Button>

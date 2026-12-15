@@ -140,6 +140,28 @@ function CommandDialogPopup({
   );
 }
 
+function CommandOverlayPopup({ className, ...props }: React.ComponentProps<"div">) {
+  const nativeTitlebarHeight = useNativeTitlebarHeight();
+  const style = {
+    "--command-titlebar-height": String(nativeTitlebarHeight) + "px",
+  } as React.CSSProperties;
+  return (
+    <div
+      className="pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-[max(1rem,var(--workspace-safe-left),var(--workspace-safe-right))] pt-[max(--spacing(4),4vh,var(--workspace-safe-top),calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh,var(--workspace-safe-bottom))] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh,var(--workspace-safe-top),calc(var(--command-titlebar-height)+--spacing(2)))] sm:pb-[max(10vh,var(--workspace-safe-bottom))]"
+      style={style}
+    >
+      <div
+        className={cn(
+          DIALOG_POPUP_CLASS,
+          "pointer-events-auto max-h-105 max-w-xl overflow-hidden text-foreground",
+          className,
+        )}
+        data-slot="command-overlay-popup"
+        {...props}
+      />
+    </div>
+  );
+}
 function Command({
   autoHighlight = "always",
   keepHighlight = true,
@@ -299,6 +321,7 @@ export {
   CommandDialog,
   CommandDialogPopup,
   CommandDialogTrigger,
+  CommandOverlayPopup,
   CommandFooter,
   CommandFooterAction,
   CommandGroup,
