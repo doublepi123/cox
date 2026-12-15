@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readThreadFamily } from "./smoke-fixtures.mjs";
-import { assertPhoneLayout, signIn, threadsButton, visible } from "./smoke-surfaces.mjs";
+import {
+  assertPhoneLayout,
+  mobileSidebar,
+  signIn,
+  threadsButton,
+  visible,
+} from "./smoke-surfaces.mjs";
 
 export async function addServer(launcher, server) {
   await launcher.getByRole("button", { name: "Add server" }).click();
@@ -49,4 +55,5 @@ export async function assertServerIsolation(workspaces, servers, shot) {
   await assertPhoneLayout(workspaceB.page);
   await shot(workspaceB.page, "server-b-workspace.png");
   await workspaceB.page.keyboard.press("Escape");
+  await mobileSidebar(workspaceB.page).waitFor({ state: "hidden", timeout: 5_000 });
 }
