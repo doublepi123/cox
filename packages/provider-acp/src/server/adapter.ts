@@ -636,6 +636,7 @@ export interface AcpAdapterV2Flavor {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly sessionId: string;
     readonly text: string;
+    readonly images: ReadonlyArray<EffectAcpSchema.ContentBlock>;
   }) => Effect.Effect<boolean, EffectAcpErrors.AcpError>;
   /**
    * Native fork from an earlier turn. `nativeTurnId` reads the agent's id for a running
@@ -12666,10 +12667,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (text.trim().length === 0) {
                 return yield* steerError(new Error("Steering requires non-empty text."));
               }
+              const images = supportsImagePrompts
+                ? yield* imageAttachmentBlocks(
+                    turnInput.message.attachments.filter(isProviderNativeImageAttachment),
+                  ).pipe(Effect.mapError(steerError))
+                : [];
               const injected = yield* steerActiveTurn({
                 runtime,
                 sessionId: context.nativeThreadId,
                 text,
+                images,
               }).pipe(Effect.mapError(steerError));
               if (!injected) {
                 return yield* steerError(new Error("The agent had no running turn to steer."));

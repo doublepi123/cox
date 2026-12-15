@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
+import { makeGrokAcpAdapterFlavor } from "@t3tools/provider-grok/testing";
 import * as CommandPolicy from "./CommandPolicy.ts";
 
 const commandId = CommandId.make("command-policy-test");
@@ -231,6 +232,25 @@ it.each([
         attachments: [],
       }),
       expected,
+    );
+  }
+});
+
+it("steers a Grok follow-up into its running turn without restarting it", () => {
+  const grok = makeGrokAcpAdapterFlavor(
+    { makeRuntime: () => Effect.never } as unknown as Parameters<
+      typeof makeGrokAcpAdapterFlavor
+    >[0],
+    "/home/ada",
+  ).capabilities;
+  for (const deliveryIntent of ["auto", "steer"] as const) {
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatchIntent(
+        dispatchProjection(grok),
+        { type: "start_immediately" },
+        deliveryIntent,
+      ),
+      { type: "steer_active", targetRunId: activeRunId },
     );
   }
 });

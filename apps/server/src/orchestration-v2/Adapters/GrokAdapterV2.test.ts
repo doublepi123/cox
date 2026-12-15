@@ -30,6 +30,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProjectStore from "../ProjectStore.ts";
@@ -114,6 +115,50 @@ describe("GrokAdapterV2 capabilities", () => {
     } as unknown as EffectAcpSchema.SessionNotification;
     assert.isUndefined(flavor.extractContextUsage(aggregateUsage));
   });
+
+  it.effect("steers a running Grok turn with an interjection that carries its images", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+      let reply: unknown = { status: "queued" };
+      const runtime = {
+        request: (method: string, params: unknown) => {
+          requests.push({ method, params });
+          return Effect.succeed(reply);
+        },
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeGrokAcpAdapterFlavor(
+        {
+          makeRuntime: () => Effect.never,
+        } as unknown as Parameters<typeof makeGrokAcpAdapterFlavor>[0],
+        "/home/ada",
+      );
+      assert.isTrue(flavor.capabilities.turns.supportsActiveSteering);
+      assert.isFalse(flavor.capabilities.turns.activeSteeringInterruptsTools);
+      assert.isTrue(flavor.capabilities.turns.supportsSteeringByInterruptRestart);
+      const steer = flavor.steerActiveTurn!;
+      const image = { type: "image", data: "aGk=", mimeType: "image/png" } as const;
+
+      assert.isTrue(
+        yield* steer({ runtime, sessionId: "session-1", text: "Look at this", images: [image] }),
+      );
+      assert.isTrue(
+        yield* steer({ runtime, sessionId: "session-1", text: "Text only", images: [] }),
+      );
+      assert.deepEqual(requests, [
+        {
+          method: "_x.ai/interject",
+          params: { sessionId: "session-1", text: "Look at this", content: [image] },
+        },
+        { method: "_x.ai/interject", params: { sessionId: "session-1", text: "Text only" } },
+      ]);
+
+      reply = { result: { status: "queued" } };
+      assert.isTrue(yield* steer({ runtime, sessionId: "session-1", text: "Wrapped", images: [] }));
+
+      reply = { status: "rejected" };
+      assert.isFalse(yield* steer({ runtime, sessionId: "session-1", text: "Late", images: [] }));
+    }),
+  );
 
   it("preserves Grok's rate-limit stop and distinguishes other prompt failures", () => {
     const flavor = makeGrokAcpAdapterFlavor(
