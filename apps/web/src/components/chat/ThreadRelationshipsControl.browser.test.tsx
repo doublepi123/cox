@@ -362,6 +362,56 @@ it("shows how long a running remote subagent has been running, as a local one do
   expect(row.element().textContent).toContain("12m");
 });
 
+it("keeps a right-to-left remote subagent title's opening words", async () => {
+  setup();
+  const remoteTitle = "مراجعة التغييرات على الخادم البعيد";
+  const startedAt = DateTime.makeUnsafe("2026-11-23T12:00:00.000Z");
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    subagents: [
+      {
+        id: NodeId.make("remote-agent-rtl"),
+        threadId,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "remote",
+        providerInstanceId: "provider",
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Run remote task",
+        title: remoteTitle,
+        model: null,
+        status: "running",
+        result: null,
+        startedAt,
+        completedAt: null,
+        updatedAt: startedAt,
+        remoteChild: {
+          environmentId: EnvironmentId.make("remote-env"),
+          threadId: ThreadId.make("remote-thread"),
+          label: "127x05",
+        },
+      },
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />,
+    { router: "/environment/fork" },
+  );
+
+  await expect
+    .element(screen.getByText(remoteTitle, { exact: true }))
+    .toHaveAttribute("dir", "rtl");
+});
+
 it("shows a reopened remote child as running after its task completed", async () => {
   setup();
   const remoteTitle = "Remote child running again";
