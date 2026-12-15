@@ -3,7 +3,7 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownWindowsPaths";
 import { markdownTree } from "./markdown/wordsHast";
 
-const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
+const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
   (className) => `.${className}`,
@@ -23,7 +23,13 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
-function isSkippedElement(element: Element): boolean {
+function checkboxMarker(element: Element): string {
+  return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
+}
+
+function isSkippedElement(element: Element, inTableCell = false): boolean {
+  if (element.tagName === "INPUT" && (!inTableCell || element.getAttribute("type") !== "checkbox"))
+    return true;
   if (SKIPPED_TAGS.has(element.tagName) || element.localName === "svg") return true;
   if (element.getAttribute("aria-hidden") === "true") return true;
   return SKIPPED_CLASS_NAMES.some((className) => element.classList.contains(className));
@@ -157,10 +163,8 @@ function serializeListItem(
   index: number,
   inTableCell: boolean,
 ): string {
-  const checkbox = item.querySelector(
-    ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]',
-  );
-  const task = checkbox ? `[${(checkbox as HTMLInputElement).checked ? "x" : " "}] ` : "";
+  const checkbox = item.querySelector<HTMLInputElement>(LIST_ITEM_CHECKBOX);
+  const task = checkbox ? `${checkboxMarker(checkbox)} ` : "";
   const bullet = ordered ? `${index}. ` : "- ";
   const marker = `${bullet}${task}`;
   let content = outsideCodeFences(serializeChildren(item, inTableCell), (prose) =>
@@ -539,7 +543,13 @@ function serializeNode(node: Node, inTableCell = false): string {
       : escapeTablePipes(markdownCopy, inTableCell);
     return protectVerbatim(copy);
   }
-  if (isSkippedElement(element)) return "";
+  if (isSkippedElement(element, inTableCell)) return "";
+  if (element.tagName === "INPUT") {
+    // serializeListItem already writes the task marker before the item text.
+    return element.closest("li")?.querySelector(LIST_ITEM_CHECKBOX) === element
+      ? ""
+      : checkboxMarker(element);
+  }
   const alert = element.getAttribute("data-markdown-alert");
   if (alert) return serializeBlockquote(element, inTableCell, `[!${alert.toUpperCase()}]`);
 
@@ -918,7 +928,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
-    if (isSkippedElement(element) && !element.hasAttribute("data-markdown-copy")) continue;
+    if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
+    if (element.tagName === "INPUT") {
+      parts.push(checkboxMarker(element));
+      continue;
+    }
     if (element.hasAttribute("data-markdown-math")) {
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
       continue;
