@@ -101,7 +101,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">{actions}</div>
         ) : null
       ) : (
-        <p className="text-warning">
+        <p className="text-warning-foreground">
           {translateUi("Provider process is gone. Interrupt or restart the run to respond.")}
         </p>
       )}
