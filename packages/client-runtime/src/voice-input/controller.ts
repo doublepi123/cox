@@ -96,16 +96,16 @@ export function resolveTranscriptCommit(
     const { text } = captured;
     let leftBase = start;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 2), start);
-    const right = text.slice(start, start + 2);
+    const left = text.slice(Math.max(0, leftBase - 3), start);
+    const right = text.slice(start, start + 3);
     const leftEdge = auto
       ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
     const rightEdge = auto
       ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
-    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
-    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
+    const closesQuote = /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
+    const opensQuote = /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
