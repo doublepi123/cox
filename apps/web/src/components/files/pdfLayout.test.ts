@@ -35,6 +35,10 @@ describe("stepPdfZoom", () => {
     const { scale } = pdfPageWidth(500, 612, null);
     expect(stepPdfZoom(scale, 1)).toBeCloseTo(468 / 612 + 0.25);
   });
+
+  it("lands within the limits when a fit-width scale starts outside them", () => {
+    expect(stepPdfZoom(4.5, -1)).toBe(3);
+  });
 });
 
 describe("mixed-height page layout", () => {
