@@ -308,6 +308,60 @@ export interface PiAdapterV2Options {
   };
 }
 
+/** The model's streamed reply: extensions can edit the final message after Pi streams it. */
+export function makePiSuggestionReplyCollector() {
+  const streamedText = new Map<number, string>();
+  let replyText: string | undefined;
+  return {
+    observe(event: Record<string, unknown>) {
+      const message = recordField(event, "message");
+      if (event["type"] === "message_update") {
+        const update = event["assistantMessageEvent"];
+        const index = recordNumber(update, "contentIndex") ?? 0;
+        switch (recordString(update, "type")) {
+          case "text_start":
+            streamedText.set(index, "");
+            break;
+          case "text_delta":
+            streamedText.set(
+              index,
+              (streamedText.get(index) ?? "") + (recordString(update, "delta") ?? ""),
+            );
+            break;
+          case "text_end":
+            streamedText.set(
+              index,
+              recordString(update, "content") || streamedText.get(index) || "",
+            );
+            break;
+        }
+      }
+      if (event["type"] === "message_start" && recordString(message, "role") === "assistant") {
+        streamedText.clear();
+        replyText = undefined;
+      }
+      if (event["type"] === "message_end" && recordString(message, "role") === "assistant") {
+        replyText = undefined;
+        if (recordString(message, "stopReason") === "stop") {
+          replyText =
+            streamedText.size === 0
+              ? contentText(recordField(message, "content"))
+              : Array.from(streamedText)
+                  .sort(([a], [b]) => a - b)
+                  .map(([, part]) => part)
+                  .join("");
+        }
+        streamedText.clear();
+      }
+    },
+    // Stripping ANSI alone would leave any decorated extension text in the suggestion.
+    reply: () =>
+      replyText === undefined || /\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))
+        ? undefined
+        : replyText,
+  };
+}
+
 function contentText(content: unknown): string {
   if (!Array.isArray(content)) {
     return typeof content === "string" ? content : "";
@@ -4044,25 +4098,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           env: launch.env,
         });
         const reply = yield* Deferred.make<string | undefined>();
-        let replyText: string | undefined;
+        const replyCollector = makePiSuggestionReplyCollector();
         yield* Stream.fromQueue(copy.events).pipe(
           Stream.runForEach((event) => {
-            const message = recordField(event, "message");
             if (
               event["type"] === "extension_ui_request" &&
               ["select", "confirm", "input", "editor"].includes(String(event["method"]))
             ) {
               return copy.send({ type: "extension_ui_response", id: event["id"], cancelled: true });
             }
-            if (event["type"] === "message_end" && recordString(message, "role") === "assistant") {
-              const content = recordField(message, "content");
-              replyText =
-                recordString(message, "stopReason") === "stop" && Array.isArray(content)
-                  ? content.map((part) => recordString(part, "text") ?? "").join("")
-                  : undefined;
-            }
+            replyCollector.observe(event);
             return event["type"] === "agent_settled"
-              ? Deferred.succeed(reply, replyText)
+              ? Deferred.succeed(reply, replyCollector.reply())
               : Effect.void;
           }),
           Effect.ignore,

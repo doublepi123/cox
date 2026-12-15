@@ -58,6 +58,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import { toolOutputImages, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
   makePiAdapterV2,
+  makePiSuggestionReplyCollector,
   PiAdapterV2Driver,
   PI_PROVIDER,
   PiProviderCapabilitiesV2,
@@ -9115,6 +9116,42 @@ describe("PiAdapterV2", () => {
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+});
+
+describe("Pi prompt suggestion reply", () => {
+  const update = (assistantMessageEvent: Record<string, unknown>) => ({
+    type: "message_update",
+    assistantMessageEvent,
+  });
+  const end = (text: string) => ({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] },
+  });
+
+  it("keeps an extension footer out of the streamed reply", () => {
+    const footer =
+      "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
+    const collector = makePiSuggestionReplyCollector();
+    for (const event of [
+      { type: "message_start", message: { role: "assistant" } },
+      update({ type: "text_start", contentIndex: 0 }),
+      update({ type: "text_delta", contentIndex: 0, delta: "  add tests " }),
+      update({ type: "text_delta", contentIndex: 0, delta: "for subtract" }),
+      update({ type: "text_end", contentIndex: 0, content: "  add tests for subtract" }),
+      end(`  add tests for subtract${footer}`),
+    ]) {
+      collector.observe(event);
+    }
+    assert.equal(collector.reply(), "  add tests for subtract");
+  });
+
+  it("falls back to the final message and refuses decorated text", () => {
+    const collector = makePiSuggestionReplyCollector();
+    collector.observe(end("add tests for subtract\n"));
+    assert.equal(collector.reply(), "add tests for subtract\n");
+    collector.observe(end("\x1b[2madd tests\x1b[0m"));
+    assert.isUndefined(collector.reply());
+  });
 });
 
 describe("PiRpc framing", () => {
