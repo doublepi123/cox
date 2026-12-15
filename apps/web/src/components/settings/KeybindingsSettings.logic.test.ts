@@ -32,6 +32,11 @@ describe("KeybindingsSettings.logic", () => {
     expect(translate("zh", commandLabel("terminal.next"))).toBe("终端：下一个");
   });
 
+  it("names the thread read toggle in both languages", () => {
+    expect(commandLabel("thread.toggleRead")).toBe("Thread: Toggle Read/Unread");
+    expect(translate("zh", commandLabel("thread.toggleRead"))).toBe("会话：切换已读/未读");
+  });
+
   it("finds shortcuts by the translated source badges", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([

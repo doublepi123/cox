@@ -1651,6 +1651,7 @@ export const en = {
   "Thread: Stop": "Thread: Stop",
   "Thread: Previous": "Thread: Previous",
   "Thread: Next": "Thread: Next",
+  "Thread: Toggle Read/Unread": "Thread: Toggle Read/Unread",
   "Thread: Settle": "Thread: Settle",
   "Thread: Pin": "Thread: Pin",
   "Model Picker: Toggle": "Model Picker: Toggle",

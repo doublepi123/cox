@@ -519,6 +519,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "thread.recent.next") return "Recent Threads: Next";
   if (command === "thread.recent.previous") return "Recent Threads: Previous";
   if (command === "thread.copyReference") return "Pull Request: Copy Link or Thread";
+  if (command === "thread.toggleRead") return "Thread: Toggle Read/Unread";
   if (command === "usage.open") return "Usage: Toggle";
   const usageMetric = METRIC_OPTIONS.find((option) => option.command === command);
   if (usageMetric) return `Usage: ${usageMetric.label}`;

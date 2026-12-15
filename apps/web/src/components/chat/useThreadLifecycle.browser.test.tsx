@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
   unsettle: async () => ({ _tag: "Success", value: undefined }),
   threadActions: {} as Record<string, unknown>,
+  shell: null as EnvironmentThreadShell | null,
+  markThreadVisited: (() => undefined) as (ref: unknown, visitedAt: string) => void,
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -30,12 +32,14 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadActions: (() => state.threadActions) as never,
-  useAcknowledgeThreadWoke: (() => () => undefined) as never,
+  useMarkThreadVisited: (() => (ref: unknown, visitedAt: string) =>
+    state.markThreadVisited(ref, visitedAt)) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useChildThreadInputs: (() => []) as never,
+  readThreadShell: (() => state.shell) as never,
 }));
 
 import { render } from "../../../test/render";
@@ -49,6 +53,8 @@ function setup() {
   state.switchRef = async () => undefined;
   state.unsettle = async () => ({ _tag: "Success", value: undefined });
   state.threadActions = {};
+  state.shell = null;
+  state.markThreadVisited = () => undefined;
 }
 
 function threadInput(threadId: string, branch: string) {
@@ -334,3 +340,80 @@ it.each([
     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
   },
 );
+
+it.each([
+  { lastVisitedAt: "2026-01-01T12:00:00.000Z", marks: "unread" },
+  { lastVisitedAt: "2026-01-01T09:00:00.000Z", marks: "read" },
+] as const)("toggles the thread's read status from the shortcut ($marks)", async (input) => {
+  setup();
+  const markThreadUnread = vi.fn();
+  const markThreadVisited = vi.fn();
+  state.threadActions = { markThreadUnread };
+  state.markThreadVisited = markThreadVisited;
+  const thread = threadInput("thread:a", "main");
+  const shell = {
+    ...makeThreadFixture({ id: thread.activeThreadId, environmentId }),
+    updatedAt: "2026-01-01T10:00:00.000Z",
+    lastVisitedAt: input.lastVisitedAt,
+    latestRun: {
+      runId: "run:a",
+      status: "completed",
+      completedAt: "2026-01-01T10:00:00.000Z",
+    },
+  } as never as EnvironmentThreadShell;
+  state.shell = shell;
+  let shortcuts: Shortcuts | undefined;
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      shell={shell}
+      onShortcuts={(latest) => (shortcuts = latest)}
+    />,
+  );
+  const press = (repeat: boolean) =>
+    shortcuts!["thread.toggleRead"]({
+      event: new KeyboardEvent("keydown", { key: "u", repeat }),
+      terminalFocusOwner: null,
+    });
+  expect(press(false)).toBeUndefined();
+  expect(press(true)).toBeUndefined();
+  if (input.marks === "unread") {
+    expect(markThreadUnread).toHaveBeenCalledExactlyOnceWith(thread.activeThreadRef);
+    expect(markThreadVisited).not.toHaveBeenCalled();
+  } else {
+    expect(markThreadVisited).toHaveBeenCalledExactlyOnceWith(
+      thread.activeThreadRef,
+      "2026-01-01T10:00:00.000Z",
+    );
+    expect(markThreadUnread).not.toHaveBeenCalled();
+  }
+});
+
+it("leaves the read toggle to a thread whose latest run cannot be marked unread", async () => {
+  setup();
+  const markThreadUnread = vi.fn();
+  state.threadActions = { markThreadUnread };
+  const thread = threadInput("thread:a", "main");
+  state.shell = makeThreadFixture({ id: thread.activeThreadId, environmentId });
+  let shortcuts: Shortcuts | undefined;
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      shell={state.shell}
+      onShortcuts={(latest) => (shortcuts = latest)}
+    />,
+  );
+  expect(
+    shortcuts!["thread.toggleRead"]({
+      event: new KeyboardEvent("keydown", { key: "u" }),
+      terminalFocusOwner: null,
+    }),
+  ).toBe(false);
+  expect(markThreadUnread).not.toHaveBeenCalled();
+});
