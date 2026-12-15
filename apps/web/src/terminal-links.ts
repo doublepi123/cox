@@ -66,6 +66,8 @@ const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
+const DASH_LINE_AFTER_PATH_PATTERN =
+  /^: (\d+): (?:Syntax error: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|[^:]+: (?:not found|Permission denied|parameter not set))\s*$/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
@@ -208,6 +210,7 @@ function collectMatches(
   kind: TerminalLinkKind,
   candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
+  continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
 
@@ -268,6 +271,7 @@ function collectMatches(
       kind === "path" && located === trimmed && splitFilePathPosition(trimmed).line === undefined
         ? (quotedPath === undefined
             ? (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
             : LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
           )?.[1]
@@ -340,7 +344,11 @@ function* spacedFolderCandidates(
   }
 }
 
-export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
+export function extractTerminalLinks(
+  line: string,
+  folder?: string,
+  continues = false,
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -384,16 +392,21 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
-          ...promptMatches,
-          ...urlMatches,
-        ])
+      ? collectMatches(
+          line,
+          "path",
+          spacedFolderCandidates(line, separatedLine, folder),
+          [...promptMatches, ...urlMatches],
+          continues,
+        )
       : [];
-  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
-    ...promptMatches,
-    ...urlMatches,
-    ...folderMatches,
-  ]);
+  const bareMatches = collectMatches(
+    line,
+    "path",
+    separatedLine.matchAll(FILE_PATH_PATTERN),
+    [...promptMatches, ...urlMatches, ...folderMatches],
+    continues,
+  );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
     const quoted = quotedMatches.find((other) => overlaps(match, other));
