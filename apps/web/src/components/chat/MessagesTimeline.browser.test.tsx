@@ -900,6 +900,44 @@ describe("MessagesTimeline work rows", () => {
     });
   });
 
+  it("keeps a right-to-left created thread title's opening words", async () => {
+    setup();
+    const title = "مراجعة الترحيل إلى الإصدار الجديد";
+    const now = DateTime.makeUnsafe("2026-04-01T00:00:00.000Z");
+    await using screen = await render(
+      <V2LifecycleRow
+        environmentId={ENVIRONMENT_ID}
+        resourceSummary
+        item={
+          {
+            id: TurnItemId.make("created-rtl"),
+            threadId: ThreadId.make("parent-rtl"),
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "thread_created",
+            targetThreadId: ThreadId.make("created-rtl-child"),
+            targetRunId: null,
+            targetProviderInstanceId: ProviderInstanceId.make("codex"),
+            targetModel: "gpt-5.4",
+          } as const
+        }
+        runs={[]}
+        onOpenThread={() => {}}
+      />,
+    );
+    await expect.element(screen.getByText(title, { exact: true })).toHaveAttribute("dir", "rtl");
+  });
+
   it("keeps expanded tool output outside the row's toggle button", async () => {
     setup();
     await using screen = await renderTimeline([

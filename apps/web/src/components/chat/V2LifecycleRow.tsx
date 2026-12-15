@@ -1,4 +1,5 @@
 import { useTranslation } from "../../i18n";
+import { textDirection } from "~/textDirection";
 import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t3tools/contracts";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -140,7 +141,10 @@ export function V2LifecycleRow(props: {
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-medium"
+            dir={item.title ? textDirection(item.title) : undefined}
+          >
             {item.title ?? "Created thread"}
           </span>
           <Button
@@ -474,7 +478,12 @@ function SubagentTimelineLink(props: {
     ),
     label: (
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
+        <span
+          className="min-w-0 truncate font-medium text-foreground"
+          dir={textDirection(props.title)}
+        >
+          {props.title}
+        </span>
         {remote !== undefined ? (
           <span className="max-w-1/3 truncate text-muted-foreground">
             {t("on {environment}", { environment: remote.label })}
