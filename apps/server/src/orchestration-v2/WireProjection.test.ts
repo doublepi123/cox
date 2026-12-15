@@ -198,6 +198,16 @@ describe("orchestration V2 wire projection", () => {
       summary: '"'.repeat(159) + "…",
       truncated: true,
     });
+
+    // The cut falls inside the flag's second surrogate pair.
+    const boundary = projectTurnItemForWire({
+      ...base,
+      input: { text: "a".repeat(147) + "🇺🇸" + "b".repeat(17_000) },
+    });
+    expect(boundary.type === "dynamic_tool" ? boundary.input : null).toEqual({
+      summary: '{"text":"' + "a".repeat(147) + "…",
+      truncated: true,
+    });
   });
 
   it("marks truncated command notices while preserving their detail on demand", () => {

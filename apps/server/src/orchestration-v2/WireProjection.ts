@@ -401,7 +401,7 @@ function summarizeDynamicValue(value: unknown): unknown {
     if (firstLine.length > 160) break;
   }
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, 159).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
   };
 }
