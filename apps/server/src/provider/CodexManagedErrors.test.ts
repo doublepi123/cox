@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+import { classifyCodexManagedError, isCodexRejectedAudioInput } from "./CodexManagedErrors.ts";
 it("maps streamed failures to safe actionable messages and reconnect decisions", () => {
   assert.deepEqual(
     classifyCodexManagedError({
@@ -179,4 +179,12 @@ it("does not parse structured code mentions outside a complete HTTP error envelo
     assert.isUndefined(classifyCodexManagedError(message));
     assert.isUndefined(classifyCodexManagedError({ additionalDetails: message }));
   }
+});
+
+it("recognizes the audio input Codex keeps rejecting in its native thread", () => {
+  const message =
+    "The audio input is too long. Please remove or replace the affected audio attachment and try again.";
+  assert.isTrue(isCodexRejectedAudioInput({ code: "badRequest", message }));
+  assert.isFalse(isCodexRejectedAudioInput({ code: null, message }));
+  assert.isFalse(isCodexRejectedAudioInput({ code: "badRequest", message: "Bad request" }));
 });
