@@ -3681,6 +3681,53 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // A detached command blocked on stdin must not hold a finished thread forever.
+  it.effect("stops awaiting a detached command that never reports again", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-" });
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const databasePath = path.join(conversations, "mock-session-1.db");
+      const { usage, send, startTurn, until, throughTerminal, events } =
+        yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          { profileDirectory: profile, skipInitialUsage: true },
+        );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      writePlannerStep(databasePath, 0, { status: 3 });
+      yield* send(usage);
+      yield* TestClock.adjust("11 seconds");
+      const turnEvents = yield* throughTerminal;
+      const terminal = turnEvents.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      const settled = turnEvents.findLast((event) => event.type === "provider_thread.updated");
+      assert.lengthOf(
+        settled?.type === "provider_thread.updated"
+          ? (settled.providerThread.pendingBackgroundTasks ?? [])
+          : [],
+        1,
+      );
+
+      yield* TestClock.adjust("3 hours");
+      yield* Effect.yieldNow;
+      const later = yield* Queue.takeAll(events);
+      const released = later.find(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+      );
+      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Guard: do not detach a running command when the native log still records pending tool calls.
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
