@@ -2508,6 +2508,28 @@ describe("MessagesTimeline attachments", () => {
     }
   });
 
+  it.each(["", "See the attached file"])(
+    "keeps a right-to-left file name's opening words (text: %j)",
+    async (text) => {
+      const name = "ملف التقرير النهائي.pdf";
+      await using screen = await renderTimeline([
+        message(text, {
+          attachments: [
+            {
+              type: "file",
+              id: "rtl-file",
+              name,
+              mimeType: "application/pdf",
+              sizeBytes: 100,
+              downloadable: false,
+            },
+          ],
+        }),
+      ]);
+      await expect.element(screen.getByText(name, { exact: true })).toHaveAttribute("dir", "rtl");
+    },
+  );
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {
