@@ -40,8 +40,6 @@ const CAPABILITIES: PullRequestCapabilities = {
 
 const UNAVAILABLE_REQUIREMENT = {
   missing: "Bitbucket needs API credentials on the server. Add them in Settings → Source Control.",
-  unauthenticated:
-    'Bitbucket rejected the configured credentials. Check Settings → Source Control (an access token there takes precedence over an API token); API tokens require "Create API token with scopes" for Bitbucket, not classic Atlassian API tokens.',
 };
 
 /**
@@ -64,10 +62,10 @@ export function bitbucketViewerPermissions(input: {
 export function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
-  if (
-    (error._tag === "BitbucketResponseError" && error.status === 401) ||
-    error._tag === "SettingsSecretUnresolvedError"
-  ) {
+  if (error._tag === "BitbucketAuthenticationError") {
+    return { reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated" };
+  }
+  if (error._tag === "SettingsSecretUnresolvedError") {
     return { reason: "unauthenticated" };
   }
   if (error._tag === "SourceControlRateLimitPausedError") {
@@ -150,6 +148,8 @@ export const make = Effect.gen(function* () {
   ) => {
     const recover = () => Effect.succeed(fallback);
     return Effect.catchTags(read, {
+      BitbucketAuthenticationError: (error) =>
+        error.status === 429 ? Effect.fail(error) : recover(),
       BitbucketResponseError: (error) => (error.status === 429 ? Effect.fail(error) : recover()),
       BitbucketUntrustedUrlError: recover,
       BitbucketRepositoryLocatorError: recover,
