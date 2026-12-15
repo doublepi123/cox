@@ -41,7 +41,7 @@ function renderUsage(usageLimits: ServerProviderUsageLimits, driver = "claudeAge
   );
 }
 
-it("names the reset time and pace before the usage tooltip opens", async () => {
+it("names the reset time and pace in the row name for browse mode", async () => {
   await using screen = await renderUsage({
     checkedAt,
     windows: [
@@ -55,8 +55,9 @@ it("names the reset time and pace before the usage tooltip opens", async () => {
       },
     ],
   });
-  const row = screen.getByLabelText("Session: 20% left", { exact: true });
-  await expect.element(row).toHaveAccessibleDescription(/Resets in .*Ahead of pace/);
+  const row = screen.getByLabelText(/^Session: 20% left\. .*Resets in .*Ahead of pace/);
+  await expect.element(row).toBeVisible();
+  await expect.element(row).not.toHaveAttribute("aria-describedby");
 });
 
 it("renders the selected OMO instance’s weekly subscription limit", async () => {
@@ -77,6 +78,6 @@ it("exposes the reason a usage snapshot is unavailable", async () => {
     unavailable: { reason: "probeFailed" },
   });
   await expect
-    .element(screen.getByLabelText("Limits: Unavailable"))
-    .toHaveAccessibleDescription(/failed|could not/i);
+    .element(screen.getByLabelText(/^Limits: Unavailable\. .*(failed|could not)/i))
+    .toBeVisible();
 });
