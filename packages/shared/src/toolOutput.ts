@@ -215,12 +215,13 @@ export function compactDynamicToolOutput(
     }
   }
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
-  if (oversized()) {
-    delete output.threads;
-    delete output.threadId;
-    delete output.status;
-    delete output.guides;
+  if (!oversized()) {
+    return Object.keys(output).length === 0 ? undefined : output;
   }
+  delete output.threads;
+  delete output.threadId;
+  delete output.status;
+  delete output.guides;
   const app = output[MCP_APP_OUTPUT_KEY];
   if (app?.csp !== undefined && oversized()) {
     const { csp: _csp, ...rest } = app;
