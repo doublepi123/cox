@@ -72,6 +72,8 @@ const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
 const DASH_LINE_AFTER_PATH_PATTERN =
   /^: (\d+): (?:Syntax error: .+|arithmetic expression: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|set: Illegal option -.+|exit: Illegal number: .+|cd: can't cd to .+|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set|is read only))\s*$/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
+const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
 const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
@@ -277,6 +279,9 @@ function collectMatches(
         ? (quotedPath === undefined
             ? (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
+                ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
               (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
