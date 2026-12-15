@@ -183,6 +183,43 @@ describe("project query refresh", () => {
     }
   });
 
+  it("drops cached contents once a refreshed read finds the file gone", () => {
+    const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
+      AsyncResult.success(file("cached contents")),
+    ).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data).not.toBeNull();
+
+      const previous = registry.get(read);
+      registry.set(
+        read,
+        AsyncResult.fail(
+          new ProjectReadFileError({
+            cwd: "/repo",
+            relativePath: "src/preview.ts",
+            failure: "operation_failed",
+            operation: "realpath-target",
+            operationPath: "/repo/src/preview.ts",
+          }),
+          { previousSuccess: AsyncResult.isSuccess(previous) ? Option.some(previous) : undefined },
+        ),
+      );
+
+      reactHooks.beginRender();
+      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+      expect(query.error).not.toBeNull();
+      expect(query.data).toBeNull();
+      expect(query.isFile).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
   it("refetches a listing when the workspace mutation changes, not when it is first read", async () => {
     let fetches = 0;
     const listing = Atom.make(() => {
@@ -265,7 +302,7 @@ describe("project query refresh", () => {
     }
   });
 
-  it("confirms files from reads and preserves that identity until a definitive folder result", () => {
+  it("confirms files from reads and drops cached contents when a refresh is rejected", () => {
     const contents = file("# readme");
     const success = AsyncResult.success(contents);
     const failure = (kind: ProjectReadFileError["failure"], cached = false) =>
@@ -281,8 +318,8 @@ describe("project query refresh", () => {
       ["binary file", failure("binary_file"), true, false, null],
       ["read success", success, true, false, contents],
       ["pending refresh", AsyncResult.waiting(success), true, false, contents],
-      ["transient refresh failure", failure("operation_failed", true), true, false, contents],
-      ["became a folder", failure("path_not_file", true), false, true, contents],
+      ["host-rejected refresh", failure("operation_failed", true), false, false, null],
+      ["became a folder", failure("path_not_file", true), false, true, null],
     ] as const;
     const readAtom = Atom.make<
       AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>
