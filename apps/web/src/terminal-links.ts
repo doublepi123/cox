@@ -67,6 +67,7 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?…]+$/;
 const TRAILING_PUNCTUATION_WITH_COLON_PATTERN = /(?<![.,;:!?…])[.,;:!?…]+$/;
@@ -262,10 +263,13 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? NAME_BEFORE_TEXT_PATTERN.exec(trimmed)?.[0]
         : undefined;
+    const afterPath = line.slice(start + trimmed.length);
     const diagnosticRow =
       kind === "path" && located === trimmed && splitFilePathPosition(trimmed).line === undefined
-        ? (quotedPath === undefined ? LINE_AFTER_PATH_PATTERN : LINE_AFTER_QUOTE_PATTERN).exec(
-            line.slice(start + trimmed.length),
+        ? (quotedPath === undefined
+            ? (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
+            : LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
           )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
