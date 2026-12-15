@@ -94,6 +94,7 @@ function Composer({
   onChange,
   placeholder = "",
   placeholderSuffix,
+  onCommandKeyDown,
 }: {
   editorRef?: ComposerPromptEditorProps["editorRef"];
   value: string;
@@ -102,6 +103,7 @@ function Composer({
   onChange?: ComposerPromptEditorProps["onChange"] | undefined;
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
+  onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
@@ -120,6 +122,7 @@ function Composer({
         onChange?.(...args);
       }}
       onPaste={() => {}}
+      {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
     />
   );
 }
@@ -129,9 +132,16 @@ function composer(
   richTextEnabled = true,
   skills: ReadonlyArray<ServerProviderSkill> = [],
   onChange?: ComposerPromptEditorProps["onChange"],
+  onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"],
 ) {
   return (
-    <Composer value={value} richTextEnabled={richTextEnabled} skills={skills} onChange={onChange} />
+    <Composer
+      value={value}
+      richTextEnabled={richTextEnabled}
+      skills={skills}
+      onChange={onChange}
+      onCommandKeyDown={onCommandKeyDown}
+    />
   );
 }
 
@@ -346,6 +356,27 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`\`\`\`\n${expected}\n\`\`\``);
   },
 );
+
+it("leaves an Escape the composer does not handle unclaimed for app commands", async () => {
+  const reached: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") reached.push(event.defaultPrevented);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+  let composerClaims = false;
+  await using screen = await mountEditor("", true, [], undefined, () => composerClaims);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus();
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  await userEvent.keyboard("{Escape}");
+  expect(reached).toEqual([false]);
+  composerClaims = true;
+  await userEvent.keyboard("{Escape}");
+  expect(reached).toEqual([false]);
+});
 
 it("keeps replacement behavior at a prose mention boundary", async () => {
   await using screen = await mountEditor("echo @prod next");

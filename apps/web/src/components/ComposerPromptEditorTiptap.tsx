@@ -1512,6 +1512,12 @@ function ComposerPromptEditorTiptapInner(
                 code: event.code,
                 shiftKey: event.key === "Enter" && event.shiftKey,
               };
+              if (event.key === "Escape") {
+                if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
+                  event.preventDefault();
+                }
+                return true;
+              }
               if (!isRichTextFormattingShortcut(event)) return false;
               if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
                 event.preventDefault();
