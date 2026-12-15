@@ -616,6 +616,15 @@ describe("wordsHast", () => {
     expect(directions).toEqual([true, true, true]);
   });
 
+  it("pads inline math so overhanging italic glyphs stay inside its scroll area", () => {
+    const html = wordsHtml("Let $f(x)$ be\n\n$$\ny = 1\n$$", { math: true });
+    const classOf = (kind: string) =>
+      new RegExp(`<span [^>]*class="([^"]*)"[^>]* data-markdown-math="${kind}"`).exec(html)?.[1];
+    expect(classOf("inline")?.split(" ")).toContain("px-[0.25em]");
+    expect(classOf("inline")?.split(" ")).not.toContain("px-0.5");
+    expect(classOf("display")?.split(" ")).toContain("px-0.5");
+  });
+
   it("keeps prose direction separate from inline math", () => {
     const dir = (source: string) =>
       /^<\w+[^>]* dir="(\w+)"/.exec(wordsHtml(source, { math: true }))?.[1];
