@@ -284,3 +284,9 @@ it.each([
     "The cache is warm.",
   ]);
 });
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
+});

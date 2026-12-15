@@ -17,6 +17,8 @@ export const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
 const LOCKED_RENAME_RETRIES = 20;
 const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 
+export const ATOMIC_WRITE_TEMP_PREFIX = "cox-write-";
+
 const isUnsupportedSync = (error: PlatformError.PlatformError) => {
   const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
   return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
@@ -40,7 +42,7 @@ export const writeFileStringAtomically = (input: {
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: `${path.basename(targetPath)}.`,
+          prefix: ATOMIC_WRITE_TEMP_PREFIX,
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );

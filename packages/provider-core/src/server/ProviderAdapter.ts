@@ -943,6 +943,7 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly driver: ProviderDriverKind;
     /** Completes when the configured provider instance owning this adapter is torn down. */
     readonly retired?: Effect.Effect<void>;
+    readonly requiresInstallationWhileRunning?: boolean;
     readonly configuredModelContextWindow?: (model: string) => number | undefined;
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<

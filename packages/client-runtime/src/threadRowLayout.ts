@@ -1,4 +1,10 @@
-const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_LINES,
+  type DefaultStoredSidebarRowLayout,
+} from "@t3tools/shared/sidebarRowLayout";
+import type { ServerSettings } from "@t3tools/contracts";
+
 export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
 
 // Ids are stored in client settings, so never rename one.
@@ -65,27 +71,7 @@ type MutableLayout = Record<SidebarRowLine, SidebarRowToken[]> & {
 };
 
 export type StoredSidebarRowLayout = Readonly<Record<string, ReadonlyArray<string>>>;
-type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
-  readonly keep?: ReadonlyArray<SidebarRowCollapsibleLine>;
-};
-
-// Stored as "id" or "id:form". Spacers may repeat; every other item appears once.
-// The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
-// it. Running subagents is new; it only shows while a thread runs some.
-const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
-  bottom: [
-    "environment:wide",
-    "spacer",
-    "terminals",
-    "subagents",
-    "pullRequest",
-    "issues",
-    "agents",
-  ],
-  hidden: ["branch:wide"],
-};
+type DefaultStoredLayout = DefaultStoredSidebarRowLayout;
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
 
@@ -110,7 +96,7 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
 
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): SidebarRowLayout {
   const placed = new Set<string>();
   let spacers = 0;
@@ -173,7 +159,7 @@ function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", 
 
 export function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ) {
   // Compared resolved, so a default written without its form ("title") equals "title:truncate".
   const stored = storedLines(layout);
@@ -187,7 +173,7 @@ export function isDefaultSidebarRowLayout(
 /** A layout equal to the default saves as `{}`, so later default changes still reach it. */
 export function storedSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): StoredSidebarRowLayout {
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
 }
@@ -323,4 +309,27 @@ export function resolveSidebarRowLines(input: {
         ? [...input.lines[line], ...foldedAgents]
         : input.lines[line];
   return { top: resolve("top"), middle: resolve("middle"), bottom: resolve("bottom") };
+}
+
+export function newestAgentSidebarRowLayout(
+  configs: Iterable<{
+    readonly settings: Pick<
+      ServerSettings,
+      "defaultSidebarRowLayout" | "defaultSidebarRowLayoutSetAt"
+    >;
+  }>,
+  localSetAt: string,
+) {
+  let newest: { layout: StoredSidebarRowLayout; setAt: string } | null = null;
+  for (const { settings } of configs) {
+    const setAt = settings.defaultSidebarRowLayoutSetAt;
+    if (setAt > (newest?.setAt ?? localSetAt)) {
+      newest = { layout: settings.defaultSidebarRowLayout, setAt };
+    }
+  }
+  return newest;
+}
+
+export function sidebarRowLayoutEditedAt(localSetAt: string, now: string): string {
+  return localSetAt > now ? localSetAt : now;
 }

@@ -260,4 +260,49 @@ describe("acpProviderOptionDescriptors", () => {
       options: [{ id: exactValue, label: "Exact" }],
     });
   });
+
+  it("keeps the active choice past the select option cap", () => {
+    const values = Array.from({ length: 80 }, (_, index) => `level-${index}`);
+    const [descriptor] = acpProviderOptionDescriptors({
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          type: "select",
+          currentValue: "level-79",
+          options: values.map((value) => ({ value, name: value })),
+        },
+      ],
+      modeState: undefined,
+    });
+
+    expect(descriptor?.type).toBe("select");
+    if (descriptor?.type !== "select") return;
+    expect(descriptor.options).toHaveLength(65);
+    expect(descriptor.currentValue).toBe("level-79");
+    expect(descriptor.options.at(-1)?.id).toBe("level-79");
+  });
+
+  it("does not choose an empty value when ACP omits its current value", () => {
+    const [descriptor] = acpProviderOptionDescriptors({
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          type: "select",
+          options: [
+            { value: "", name: "Off" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ],
+      modeState: undefined,
+    });
+
+    expect(descriptor?.type).toBe("select");
+    if (descriptor?.type !== "select") return;
+    expect(descriptor.currentValue).toBeUndefined();
+  });
 });

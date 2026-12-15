@@ -44,12 +44,14 @@ function selectChoices(
     readonly name: string;
     readonly description?: string | null | undefined;
   }>,
+  currentValue: string | undefined,
 ): ReadonlyArray<ProviderOptionChoice> {
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
   for (const candidate of candidates) {
     const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
+    if (choices.length >= MAX_OPTION_CHOICES && id !== currentValue) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
@@ -57,13 +59,29 @@ function selectChoices(
       label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
-    if (choices.length === MAX_OPTION_CHOICES) break;
+    if (
+      choices.length >= MAX_OPTION_CHOICES &&
+      (currentValue === undefined || seen.has(currentValue))
+    ) {
+      break;
+    }
   }
   return choices;
 }
 
+const cappedChoiceIds = (choices: ReadonlyArray<ProviderOptionChoice>): ReadonlyArray<string> =>
+  choices.slice(0, MAX_OPTION_CHOICES).map((choice) => choice.id);
+
+type AcpSelectConfigOption = Extract<EffectAcpSchema.SessionConfigOption, { type: "select" }>;
+type AcpSelectConfigOptionInput = Omit<AcpSelectConfigOption, "currentValue"> & {
+  readonly currentValue?: string | undefined;
+};
+
 export function acpProviderOptionDescriptors(input: {
-  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined;
+  readonly configOptions:
+    | ReadonlyArray<EffectAcpSchema.SessionConfigOption | AcpSelectConfigOptionInput>
+    | null
+    | undefined;
   readonly modeState: AcpSessionModeState | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   const descriptors: Array<ProviderOptionDescriptor> = [];
@@ -96,16 +114,17 @@ export function acpProviderOptionDescriptors(input: {
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
-    const choices = selectChoices(flattenSelectChoices(option.options));
+    const currentValue =
+      option.currentValue === undefined ? undefined : acpChoiceId(option.currentValue);
+    const choices = selectChoices(flattenSelectChoices(option.options), currentValue);
     if (choices.length === 0) {
       seen.delete(id);
       continue;
     }
     if (option.category === "mode") hasModeCategory = true;
     if (option.category === "thought_level") {
-      mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
+      mirroredModeChoiceSets.push(new Set(cappedChoiceIds(choices)));
     }
-    const currentValue = acpChoiceId(option.currentValue);
     descriptors.push({
       ...base,
       type: "select",
@@ -124,18 +143,19 @@ export function acpProviderOptionDescriptors(input: {
 
   const modeState = input.modeState;
   if (modeState !== undefined && !hasModeCategory) {
+    const currentValue = acpChoiceId(modeState.currentModeId);
     const choices = selectChoices(
       modeState.availableModes.map((mode) => ({
         value: mode.id,
         name: mode.name,
         description: mode.description,
       })),
+      currentValue,
     );
-    const currentValue = acpChoiceId(modeState.currentModeId);
     // Some agents duplicate modes in config options; show each control once.
+    const modeIds = cappedChoiceIds(choices);
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
-      (choiceIds) =>
-        choiceIds.size === choices.length && choices.every((choice) => choiceIds.has(choice.id)),
+      (choiceIds) => choiceIds.size === modeIds.length && modeIds.every((id) => choiceIds.has(id)),
     );
     if (
       choices.length > 1 &&

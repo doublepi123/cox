@@ -322,14 +322,8 @@ const subjectCache = new WeakMap<
   }
 >();
 
-function buildThreadSearchSubject(
-  thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel: string | null | undefined,
-): ThreadSearchSubject {
-  // What the user wrote, not agent wakes or task notices in the user role. A
-  // thread the user never wrote in counts from its creation; an older server
-  // omits the field, so the latest user-role message stands in.
+/** A thread search subject's recency alone, for callers that rank without searching. */
+export function threadSearchRecency(thread: ThreadSearchShell) {
   const authored = thread.latestUserAuthoredMessageAt;
   const activityAt =
     authored === undefined
@@ -350,6 +344,15 @@ function buildThreadSearchSubject(
           openedAt: localOpenedAt,
         }
       : (thread.opens ?? null);
+  return { activityAt: Number.isFinite(activityAt) ? activityAt : null, opens };
+}
+
+function buildThreadSearchSubject(
+  thread: ThreadSearchShell,
+  projectTitle: string | null | undefined,
+  environmentLabel: string | null | undefined,
+): ThreadSearchSubject {
+  const { activityAt, opens } = threadSearchRecency(thread);
   const untouchedAutomated =
     thread.latestUserMessageAt !== null &&
     thread.latestUserAuthoredMessageAt === null &&
@@ -362,7 +365,7 @@ function buildThreadSearchSubject(
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
     ...(thread.issues?.length ? { issues: thread.issues } : {}),
-    activityAt: Number.isFinite(activityAt) ? activityAt : null,
+    activityAt,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
     ...(thread.settledOverride === "settled" ? { settled: true } : {}),

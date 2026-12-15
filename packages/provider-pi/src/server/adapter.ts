@@ -2775,7 +2775,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         yield* secretInputs.closeAll();
         yield* cancelPendingPrompts(completedAt);
         for (const messageId of turn.unreadSteers.splice(0)) {
-          yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
+          yield* emitSteerStatus(
+            turn,
+            messageId,
+            interrupted || closed ? "cancelled" : "completed",
+          );
         }
         const treeRefs =
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();

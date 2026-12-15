@@ -1,10 +1,13 @@
 // One OpenCode 2 process serves all directories; share it across instance threads.
 import type { OpenCodeClient } from "@opencode/client/effect";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Redacted from "effect/Redacted";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -46,6 +49,8 @@ const generatePassword = Effect.gen(function* () {
   return Redacted.make(Base64Url.encode(bytes), { label: "OPENCODE_PASSWORD" });
 });
 
+const decodeInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
+
 /** OPENCODE_PASSWORD overrides OPENCODE_SERVER_PASSWORD; drop the inherited 1.x variable. */
 export const serverEnvironment = (
   environment: NodeJS.ProcessEnv,
@@ -55,18 +60,16 @@ export const serverEnvironment = (
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...rest } = environment;
   const env: NodeJS.ProcessEnv = { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
   if (disableBackgroundCompaction) {
-    try {
-      const config: unknown = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");
-      if (
-        P.isReadonlyObject(config) &&
-        (config.compaction === undefined || P.isReadonlyObject(config.compaction))
-      ) {
-        env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-          ...config,
-          compaction: { ...config.compaction, background: false },
-        });
-      }
-    } catch {}
+    const config = Option.getOrUndefined(decodeInlineConfig(env.OPENCODE_CONFIG_CONTENT ?? "{}"));
+    if (
+      P.isReadonlyObject(config) &&
+      (config.compaction === undefined || P.isReadonlyObject(config.compaction))
+    ) {
+      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+        ...config,
+        compaction: { ...config.compaction, background: false },
+      });
+    }
   }
   return env;
 };

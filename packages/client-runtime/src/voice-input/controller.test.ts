@@ -76,6 +76,11 @@ function createHarness(
 
 describe("resolveTranscriptCommit", () => {
   it.each([
+    ["नमस्ते", 6, "दुनिया", "auto", "नमस्ते दुनिया"],
+    ["बात।", 4, "फिर", "auto", "बात। फिर"],
+    ["مرحبا", 5, "بك", "auto", "مرحبا بك"],
+    ["“Hello”", 7, "again", "auto", "“Hello” again"],
+    ["«test»", 0, "avant", "auto", "avant «test»"],
     ["café", 4, "fermé", "auto", "café fermé"],
     ["Nghe\u0323\u0302", 6, "An", "auto", "Nghe\u0323\u0302 An"],
     ["école", 0, "une", "auto", "une école"],

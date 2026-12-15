@@ -41,6 +41,15 @@ const decodeModelService = Schema.decodeSync(ModelServiceConfig);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
+it("replaces the sidebar row layout whole, so an empty one restores the stock layout", () => {
+  const custom = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    defaultSidebarRowLayout: { top: ["title"], keep: ["middle"] },
+  });
+  expect(
+    applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
+  ).toEqual({});
+});
+
 describe("bound text generation defaults", () => {
   const serviceId = ModelServiceId.make("text-models");
   const instanceId = ProviderInstanceId.make("codex");

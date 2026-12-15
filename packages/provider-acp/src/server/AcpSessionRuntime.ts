@@ -135,7 +135,9 @@ export interface AcpSessionRuntimeOptions {
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
   readonly extraRoots?: ReadonlyArray<string>;
-  readonly sessionMeta?: NonNullable<EffectAcpSchema.NewSessionRequest["_meta"]>;
+  readonly sessionMeta?:
+    | NonNullable<EffectAcpSchema.NewSessionRequest["_meta"]>
+    | ((result: EffectAcpSchema.InitializeResponse) => EffectAcpSchema.NewSessionRequest["_meta"]);
   readonly transformStdout?: EffectAcpClient.AcpClientOptions["transformStdout"];
   readonly transformSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -2215,7 +2217,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
 
-  const metadata = options.sessionMeta === undefined ? {} : { _meta: options.sessionMeta };
+  const sessionMetadata = (result: EffectAcpSchema.InitializeResponse) => {
+    const meta =
+      typeof options.sessionMeta === "function" ? options.sessionMeta(result) : options.sessionMeta;
+    return meta === undefined ? {} : { _meta: meta };
+  };
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
@@ -2289,7 +2295,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            ...metadata,
+            ...sessionMetadata(initializeResult),
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
@@ -2298,7 +2304,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            ...metadata,
+            ...sessionMetadata(initializeResult),
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
           sessionSetupResult = yield* runLoggedRequest(
@@ -2318,7 +2324,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           cwd: options.cwd,
           mcpServers: sessionMcpServers(initializeResult),
           ...additionalDirectories,
-          ...metadata,
+          ...sessionMetadata(initializeResult),
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
           "session/new",
@@ -2548,7 +2554,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           const requestPayload = {
             cwd: options.cwd,
             ...additionalDirectories,
-            ...metadata,
+            ...sessionMetadata(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.NewSessionRequest;
           return runLoggedRequest(
@@ -2566,7 +2572,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...metadata,
+            ...sessionMetadata(started.initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
         }),
@@ -2579,7 +2585,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...metadata,
+            ...sessionMetadata(started.initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
           return runLoggedRequest(
             "session/resume",
@@ -2596,7 +2602,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...metadata,
+            ...sessionMetadata(started.initializeResult),
           } satisfies EffectAcpSchema.ForkSessionRequest;
           return runLoggedRequest(
             "session/fork",

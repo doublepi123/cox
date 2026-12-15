@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -508,18 +509,13 @@ it.layer(driverLayer, { excludeTestServices: true })("ACP index and live models"
         yield* instance.snapshot.refresh;
         yield* Deferred.await(resolveGate.entered);
 
-        const optionsOnlyLive = normalizeAcpRegistryLiveConfiguration(
-          [],
-          undefined,
-          {
-            currentModelId: "probed-c",
-            availableModels: [
-              { modelId: "old-a", name: "old-a" },
-              { modelId: "probed-c", name: "probed-c" },
-            ],
-          },
-          { includeCatalog: false },
-        );
+        const optionsOnlyLive = normalizeAcpRegistryLiveConfiguration([], undefined, {
+          currentModelId: "probed-c",
+          availableModels: [
+            { modelId: "old-a", name: "old-a" },
+            { modelId: "probed-c", name: "probed-c" },
+          ],
+        });
         yield* coordinator.publishLiveConfiguration(instanceId, optionsOnlyLive);
 
         const reconciled = yield* waitForModels(["old-a", "probed-c"]);

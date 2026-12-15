@@ -5,9 +5,18 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { filterSharedServerPatch } from "./sharedSettings.ts";
+import { filterSharedServerPatch, splitSharedServerPatch } from "./sharedSettings.ts";
 
 describe("filterSharedServerPatch", () => {
+  it("keeps the text model on the selected environment", () => {
+    const textGenerationModelSelection = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
+    expect(
+      splitSharedServerPatch({ textGenerationModelSelection, sidebarAutoSettleAfterDays: 7 }),
+    ).toEqual({
+      localPatch: { textGenerationModelSelection },
+      sharedPatch: { sidebarAutoSettleAfterDays: 7 },
+    });
+  });
   it("holds the restart preference until the target's config loads", () => {
     const patch = { continueThreadsAfterServerUpdate: true, sidebarAutoSettleAfterDays: 7 };
     expect(filterSharedServerPatch(patch, undefined)).toEqual({ sidebarAutoSettleAfterDays: 7 });

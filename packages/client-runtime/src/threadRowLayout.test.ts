@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   insertSidebarRowSpacer,
+  newestAgentSidebarRowLayout,
+  sidebarRowLayoutEditedAt,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
@@ -162,4 +164,22 @@ describe("item forms", () => {
     expect(stored.bottom?.[0]).toBe("environment:compact");
     expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
   });
+});
+
+it("selects the newest environment layout only when newer than a local edit", () => {
+  const config = (setAt: string) => ({
+    settings: { defaultSidebarRowLayout: { top: [setAt] }, defaultSidebarRowLayoutSetAt: setAt },
+  });
+  const configs = ["2026-11-27", "2026-11-29", "2026-11-28"].map(config);
+  expect(newestAgentSidebarRowLayout(configs, "")).toEqual({
+    layout: { top: ["2026-11-29"] },
+    setAt: "2026-11-29",
+  });
+  expect(newestAgentSidebarRowLayout(configs, "2026-11-29")).toBeNull();
+  expect(newestAgentSidebarRowLayout([config("")], "")).toBeNull();
+});
+
+it("keeps the local timestamp ahead when the server clock is behind", () => {
+  expect(sidebarRowLayoutEditedAt("2026-11-29", "2026-11-28")).toBe("2026-11-29");
+  expect(sidebarRowLayoutEditedAt("2026-11-28", "2026-11-29")).toBe("2026-11-29");
 });

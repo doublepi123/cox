@@ -19,8 +19,9 @@ import {
   extractMarkdownLinkHrefs,
   extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
-  resolveMarkdownFileLinkTarget,
+  resolveMarkdownFileLink,
 } from "./markdownLinks.ts";
+import { isWindowsDrivePath } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -142,6 +143,7 @@ interface TextTree {
     readonly src?: unknown;
     readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataBareDrivePath?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
 }
@@ -150,7 +152,7 @@ interface TextTree {
 // file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
 // or line-whitespace trimming.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★\p{Sc}]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
@@ -183,6 +185,8 @@ function markdownThreadFindText(
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   lineBreaks = false,
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
   if (fast !== null) return fast;
@@ -196,9 +200,13 @@ function markdownThreadFindText(
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
       (href) => encodeMarkdownLinkBoundaryWhitespace(href, true),
     ),
-    ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
+    ...extractInlineCodeSpans(markdown).flatMap((span) =>
+      windowsDrivePaths === false && isWindowsDrivePath(span)
+        ? []
+        : (inlineCodeFilePathCandidate(span) ?? []),
+    ),
   ].flatMap((href) => {
-    const target = resolveMarkdownFileLinkTarget(href, cwd);
+    const target = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory)?.targetPath;
     return target ? [splitFilePathPosition(target).path] : [];
   });
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
@@ -255,8 +263,17 @@ function markdownThreadFindText(
       ) {
         candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      const target = candidate ? resolveMarkdownFileLinkTarget(candidate, cwd) : null;
-      if (target) {
+      const target = candidate
+        ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory)?.targetPath
+        : null;
+      if (
+        target &&
+        !(
+          windowsDrivePaths === false &&
+          isWindowsDrivePath(target) &&
+          (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined)
+        )
+      ) {
         const label = labelText(node);
         if (node.tagName === "a" && candidate && !isMarkdownFileLinkLabel(label, candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
@@ -339,10 +356,23 @@ function markdownThreadFindText(
 }
 
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */
-export function searchablePlanSegments(markdown: string, cwd?: string): readonly string[] {
+export function searchablePlanSegments(
+  markdown: string,
+  cwd?: string,
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
+): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
-    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), false, cwd, []),
+    ...markdownThreadFindText(
+      stripDisplayedPlanMarkdown(markdown),
+      false,
+      cwd,
+      [],
+      false,
+      windowsDrivePaths,
+      homeDirectory,
+    ),
   ];
 }
 
@@ -350,12 +380,14 @@ export function searchableMessageSegments(
   message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context">,
   cwd?: string,
   skills: readonly InlineSkill[] = [],
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, true, cwd, skills);
+    return markdownThreadFindText(text, true, cwd, skills, false, windowsDrivePaths, homeDirectory);
   }
   if (message.role !== "assistant") return null;
   const text =
@@ -366,5 +398,7 @@ export function searchableMessageSegments(
     cwd,
     skills,
     shouldPreserveAssistantLineBreaks(message.text),
+    windowsDrivePaths,
+    homeDirectory,
   );
 }

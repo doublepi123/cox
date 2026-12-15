@@ -198,7 +198,6 @@ export function normalizeAcpRegistryLiveConfiguration(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   modeState?: Parameters<typeof acpProviderOptionDescriptors>[0]["modeState"],
   modelState?: EffectAcpSchema.SessionModelState | null,
-  options?: { readonly includeCatalog?: boolean },
 ): AcpRegistryLiveConfiguration {
   const modelOption = findModelConfigOption(configOptions);
   const currentModelId =
@@ -229,14 +228,13 @@ export function normalizeAcpRegistryLiveConfiguration(
   const modelOptionIds = descriptors
     .filter((descriptor) => modelScopedIds.has(descriptor.id))
     .map((descriptor) => descriptor.id);
-  const includeCatalog = options?.includeCatalog !== false;
   return {
-    models: includeCatalog ? models : [],
+    models,
     currentModelId: models.some((model) => model.id === boundedCurrentModelId)
       ? boundedCurrentModelId
       : null,
     configOptions: descriptors,
-    modelsFromModelSelect: includeCatalog && modelOption !== undefined,
+    modelsFromModelSelect: modelOption !== undefined,
     ...(modelOptionIds.length > 0 ? { modelOptionIds } : {}),
   };
 }
