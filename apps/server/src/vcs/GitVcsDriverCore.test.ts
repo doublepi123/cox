@@ -4741,7 +4741,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 sourceKind: "working-tree",
                 path: filePath,
                 previousPath: null,
-                ...(stat?.changeType ? { changeType: stat.changeType } : {}),
               },
             });
             return {
