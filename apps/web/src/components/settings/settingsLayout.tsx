@@ -10,7 +10,13 @@ import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/envi
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+  useId,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -356,6 +362,7 @@ export function SettingsRow({
 }) {
   const { t } = useTranslation();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -406,10 +413,10 @@ export function SettingsRow({
           scopedKeys,
         )
       : null;
-  const unavailable =
-    serverScoped &&
-    (!canWriteSettings ||
-      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
+  const settingsReachable = context
+    ? context.connectedEnvironments.length > 0
+    : primarySettingsAvailable;
+  const unavailable = serverScoped && (!canWriteSettings || !settingsReachable);
   const inheritedFrom =
     source === "environment" && context?.scope.environmentIds.length === 1
       ? (context.environments.find(
@@ -438,7 +445,11 @@ export function SettingsRow({
       render={
         <span
           tabIndex={0}
-          className="flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto"
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={titleId}
+          aria-description={message}
+          className="flex w-full cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto"
         />
       }
       side="top"
@@ -455,18 +466,18 @@ export function SettingsRow({
   const renderedControl =
     unavailable && control
       ? inertControl(
-          !canWriteSettings
-            ? t("This connection lacks permission to change settings on {environment}.", {
+          !settingsReachable
+            ? context && (context.environments.length > 0 || primarySettingsAvailable)
+              ? t("Reconnect the selected environment to change this setting.")
+              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+            : t("This connection lacks permission to change settings on {environment}.", {
                 environment: context
                   ? context.connectedEnvironments
                       .filter((target) => !writableIds.has(target.environmentId))
                       .map((target) => target.label)
                       .join(", ") || "the selected environment"
                   : (primaryEnvironment?.label ?? "the primary environment"),
-              })
-            : context
-              ? t("Reconnect the selected environment to change this setting.")
-              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
+              }),
         )
       : environmentWide && control
         ? inertControl(t("Environment-wide setting. Select an environment to change it."))
@@ -530,7 +541,10 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
+            <h3
+              id={titleId}
+              className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground"
+            >
               {typeof title === "string" ? t(title) : title}
             </h3>
             {renderedInheritance ? (
