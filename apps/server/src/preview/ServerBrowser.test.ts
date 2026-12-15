@@ -3047,9 +3047,8 @@ it.live("a recording reports an encoder crash instead of a raw Playwright error"
       encoderPageOverride = encoder;
       const { broker, tabId } = yield* ready;
       yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
-      const cdp = yield* Effect.promise(() => encoderContext.newCDPSession(encoder));
       const crashed = encoder.waitForEvent("crash", { timeout: 15_000 });
-      void cdp.send("Page.crash").catch(() => undefined);
+      void encoder.goto("chrome://kill").catch(() => undefined);
       yield* Effect.promise(() => crashed);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
