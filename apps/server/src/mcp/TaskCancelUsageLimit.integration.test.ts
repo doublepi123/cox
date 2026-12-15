@@ -308,12 +308,7 @@ it.effect.each([
           });
 
           const now = yield* DateTime.now;
-          const childFailed = yield* watch(
-            (event) =>
-              event.type === "run.updated" &&
-              event.payload.id === child.turn.runId &&
-              event.payload.status === "failed",
-          );
+          const afterSequence = yield* orchestrator.getThreadEventSequence(childThreadId);
           const hitLimit = Effect.forEach(
             [
               {
@@ -349,7 +344,22 @@ it.effect.each([
           } else {
             yield* hitLimit;
           }
-          yield* Fiber.join(childFailed);
+          yield* orchestrator
+            .streamStoredEventsFrom({
+              threadId: childThreadId,
+              afterSequence,
+              eventType: "run.updated",
+            })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === child.turn.runId &&
+                  event.payload.status === "failed",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
           yield* worker.drain();
 
           // The sweep runs every few seconds, so it arms the child before a parent reacts.
