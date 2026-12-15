@@ -78,7 +78,7 @@ const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
 
 const SCHEME_URL_PATTERN = new RegExp(
-  String.raw`(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
+  String.raw`(?<![A-Za-z\d_+.\\/-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
   "gu",
 );
 const SCP_REMOTE_PATTERN = new RegExp(String.raw`(?<![\w.@-])[\w.-]+@[\w.-]+:${LINK_CHAR}+`, "gu");
