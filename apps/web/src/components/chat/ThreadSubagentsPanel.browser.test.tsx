@@ -1,3 +1,4 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -368,6 +369,15 @@ it("stops the native elapsed clock at completion and never ticks retained termin
   using _language = languageScope();
   using _timers = fakeTimers();
   vi.setSystemTime(new Date("2026-11-01T00:00:05Z"));
+  const subscribe = secondTick.subscribe;
+  const unsubscribe = vi.fn<() => void>();
+  using subscriptions = vi.spyOn(secondTick, "subscribe").mockImplementation((listener) => {
+    const dispose = subscribe(listener);
+    return () => {
+      dispose();
+      unsubscribe();
+    };
+  });
   state.subagents = [nativeAgent()];
   await using screen = await render(
     <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
@@ -381,13 +391,15 @@ it("stops the native elapsed clock at completion and never ticks retained termin
   await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByLabelText("Elapsed: 7s").element().textContent).toBe("7s");
-  expect(vi.getTimerCount()).toBe(0);
+  expect(subscriptions).toHaveBeenCalledTimes(1);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
 
   state.subagents = [nativeAgent({ status: "failed", completedAt: null })];
   await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.container.querySelector('[aria-label^="Elapsed:"]')).toBeNull();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(subscriptions).toHaveBeenCalledTimes(1);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
 it("opens a child in the panel when that is the preferred target", async () => {
