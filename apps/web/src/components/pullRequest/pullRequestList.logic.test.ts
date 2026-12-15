@@ -231,6 +231,20 @@ describe("matchesPullRequestFilters", () => {
       rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
     ).toEqual(kept);
   });
+
+  it("matches included and excluded labels case-insensitively", () => {
+    const label = (name: string) => ({ name, color: null });
+    const rows = [
+      entry({ number: 1, labels: [label("Bug")] }),
+      entry({ number: 2 }),
+      entry({ number: 3, labels: [label(" docs ")] }),
+    ];
+    const kept = (filters: Parameters<typeof matchesPullRequestFilters>[1]) =>
+      rows.filter((row) => matchesPullRequestFilters(row, filters)).map((row) => row.number);
+    expect(kept({ labels: [["bug", "DOCS"]] })).toEqual([1, 3]);
+    expect(kept({ excludedLabels: ["BUG"] })).toEqual([2, 3]);
+    expect(kept({})).toEqual([1, 2, 3]);
+  });
 });
 
 describe("ranking what a search found", () => {

@@ -336,8 +336,11 @@ export function matchesPullRequestFilters(
   filters: PullRequestListFilters,
   viewer?: string | null,
 ): boolean {
-  const labels = entry.labels.map((label) => label.name.trim().toLowerCase());
-  const holds = (label: string) => labels.includes(label.trim().toLowerCase());
+  let labels: ReadonlyArray<string> | undefined;
+  const holds = (label: string) => {
+    labels ??= entry.labels.map((entryLabel) => entryLabel.name.trim().toLowerCase());
+    return labels.includes(label.trim().toLowerCase());
+  };
   return (
     (filters.draft === undefined || entry.isDraft === (filters.draft === "only")) &&
     (filters.review === undefined ||
