@@ -26,13 +26,18 @@ function scanThreadSearchOccurrences(
   if (text.length === 0 || query.length === 0) return 0;
 
   const foldedText = foldThreadSearchCase(text);
-  const foldedQuery = foldThreadSearchCase(query);
+  // An accent stored as its own mark after the letter (NFD) looks the same, so match both forms.
+  const forms = [
+    ...new Set([query, query.normalize("NFC"), query.normalize("NFD")].map(foldThreadSearchCase)),
+  ];
+  const foldedQuery = forms[0]!;
   const words = foldedQuery.split(/\s+/);
-  if (words.length > 1) {
+  if (words.length > 1 || forms.length > 1) {
     let count = 0;
     // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
     const anchor = words[0] === "" ? "(?<!\\s)" : "";
-    const pattern = new RegExp(anchor + words.map(escapeRegExp).join("\\s+"), "g");
+    const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
+    const pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "g");
     for (const match of foldedText.matchAll(pattern)) {
       if (match[0].length === 0) continue;
       offsets?.push(match.index);
