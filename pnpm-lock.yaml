@@ -1760,6 +1760,9 @@ importers:
       hast-util-to-html:
         specifier: ^9.0.5
         version: 9.0.6
+      koffi:
+        specifier: 3.3.6
+        version: 3.3.6
       micromark-util-types:
         specifier: 'catalog:'
         version: 2.0.2
