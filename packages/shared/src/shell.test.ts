@@ -74,6 +74,17 @@ describe("buildEnvironmentCaptureCommand", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("skips printenv for unset names except digit-led ones", () => {
+    const command = buildEnvironmentCaptureCommand("/bin/bash", ["COX_NAME", "1COX"]);
+    expect(command).toContain(
+      '! \\test -R COX_NAME 2>/dev/null && \\test -z "${COX_NAME+x}" || printenv COX_NAME',
+    );
+    expect(command).not.toContain("${1COX+x}");
+    expect(buildEnvironmentCaptureCommand("/usr/bin/fish", ["COX_NAME"])).toContain(
+      "not set -q COX_NAME; or printenv COX_NAME",
+    );
+  });
 });
 
 describe("readEnvironmentFromLoginShell", () => {
@@ -160,6 +171,25 @@ describe("readEnvironmentFromLoginShell", () => {
         ).toEqual({ PATH: "/nonexistent-cox-bin", COX_TEST_CAPTURE: "value with spaces" });
       } finally {
         NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(NodeFS.existsSync("/bin/bash"))(
+    "captures empty, set and unset names alike in bash and dash",
+    () => {
+      for (const shell of ["/bin/bash", "/bin/dash"].filter((path) => NodeFS.existsSync(path))) {
+        expect(
+          readEnvironmentFromLoginShell(
+            shell,
+            ["PATH", "COX_TEST_EMPTY", "COX_TEST_SET", "COX_TEST_MISSING"],
+            (file, [, command = ""], options) =>
+              NodeChildProcess.execFileSync(file, ["-c", command], {
+                ...options,
+                env: { PATH: "/usr/bin:/bin", COX_TEST_EMPTY: "", COX_TEST_SET: "a b" },
+              }),
+          ),
+        ).toEqual({ PATH: "/usr/bin:/bin", COX_TEST_SET: "a b" });
       }
     },
   );
