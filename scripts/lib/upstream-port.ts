@@ -9,6 +9,7 @@ export const DISPOSITIONS = [
   "excluded",
   "deferred",
   "pending-verification",
+  "verified-automated",
 ] as const;
 export type Disposition = (typeof DISPOSITIONS)[number];
 

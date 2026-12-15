@@ -157,6 +157,18 @@ describe("upstream port tooling", () => {
     expect(missing.ok).toBe(false);
     expect(missing.problems[0]).toContain("is not a range in this repository");
 
+    repo.write(
+      "ledgers/one.tsv",
+      `${header}${repo.web}\tported\tfix(web): two (#1)\n${repo.nitro}\tpending-verification\tfix(mobile): nitro (#2)\n`,
+    );
+    repo.write(
+      "ledgers/two.tsv",
+      `${header}${repo.shared}\tequivalent\tfix(shared): s2 (#3)\n${repo.nitro}\tverified-automated\tfix(mobile): nitro (#2)\n`,
+    );
+    const automated = verifySyncRecord(repo.root, repo.root, record);
+    expect(automated.problems).toEqual([]);
+    expect(automated.open).toEqual([]);
+
     repo.write("ledgers/two.tsv", `${header}${repo.nitro}\texcluded\tfix(mobile): nitro (#2)\n`);
     const gap = verifySyncRecord(repo.root, repo.root, record);
     expect(gap.problems).toEqual([`two: ${repo.shared} has no disposition.`]);
@@ -188,6 +200,7 @@ describe("upstream port tooling", () => {
     expect(normalizeDisposition("ported_with_verified_exclusions")).toBe("adapted");
     expect(normalizeDisposition("excluded_verified")).toBe("excluded");
     expect(normalizeDisposition("Ported")).toBe("ported");
+    expect(normalizeDisposition("verified-automated")).toBe("verified-automated");
     expect(normalizeDisposition("partly ported")).toBeUndefined();
   });
 });

@@ -72,6 +72,9 @@ Every commit in the range gets exactly one decision for its final behavior acros
 | `excluded`             | Not taken; the rationale names the absent Cox path, the AGENTS.md scope rule or a prior decision           | no   |
 | `deferred`             | Worth taking but postponed; carried into the next round                                                    | yes  |
 | `pending-verification` | Implemented, but a required native or platform check has not run; stays open until it runs                 | yes  |
+| `verified-automated`   | Closes a `pending-verification` item on automated tests alone, by the user's decision; see below           | no   |
+
+`verified-automated` is only for a carried `pending-verification` row whose native or platform check the user has decided to waive. The rationale names the automated test that covers the behavior (or says plainly that no test asserts it), states that no native check ran, and gives the residual risk in one line. It is never used for a commit of the round's own range; a commit that cannot be checked natively stays `pending-verification`. The [December 15 r2](upstream-audit-2026-12-15-r2/README.md) round introduced it for the four November 20 items.
 
 Earlier ledgers used other words. `verify` reads the ledger values below through this mapping, case-insensitively:
 
@@ -203,4 +206,4 @@ Carried open items get rows too, with their final decision. Values must not cont
 }
 ```
 
-The chain starts at the [November 20 fork audit](upstream-audit-2026-11-20/README.md), which dispositioned all 3,911 commits from the fork point `79f1fadfc602` to `d26066000d31` and supersedes the earlier November rounds as the base. Its one deferred commit and four implemented-but-unverified commits have not been revisited by a later ledger, so they are the current open items.
+The chain starts at the [November 20 fork audit](upstream-audit-2026-11-20/README.md), which dispositioned all 3,911 commits from the fork point `79f1fadfc602` to `d26066000d31` and supersedes the earlier November rounds as the base. Its one deferred commit and four implemented-but-unverified commits stayed open until the [December 15 r2](upstream-audit-2026-12-15-r2/README.md) round carried and closed them.
