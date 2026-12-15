@@ -372,6 +372,28 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it("shows no date for a folder the archive only implies through its members", async () => {
+    const bytes = await new JSZip()
+      .file("docs/notes.txt", "hello", {
+        createFolders: false,
+        date: new Date(2024, 2, 1, 12),
+      })
+      .generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="dates.zip" kind="archive" />);
+      const docs = screen.getByRole("button", { name: "docs" });
+      await expect.element(docs).toBeVisible();
+      expect(docs.element().closest("tr")!.lastElementChild!.textContent).toBe("-");
+      await userEvent.click(docs);
+      const notes = screen.getByRole("button", { name: "notes.txt" });
+      await expect.element(notes).toBeVisible();
+      expect(notes.element().closest("tr")!.lastElementChild!.textContent).not.toBe("-");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
   it("lists the payload of a gzip file named ..gz", async () => {
     const gzip = new Blob(["sample\n"]).stream().pipeThrough(new CompressionStream("gzip"));
     const src = URL.createObjectURL(await new Response(gzip).blob());
@@ -1054,9 +1076,10 @@ it("formats archive and SQLite counts and dates in the app language, not the bro
   using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
   const zip = new JSZip();
   const date = new Date("2026-11-25T12:00:00Z");
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < 999; i++) {
     zip.file(`items/f-${i}.txt`, "", { createFolders: false, date });
   }
+  zip.file("readme.txt", "", { date });
   const archiveSrc = URL.createObjectURL(
     new Blob([await zip.generateAsync({ type: "arraybuffer", compression: "STORE" })]),
   );
