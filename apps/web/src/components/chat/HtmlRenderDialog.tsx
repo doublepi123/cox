@@ -3,6 +3,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { textDirection } from "~/textDirection";
+
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -53,7 +55,9 @@ export function HtmlRenderDialog(props: {
             </div>
           </div>
           <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
-            <span className="truncate">{props.title}</span>
+            <span className="truncate" dir={textDirection(props.title)}>
+              {props.title}
+            </span>
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 aria-label={t("Zoom out")}
