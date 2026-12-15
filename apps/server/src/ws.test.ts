@@ -1359,10 +1359,8 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       text: "",
       textOmitted: true,
     });
-    assert.lengthOf(
-      stringify.mock.calls.filter(([value]) => value?.kind === "event"),
-      live.length,
-    );
+    // The live budget estimates each shared item's size without JSON.stringify.
+    assert.isEmpty(stringify.mock.calls.filter(([value]) => value?.kind === "event"));
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
