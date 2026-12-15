@@ -2568,6 +2568,27 @@ describe("MessagesTimeline attachments", () => {
     },
   );
 
+  it("reads a right-to-left annotation page title and comment in order", async () => {
+    const rtl = {
+      ...annotation,
+      pageTitle: "صفحة الإعدادات الرئيسية",
+      comment: "اترك مساحة أكبر بجانب الشريط الجانبي",
+    };
+    await using screen = await renderTimeline([
+      message(`Review this sidebar\n\n${formatComposerContextReference(rtl)}`, {
+        context: { version: 1, records: [rtl] },
+      }),
+    ]);
+    await click(screen.button(/^Preview annotation,/));
+    const dialog = page.getByRole("dialog");
+    await expect
+      .element(dialog.getByText(rtl.pageTitle, { exact: true }))
+      .toHaveAttribute("dir", "rtl");
+    await expect
+      .element(dialog.getByText(rtl.comment, { exact: true }))
+      .toHaveAttribute("dir", "rtl");
+  });
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {
