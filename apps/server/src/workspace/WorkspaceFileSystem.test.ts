@@ -157,6 +157,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ["run-env-grouped-unset", "#!/usr/bin/env -S -iu PYTHONPATH node\n"],
           ["run-env-argv0", "#!/usr/bin/env -a example node\n"],
           ["run-env-long-argv0", "#!/usr/bin/env --argv0 example node\n"],
+          ["run-env-absolute", "#!/usr/bin/env /opt/python-tools/bin/node\n"],
         ] as const;
         for (const [name, contents] of envOptionScripts) {
           yield* writeTextFile(cwd, name, contents);
