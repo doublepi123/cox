@@ -98,6 +98,33 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
 
+it("keeps a right-to-left commit message's opening words", async () => {
+  const message = "إصلاح عرض العنوان في القائمة";
+  await using screen = await render(
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={{
+          ...detail,
+          commits: [
+            {
+              oid: "a".repeat(40),
+              messageHeadline: message,
+              committedDate: "2026-09-01T00:00:00Z",
+            },
+          ],
+        }}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText(message, { exact: true })).toHaveAttribute("dir", "rtl");
+});
+
 it.each([undefined, "pullrequestreview-1", "issuecomment-2"])(
   "preserves accessible headings and highlights the link target (%s)",
   async (anchor) => {
