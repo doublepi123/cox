@@ -1,0 +1,4 @@
+cox_sha	subject	files
+e98bf4fa5a78011b16f433faab6f611d0a2ccf91	feat(runtime): update thread projections, provider sessions and shared settings	82
+fb2624abea373169777fc089085851f3d9f22d69	feat(server): coordinate provider updates, scheduled worktrees and thread recovery	104
+45dcffd3cacf797d1053bb86bebb7ec5476f1038	feat(web): switch recent threads and improve composer, files and sidebar controls	135
