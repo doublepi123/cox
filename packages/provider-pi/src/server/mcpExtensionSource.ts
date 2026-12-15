@@ -2,6 +2,7 @@
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
@@ -109,6 +110,7 @@ const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)}
 const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
 const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
+const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationSections(false).join("\n\n"))};
 const BRIDGE_INSTRUCTIONS = "Every Cox tool named in these instructions maps only to mcp__cox__<name>. Use full names such as mcp__cox__orchestrator_capabilities, mcp__cox__delegate_task, and mcp__cox__task_status, never a same-named native tool. mcp__cox__delegate_task takes the work in task, not prompt. Discover optional tools with tool_search using their full mcp__cox__ names (source: extension, not mcp); if search is unavailable, use the declared full names. Prefer an available native subagent extension; Pi without one uses Cox delegation. Never invent native task or silently switch delegation tools after an error, exclusion, or denial.";
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
@@ -685,7 +687,9 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
   const installGuidance = (reconcile?: (ctx: ExtensionContext) => Promise<void>) => {
     pi.on("before_agent_start", async (event, ctx) => {
       await reconcile?.(ctx);
-      const baseOrchestration = options?.orchestrationInstructions ?? ORCHESTRATION_INSTRUCTIONS;
+      const baseOrchestration =
+        options?.orchestrationInstructions ??
+        (pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS);
       const withBrowser = env(BROWSER_TOOLS_ENV) === "1" && !baseOrchestration.includes(BROWSER_INSTRUCTIONS) ? baseOrchestration + "\\n\\n" + BROWSER_INSTRUCTIONS : baseOrchestration;
       const instructions = withBrowser + "\\n\\n" + (options?.bridgeInstructions ?? BRIDGE_INSTRUCTIONS);
       const sections = event.systemPromptOptions?.sections;

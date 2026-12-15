@@ -14,7 +14,10 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { OMO_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 
 type RequestHook = (
   event: { payload: unknown },
@@ -94,6 +97,21 @@ describe("Pi orchestration prompt section", () => {
     assert.notInclude(sections.cox_orchestration!, "Pi without one uses Cox delegation");
     const forced = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
     assert.include(forced!.systemPrompt, "report its original error");
+  });
+  it("routes delegation according to the active Pi tools on each turn", async () => {
+    const bridge = await loadMcpBridge();
+    const sections: Record<string, string> = {};
+    const start = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+    assert.isUndefined(await start());
+    assert.include(sections.cox_orchestration!, t3CodeOrchestrationSections(false)[0]!);
+
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await start();
+    assert.include(sections.cox_orchestration!, t3CodeOrchestrationSections(true)[0]!);
   });
   it("appends native runtime guidance when its full prompt replacement bypasses section rendering", async () => {
     const bridge = await loadMcpBridge({
