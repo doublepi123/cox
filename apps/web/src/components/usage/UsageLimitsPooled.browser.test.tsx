@@ -8,6 +8,7 @@ import { CHATGPT_USAGE_URL, CURSOR_USAGE_URL } from "@t3tools/shared/usageLimits
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -168,6 +169,38 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
     await expect
       .element(screen.getByRole("button", { name: "Manage usage" }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("UsageLimitsPooled account popover", () => {
+  it("reads each detail as its own term and value", async () => {
+    const provider: ServerProvider = {
+      ...managedChatGpt("codex_work", "Codex Work"),
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 42 }],
+      },
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: { providers: [provider] },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+
+    await screen
+      .getByRole("button", { name: /58% left/ })
+      .first()
+      .click();
+    await expect.element(page.getByRole("term").filter({ hasText: "Left" })).toBeVisible();
+    await expect.element(page.getByRole("definition").filter({ hasText: "58%" })).toBeVisible();
   });
 });
 
