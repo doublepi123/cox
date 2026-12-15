@@ -27,13 +27,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   approval: PendingApproval;
 }) {
   const { t: translateUi } = useTranslation();
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
+    use(TimelineRowCtx);
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   const canRespond = approval.responseCapability === "live";
   const actions = onRespondToApproval ? (
     <ComposerPendingApprovalActions
       presentation={coarsePointer ? "touch" : "inline"}
+      environmentId={activeThreadEnvironmentId}
       requestId={approval.requestId}
       disabled={!canOperateThread}
       isResponding={respondingRequestIds.includes(approval.requestId)}

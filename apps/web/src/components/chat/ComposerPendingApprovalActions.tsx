@@ -1,6 +1,8 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type TranslationKey, useTranslation } from "../../i18n";
 import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
   type RuntimeRequestId,
@@ -15,9 +17,11 @@ import {
   triggerMobileHapticSelection,
   useIsCompactPhoneViewport,
 } from "../../mobile/mobileShellBridge";
+import { useEnvironmentScope } from "../../state/session";
 
 interface ComposerPendingApprovalActionsProps {
   presentation?: "composer" | "inline" | "touch";
+  environmentId: EnvironmentId;
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -50,6 +54,7 @@ const LOCALIZED_APPROVAL_OPTION_LABELS: ReadonlySet<string> = new Set<Translatio
 
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
   presentation = "composer",
+  environmentId,
   requestId,
   isResponding,
   canRespond,
@@ -59,13 +64,17 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
 }: ComposerPendingApprovalActionsProps) {
   const { t } = useTranslation();
   const compactPhone = useIsCompactPhoneViewport();
+  const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const optionLabel = (label: string) =>
     LOCALIZED_APPROVAL_OPTION_LABELS.has(label) ? t(label) : label;
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
   const moreOptions = options.filter(
-    (option) => option.decision !== "decline" && option.decision !== "accept",
+    (option) =>
+      option.decision !== "decline" &&
+      option.decision !== "accept" &&
+      (option.scope !== "project" || canRememberApproval),
   );
   const respond = (decision: ProviderApprovalDecision) => {
     if (disabled || isResponding || !canRespond) return;
@@ -153,7 +162,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
                   <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {optionLabel(option.label)}
+                    {option.scope === "project"
+                      ? t("Always allow in this project")
+                      : optionLabel(option.label)}
                   </span>
                 </MenuItem>
               );

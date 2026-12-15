@@ -7,6 +7,7 @@ import {
   type ProviderTextDeltaUpdate,
 } from "./ProviderTextDeltaCoalescer.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -4056,6 +4057,156 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           Layer.mergeAll(
             IdAllocator.layer,
             McpProviderSessions.layer,
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("remembers a built-in Cox tool for the project and asks again after revocation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const scenario = "codex-project-tool-approval";
+        const nativeThreadId = `native-${scenario}`;
+        const nativeTurnId = `native-turn-${scenario}`;
+        const prompt = "Delegate a task.";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-tool-approvals"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const elicitation = (
+          id: number,
+          toolName: string,
+          result: Record<string, unknown>,
+        ): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
+          {
+            type: "emit_inbound",
+            label: `${id} elicitation`,
+            frame: {
+              id,
+              method: "mcpServer/elicitation/request",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                serverName: "cox",
+                mode: "form",
+                message: `Allow the cox MCP server to run tool "${toolName}"?`,
+                _meta: {
+                  codex_approval_kind: "mcp_tool_call",
+                  tool_name: toolName,
+                  persist: ["session", "always"],
+                },
+                requestedSchema: { type: "object", properties: {} },
+              },
+            },
+          },
+          { type: "expect_outbound", label: `${id} response`, frame: { id, result } },
+        ];
+        const accepted = { action: "accept", content: {} };
+        const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId,
+          codexInput: [{ type: "text", text: prompt }],
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          hasT3Mcp: true,
+        });
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 5),
+              {
+                type: "expect_outbound",
+                label: "turn/start",
+                frame: { id: 5, method: "turn/start", params },
+              },
+              withReplayRequestId(preamble[6]!, 5),
+              ...preamble.slice(7),
+              ...elicitation(100, "delegate_task", accepted),
+              ...elicitation(101, "delegate_task", accepted),
+              ...elicitation(102, "cox_thread_wait", { action: "cancel" }),
+              ...elicitation(103, "delegate_task", accepted),
+              {
+                type: "emit_inbound",
+                label: "turn/completed",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const requests = () => [
+          ...new Map(
+            harness.events.flatMap((event) =>
+              event.type === "runtime_request.updated"
+                ? [[event.runtimeRequest.id, event.runtimeRequest] as const]
+                : [],
+            ),
+          ).values(),
+        ];
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`${scenario}-1`),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+        yield* harness.until(() => requests().length === 1);
+        const item = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        assert.deepEqual(
+          item?.type === "turn_item.updated" && item.turnItem.type === "approval_request"
+            ? item.turnItem.options?.find((option) => option.decision === "acceptAlways")
+            : undefined,
+          { decision: "acceptAlways", label: "Always allow in this project", scope: "project" },
+        );
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requests()[0]!.id,
+          decision: "acceptAlways",
+        });
+        const saved = {
+          projectId: turnInput.appThread.projectId,
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          server: "cox",
+          tool: "delegate_task",
+        } as const;
+        yield* harness.until(() => requests().length === 2);
+        assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
+        yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requests()[1]!.id,
+          decision: "cancel",
+        });
+        yield* harness.until(() => requests().length === 3);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requests()[2]!.id,
+          decision: "accept",
+        });
+        yield* harness.awaitTerminal(1);
+        assert.lengthOf(requests(), 3);
+        assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            ServerSettings.layerTest(),
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           ),
         ),
