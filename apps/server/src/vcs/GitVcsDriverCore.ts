@@ -3844,7 +3844,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
-  const saveIndexRefresh = (cwd: string, indexPath: string) => {
+  const saveIndexRefresh = (cwd: string, indexPath: string, env?: NodeJS.ProcessEnv) => {
     const stamp = (file: string) => {
       const { dev, ino, size, mtimeNs, ctimeNs } = NodeFS.statSync(file, { bigint: true });
       return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
@@ -3901,7 +3901,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--ignore-submodules",
               "--refresh",
             ],
-            { allowNonZeroExit: true, env: { GIT_INDEX_FILE: copyPath } },
+            { allowNonZeroExit: true, env: { ...env, GIT_INDEX_FILE: copyPath } },
           );
           const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
           // A size change can mean Git dropped an extension.
@@ -4020,76 +4020,108 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    const readStatus = executeGitWithStableDiagnostics(
-      "GitVcsDriver.statusDetails.status",
-      cwd,
-      statusArgs,
-      {
+    const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
         allowNonZeroExit: true,
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-      },
-    ).pipe(
-      Effect.catchTags({
-        GitCommandError: (error) =>
-          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
-      }),
-    );
+        ...(env ? { env } : {}),
+      }).pipe(
+        Effect.catchTags({
+          GitCommandError: (error) =>
+            isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
+        }),
+      );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
-    const readNumstat = (ref: string) =>
+    const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
         [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-        { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+        {
+          allowNonZeroExit: true,
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          ...(env ? { env } : {}),
+        },
+      );
+    // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
+    // that copy when killed. Give the scan storage that is removed with it; tmp_objdir- lets gc
+    // collect it if the server dies first.
+    const hostEnv = yield* HostProcess.Environment;
+    const privateLfs = repositoryPaths
+      ? fileSystem
+          .makeTempDirectory({
+            directory: path.join(repositoryPaths.gitCommonDir, "objects"),
+            prefix: "tmp_objdir-cox-status-",
+          })
+          .pipe(Effect.orElseSucceed(() => undefined))
+      : Effect.undefined;
+    const withPrivateLfs = <A, E, R>(
+      use: (env: NodeJS.ProcessEnv | undefined) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        privateLfs,
+        (directory) =>
+          use(
+            directory === undefined
+              ? undefined
+              : gitConfigEnv(hostEnv, "lfs.storage", directory, hostPlatform),
+          ),
+        (directory) =>
+          directory === undefined
+            ? Effect.void
+            : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasOriginRemote, defaultBranch]] = yield* Effect.all(
-      [
-        readStatus,
-        includeNumstat
-          ? readNumstat("HEAD").pipe(
-              Effect.filterOrElse(
-                (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-                () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
-              ),
-              Effect.flatMap((result) => {
-                if (result.exitCode === 0) {
-                  return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
-                }
-                return Effect.fail(
-                  new GitCommandError({
-                    ...gitCommandContext({
-                      operation: "GitVcsDriver.statusDetails.numstat",
-                      cwd,
-                      args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
-                    }),
-                    detail: "git diff-index HEAD --numstat failed.",
-                    exitCode: result.exitCode,
-                    stdoutLength: result.stdout.length,
-                    stderrLength: result.stderr.length,
+    const [statusResult, numstatResult, [hasOriginRemote, defaultBranch]] = yield* withPrivateLfs(
+      (env) =>
+        Effect.all(
+          [
+            readStatus(env),
+            includeNumstat
+              ? readNumstat(env)("HEAD").pipe(
+                  Effect.filterOrElse(
+                    (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
+                    () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
+                  ),
+                  Effect.flatMap((result) => {
+                    if (result.exitCode === 0) {
+                      return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+                    }
+                    return Effect.fail(
+                      new GitCommandError({
+                        ...gitCommandContext({
+                          operation: "GitVcsDriver.statusDetails.numstat",
+                          cwd,
+                          args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
+                        }),
+                        detail: "git diff-index HEAD --numstat failed.",
+                        exitCode: result.exitCode,
+                        stdoutLength: result.stdout.length,
+                        stderrLength: result.stderr.length,
+                      }),
+                    );
                   }),
-                );
-              }),
-              Effect.result,
-            )
-          : Effect.succeed(Result.succeed([])),
-        readPrimaryRemoteExists(cwd, statusCacheKey).pipe(
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((hasRemote) =>
-            (hasRemote
-              ? statusCacheKey
-                ? Cache.get(defaultBranchCache, statusCacheKey)
-                : resolvePrimaryDefaultBranchName(cwd)
-              : Effect.succeed(null)
-            ).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((defaultBranch) => [hasRemote, defaultBranch] as const),
+                  Effect.result,
+                )
+              : Effect.succeed(Result.succeed([])),
+            readPrimaryRemoteExists(cwd, statusCacheKey).pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((hasRemote) =>
+                (hasRemote
+                  ? statusCacheKey
+                    ? Cache.get(defaultBranchCache, statusCacheKey)
+                    : resolvePrimaryDefaultBranchName(cwd)
+                  : Effect.succeed(null)
+                ).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((defaultBranch) => [hasRemote, defaultBranch] as const),
+                ),
+              ),
             ),
-          ),
+            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
+          ],
+          { concurrency: "unbounded" },
         ),
-        indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath)) : Effect.void,
-      ],
-      { concurrency: "unbounded" },
     );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
@@ -4236,11 +4268,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         options?.includeBranchChanges && !untrackedTotalsBackingOff
-          ? readBranchChangeTotals(totalsCwd, refName, {
-              untrackedRoots,
-              untrackedRootsGeneration: rootsGeneration.generation,
-              headOid,
-            }).pipe(Effect.orElseSucceed(() => undefined))
+          ? withPrivateLfs((env) =>
+              readBranchChangeTotals(totalsCwd, refName, {
+                untrackedRoots,
+                untrackedRootsGeneration: rootsGeneration.generation,
+                headOid,
+                ...(env ? { env } : {}),
+              }),
+            ).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined,
       ],
       { concurrency: "unbounded" },
@@ -5880,6 +5915,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly untrackedRoots: ReadonlyArray<string>;
       readonly untrackedRootsGeneration: number;
       readonly headOid: string | null;
+      readonly env?: NodeJS.ProcessEnv;
     },
   ) {
     const resolved = yield* resolveReviewMergeBase(cwd, branch);
@@ -5975,7 +6011,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          env: untracked.env,
+          env: { ...options.env, ...untracked.env },
         },
       );
     let result = yield* readNumstat(mergeBase).pipe(
