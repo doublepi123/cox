@@ -54,6 +54,7 @@ import {
 import {
   antigravityCliSessionMode,
   antigravityModelOptions,
+  antigravityExpandsSkillsConfigHome,
   antigravityThinkingConfig,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
@@ -766,7 +767,12 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : discoverAntigravitySkills({
+              cwd,
+              userHome,
+              profileDirectory,
+              expandsHome: antigravityExpandsSkillsConfigHome(rememberedProviderStatus?.version),
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

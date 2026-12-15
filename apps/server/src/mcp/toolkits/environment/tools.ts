@@ -13,6 +13,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { SIDEBAR_ROW_LAYOUT_GUIDE } from "@t3tools/shared/sidebarRowLayout";
 import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -24,8 +25,10 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const SidebarRowLayout = Schema.Record(Schema.String, Schema.Array(Schema.String));
 const PreferenceFields = {
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
+  defaultSidebarRowLayout: SidebarRowLayout,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
   backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
@@ -68,7 +71,9 @@ const Machine = Schema.Struct({
 const EnvironmentReadTool = Tool.make("cox_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences and current machine load. Providers and models: `orchestrator_capabilities`.",
+    "Read this server's identity, preferences and current machine load. Providers and models: `orchestrator_capabilities`." +
+    "\n\n" +
+    SIDEBAR_ROW_LAYOUT_GUIDE,
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
@@ -85,10 +90,13 @@ const EnvironmentReadTool = Tool.make("cox_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("cox_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it." +
+    "\n\n" +
+    SIDEBAR_ROW_LAYOUT_GUIDE,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
+    defaultSidebarRowLayout: Schema.optionalKey(SidebarRowLayout),
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),

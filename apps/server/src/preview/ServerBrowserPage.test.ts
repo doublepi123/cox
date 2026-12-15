@@ -176,6 +176,32 @@ describe("server browser element refs", () => {
     expect(await other.locator("#other").inputValue()).toBe("");
   });
 
+  it("guards redirected input in frames and clears only the targeted editable paragraph", async () => {
+    await page.setContent(
+      '<input aria-label="parent"><iframe srcdoc="<input aria-label=child>"></iframe>',
+    );
+    await page
+      .frameLocator("iframe")
+      .locator("input")
+      .evaluate((field) =>
+        field.setAttribute("oninput", "parent.document.querySelector('input').focus()"),
+      );
+    const tree = String((await takeSnapshot()).accessibilityTree);
+    const childLine = tree.split("\n").find((line) => line.includes('textbox "child"'));
+    const locator = locators(childLine)[0]!;
+    await expect(ServerBrowserPage.type(page, { locator, text: "📖draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.frameLocator("iframe").locator("input").inputValue()).toBe("📖");
+    expect(await page.locator("input").inputValue()).toBe("");
+
+    await page.setContent("<div contenteditable><p id=p>old</p><p>keep</p><input value=old></div>");
+    await ServerBrowserPage.type(page, { locator: "#p", clear: true, text: "new" });
+    expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
+    await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
+    expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
@@ -228,6 +254,22 @@ describe("server browser element refs", () => {
       expect(await page.locator("#other").inputValue()).toBe("");
     },
   );
+
+  it("prevents key input after a keydown moves focus or removes the field", async () => {
+    await page.setContent('<input id=a onkeydown="b.focus()"><input id=b value=keep>');
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    await page.setContent(
+      '<input id=a onkeydown="this.remove()"><script>keys="";onkeypress=e=>keys+=e.key</script>',
+    );
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.evaluate("keys")).toBe("");
+  });
 
   it("refuses duplicate dropdown labels without changing the selected value", async () => {
     await page.setContent(`

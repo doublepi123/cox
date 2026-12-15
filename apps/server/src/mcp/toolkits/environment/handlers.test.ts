@@ -108,6 +108,73 @@ const layerEnvironment = (overrides: {
     ),
   );
 
+it.effect("cox_environment_preferences_update validates and timestamps sidebar layouts", () => {
+  let savedLayout = DEFAULT_SERVER_SETTINGS.defaultSidebarRowLayout;
+  let savedSetAt = DEFAULT_SERVER_SETTINGS.defaultSidebarRowLayoutSetAt;
+  const layerDependencies = layerEnvironment({
+    getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+    updateSettings: (patch) =>
+      Effect.sync(() => {
+        savedLayout = patch.defaultSidebarRowLayout ?? savedLayout;
+        savedSetAt = patch.defaultSidebarRowLayoutSetAt ?? savedSetAt;
+        return {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultSidebarRowLayout: savedLayout,
+          defaultSidebarRowLayoutSetAt: savedSetAt,
+        };
+      }),
+  });
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const layout = {
+      top: ["projectIcon", "projectName", "spacer", "time"],
+      middle: ["title"],
+      bottom: [
+        "environment:wide",
+        "spacer",
+        "terminals",
+        "subagents",
+        "pullRequest",
+        "issues",
+        "agents",
+      ],
+      hidden: ["branch:wide"],
+    };
+    const result = yield* toolkit
+      .handle("cox_environment_preferences_update", {
+        defaultSidebarRowLayout: layout,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(savedLayout).toEqual(layout);
+    expect(savedSetAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.at(-1)?.result).toMatchObject({
+      defaultSidebarRowLayout: layout,
+    });
+
+    const rejected = yield* toolkit
+      .handle("cox_environment_preferences_update", {
+        defaultSidebarRowLayout: { hidden: ["title"] },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    expect(savedLayout).toEqual(layout);
+
+    const reset = yield* toolkit
+      .handle("cox_environment_preferences_update", {
+        defaultSidebarRowLayout: {},
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(savedLayout).toEqual({});
+    expect(reset.at(-1)?.result).toMatchObject({ defaultSidebarRowLayout: expect.any(Object) });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(layerDependencies),
+      ),
+    ),
+  );
+});
+
 it.effect("refuses a preferences update when the caller's turn ends while it waits", () =>
   Effect.gen(function* () {
     const caller = yield* Ref.make<OrchestrationV2ThreadShell>(liveThreadShell(threadId));

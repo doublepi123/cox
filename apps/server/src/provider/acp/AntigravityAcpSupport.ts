@@ -61,6 +61,34 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 }
 
 export const OPEN_MODEL_ACCESS_RELEASE = "1.5.1";
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+const antigravityAtLeast = (
+  version: string | null | undefined,
+  minimum: readonly [number, number, number],
+) => {
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
+  if (!match) return false;
+  const parsed = match.slice(1).map(Number);
+  for (let i = 0; i < minimum.length; i += 1) {
+    if (parsed[i]! !== minimum[i]) return parsed[i]! > minimum[i]!;
+  }
+  return true;
+};
+
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) =>
+  antigravityAtLeast(version, SKILLS_CONFIG_HOME_RELEASE);
+
+export function antigravitySessionMeta(version: string | undefined, gateway: boolean) {
+  const eager = antigravityAtLeast(version, [1, 5, 26]);
+  if (!eager && !gateway) return undefined;
+  return {
+    antigravity: {
+      ...(gateway ? { disabledTools: ["generate_image"] } : {}),
+      ...(eager ? { eagerMcpServers: ["cox"] } : {}),
+    },
+  };
+}
 
 export function antigravityServesCox(version: string): boolean {
   const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
@@ -111,9 +139,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       ...withoutProfileMcp(input),
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: input.authMethod !== "gateway",
-      ...(input.authMethod === "gateway"
-        ? { sessionMeta: { antigravity: { disabledTools: ["generate_image"] } } }
-        : {}),
+      sessionMeta: (result) =>
+        antigravitySessionMeta(result.agentInfo?.version, input.authMethod === "gateway"),
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.

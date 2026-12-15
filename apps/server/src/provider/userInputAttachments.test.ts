@@ -2866,13 +2866,12 @@ describe("question answer paths", () => {
         end.writeUInt32LE(Buffer.concat(central).length, 12);
         end.writeUInt32LE(offset, 16);
         const path = NodePath.join(config.attachmentsDir, `structure.${item.ext}`);
+        const sidecar = item.ext === "odp" ? `${path}-v2.txt` : `${path}.txt`;
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
         if ("expectedSidecar" in item) {
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect
-            .soft(NodeFS.readFileSync(path + ".txt", "utf8"), item.ext)
-            .toBe(item.expectedSidecar);
+          expect(yield* documents.ensure(path)).toBe(sidecar);
+          expect.soft(NodeFS.readFileSync(sidecar, "utf8"), item.ext).toBe(item.expectedSidecar);
           return;
         }
         const extracted = yield* Effect.promise(() => extractDocumentText(path, `.${item.ext}`));
@@ -2895,8 +2894,8 @@ describe("question answer paths", () => {
             1,
           );
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          expect(yield* documents.ensure(path)).toBe(sidecar);
+          expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);

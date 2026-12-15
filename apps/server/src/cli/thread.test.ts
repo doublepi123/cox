@@ -693,3 +693,37 @@ it("start lets a /compact launch be retitled unless --title chose it", () => {
     generateTitle: false,
   });
 });
+
+it.effect("thread send resolves labels to option values and respects selection limits", () =>
+  Effect.gen(function* () {
+    const question = {
+      id: "color",
+      options: [{ label: "Blue", value: "blue" }],
+      multiSelect: true,
+      allowCustomAnswer: false,
+    };
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [
+        { requestIds: ["one"] },
+        { questions: [question] },
+        { sequence: 1 },
+        { requestIds: ["two"] },
+        { questions: [{ ...question, minSelections: 2 }] },
+        { requestIds: ["three"] },
+        { questions: [question] },
+      ],
+    });
+    assert.equal(yield* answerPendingQuestion(tools, threadId, " Blue "), "one");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId,
+      requestId: "one",
+      answers: { color: ["blue"] },
+    });
+    for (const message of ["blue", "purple"]) {
+      const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, message));
+      assert.match(error.message, /does not answer/);
+    }
+    assert.lengthOf(calls, 7);
+  }),
+);

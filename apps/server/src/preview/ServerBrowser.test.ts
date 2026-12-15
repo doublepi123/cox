@@ -213,7 +213,6 @@ function makeContext(onClose?: (context: BrowserContext) => void) {
   const page = {
     on: (name: string, callback: (...args: unknown[]) => void) => events.on(name, callback),
     once: (name: string, callback: (...args: unknown[]) => void) => events.once(name, callback),
-    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     nativeFileChooser,
     setChooserFiles,
@@ -1284,10 +1283,21 @@ it.live("stops typing long text at the request's deadline and says how far it go
       const { broker, tabId } = yield* ready;
       const page = contexts[0]!.page;
       Object.assign(page, {
-        evaluateHandle: async () => ({
-          asElement: () => ({ evaluate: async () => true }),
-          dispose: async () => {},
-        }),
+        evaluateHandle: async () => {
+          const guard = {
+            ready: async () => true,
+            blocked: async () => false,
+            stop: async () => false,
+          };
+          const target = {
+            evaluate: async () => true,
+            evaluateHandle: async () => ({
+              evaluate: async (readGuard: (value: typeof guard) => unknown) => readGuard(guard),
+              dispose: async () => {},
+            }),
+          };
+          return { asElement: () => target, dispose: async () => {} };
+        },
       });
       let now = 1_700_000_000_000;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -3034,6 +3044,37 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
         event = yield* PubSub.take(events);
       expect(event.snapshot.openerTabId).toBe(opened.tabId);
       expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+it.live("a recording reports an encoder crash instead of a raw Playwright error", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+      const encoderContext = yield* Effect.promise(() => chromiumBrowser.newContext());
+      const encoder = yield* Effect.promise(() => encoderContext.newPage());
+      encoderPageOverride = encoder;
+      const { broker, tabId } = yield* ready;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const crashed = new Promise<void>((resolve) => encoder.once("crash", () => resolve()));
+      yield* Effect.promise(() => encoder.goto("chrome://crash").catch(() => undefined));
+      yield* Effect.promise(() => crashed);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(tabId);
+      const failure = yield* broker
+        .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+        .pipe(Effect.flip);
+      expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
+      expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
     }),
   ).pipe(Effect.provide(layer)),
 );

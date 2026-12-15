@@ -98,18 +98,23 @@ const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
   }
-  if (input.repository === undefined || input.number === undefined) {
+  const inputRepository =
+    input.repository ??
+    (project?.repositoryIdentity != null
+      ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
+      : undefined);
+  if (inputRepository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }
   const projectHost = projectHostAndProvider(project);
   const own =
-    project?.repositoryIdentity == null || input.repository.includes("/")
+    project?.repositoryIdentity == null || inputRepository.includes("/")
       ? null
       : pullRequestSyncKey(
           {
             projectId: project.id,
             host: input.host,
-            repository: input.repository,
+            repository: inputRepository,
             number: input.number,
           },
           project.repositoryIdentity,
@@ -118,7 +123,7 @@ const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-  const repository = (own?.repository ?? input.repository).toLowerCase();
+  const repository = (own?.repository ?? inputRepository).toLowerCase();
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;

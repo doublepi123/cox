@@ -421,7 +421,14 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  crashed: boolean;
 }
+
+const recorderCrashed = (stage: string) =>
+  new ServerBrowserPage.ServerBrowserOperationError(
+    "PreviewAutomationExecutionError",
+    "The recording encoder crashed " + stage + "; the recording was discarded.",
+  );
 
 interface ServerTab {
   readonly threadId: ThreadId;
@@ -1803,6 +1810,10 @@ const make = Effect.gen(function* () {
 
   const startRecording = (tab: ServerTab, viewerId: string | null = null): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
+      if (tab.recording?.crashed) {
+        await retireRecording(tab, tab.recording);
+        throw recorderCrashed("during the recording");
+      }
       if (tab.recording) {
         if (tab.recording.viewerId !== viewerId)
           throw new Error("Another viewer is recording this tab.");
@@ -1810,6 +1821,14 @@ const make = Effect.gen(function* () {
       }
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
+      let encoderCrashed = false;
+      let recording: Recording | null = null;
+      encoder.once("crash", () => {
+        encoderCrashed = true;
+        if (!recording) return;
+        recording.crashed = true;
+        void recording.session.send("Page.stopScreencast").catch(constVoid);
+      });
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
         // Seed idle pages before returning so an immediate stop has a frame to encode.
@@ -1838,7 +1857,7 @@ const make = Effect.gen(function* () {
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
                 next,
               )
-              .catch(() => true);
+              .catch(() => !encoderCrashed);
             if (!accepted) {
               pendingFrame = null;
               await opened.send("Page.stopScreencast").catch(constVoid);
@@ -1860,20 +1879,22 @@ const make = Effect.gen(function* () {
         });
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
-        const recording: Recording = {
+        if (encoderCrashed) throw recorderCrashed("while the recording started");
+        recording = {
           viewerId,
           encoder,
           session: opened,
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          crashed: false,
         };
         tab.recording = recording;
         return recording;
       } catch (cause) {
         await encoder.close().catch(constVoid);
         await session?.detach().catch(constVoid);
-        throw cause;
+        throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
     }).finally(() => {
       if (tab.recordingStart === started) tab.recordingStart = null;
@@ -1884,7 +1905,8 @@ const make = Effect.gen(function* () {
 
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || (!paused && tab.capturing > 0)) return;
+      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+        return;
       await recording.session
         .send(
           paused ? "Page.stopScreencast" : "Page.startScreencast",
@@ -1940,7 +1962,9 @@ const make = Effect.gen(function* () {
           "No recording is active for this tab.",
         );
       }
+      const crashedBeforeStop = recording.crashed;
       try {
+        if (crashedBeforeStop) throw recorderCrashed("during the recording");
         if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
           throw new ServerBrowserPage.ServerBrowserOperationError(
             "PreviewAutomationExecutionError",
@@ -2026,14 +2050,22 @@ const make = Effect.gen(function* () {
           createdAt: new Date().toISOString(),
           uploadedAttachmentId: pendingId,
         };
+      } catch (cause) {
+        throw !crashedBeforeStop && recording.crashed
+          ? recorderCrashed("while the recording was finishing")
+          : cause;
       } finally {
-        tab.recording = null;
-        await settleScreencasts([
-          recording.session.detach().catch(constVoid),
-          recording.encoder.close().catch(constVoid),
-        ]);
+        await retireRecording(tab, recording);
       }
     });
+
+  const retireRecording = async (tab: ServerTab, recording: Recording) => {
+    tab.recording = null;
+    await settleScreencasts([
+      recording.session.detach().catch(constVoid),
+      recording.encoder.close().catch(constVoid),
+    ]);
+  };
 
   let pointerSequence = 0;
   const pointerFor =

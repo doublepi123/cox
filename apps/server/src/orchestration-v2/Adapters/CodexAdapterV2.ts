@@ -1,3 +1,4 @@
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
   type CodexSteerState,
@@ -137,6 +138,7 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -1747,7 +1749,9 @@ export interface CodexAppServerClientFactoryShape {
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
   }) => Effect.Effect<
-    CodexClient.CodexAppServerClient["Service"],
+    CodexClient.CodexAppServerClient["Service"] & {
+      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    },
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope
   >;
@@ -2147,9 +2151,26 @@ export const layerAppServerClientFactory: Layer.Layer<
                 logger: protocolLogger,
               };
         const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.provide(context),
         );
+        const jobPids = agentScope.windowsJobPids;
+        if (unit === undefined || jobPids === undefined) return client;
+        return {
+          ...client,
+          windowsShellThreads: Effect.gen(function* () {
+            const binding = yield* WindowsProcessEnvironment.NativeBinding;
+            if (binding === null) return [];
+            // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
+            const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
+              binding,
+              jobPids(unit),
+              "CODEX_THREAD_ID",
+            );
+            if (!processes) return [];
+            return [...processes.values()].flatMap(({ value }) => (value ? [value] : []));
+          }),
+        };
       }),
     });
   }),
@@ -2185,6 +2206,19 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   const hostEnvironment = yield* HostProcess.Environment;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const serverConfig = yield* ServerConfig;
+  const path = yield* Path.Path;
+  const sampleUsageContext = yield* Layer.build(
+    CodexSampleUsage.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(FileSystem.FileSystem, fileSystem),
+          Layer.succeed(Path.Path, path),
+          Layer.succeed(ServerConfig, serverConfig),
+        ),
+      ),
+    ),
+  );
+  const sampleUsage = Context.get(sampleUsageContext, CodexSampleUsage.CodexSampleUsage);
   const homeLayout = yield* resolveCodexHomeLayout(config);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
@@ -2227,6 +2261,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     fileSystem,
     idAllocator,
     serverConfig,
+    sampleUsage,
     continuationRequests,
     ...hooks,
     ...(viewedIdlePolicy ? { viewedIdlePolicy } : {}),
@@ -2250,6 +2285,7 @@ export interface CodexAdapterV2Options {
   readonly fileSystem: FileSystem.FileSystem;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly serverConfig: ServerConfig["Service"];
+  readonly sampleUsage?: CodexSampleUsage.CodexSampleUsage["Service"];
   /** Omitting this leaves late completions projection-only. */
   readonly continuationRequests?: {
     readonly offer: (
@@ -2296,6 +2332,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
+    requiresInstallationWhileRunning: true,
     configuredModelContextWindow: (model) => configuredContextWindows.get(model),
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
@@ -2835,6 +2872,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             });
+            if (adapterOptions.sampleUsage !== undefined) {
+              yield* adapterOptions.sampleUsage
+                .record({
+                  instanceId: adapterOptions.instanceId,
+                  nativeThreadId,
+                  nativeTurnId,
+                  model: context.input.modelSelection.model,
+                  serviceTier: getCodexServiceTierOptionValue(context.input.modelSelection),
+                  response,
+                })
+                .pipe(
+                  Effect.catchTags({
+                    CodexSampleUsageWriteError: (error) =>
+                      Effect.logWarning("orchestration-v2.codex-sample-usage-write-failed", {
+                        error,
+                      }),
+                  }),
+                );
+            }
             const text =
               typeof response === "object" && response !== null
                 ? Reflect.get(response, "text")
@@ -4375,6 +4431,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const extension = attachmentFileExtension(attachment.name);
             if (!codexAudioExtensions.has(extension)) continue;
             sendAudio ??=
+              adapterOptions.resolveRuntime === undefined &&
               adapterOptions.models !== undefined &&
               (yield* adapterOptions.models).some(
                 (candidate) => candidate.slug === model && candidate.supportsAudioInput,
@@ -9012,10 +9069,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const state of imageTurns.values()) {
               if (state.running.size > 0 || state.saved.size > 0) return true;
             }
-            for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
+            const registeredSubagents = yield* Ref.get(subagentThreads);
+            for (const subagent of registeredSubagents.values()) {
               if (subagent.task.status === "running") {
                 return true;
               }
+            }
+            // Start-Process can finish while its worker still belongs to the app-server's kill job.
+            if (client.windowsShellThreads !== undefined) {
+              const threads = yield* client.windowsShellThreads;
+              return threads.some(
+                (id) => appThreadByNativeThread.has(id) || registeredSubagents.has(id),
+              );
             }
             return false;
           }),

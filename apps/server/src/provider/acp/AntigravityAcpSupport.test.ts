@@ -15,6 +15,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   antigravityServesCox,
+  antigravitySessionMeta,
   antigravityPermissionDisposition,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
@@ -746,5 +747,25 @@ describe("readAntigravityProfileMcpNames", () => {
 
       expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("Antigravity session metadata", () => {
+  it.each(["1.5.25", "custom", undefined])("keeps legacy metadata for %s", (version) => {
+    expect(antigravitySessionMeta(version, false)).toBeUndefined();
+    expect(antigravitySessionMeta(version, true)).toEqual({
+      antigravity: { disabledTools: ["generate_image"] },
+    });
+  });
+  it.each(["agy_acp_server_1.5.26", "v1.6.0", "2.0.0"])(
+    "loads Cox tools eagerly for %s",
+    (version) => {
+      expect(antigravitySessionMeta(version, false)).toEqual({
+        antigravity: { eagerMcpServers: ["cox"] },
+      });
+      expect(antigravitySessionMeta(version, true)).toEqual({
+        antigravity: { eagerMcpServers: ["cox"], disabledTools: ["generate_image"] },
+      });
+    },
   );
 });

@@ -465,7 +465,7 @@ function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
 }
 
 // Parses "git version 2.24.3 (Apple Git-128)" or "git version 2.45.1.windows.1".
-const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
+export const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
   const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
   if (match === null) return false;
   const major = Number(match[1]);
@@ -2034,11 +2034,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
-        const objectDirectories = yield* runGitStdout(
-          "GitVcsDriver.fetchRemoteForStatus.alternates",
-          fetchCwd,
-          ["--git-dir", gitCommonDir, "count-objects", "-v"],
-        );
+        const hasAlternates = yield* fileSystem
+          .exists(path.join(objectsPath, "info", "alternates"))
+          .pipe(Effect.orElseSucceed(() => true));
+        const objectDirectories = hasAlternates
+          ? yield* runGitStdout("GitVcsDriver.fetchRemoteForStatus.alternates", fetchCwd, [
+              "--git-dir",
+              gitCommonDir,
+              "count-objects",
+              "-v",
+            ])
+          : "";
         const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
@@ -3376,7 +3382,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderrLength: divergence.stderr.length,
         });
       }
-    } else if (branch) {
+    } else if (branch && (includeAheadOfDefault || requireDivergence)) {
       aheadCount = yield* computeAheadCountAgainstBase(cwd, branch, source).pipe(
         Effect.orElseSucceed(() => 0),
       );
@@ -4143,12 +4149,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const currentFailedTotals = options?.includeBranchChanges
+      ? untrackedTotalsFailures.get(totalsCwd)
+      : undefined;
+    const untrackedTotalsBackingOff =
+      currentFailedTotals !== undefined &&
+      untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
+      (yield* Clock.currentTimeMillis) < currentFailedTotals.retryAt;
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        options?.includeBranchChanges
+        options?.includeBranchChanges && !untrackedTotalsBackingOff
           ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               untrackedRootsGeneration: rootsGeneration.generation,
@@ -4196,6 +4209,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasOriginRemote,
       isDefaultBranch,
       branch: refName,
+      ...(headOid ? { headSha: headOid } : {}),
       upstreamRef,
       hasWorkingTreeChanges,
       workingTree: {
@@ -4876,7 +4890,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          const args = [
+            ...(selection ? ["-c", "core.abbrev=no"] : []),
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "-m",
+            subject,
+          ];
           const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
@@ -5572,19 +5593,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (isLink) return { relativePath, size: 0 };
           const info = yield* fileSystem.stat(target);
           return { relativePath, size: info.type === "File" ? Number(info.size) : 0 };
-        }).pipe(Effect.option),
+        }).pipe(
+          Effect.catchTags({
+            PlatformError: (error) =>
+              Effect.succeed(error.reason._tag === "NotFound" ? null : { relativePath, size: 0 }),
+          }),
+        ),
       { concurrency: 16 },
     );
+    const knownSizes = sizes.filter((size) => size !== null);
     const pathsToAdd: string[] = [];
     let bytes = 0;
-    for (const { relativePath, size } of sizes
-      .flatMap((size) => (Option.isSome(size) ? [size.value] : []))
-      .toSorted((a, b) => a.size - b.size)) {
+    for (const { relativePath, size } of knownSizes.toSorted((a, b) => a.size - b.size)) {
       bytes += size;
       if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
       pathsToAdd.push(relativePath);
     }
-    const omitted = pathsToAdd.length !== candidates.length;
+    const omitted = pathsToAdd.length < knownSizes.length;
     if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
 
     const prefix = `cox-review-index-${process.pid}-`;
@@ -5628,7 +5653,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
-    yield* executeGit(
+    const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
       [
@@ -5644,8 +5669,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
       ],
-      { env, stdin: `${pathsToAdd.join("\0")}\0` },
+      { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
     );
+    if (added.exitCode !== 0) return null;
     return { env, omitted };
   });
 
@@ -5971,7 +5997,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.readReviewCommitMessage",
       cwd,
-      ["show", "-s", "--no-notes", "--no-show-signature", "--format=%s", sha],
+      ["show", "-s", "--no-notes", "--no-show-signature", "--encoding=UTF-8", "--format=%s", sha],
       { maxOutputBytes: 8_192, appendTruncationMarker: true },
     );
     const endOfSubject = result.stdout.indexOf("\n");
@@ -6013,6 +6039,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "-z",
         "--no-notes",
         "--no-show-signature",
+        "--encoding=UTF-8",
         "--format=%H%x00%s%x00%cI",
         `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
         `${mergeBase}..HEAD`,

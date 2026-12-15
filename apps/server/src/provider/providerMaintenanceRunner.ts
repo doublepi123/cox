@@ -71,6 +71,9 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
+          readonly canStart?:
+            | ((candidateVersion: string | null) => Effect.Effect<boolean>)
+            | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -253,7 +256,17 @@ export function toProgressLine(line: string): string | null {
     : `${text.slice(0, UPDATE_PROGRESS_MAX_LENGTH - 1)}…`;
 }
 
-function installationTargetKey(
+export function installationTargetKey(
+  provider: ProviderDriverKind,
+  capabilities: ProviderMaintenanceCapabilities,
+): string | null {
+  const update = capabilities.update;
+  return update
+    ? ["installation", provider, update.lockKey, update.executable, ...update.args].join("\0")
+    : null;
+}
+
+function commandTargetKey(
   provider: ProviderDriverKind,
   update: ProviderMaintenanceCommandAction,
 ): string {
@@ -282,18 +295,37 @@ function commandOutput(result: ProviderMaintenanceCommandResult): string | null 
   return truncateText(output, UPDATE_OUTPUT_MAX_BYTES);
 }
 
-// Updaters print their reason last, usually on stderr.
-function lastOutputLine(result: ProviderMaintenanceCommandResult): string | null {
-  for (const output of [result.stderr, result.stdout]) {
-    const line = output
+function failureReason(result: ProviderMaintenanceCommandResult): string | null {
+  const streams = [result.stderr, result.stdout].map((output) =>
+    output
       .split(/\r\n|\r|\n/)
       .map(toProgressLine)
-      .findLast(Boolean);
-    if (line) {
-      return line;
-    }
-  }
-  return null;
+      .filter((line) => line !== null),
+  );
+  const [stderr = []] = streams;
+  const npmCodeLine = stderr.findIndex((line) => /^npm (?:error|ERR!) code E/.test(line));
+  const npmError =
+    npmCodeLine === -1
+      ? undefined
+      : stderr
+          .slice(npmCodeLine + 1)
+          .find(
+            (line) =>
+              !/^npm (?:error|ERR!)(?: (?:code|syscall|path|dest|errno|file) | A complete log of this run|$)/.test(
+                line,
+              ),
+          );
+  const lastMatching = (matches: (line: string) => boolean) =>
+    streams.map((lines) => lines.findLast(matches)).find(Boolean);
+  return (
+    npmError ??
+    lastMatching((line) => /\bE(?!RROR\b)[A-Z]{2,}: /.test(line)) ??
+    lastMatching(
+      (line) => /error|fail/i.test(line) && !/A complete log of this run can be found/.test(line),
+    ) ??
+    streams.map((lines) => lines.at(-1)).find(Boolean) ??
+    null
+  );
 }
 
 function failureMessage(result: ProviderMaintenanceCommandResult): string {
@@ -301,7 +333,7 @@ function failureMessage(result: ProviderMaintenanceCommandResult): string {
     result.exitCode !== null && result.exitCode !== 0
       ? `Update command exited with code ${result.exitCode}`
       : "Update command failed";
-  const reason = lastOutputLine(result);
+  const reason = failureReason(result);
   return reason ? `${summary}: ${reason}` : `${summary}.`;
 }
 
@@ -352,6 +384,40 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
+  const siblingInstances = Effect.fn("ProviderMaintenanceRunner.siblingInstances")(function* (
+    instanceId: ProviderInstanceId,
+    provider: ProviderDriverKind,
+    matches: (capabilities: ProviderMaintenanceCapabilities) => boolean,
+  ) {
+    const providers = yield* providerRegistry.getProviders;
+    const shared = yield* Effect.forEach(
+      providers.filter(
+        (candidate) => candidate.instanceId !== instanceId && candidate.driver === provider,
+      ),
+      (candidate) =>
+        providerRegistry
+          .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
+          .pipe(
+            Effect.map((capabilities) => (matches(capabilities) ? [candidate.instanceId] : [])),
+          ),
+      { concurrency: "unbounded" },
+    );
+    return [instanceId, ...shared.flat()];
+  });
+  const instancesSharingInstallation = (
+    instanceId: ProviderInstanceId,
+    provider: ProviderDriverKind,
+    capabilities: ProviderMaintenanceCapabilities,
+  ) =>
+    siblingInstances(
+      instanceId,
+      provider,
+      (sibling) =>
+        sibling.update?.lockKey === capabilities.update?.lockKey ||
+        (capabilities.installPath !== undefined &&
+          sibling.installPath === capabilities.installPath),
+    );
+
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeAlreadyRunningError: () =>
       new ServerProviderUpdateError({
@@ -423,6 +489,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const canStart = typeof target === "string" ? undefined : target.canStart;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -435,7 +502,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       });
     }
 
-    const targetKey = installationTargetKey(provider, update);
+    const targetKey = commandTargetKey(provider, update);
     const stateRecipientsFor = Effect.fn("ProviderMaintenanceRunner.stateRecipientsFor")(function* (
       installationKey: string,
     ) {
@@ -452,8 +519,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
             .pipe(
               Effect.map((sibling) =>
-                sibling.update &&
-                installationTargetKey(provider, sibling.update) === installationKey
+                sibling.update && commandTargetKey(provider, sibling.update) === installationKey
                   ? [candidate.instanceId]
                   : [],
               ),
@@ -464,6 +530,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     });
     const stateRecipientsRef = yield* Ref.make(yield* stateRecipientsFor(targetKey));
 
+    const previousUpdateState =
+      (yield* providerRegistry.getProviders).find(
+        (candidate) => candidate.instanceId === instanceId,
+      )?.updateState ?? null;
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
@@ -489,7 +559,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const runProviderUpdate = Effect.fn("ProviderMaintenanceRunner.runProviderUpdate")(
       function* () {
         // Uninterruptible, so a dropped request cannot leave settled set without the state.
-        const finish = (state: ServerProviderUpdateState) =>
+        const finish = (state: ServerProviderUpdateState | null) =>
           Ref.set(settled, true).pipe(
             Effect.andThen(setUpdateState(state)),
             Effect.map((providers) => ({ providers })),
@@ -527,7 +597,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 }),
               );
             }
-            const freshTargetKey = installationTargetKey(provider, fresh.update);
+            const freshTargetKey = commandTargetKey(provider, fresh.update);
             if (freshTargetKey !== targetKey) {
               const previous = yield* Ref.get(stateRecipientsRef);
               const next = yield* stateRecipientsFor(freshTargetKey);
@@ -559,6 +629,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 provider,
                 candidateVersion,
               );
+            if (canStart && !(yield* canStart(candidateVersion))) {
+              return yield* finish(previousUpdateState);
+            }
             const command =
               targetVersion !== undefined
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
@@ -620,10 +693,28 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
 
             yield* setRunningMessage("Waiting for running provider work to finish.");
+            let drainedOut = false;
+            const sharingInstances = yield* instancesSharingInstallation(
+              instanceId,
+              provider,
+              fresh,
+            );
             const updateResult = yield* installationGate.update(
-              yield* Ref.get(stateRecipientsRef),
+              sharingInstances,
               Effect.gen(function* () {
                 if (fresh.requireVerifiedLatestVersion !== true) {
+                  if (canStart && !(yield* canStart(candidateVersion))) {
+                    drainedOut = true;
+                    return {
+                      result: {
+                        exitCode: 0,
+                        stdout: "",
+                        stderr: "",
+                        stdoutTruncated: false,
+                        stderrTruncated: false,
+                      },
+                    } as const;
+                  }
                   yield* providerRegistry.prepareUpdate(yield* Ref.get(stateRecipientsRef));
                   yield* setRunningMessage(`Running ${describeCommand(command)}`);
                   return {
@@ -637,10 +728,22 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     provider,
                     { fresh: true },
                   );
+                if (canStart && !(yield* canStart(candidateVersion))) {
+                  drainedOut = true;
+                  return {
+                    result: {
+                      exitCode: 0,
+                      stdout: "",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    },
+                  } as const;
+                }
                 if (
                   !afterDrain.update ||
                   afterDrain.update.lockKey !== update.lockKey ||
-                  installationTargetKey(provider, afterDrain.update) !== freshTargetKey
+                  commandTargetKey(provider, afterDrain.update) !== freshTargetKey
                 ) {
                   return {
                     failure: "Provider installation changed. Refresh and try again.",
@@ -660,6 +763,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 if (targetVersion === undefined && afterDrainVersion === null) {
                   return {
                     failure: "Could not verify the latest provider version. Refresh and try again.",
+                  } as const;
+                }
+                if (canStart && !(yield* canStart(afterDrainVersion))) {
+                  drainedOut = true;
+                  return {
+                    result: {
+                      exitCode: 0,
+                      stdout: "",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    },
                   } as const;
                 }
 
@@ -701,7 +816,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   result: yield* runMaintenanceCommand(afterDrainCommand, setRunningMessage),
                 } as const;
               }),
+              ProviderInstallationGate.installingIdentity(fresh),
             );
+            if (drainedOut) return yield* finish(previousUpdateState);
             const finishedAt = yield* nowIso;
             if ("failure" in updateResult) {
               return yield* finish(

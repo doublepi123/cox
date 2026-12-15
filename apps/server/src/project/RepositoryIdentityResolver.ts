@@ -9,11 +9,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -52,12 +54,16 @@ function isLocalRemoteUrl(url: string): boolean {
 
 // `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
 // A configured URL that names a forge wins unless a shorthand rewrites to a recognized forge.
-function parseConfiguredRemoteUrls(config: string): Map<string, string> {
+function parseConfiguredRemoteUrls(config: string, emptyClears: boolean): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
-    const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
-    // Git fetches from the first of several configured URLs.
-    if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
+    const match = /^remote\.([^ ]+)\.url(?: (.*))?$/u.exec(line);
+    if (!match?.[1]) continue;
+    if (!match[2]) {
+      if (emptyClears) urls.delete(match[1]);
+    } else if (!urls.has(match[1])) {
+      urls.set(match[1], match[2]);
+    }
   }
   return urls;
 }
@@ -282,11 +288,15 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     { concurrency: 2 },
   );
   if (remoteResult._tag === "None" || remoteResult.value.code !== 0) return null;
+  const resolvedConfig =
+    config._tag === "Some" && config.value.code === 0 ? config.value.stdout : "";
+  const version = resolvedConfig.split("\n").some((line) => /^remote\.[^ ]+\.url ?$/u.test(line))
+    ? yield* run(["version"])
+    : Option.none();
+  const emptyClears = version._tag === "Some" && gitVersionAtLeast(version.value.stdout, 46);
   const remotes = parseRemoteFetchUrls(
     remoteResult.value.stdout,
-    parseConfiguredRemoteUrls(
-      config._tag === "Some" && config.value.code === 0 ? config.value.stdout : "",
-    ),
+    parseConfiguredRemoteUrls(resolvedConfig, emptyClears),
   );
   const remote = pickPrimaryRemote(remotes);
   return remote

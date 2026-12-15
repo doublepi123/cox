@@ -71,6 +71,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -323,9 +324,9 @@ interface LiveSessionEntry {
   readonly credentialGeneration: number | undefined;
   readonly configuredModelContextWindow: ProviderAdapter.ProviderAdapterV2["Service"]["configuredModelContextWindow"];
   readonly contextWindowByThread: ReadonlyMap<ThreadId, number | undefined>;
-  readonly idleGeneration: number;
+  readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
-  readonly idleFiber: Fiber.Fiber<void, never> | null;
+  readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   readonly retired: boolean;
@@ -468,6 +469,7 @@ export const layerWithOptions = (
   | FileSystem.FileSystem
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
+  | ProviderInstallationGate.ProviderInstallationGate
   | McpSessionRegistry.McpSessionRegistry
   | ProjectionStore.ProjectionStoreV2
   | ProviderEventIngestor.ProviderEventIngestorV2
@@ -480,6 +482,7 @@ export const layerWithOptions = (
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
+      const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
@@ -676,6 +679,7 @@ export const layerWithOptions = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
+        requestIdleRelease?: Deferred.Deferred<void>,
       ) {
         const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
         const canResume =
@@ -687,13 +691,15 @@ export const layerWithOptions = (
         );
         const startedAt =
           override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
-        do {
+        const wait = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(timeout));
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
-            if (entry?.runtime !== runtime) return;
+            if (entry?.runtime !== runtime) return false;
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
+            // A requested update closes this process anyway, so a viewer no longer keeps it warm.
+            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
@@ -701,6 +707,20 @@ export const layerWithOptions = (
             );
             if (Option.isSome(invalidated)) break;
           }
+          return true;
+        });
+        let update = requestIdleRelease;
+        do {
+          const ready =
+            update === undefined
+              ? yield* wait
+              : yield* Effect.raceFirst(
+                  wait,
+                  Deferred.await(update).pipe(Effect.as("update" as const)),
+                );
+          if (!ready) return;
+          // Keep listening across timer retries, but consume the update only once while pinned.
+          if (ready === "update") update = undefined;
         } while ((yield* check) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
@@ -994,7 +1014,7 @@ export const layerWithOptions = (
         );
       });
 
-      const cancelIdleFiber = (fiber: Fiber.Fiber<void, never> | null) =>
+      const cancelIdleFiber = (fiber: LiveSessionEntry["idleFiber"]) =>
         fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.ignore);
 
       const writeProviderSessionEvents = Effect.fn(
@@ -1666,7 +1686,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-          readonly onlyIfIdleGeneration?: number;
+          readonly onlyIfIdleFiber?: LiveSessionEntry["idleFiber"];
           readonly keepIfBusyOtherThan?: Parameters<
             ProviderSessionManagerV2Shape["releaseUnlessBusy"]
           >[0];
@@ -1700,9 +1720,8 @@ export const layerWithOptions = (
                   return ["kept", current] as const;
                 }
                 if (
-                  input.onlyIfIdleGeneration !== undefined &&
-                  (existing.busyTurns.size > 0 ||
-                    existing.idleGeneration !== input.onlyIfIdleGeneration)
+                  input.onlyIfIdleFiber !== undefined &&
+                  (existing.busyTurns.size > 0 || existing.idleFiber !== input.onlyIfIdleFiber)
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1773,7 +1792,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-        readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfIdleFiber?: LiveSessionEntry["idleFiber"];
         readonly keepIfBusyOtherThan?: Parameters<
           ProviderSessionManagerV2Shape["releaseUnlessBusy"]
         >[0];
@@ -1909,7 +1928,7 @@ export const layerWithOptions = (
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
-          readonly generation: number;
+          readonly idleFiber: LiveSessionEntry["idleFiber"];
         }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1917,7 +1936,7 @@ export const layerWithOptions = (
           if (
             entry === undefined ||
             entry.busyTurns.size > 0 ||
-            entry.idleGeneration !== input.generation
+            entry.idleFiber !== input.idleFiber
           ) {
             return;
           }
@@ -1960,7 +1979,7 @@ export const layerWithOptions = (
                 if (
                   latestEntry === undefined ||
                   latestEntry.busyTurns.size > 0 ||
-                  latestEntry.idleGeneration !== input.generation ||
+                  latestEntry.idleFiber !== input.idleFiber ||
                   latestEntry.runtime !== probedRuntime
                 ) {
                   return [false, latest] as const;
@@ -1984,12 +2003,12 @@ export const layerWithOptions = (
               pinnedForMs: now - pinnedSinceMs,
             });
           }
-          // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
+          // Adapter probes yield; guard busyTurns and idleFiber atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
-            onlyIfIdleGeneration: input.generation,
+            onlyIfIdleFiber: input.idleFiber,
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -2006,18 +2025,18 @@ export const layerWithOptions = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
       ) {
         const key = sessionKey(providerSessionId);
-        const idleGeneration = yield* Ref.modify(sessions, (current) => {
+        const idleFiber = yield* Ref.modify(sessions, (current) => {
           const entry = current.get(key);
           if (entry === undefined || entry.runtime !== runtime) {
             return [undefined, current] as const;
           }
           return [
-            entry.busyTurns.size > 0 ? undefined : entry.idleGeneration,
+            entry.busyTurns.size > 0 ? undefined : entry.idleFiber,
             new Map(current).set(key, { ...entry, retired: true }),
           ] as const;
         });
-        if (idleGeneration !== undefined) {
-          yield* releaseIfStillIdle({ providerSessionId, generation: idleGeneration });
+        if (idleFiber !== undefined) {
+          yield* releaseIfStillIdle({ providerSessionId, idleFiber });
         }
       });
 
@@ -2049,26 +2068,31 @@ export const layerWithOptions = (
           return;
         }
 
-        yield* cancelIdleFiber(entry.idleFiber);
-        const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* checkWhenIdle(
-          entry.runtime,
-          releaseIfStillIdle({ providerSessionId, generation }),
-        ).pipe(Effect.forkIn(layerScope));
-        yield* Ref.update(sessions, (latest) => {
-          const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
-          }
-          const updated = new Map(latest);
-          updated.set(key, {
-            ...latestEntry,
-            idleGeneration: generation,
-            idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+        // A pending update can skip the timer. Register the checking fiber before it can release.
+        yield* Effect.gen(function* () {
+          const idleFiber = yield* Effect.fiber;
+          const previous = yield* Ref.modify(sessions, (latest) => {
+            const latestEntry = latest.get(key);
+            if (latestEntry?.runtime !== entry.runtime || latestEntry.busyTurns.size > 0) {
+              return [undefined, latest] as const;
+            }
+            const updated = new Map(latest);
+            updated.set(key, {
+              ...latestEntry,
+              idleFiber,
+              ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+            });
+            return [latestEntry.idleFiber, updated] as const;
           });
-          return updated;
-        });
+          if (previous === undefined) return;
+          yield* cancelIdleFiber(previous);
+          yield* checkWhenIdle(
+            entry.runtime,
+            releaseIfStillIdle({ providerSessionId, idleFiber }),
+            undefined,
+            entry.requestIdleRelease,
+          );
+        }).pipe(Effect.forkIn(layerScope, { startImmediately: true }));
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
@@ -3285,19 +3309,7 @@ export const layerWithOptions = (
               lastSessionStatus = event.providerSession.status;
               if (lastSessionStatus === "stopped") stoppedByProvider = true;
             }
-            return observeActivity(
-              entry.runtime.providerSessionId,
-              event.type === "turn.terminal"
-                ? markIdle(
-                    entry.runtime.providerSessionId,
-                    event.providerThreadId,
-                    event.runOrdinal,
-                  )
-                : metadataOnly
-                  ? Effect.void
-                  : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
-            ).pipe(
-              Effect.andThen(retryStalls.update(tracked)),
+            return retryStalls.update(tracked).pipe(
               Effect.andThen(
                 event.type === "provider_session.updated"
                   ? persistProviderSessionUpdate(entry, event)
@@ -3477,6 +3489,20 @@ export const layerWithOptions = (
                   yield* releaseLiveOutput;
                 }),
               ),
+              Effect.andThen(
+                observeActivity(
+                  entry.runtime.providerSessionId,
+                  event.type === "turn.terminal"
+                    ? markIdle(
+                        entry.runtime.providerSessionId,
+                        event.providerThreadId,
+                        event.runOrdinal,
+                      )
+                    : metadataOnly
+                      ? Effect.void
+                      : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
+                ),
+              ),
             );
           }),
           Effect.exit,
@@ -3600,7 +3626,7 @@ export const layerWithOptions = (
                             providerSessionId,
                             reason: "manual_shutdown",
                             detail: "Provider credentials changed.",
-                            onlyIfIdleGeneration: current.idleGeneration,
+                            onlyIfIdleFiber: current.idleFiber,
                             gracefulSubscribers: true,
                           }).pipe(logReleaseFailure(providerSessionId));
                         }),
@@ -3781,7 +3807,7 @@ export const layerWithOptions = (
                     : existing.retired
                       ? `Provider instance ${existing.runtime.instanceId} was reconfigured.`
                       : "Provider credentials changed.",
-                  ...(settingsChanged ? { onlyIfIdleGeneration: existing.idleGeneration } : {}),
+                  ...(settingsChanged ? { onlyIfIdleFiber: existing.idleFiber } : {}),
                   gracefulSubscribers: existing.busyTurns.size === 0,
                 });
                 if (settingsChanged && (yield* Ref.get(sessions)).has(key)) {
@@ -3816,27 +3842,38 @@ export const layerWithOptions = (
               ).pipe(Scope.provide(sessionScope));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-              const runtime = yield* adapter
-                .openSession({
-                  threadId: input.threadId,
-                  providerSessionId: input.providerSessionId,
-                  modelSelection: input.modelSelection,
-                  runtimePolicy: input.runtimePolicy,
-                  promptSuggestions: promptSuggestionsEnabled,
-                  backgroundCompaction: backgroundCompactionEnabled,
-                  ...(input.resumeFromSession === undefined
-                    ? {}
-                    : { resumeFromSession: input.resumeFromSession }),
-                  ...(input.initialNativeThreadId === undefined
-                    ? {}
-                    : { initialNativeThreadId: input.initialNativeThreadId }),
-                  ...(input.initialProviderItemIdentityVersion === undefined
-                    ? {}
-                    : {
-                        initialProviderItemIdentityVersion:
-                          input.initialProviderItemIdentityVersion,
-                      }),
-                })
+              const requestIdleRelease = adapter.requiresInstallationWhileRunning
+                ? yield* Deferred.make<void>()
+                : undefined;
+              const runtime = yield* installationGate
+                .execute(
+                  input.modelSelection.instanceId,
+                  adapter.openSession({
+                    threadId: input.threadId,
+                    providerSessionId: input.providerSessionId,
+                    modelSelection: input.modelSelection,
+                    runtimePolicy: input.runtimePolicy,
+                    promptSuggestions: promptSuggestionsEnabled,
+                    backgroundCompaction: backgroundCompactionEnabled,
+                    ...(input.resumeFromSession === undefined
+                      ? {}
+                      : { resumeFromSession: input.resumeFromSession }),
+                    ...(input.initialNativeThreadId === undefined
+                      ? {}
+                      : { initialNativeThreadId: input.initialNativeThreadId }),
+                    ...(input.initialProviderItemIdentityVersion === undefined
+                      ? {}
+                      : {
+                          initialProviderItemIdentityVersion:
+                            input.initialProviderItemIdentityVersion,
+                        }),
+                  }),
+                  requestIdleRelease && {
+                    scope: sessionScope,
+                    requestIdleRelease,
+                    closed: sessionClosed,
+                  },
+                )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),
                   // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
@@ -3903,7 +3940,7 @@ export const layerWithOptions = (
                         ],
                       ],
                 ),
-                idleGeneration: 0,
+                requestIdleRelease,
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,

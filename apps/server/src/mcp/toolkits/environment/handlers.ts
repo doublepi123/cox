@@ -7,8 +7,13 @@ import {
   type SecretRef,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  sidebarRowLayoutProblem,
+} from "@t3tools/shared/sidebarRowLayout";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -44,6 +49,7 @@ function cutInstructions(text: string, limit: number) {
 export function preferences(settings: ServerSettings) {
   const {
     defaultThreadEnvMode,
+    defaultSidebarRowLayout,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity,
@@ -52,6 +58,10 @@ export function preferences(settings: ServerSettings) {
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
+    defaultSidebarRowLayout:
+      Object.keys(defaultSidebarRowLayout).length > 0
+        ? defaultSidebarRowLayout
+        : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
@@ -324,9 +334,25 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
-        return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-        );
+        const problem =
+          patch.defaultSidebarRowLayout === undefined
+            ? null
+            : sidebarRowLayoutProblem(patch.defaultSidebarRowLayout);
+        if (problem !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `defaultSidebarRowLayout was not set: ${problem}`,
+          });
+        }
+        const saved = yield* settings
+          .updateSettings({
+            ...patch,
+            ...(patch.defaultSidebarRowLayout === undefined
+              ? {}
+              : { defaultSidebarRowLayoutSetAt: DateTime.formatIso(yield* DateTime.now) }),
+          })
+          .pipe(Effect.mapError(unavailable));
+        return preferences(saved);
       });
       return yield* scope.thread === undefined
         ? update

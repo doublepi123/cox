@@ -1,3 +1,4 @@
+import * as NodePlatformPath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
@@ -32,6 +33,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
+import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -267,7 +269,8 @@ const makeTestRunner = (
           }),
           latestVersions,
           NodeFileSystem.layer,
-          ProviderInstallationGate.layer,
+          NodePlatformPath.layer,
+          ProviderInstallationGate.layer.pipe(Layer.provide(NodeServices.layer)),
         ),
       ),
     ),
@@ -991,6 +994,76 @@ describe("providerMaintenanceRunner", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("shows npm's network error instead of its trailing proxy hint", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(registry);
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+
+      assert.strictEqual(
+        result.providers[0]?.updateState?.message,
+        "Update command exited with code 1: npm error FetchError: request to https://registry.npmjs.org/codex failed, reason: connect ECONNREFUSED",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({
+            stderr: [
+              "npm error code ECONNREFUSED",
+              "npm error FetchError: request to https://registry.npmjs.org/codex failed, reason: connect ECONNREFUSED",
+              "npm error request to https://registry.npmjs.org/proxy failed, reason: socket hang up",
+              "npm error A complete log of this run can be found in: /tmp/npm-debug.log",
+            ].join("\n"),
+            code: 1,
+          })),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("drops an automatic update when its start condition is no longer true", () => {
+    const calls: string[] = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(registry);
+
+      yield* updater.updateProvider({
+        provider: CODEX_DRIVER,
+        canStart: () => Effect.succeed(false),
+      });
+
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            calls.push(command);
+            return {};
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("publishes provider work through a machine lease", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cox-work-lease-" });
+      assert.isFalse(yield* machineHasWork(directory));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* workLease(directory);
+          assert.isTrue(yield* machineHasWork(directory));
+        }),
+      );
+      assert.isFalse(yield* machineHasWork(directory));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("keeps the exit code message when a failed command prints nothing", () =>
@@ -1969,7 +2042,7 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ProviderInstallationGate.layer,
+          ProviderInstallationGate.layer.pipe(Layer.provide(NodeServices.layer)),
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.5.22"),
           layerMockSpawner((_command, args) => {

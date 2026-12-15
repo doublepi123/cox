@@ -35,6 +35,7 @@ const dependencies = Layer.mergeAll(
   Scheduler.layer,
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({
     launch: () => Effect.die("synthetic dispatch failure"),
+    resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" } as const),
     isNonGitProject: (projectId) => Effect.succeed(projectId === "project-plain-folder"),
   }),
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({

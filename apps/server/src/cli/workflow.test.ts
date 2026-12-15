@@ -15,6 +15,7 @@ import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
@@ -83,19 +84,19 @@ const runCli = (
       }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, input) => {
-          calls.push(input);
-          return call(tool, input);
-        },
-      }),
-    );
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, () =>
+        Effect.succeed({
+          call: (tool, input) => {
+            calls.push(input);
+            return call(tool, input);
+          },
+        }),
+      ),
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );

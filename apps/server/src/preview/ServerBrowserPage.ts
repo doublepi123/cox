@@ -883,14 +883,15 @@ const clickTarget = async (
   return point;
 };
 
-type FocusCandidate = {
+type FocusCandidate = EventTarget & {
   readonly tagName: string;
   readonly type?: string;
   readonly disabled?: boolean;
   readonly readOnly?: boolean;
   readonly isContentEditable?: boolean;
   readonly isConnected: boolean;
-  readonly ownerDocument: { hasFocus(): boolean };
+  readonly parentElement?: FocusCandidate | null;
+  readonly ownerDocument: { hasFocus(): boolean; readonly defaultView: EventTarget };
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
@@ -935,18 +936,6 @@ const resolveTextTarget = (target: FocusCandidate | null) => {
   return element;
 };
 
-const isFocusedTextTarget = (element: FocusCandidate) => {
-  const active = element.getRootNode().activeElement;
-  return (
-    element.isConnected &&
-    element.ownerDocument.hasFocus() &&
-    !element.disabled &&
-    !element.readOnly &&
-    active != null &&
-    (active === element || element.contains(active))
-  );
-};
-
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
 const pageAnswer = async <A>(answer: Promise<A>, timeout: number, message?: string) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -980,6 +969,57 @@ const valueOnlyInput = (
       element.type ?? "",
     )
   );
+};
+
+const guardTyping = (target: FocusCandidate, timeout: number) => {
+  let field = target;
+  if (field.isContentEditable && field.tagName !== "INPUT" && field.tagName !== "TEXTAREA") {
+    while (field.parentElement?.isContentEditable) field = field.parentElement;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let blocked = false;
+  let blurred = false;
+  const focused = () => {
+    const active = field.getRootNode().activeElement;
+    return (
+      field.isConnected &&
+      !field.disabled &&
+      !field.readOnly &&
+      active != null &&
+      (active === field || field.contains(active))
+    );
+  };
+  const preventRedirect = (event: Event) => {
+    if (!event.isTrusted || focused()) return;
+    blocked = true;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const options = { capture: true, signal: controller.signal };
+  const arm = () => {
+    field.addEventListener(
+      "blur",
+      () => {
+        blurred = true;
+      },
+      { ...options, once: true },
+    );
+    field.ownerDocument.defaultView.addEventListener("keydown", preventRedirect, options);
+    field.ownerDocument.defaultView.addEventListener("keypress", preventRedirect, options);
+    field.ownerDocument.defaultView.addEventListener("beforeinput", preventRedirect, options);
+  };
+  if (focused()) arm();
+  else field.addEventListener("focus", arm, { ...options, once: true });
+  return {
+    ready: focused,
+    blocked: () => blocked || blurred,
+    stop: () => {
+      clearTimeout(timer);
+      controller.abort();
+      return blocked || blurred;
+    },
+  };
 };
 
 // Keys reach pages that build their value from keydown. Line breaks stay text: Enter would submit the form.
@@ -1043,6 +1083,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     void targetRequest.then((late) => late.dispose()).catch(constVoid);
     throw error;
   });
+  let cleanupGuard: (() => void) | undefined;
   try {
     const target = handle.asElement() as ElementHandle<FocusCandidate> | null;
     if (target === null) {
@@ -1051,13 +1092,27 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
         "The target is not an enabled text field, so no text was typed.",
       );
     }
+    const guardHandle = await pageAnswer(
+      target.evaluateHandle(guardTyping, remaining()),
+      remaining(),
+    );
+    cleanupGuard = () => {
+      void guardHandle.evaluate((guard) => guard.stop()).catch(constVoid);
+      void guardHandle.dispose().catch(constVoid);
+    };
     const verifyFocus = async () => {
       const focused = await pageAnswer(
-        target.evaluate(isFocusedTextTarget).catch(() => false),
+        guardHandle.evaluate((guard) => guard.ready()),
         remaining(),
         "The page stopped answering while typing. Check the field before retrying.",
       );
       if (!focused) {
+        const blocked = await guardHandle.evaluate((guard) => guard.blocked());
+        if (blocked)
+          throw new ServerBrowserOperationError(
+            "PreviewAutomationExecutionError",
+            "The target's focus changed or it was removed while typing. Check the field before retrying.",
+          );
         throw new ServerBrowserOperationError(
           "PreviewAutomationTargetNotEditableError",
           "The target's focus changed or the field was replaced. Typing stopped; check the original field before retrying.",
@@ -1071,7 +1126,14 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     }
     await verifyFocus();
     await typeKeys(page, input.text, verifyFocus, timeoutMs, deadline);
+    const blocked = await guardHandle.evaluate((guard) => guard.stop());
+    if (blocked)
+      throw new ServerBrowserOperationError(
+        "PreviewAutomationExecutionError",
+        "The target lost focus while typing. Check the field before retrying.",
+      );
   } finally {
+    cleanupGuard?.();
     void handle.dispose().catch(constVoid);
   }
 };

@@ -1,3 +1,4 @@
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -489,6 +490,7 @@ export const buildCredentialRotationHarness = Effect.fn("buildCredentialRotation
         layerSink,
         IdAllocator.layer,
         ProviderSessionManager.layerWithOptions({ idleTimeoutMs: 60_000 }).pipe(
+          Layer.provide(ProviderInstallationGate.layer),
           Layer.provide(
             Layer.mergeAll(
               ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(

@@ -15,6 +15,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -38,6 +39,7 @@ import {
   claudeCopyOf,
   claudeCursorInTranscript,
   claudePreparedCompactionTail,
+  detachClaudeCompactionTasks,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
@@ -699,6 +701,7 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
     ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
@@ -707,6 +710,7 @@ export interface ClaudeAgentSdkQuerySession {
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  readonly unavailableMcpServers?: ReadonlyArray<string>;
 }
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
@@ -4347,7 +4351,7 @@ function toolNameFromClaudeToolResult(toolResult: ClaudeToolResultContentBlock):
     case "tool_result":
       return "tool";
     case "tool_search_tool_result":
-      return "tool_search";
+      return "claude_tool_search";
     case "web_fetch_tool_result":
       return "web_fetch";
     case "web_search_tool_result":
@@ -5786,6 +5790,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
+  const adoptedCompactions = new Map<string, { inputTokens?: number }>();
   const reportedContextWindows = new Map<string, number>();
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(subagentModelCatalog, modelSelection) ??
@@ -6599,6 +6604,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if ("inputTokens" in tokenUsage) {
             if (tokenUsage.inputTokens <= 0) return;
             context.compactionTokens = undefined;
+            const adoptedCompaction = adoptedCompactions.get(context.nativeThreadId);
+            if (adoptedCompaction !== undefined) {
+              adoptedCompaction.inputTokens ??= tokenUsage.inputTokens;
+              if (
+                shouldPrepareBackgroundCompaction(
+                  tokenUsage,
+                  autoCompactThresholds.get(context.nativeThreadId),
+                  adoptedCompaction.inputTokens,
+                )
+              )
+                adoptedCompactions.delete(context.nativeThreadId);
+            }
           }
           // Marked before any await, so concurrent usage updates start one read.
           if (!("autoCompactThreshold" in tokenUsage) && !autoCompactThresholdReads.has(context)) {
@@ -11151,6 +11168,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return;
             }
+            adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
@@ -14332,6 +14350,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               untracked: true,
               options: {
                 ...shared,
+                settings: {
+                  ...(typeof shared.settings === "object" ? shared.settings : {}),
+                  precomputeCompactionEnabled: false,
+                },
                 model: live.selection.apiModelId,
                 ...(live.selection.effort === undefined
                   ? {}
@@ -14343,20 +14365,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (opened) => opened.close.pipe(Effect.ignore),
           );
           yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
+          const initial = {
+            compacted: false,
+            afterTokenCount: undefined as number | undefined,
+            tokensAtCut: undefined as number | undefined,
+            boundary: false,
+            notified: false,
+            settled: false,
+          };
           const result = yield* query.messages.pipe(
-            Stream.takeUntil((message) => message.type === "result"),
-            Stream.runFold(
-              () => ({
-                compacted: false,
-                afterTokenCount: undefined as number | undefined,
-                tokensAtCut: undefined as number | undefined,
-              }),
+            Stream.scan(
+              () => initial,
               (state, message) => {
                 if (message.type === "result") {
-                  return {
-                    ...state,
-                    compacted: message.subtype === "success" && !message.is_error,
-                  };
+                  const compacted = message.subtype === "success" && !message.is_error;
+                  const notificationTurn = state.notified && !state.boundary && compacted;
+                  return { ...state, compacted, notified: false, settled: !notificationTurn };
+                }
+                if (message.type === "system" && message.subtype === "task_notification") {
+                  return { ...state, notified: true };
                 }
                 if (message.type === "system" && message.subtype === "compact_boundary") {
                   const count = (tokens: unknown) =>
@@ -14364,7 +14391,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ? Math.round(tokens)
                       : undefined;
                   return {
+                    ...state,
                     compacted: false,
+                    boundary: true,
                     afterTokenCount: count(message.compact_metadata.post_tokens),
                     // The copy before /compact is the source at the cut.
                     tokensAtCut: count(message.compact_metadata.pre_tokens),
@@ -14373,8 +14402,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return state;
               },
             ),
+            Stream.takeUntil((state) => state.settled),
+            Stream.runLast,
           );
-          return { ...result, exited: query.exited };
+          const { compacted, afterTokenCount, tokensAtCut } = Option.getOrElse(
+            result,
+            () => initial,
+          );
+          return { compacted, afterTokenCount, tokensAtCut, exited: query.exited };
         }, scopedInSession);
 
         const prepareCompaction = Effect.fn("ClaudeAdapterV2.prepareCompaction")(
@@ -14441,6 +14476,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
+            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
+            if (source?.text.includes('"backgroundTaskId"')) {
+              const copy = yield* readTranscript(prepared.nativeThreadId);
+              const contents = copy && detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
+              if (!copy || contents === undefined) {
+                return yield* backgroundCompactionError(
+                  "Claude could not detach background tasks from the copy",
+                );
+              }
+              if (contents !== copy.text) yield* fileSystem.writeFileString(copy.path, contents);
+            }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
             );

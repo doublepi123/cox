@@ -42,7 +42,7 @@ export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
   },
 );
 
-const readNativeWindowsProcessEnvironments = (
+export const readNativeWindowsProcessEnvironments = (
   loaded: typeof import("ffi-rs"),
   pids: ReadonlyArray<number>,
   variable: string,

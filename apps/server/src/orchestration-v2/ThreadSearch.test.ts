@@ -1446,14 +1446,21 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
 
         const resume = ThreadId.make("thread:resume");
+        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          [
+            thread(resume, project),
+            message(resume, "resume", "user", "Review resume 部署"),
+            thread(decomposed, project),
+            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
+          ],
           projections.apply,
           { discard: true },
         );
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
         }
+        assert.include(yield* threadIds("resume 部署"), decomposed);
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(

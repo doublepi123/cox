@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { supportsNpmCoxUpdates } from "../localServiceUpdate/ownership.ts";
@@ -251,6 +252,7 @@ export const make = Effect.gen(function* () {
       projectOrganization: true,
       threadWorkspaceMoves: true,
       ignoredFileListing: true,
+      windowsDrivePaths: yield* opensWindowsDrivePaths(),
       triage: true,
       freshContext: true,
       scheduledTaskThreadModes: true,

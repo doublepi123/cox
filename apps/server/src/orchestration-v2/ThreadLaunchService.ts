@@ -683,6 +683,7 @@ const make = Effect.gen(function* () {
           .plan({
             projectId: input.projectId,
             repositories: input.workspaceStrategy.repositories,
+            uncapped: input.initialMessage?.scheduledTaskId !== undefined,
           })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         let startRef = input.workspaceStrategy.baseRef;
@@ -1554,6 +1555,9 @@ const make = Effect.gen(function* () {
               initialMessage: {
                 text: message.text,
                 attachments: message.attachments,
+                ...(message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: message.scheduledTaskId }),
                 ...(message.context ? { context: message.context } : {}),
                 ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
               },

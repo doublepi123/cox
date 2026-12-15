@@ -32,6 +32,11 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -771,6 +776,9 @@ export const layer: Layer.Layer<
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
@@ -790,6 +798,27 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // A stalled read (an unresponsive mount) must not hold the run's event stream.
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
+        Effect.forkDetach,
+        Effect.flatMap((read) =>
+          Fiber.join(read).pipe(
+            Effect.timeoutOption("2 seconds"),
+            Effect.tap((sizes) =>
+              Option.isNone(sizes) ? Effect.forkDetach(Fiber.interrupt(read)) : Effect.void,
+            ),
+          ),
+        ),
+        Effect.map(Option.getOrUndefined),
+      );
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1714,6 +1743,38 @@ export const layer: Layer.Layer<
         // Ends once the root turn and the children it drives settle. Background commands such
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
+        // A finished reply records its images' sizes once, so clients reserve their space on
+        // first render instead of resizing rows as each asset URL arrives.
+        const withMessageMediaSizes = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterV2Event,
+        ) {
+          if (
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            !event.message.streaming &&
+            event.message.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
+            return mediaSizes === undefined
+              ? event
+              : { ...event, message: { ...event.message, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            !event.turnItem.streaming &&
+            event.turnItem.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(
+              event.turnItem.text,
+              input.checkpointScope.cwd,
+            );
+            return mediaSizes === undefined
+              ? event
+              : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+          }
+          return event;
+        });
         const routeEvent = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterV2Event,
         ) {
@@ -2053,7 +2114,9 @@ export const layer: Layer.Layer<
         });
         const providerEvents = eventSink
           .consumeProviderEvents(
+            // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
+              Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>

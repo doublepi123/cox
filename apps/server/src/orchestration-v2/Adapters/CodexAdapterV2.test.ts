@@ -2410,6 +2410,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         transcript,
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
+      const windowsShellThreads = yield* Ref.make<ReadonlyArray<string>>([]);
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
         open: (openInput) =>
           Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
@@ -2430,6 +2431,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   (client) =>
                     ({
                       ...client,
+                      windowsShellThreads: Ref.get(windowsShellThreads),
                       request: (method, params) =>
                         onRequest(method, params).pipe(
                           Effect.andThen(client.request(method, params)),
@@ -2441,7 +2443,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                             Effect.andThen(client.raw.request(method, params)),
                           ),
                       },
-                    }) satisfies CodexClient.CodexAppServerClient["Service"],
+                    }) satisfies CodexClient.CodexAppServerClient["Service"] & {
+                      readonly windowsShellThreads: Effect.Effect<ReadonlyArray<string>>;
+                    },
                 ),
                 Effect.provide(context),
               ),
@@ -2528,6 +2532,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         terminalEvents,
         subagentUpdates,
         hasPendingBackgroundWork,
+        windowsShellThreads,
         firstTerminal: Deferred.await(firstTerminal),
         until: changes.until,
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
@@ -3460,6 +3465,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.firstTerminal;
       assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
       assert.lengthOf(harness.terminalEvents(), 1);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      yield* Ref.set(harness.windowsShellThreads, ["another-runtime"]);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      yield* Ref.set(harness.windowsShellThreads, [nativeThreadId]);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      yield* Ref.set(harness.windowsShellThreads, []);
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
     }).pipe(
       Effect.scoped,

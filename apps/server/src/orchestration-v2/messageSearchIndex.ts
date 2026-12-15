@@ -275,7 +275,7 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
     text,
   );
   return sql.literal(
-    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+    `CASE WHEN instr(CAST(${text} AS BLOB), x'cc') > 0 AND ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
   );
 };
 

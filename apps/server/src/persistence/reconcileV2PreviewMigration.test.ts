@@ -107,6 +107,9 @@ describe("V2 preview upgrade", () => {
         [125, "LimitRecoveryWakeIndex"],
         [126, "ThreadWorktreeLookupIndex"],
         [127, "ScheduledTaskSendMode"],
+        [128, "SubagentResultTransferIndex"],
+        [129, "EffectOutboxPruneIndex"],
+        [130, "WorkflowStepThreadIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -257,6 +260,9 @@ describe("V2 preview upgrade", () => {
         [125, "LimitRecoveryWakeIndex"],
         [126, "ThreadWorktreeLookupIndex"],
         [127, "ScheduledTaskSendMode"],
+        [128, "SubagentResultTransferIndex"],
+        [129, "EffectOutboxPruneIndex"],
+        [130, "WorkflowStepThreadIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

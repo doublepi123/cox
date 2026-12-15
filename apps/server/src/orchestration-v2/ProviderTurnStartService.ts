@@ -1858,11 +1858,13 @@ export const layer: Layer.Layer<
           const createdAt = yield* DateTime.now;
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal < run.ordinal && source.status !== "rolled_back";
-          const to = projection.runs.reduce(
-            (largest, source) =>
-              isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
-            1,
-          );
+          const includedRunIds = new Set<OrchestrationV2Run["id"]>();
+          let to = 1;
+          for (const source of projection.runs) {
+            if (!isIncludedRun(source)) continue;
+            includedRunIds.add(source.id);
+            to = Math.max(to, source.ordinal);
+          }
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
             targetRunId: run.id,
@@ -1875,9 +1877,7 @@ export const layer: Layer.Layer<
             strategy: "full_thread_summary",
             runs: projection.runs,
             items: (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-              (item) =>
-                item.runId === null ||
-                projection.runs.some((source) => source.id === item.runId && isIncludedRun(source)),
+              (item) => item.runId === null || includedRunIds.has(item.runId),
             ),
             createdAt,
           });

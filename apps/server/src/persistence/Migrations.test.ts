@@ -162,6 +162,9 @@ describe("runMigrations", () => {
         [125, "LimitRecoveryWakeIndex"],
         [126, "ThreadWorktreeLookupIndex"],
         [127, "ScheduledTaskSendMode"],
+        [128, "SubagentResultTransferIndex"],
+        [129, "EffectOutboxPruneIndex"],
+        [130, "WorkflowStepThreadIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
