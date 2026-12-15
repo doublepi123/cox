@@ -560,3 +560,43 @@ it.effect("portable fork history keeps history past a restarted scheduled fresh 
     ]);
   }),
 );
+
+it.effect("a side chat inherits its parent's history, also after the parent rewinds that run", () =>
+  Effect.gen(function* () {
+    const parentRun = RunId.make("run:side-chat-parent-1");
+    const parent = clearThread(clearAncestorId, null);
+    const sideChat: OrchestrationV2AppThread = {
+      ...clearThread(ThreadId.make("thread:side-chat"), {
+        type: "run",
+        threadId: clearAncestorId,
+        runId: parentRun,
+      }),
+      lineage: {
+        parentThreadId: clearAncestorId,
+        relationshipToParent: null,
+        rootThreadId: clearAncestorId,
+        sideChat: true,
+      },
+    };
+    const read = (status: "completed" | "rolled_back") =>
+      ContextHandoffService.readInheritedHandoffItems(
+        {
+          getForkSourceRunIds: () => Effect.succeed([parentRun]),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: parent,
+              runs: [{ ...clearRun(parentRun, clearAncestorId, 1), status }],
+              attempts: [],
+              turnItems: [
+                clearUserItem("parent", clearAncestorId, parentRun, "PARENT_DECISION_ALPHA", 1),
+              ],
+            } as never),
+        },
+        sideChat,
+      ).pipe(
+        Effect.map((items) => items.map((item) => (item.type === "user_message" ? item.text : ""))),
+      );
+    assert.deepEqual(yield* read("completed"), ["PARENT_DECISION_ALPHA"]);
+    assert.deepEqual(yield* read("rolled_back"), ["PARENT_DECISION_ALPHA"]);
+  }),
+);
