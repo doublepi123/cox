@@ -26,7 +26,15 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
  var CONNECTION_TIMEOUT = 5000;
  var defaultWindowsPtyAgentOptions = {
      connectionTimeout: CONNECTION_TIMEOUT,
-@@ -218,13 +218,31 @@
+@@ -201,6 +201,7 @@
+                 });
+             });
+             this._ptyNative.kill(this._pty, this._useConptyDll);
++            this._inSocket.destroy();
+             this._conoutSocketWorker.dispose();
+         }
+         else {
+@@ -218,13 +219,31 @@
              return Promise.resolve([]);
          }
          return new Promise(function (resolve) {
@@ -62,7 +70,7 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 -                resolve([_this._innerPid]);
 +                finish([_this._innerPid]);
              }, 5000);
-@@ -259,7 +277,15 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -259,7 +278,15 @@ var WindowsPtyAgent = /** @class */ (function () {
          if (this._closeTimeout) {
              clearTimeout(this._closeTimeout);
          }
@@ -79,3 +87,12 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
      };
      WindowsPtyAgent.prototype._cleanUpProcess = function () {
          if (this._useConptyDll) {
+@@ -268,6 +295,8 @@
+         this._inSocket.readable = false;
+         this._outSocket.readable = false;
+         this._outSocket.destroy();
++        this._inSocket.destroy();
++        this._conoutSocketWorker.dispose();
+     };
+     return WindowsPtyAgent;
+ }());

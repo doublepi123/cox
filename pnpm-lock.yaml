@@ -318,7 +318,7 @@ patchedDependencies:
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
   micromark-extension-llm-math@3.1.0: 86e1e84d85a468ab841952d8390fed3c3405a89f5c2388c68c4a335885e12573
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
-  node-pty@1.2.0-beta.15: bd1152f841f79914dd37286b40e4b68c4dd31e79ff6dbc831ba9c99c08d3d51a
+  node-pty@1.2.0-beta.15: 5382bedd6627caecfa0dd3a84cc40f77a5977419637238cf6f9908c7279b61ed
 
 importers:
 
@@ -538,7 +538,7 @@ importers:
         version: 3.3.6
       node-pty:
         specifier: 1.2.0-beta.15
-        version: 1.2.0-beta.15(patch_hash=bd1152f841f79914dd37286b40e4b68c4dd31e79ff6dbc831ba9c99c08d3d51a)
+        version: 1.2.0-beta.15(patch_hash=5382bedd6627caecfa0dd3a84cc40f77a5977419637238cf6f9908c7279b61ed)
       playwright-core:
         specifier: 1.60.0
         version: 1.60.0
@@ -11416,7 +11416,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.2.0-beta.15(patch_hash=bd1152f841f79914dd37286b40e4b68c4dd31e79ff6dbc831ba9c99c08d3d51a):
+  node-pty@1.2.0-beta.15(patch_hash=5382bedd6627caecfa0dd3a84cc40f77a5977419637238cf6f9908c7279b61ed):
     dependencies:
       node-addon-api: 7.1.1
 
