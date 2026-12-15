@@ -31,6 +31,14 @@ it.each([
   ["a" + "\u001b[999999C\u001b[2Kb\u001b[1G".repeat(100_000), "a" + "b".repeat(100_000)],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
+  ["界界界界\twaiting\u001b[17G\u001b[Kdone", "界界界界        done"],
+  ["12345678waiting\r\t\u001b[Kdone", "12345678done"],
+  ["done\t\u001b[K", "done"],
+  ["\t\t\t\u001b[1CX\u001b[K", " ".repeat(25) + "X"],
+  [("\t".repeat(8) + "X\r\u001b[2K").repeat(20) + "Done", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\rZ\u001b[72G\u001b[1K".repeat(100) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\rZ\u001b[1Kdone\u001b[K", " done"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
 ])(
@@ -39,6 +47,16 @@ it.each([
     expect(notebookStreamText(input)).toBe(expected);
   },
 );
+
+it.each([
+  ["a\tbc\rXYZW", "XYZW    bc"],
+  ["abcdefghij\r\tX", "abcdefghXj"],
+  ["ab\u009b31mcdefg\th\rZ", "Zbcdefg h"],
+  ["ab\u001b]0;title\u0007cdefg\th\rZ", "Zbcdefg h"],
+  ["a\tb\rX\bY", "Y       b"],
+])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
+  expect(notebookStreamText(input)).toBe(expected);
+});
 
 it.each([
   ["\u001b7", "\u001b8"],
