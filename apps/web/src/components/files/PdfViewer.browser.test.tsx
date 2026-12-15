@@ -259,6 +259,49 @@ it("zooms on a trackpad pinch, which Chromium sends as a ctrl wheel", async () =
   }
 });
 
+it("keeps Fit width when a pinch goes past the zoom limit it already exceeds", async () => {
+  const url = URL.createObjectURL(
+    testPdf([{ box: "0 0 100 140", rotate: 0, text: "BT /F1 12 Tf 10 70 Td (Tag) Tj ET" }]),
+  );
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Narrow PDF" />, { container });
+    await expect.element(screen.getByText("1 / 1 page"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    const page = await vi.waitFor(() => {
+      const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
+      expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
+      return canvas;
+    });
+    const fitted = page.getBoundingClientRect().width;
+    expect(fitted / 100).toBeGreaterThan(3);
+    const { left, top } = page.getBoundingClientRect();
+
+    const pinch = new WheelEvent("wheel", {
+      deltaY: -50,
+      ctrlKey: true,
+      clientX: left + 20,
+      clientY: top + 20,
+      bubbles: true,
+      cancelable: true,
+    });
+    page.dispatchEvent(pinch);
+    expect(pinch.defaultPrevented).toBe(true);
+    for (let frame = 0; frame < 5; frame++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    await expect
+      .element(screen.getByRole("button", { name: "Fit width" }))
+      .toHaveTextContent("Fit width");
+    expect(region.querySelector('canvas[aria-label="Page 1"]')!.getBoundingClientRect().width).toBe(
+      fitted,
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("zooms on a Safari trackpad pinch, which arrives as gesture events", async () => {
   const url = URL.createObjectURL(testPdf());
   try {
