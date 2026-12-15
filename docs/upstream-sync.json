@@ -5,7 +5,7 @@
     "branch": "main"
   },
   "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
-  "syncedThrough": "22ebdc041ec59c89c5580ce735a508b3bc1936b4",
+  "syncedThrough": "c6ee9f783c3f941352473934e1237afbe90b15f9",
   "rounds": [
     {
       "date": "2026-11-20",
@@ -182,38 +182,15 @@
       "ledger": "docs/upstream-audit-2026-12-15/commits.tsv",
       "shaColumn": "upstream_sha",
       "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-15-r2",
+      "base": "22ebdc041ec59c89c5580ce735a508b3bc1936b4",
+      "head": "c6ee9f783c3f941352473934e1237afbe90b15f9",
+      "ledger": "docs/upstream-audit-2026-12-15-r2/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
     }
   ],
-  "open": [
-    {
-      "sha": "c8a601c0dfa5c7626e51e06d727076f6b840a005",
-      "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
-      "subject": "fix(cursor): /compact compacts with the SDK's summarize (#29398)"
-    },
-    {
-      "sha": "8a38c637069ff8c70f925dfc52220363f482944d",
-      "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
-      "subject": "fix(web): thread navigation shortcuts work from the terminal and macOS composer (#26433)"
-    },
-    {
-      "sha": "1ea523608b4fdcf3794fdcdf01c376faac21f594",
-      "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
-      "subject": "fix(mobile): HTML file previews play video inline on iPhone (#32343)"
-    },
-    {
-      "sha": "6a8f022b451f0d678c8da2ecee0042987e80d2d9",
-      "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
-      "subject": "perf(server): Windows terminals report exit 0.9 s sooner (PowerShell 1,034 → 138 ms) (#30880)"
-    },
-    {
-      "sha": "f82162f0336c226ae1f2927f781a0fb660869a51",
-      "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
-      "subject": "fix(provider-grok): steer queued messages into a running Grok turn (#37335)"
-    }
-  ]
+  "open": []
 }
