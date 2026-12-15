@@ -1282,6 +1282,20 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
     columns[at] = 0;
   };
 
+  const clearRange = (start: number, end: number): boolean => {
+    if (start >= end) return true;
+    eraseBudget -= end - start;
+    if (eraseBudget < 0) return false;
+    columns.fill(0, start, end);
+    if (prefixes.size > 0 || suffixes.size > 0) {
+      for (let at = start; at < end; at += 1) {
+        prefixes.delete(at);
+        suffixes.delete(at);
+      }
+    }
+    return true;
+  };
+
   const erase = (mode: number): boolean => {
     plainParts = undefined;
     if (mode !== 0) base = undefined;
@@ -1300,17 +1314,8 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
     const end = mode === 0 ? length : boundary;
     if (mode === 0) prefixes.delete(end);
     if (start === end) return true;
-    eraseBudget -= end - start;
-    if (eraseBudget < 0) return false;
-
     clearBoundary(boundary);
-    columns.fill(0, start, end);
-    if (prefixes.size > 0 || suffixes.size > 0) {
-      for (let at = start; at < end; at += 1) {
-        prefixes.delete(at);
-        suffixes.delete(at);
-      }
-    }
+    if (!clearRange(start, end)) return false;
     if (mode === 0) length = boundary;
     return true;
   };
@@ -1331,6 +1336,12 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "X" && col < length) {
+          plainParts = undefined;
+          const end = Math.min(length, col + distance);
+          clearBoundary(col);
+          clearBoundary(end);
+          if (!clearRange(col, end)) return undefined;
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);

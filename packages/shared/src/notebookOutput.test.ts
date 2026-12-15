@@ -10,6 +10,7 @@ it.each([
   ["\uD83D\0\uDE00\u001b[2G\u001b[K!", "\uD83D!"],
   ["keep\u001b\0]0;\u009b2K\u0007end\u001b[K", "keepend"],
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[7D\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[1;9f\u001b[Kdone", "Status: done"],
