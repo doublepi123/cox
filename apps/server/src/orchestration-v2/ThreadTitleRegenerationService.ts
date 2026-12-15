@@ -28,6 +28,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 export { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -48,6 +49,8 @@ export class ThreadTitleRegenerationService extends Context.Service<
   }
 >()("cox/orchestration-v2/ThreadTitleRegenerationService") {}
 
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
@@ -196,6 +199,10 @@ const make = Effect.gen(function* () {
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
         while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
