@@ -12501,7 +12501,7 @@ it.layer(layerTest)("resolveBranchName", (it) => {
       );
 
       let listings = 0;
-      const listingStarted = yield* Deferred.make<void>();
+      const listingFinished = yield* Deferred.make<void>();
       const releaseListing = yield* Deferred.make<void>();
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawner = ChildProcessSpawner.make((command) =>
@@ -12515,10 +12515,14 @@ it.layer(layerTest)("resolveBranchName", (it) => {
             return handle;
           listings++;
           if (listings > 1) return handle;
-          yield* Deferred.succeed(listingStarted, undefined);
+          // Hold the listing only after Git exits: once spawned, Git may still be reading the
+          // folder the test removes next.
           return ChildProcessSpawner.makeHandle({
             ...handle,
-            exitCode: handle.exitCode.pipe(Effect.tap(() => Deferred.await(releaseListing))),
+            exitCode: handle.exitCode.pipe(
+              Effect.tap(() => Deferred.succeed(listingFinished, undefined)),
+              Effect.tap(() => Deferred.await(releaseListing)),
+            ),
           });
         }),
       );
@@ -12529,7 +12533,7 @@ it.layer(layerTest)("resolveBranchName", (it) => {
       const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
       const first = yield* read.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(listingStarted);
+      yield* Deferred.await(listingFinished);
       yield* fs.remove(many, { recursive: true });
       const refreshed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       assert.strictEqual(refreshed.hasWorkingTreeChanges, false);
