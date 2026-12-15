@@ -1,4 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -727,4 +730,53 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(steps).toEqual([]);
   expect(branchOpens).toEqual(["open", "open"]);
+});
+
+function ProseMirrorComposer() {
+  const mount = (element: HTMLDivElement | null) => {
+    if (!element) return;
+    const schema = new Schema({
+      nodes: {
+        doc: { content: "paragraph+" },
+        paragraph: { content: "text*", toDOM: () => ["p", 0] },
+        text: {},
+      },
+    });
+    const view = new EditorView(element, {
+      state: EditorState.create({ schema }),
+      attributes: { "aria-label": "Composer" },
+    });
+    return () => view.destroy();
+  };
+  return <div ref={mount} />;
+}
+
+it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
+  const stops: string[] = [];
+  function ChatWithComposer() {
+    useChatShortcuts({
+      enabled: true,
+      keybindings: stopBindings,
+      scriptKeybindings: [],
+      getShortcutContext: (target) => {
+        const composer = target instanceof HTMLElement && target.classList.contains("ProseMirror");
+        return {
+          ...shortcutContext,
+          composerFocus: composer,
+          composerEmpty: composer && !target.textContent,
+        };
+      },
+      threadFindActive: false,
+      composerRef: { current: null },
+      branchToolbarRef: { current: null },
+      closeThreadFind: () => {},
+      commands: { "thread.stop": () => void stops.push("main") },
+      fallback: () => undefined,
+    });
+    return <ProseMirrorComposer />;
+  }
+  await using screen = await render(<ChatWithComposer />, options);
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
 });
