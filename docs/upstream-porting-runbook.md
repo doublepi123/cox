@@ -15,6 +15,7 @@ Cox takes changes from T3 Code (`upstream`, `https://github.com/pingdotgg/t3code
 2. Do the port in an isolated checkout, not in the shared working directory. The December 12 to 15 rounds used an independent clone or isolated checkout and left the original working directory untouched ([12-12](upstream-audit-2026-12-12/README.md), [12-13](upstream-audit-2026-12-13/README.md), [12-15](upstream-audit-2026-12-15/README.md)). The December 2 round used a task-owned integration worktree after the shared checkout broke worker isolation.
 3. Keep logs, patches and worker results in a scratch directory outside the repository, for example `~/.cache/cox-work/port-MMDD-XXXXXX/`. Copy only the final ledgers into the repository.
 4. Follow [AGENTS.md](../AGENTS.md) throughout: no live application data, no paid agent turns, no process kills by name, and no commit, push or release unless the user asked for it.
+5. Do not use `git stash` in a round worktree. Worktrees share the stash list with the main checkout, which can hold the user's own stashes; a failed `git stash push` followed by `git stash pop` applies the user's stash to the round instead (12-15 r2). Commit, or copy files to the scratch directory.
 
 ## 2. Choose the range
 
@@ -56,7 +57,7 @@ Preflight is triage, not a decision:
 
 - `applies`: the upstream diff applies to the Cox tree as it is. It still needs review for Cox boundaries and tests.
 - `already-present`: the reverse diff applies, so Cox probably has the change. Confirm the behavior and record `equivalent`.
-- `conflicts`: the common case. On December 2 the first preflight found 108 of 771 patches applying forward and none in reverse; a later check of 413 open candidates found no whole patch applying either way. A dry run against the 200 commits after `22ebdc041ec5` found 31 applying.
+- `conflicts`: the common case. On December 2 the first preflight found 108 of 771 patches applying forward and none in reverse; a later check of 413 open candidates found no whole patch applying either way. The [12-15 r2](upstream-audit-2026-12-15-r2/README.md) round's 200 commits after `22ebdc041ec5` had 31 applying and 169 conflicting.
 
 `hints` only flag paths absent from Cox that match a standing exclusion (section 4), or a commit none of whose paths exist in Cox. Read the diff before deciding. After Cox moves, recheck a lane with `node scripts/upstream-port.ts preflight --lane <dir>/lanes/web.json --cox HEAD`.
 
@@ -125,6 +126,8 @@ Ports must keep:
 
 Workers in a lane follow the same steps and return a result per SHA: `{sha, decision, reason, paths, checks}` with the concrete exit status of each check. The lead verifies each result, reconciles cross-area commits and runs the combined checks.
 
+The 12-15 r2 round gave each lane worker its own worktree and branch (`cox/port-<MMDD>-<lane>`) created from the round's integration branch, with a shared instruction file in the scratch directory. The lead cherry-picked each finished lane with `git cherry-pick <cox-base>..<lane-branch>` and resolved the rare conflicts against upstream's final form (two lanes touching `WorkspaceFolders.ts`). Because cherry-picks change SHAs, `cox_changes` is filled after integration by matching each `port(t3): <subject>` on the integration branch to its upstream subject, plus any `fix(port)` prerequisite named in the worker's result. Put commits that share a file in one lane, as `terminal-links.ts` and `markdown-clipboard.ts` were, so integration stays mechanical.
+
 ## 6. Checks
 
 Per commit or small batch:
@@ -140,6 +143,10 @@ Per round, before the ledger is final, run the local gates `pnpm lint` and `pnpm
 - `pnpm build`, `pnpm release:pack`, `pnpm test:smoke` and `pnpm test:dev-smoke`, which matter most when server startup, authentication or packaging changed.
 - Mobile: `pnpm --filter @cox/mobile typecheck`, `pnpm mobile:test`, `pnpm mobile:build`, `pnpm --filter @cox/mobile verify:package`, `pnpm mobile:smoke`.
 - The `native-omo` and `native-omp` jobs when those providers changed, and `pnpm desktop:test` (`.github/workflows/desktop.yml`) when desktop code changed.
+
+A change to a provider's capabilities or steering also needs that provider's recorded replay suite (`apps/server/src/orchestration-v2/testkit/<Provider>ReplayFixtures.integration.test.ts`). Those fixtures are recorded from live sessions, so a port that changes the provider protocol cannot be checked by rewriting them; on 12-15 r2 the Grok steering port passed its unit and policy tests and then hung `message_steering/grok`, and was reverted.
+
+`pnpm build` compiles `native/protocol-bridge` with Go and copies the Go standard library `LICENSE` from `go env GOROOT`. Distribution Go packages can lack that file (Ubuntu's `golang-1.26` keeps it under `/usr/share/doc`), and the bridge's `go.mod` asks for a newer Go than such packages ship. Run the build, `release:pack` and the smoke tests with `GOTOOLCHAIN` set to the bridge's Go version from the module cache, for example `GOTOOLCHAIN=go1.27.5 GOPROXY=off pnpm build`. Run the server suite after a successful build: `ModelServiceGateway.test.ts` starts the built bridge and fails all 67 cases without it.
 
 Full suites catch what focused checks miss. On December 10 the full package run found four failures across three files after all focused checks had passed, and the full server suite reported 22 failures that the lane checks had not caught. Record the totals in the README. Native checks that cannot run on the host (Windows, macOS, iOS, authenticated providers) are listed as unverified, and the commit stays `pending-verification` if the check is required.
 
