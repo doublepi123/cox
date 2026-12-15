@@ -1,9 +1,33 @@
 # Upstream port status
 
+Procedure for a new round: [upstream porting runbook](docs/upstream-porting-runbook.md).
+Every T3 commit through `22ebdc041ec5` has a disposition; the machine-readable record,
+with the open deferred and unverified items, is [docs/upstream-sync.json](docs/upstream-sync.json).
+Check it with `node scripts/upstream-port.ts verify`.
+
 Cursor SDK 1.4.2 and the November Cursor adapter pass: [docs/upstream-ports-cursor-2026-11.md](docs/upstream-ports-cursor-2026-11.md).
 
-Latest audit: [November 30 review](docs/upstream-audit-2026-11-30/README.md), reviewing all
-339 commits from the November 29 audit cutoff through T3 `028da988`.
+Latest audit: [December 15 review](docs/upstream-audit-2026-12-15/README.md), reviewing all
+266 commits `1ad44f70205a..22ebdc041ec5`.
+
+December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
+[12-04](docs/upstream-audit-2026-12-04/README.md),
+[12-05](docs/upstream-audit-2026-12-05/README.md),
+[12-07](docs/upstream-audit-2026-12-07/README.md),
+[12-07 round 2](docs/upstream-audit-2026-12-07-r2/README.md),
+[12-08](docs/upstream-audit-2026-12-08/README.md),
+[12-09](docs/upstream-audit-2026-12-09/README.md),
+[12-10](docs/upstream-audit-2026-12-10/README.md),
+[12-11](docs/upstream-audit-2026-12-11/README.md),
+[12-12](docs/upstream-audit-2026-12-12/README.md),
+[12-13](docs/upstream-audit-2026-12-13/README.md),
+[12-14](docs/upstream-audit-2026-12-14/README.md).
+
+Previously: [November 30 review](docs/upstream-audit-2026-11-30/README.md), reviewing all
+339 commits from the November 29 audit cutoff through T3 `028da988`. The
+[November 20 fork audit](docs/upstream-audit-2026-11-20/README.md) dispositions all 3,911
+commits from the fork point `79f1fadfc602` through `d26066000d31`; the November 22 to 29
+audits continue from there.
 
 Previously: [November 20 review](docs/upstream-ports-2026-11-20.md), comparing
 246 commits `455a60aa3ceb..4d5bf2d5579f` and adapting 42 for Cox at `c641ee23d350`.

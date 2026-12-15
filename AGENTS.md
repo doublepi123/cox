@@ -31,5 +31,6 @@ Cox is a Web UI and desktop client for coding agents, derived from T3 Code.
 - `pnpm build` builds the browser and local server.
 - `pnpm start` serves the built browser from the local server.
 - Keep development data isolated and do not seed from another application's database.
+- Port upstream T3 changes by following `docs/upstream-porting-runbook.md`.
 
 The MIT license and upstream attribution must remain intact.

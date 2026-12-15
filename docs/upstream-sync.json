@@ -1,0 +1,219 @@
+{
+  "upstream": {
+    "remote": "upstream",
+    "url": "https://github.com/pingdotgg/t3code.git",
+    "branch": "main"
+  },
+  "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
+  "syncedThrough": "22ebdc041ec59c89c5580ce735a508b3bc1936b4",
+  "rounds": [
+    {
+      "date": "2026-11-20",
+      "base": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
+      "head": "d26066000d31146070a94a178e2cebe5513bb279",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-11-22",
+      "base": "d26066000d31146070a94a178e2cebe5513bb279",
+      "head": "c7a9fba06bdb143bd380e610487a46c9e96f35cc",
+      "ledger": "docs/upstream-audit-2026-11-22/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-23",
+      "base": "c7a9fba06bdb143bd380e610487a46c9e96f35cc",
+      "head": "7ddc81d639aa75ca6e0cbffb0f394ea3f0d83308",
+      "ledger": "docs/upstream-audit-2026-11-23/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-24",
+      "base": "7ddc81d639aa75ca6e0cbffb0f394ea3f0d83308",
+      "head": "ac3af66f2110cc53734d8d6a8f37744b50b24a80",
+      "ledger": "docs/upstream-audit-2026-11-24/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-25",
+      "base": "ac3af66f2110cc53734d8d6a8f37744b50b24a80",
+      "head": "8b70e73371600fba98acea7e10709c07cc05fd9f",
+      "ledger": "docs/upstream-audit-2026-11-25/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-26",
+      "base": "8b70e73371600fba98acea7e10709c07cc05fd9f",
+      "head": "a0885a912318fba7270b39a5ccbb0588136268b8",
+      "ledger": "docs/upstream-audit-2026-11-26/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-27",
+      "base": "a0885a912318fba7270b39a5ccbb0588136268b8",
+      "head": "4bc38b1c5e0244664f0bfe52b4929b7f446ac917",
+      "ledger": "docs/upstream-audit-2026-11-27/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-29",
+      "base": "4bc38b1c5e0244664f0bfe52b4929b7f446ac917",
+      "head": "63867d1ec8cf65ad174c456a7ea6f12086c46950",
+      "ledger": "docs/upstream-audit-2026-11-29/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-11-30",
+      "base": "63867d1ec8cf65ad174c456a7ea6f12086c46950",
+      "head": "028da988b69c39ee4d5a7f2c8d06abf7a8c7cfb2",
+      "ledger": "docs/upstream-audit-2026-11-30/commits.tsv",
+      "shaColumn": "upstream",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-03",
+      "base": "028da988b69c39ee4d5a7f2c8d06abf7a8c7cfb2",
+      "head": "8ec642501003cc36b0f750ce7311242f904a9802",
+      "ledger": "docs/upstream-audit-2026-12-03/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "status"
+    },
+    {
+      "date": "2026-12-04",
+      "base": "8ec642501003cc36b0f750ce7311242f904a9802",
+      "head": "f12f15315505db23a5d1404c69f36075a6820aa6",
+      "ledger": "docs/upstream-audit-2026-12-04/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-12-05",
+      "base": "f12f15315505db23a5d1404c69f36075a6820aa6",
+      "head": "0667e88b047a546ec605a3e7b997292d546b8821",
+      "ledger": "docs/upstream-audit-2026-12-05/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-12-07",
+      "base": "0667e88b047a546ec605a3e7b997292d546b8821",
+      "head": "69cff07beb7f80633a260c07ee71d69f088806c2",
+      "ledger": "docs/upstream-audit-2026-12-07/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-12-07-r2",
+      "base": "69cff07beb7f80633a260c07ee71d69f088806c2",
+      "head": "9e6c4996610c8df359b47cdd8a6ff7fa797bf348",
+      "ledger": "docs/upstream-audit-2026-12-07-r2/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-12-08",
+      "base": "9e6c4996610c8df359b47cdd8a6ff7fa797bf348",
+      "head": "d01bf6e2ae7e71ff0ba0de1d0b5b721d78e83f9f",
+      "ledger": "docs/upstream-audit-2026-12-08/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "disposition"
+    },
+    {
+      "date": "2026-12-09",
+      "base": "d01bf6e2ae7e71ff0ba0de1d0b5b721d78e83f9f",
+      "head": "590b24ce4dd309d8a2711f0da2fe1fa88aa3ba50",
+      "ledger": "docs/upstream-audit-2026-12-09/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-10",
+      "base": "590b24ce4dd309d8a2711f0da2fe1fa88aa3ba50",
+      "head": "6d1ccfd173d10703c8376164c7476f6ac89af83d",
+      "ledger": "docs/upstream-audit-2026-12-10/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-11",
+      "base": "6d1ccfd173d10703c8376164c7476f6ac89af83d",
+      "head": "efa3785f19c09079f0a483593ad175928e130a1a",
+      "ledger": "docs/upstream-audit-2026-12-11/commits.tsv",
+      "shaColumn": "sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-12",
+      "base": "efa3785f19c09079f0a483593ad175928e130a1a",
+      "head": "bf03d61ac9edca612eec2edef1a6bb3bfa4b8e3a",
+      "ledger": "docs/upstream-audit-2026-12-12/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-13",
+      "base": "bf03d61ac9edca612eec2edef1a6bb3bfa4b8e3a",
+      "head": "0dc4bf05b45511b996a4708811998c0af7bc2b6a",
+      "ledger": "docs/upstream-audit-2026-12-13/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-14",
+      "base": "0dc4bf05b45511b996a4708811998c0af7bc2b6a",
+      "head": "1ad44f70205a48b0396ac51295edd6025fdc1a3f",
+      "ledger": "docs/upstream-audit-2026-12-14/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-15",
+      "base": "1ad44f70205a48b0396ac51295edd6025fdc1a3f",
+      "head": "22ebdc041ec59c89c5580ce735a508b3bc1936b4",
+      "ledger": "docs/upstream-audit-2026-12-15/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
+    }
+  ],
+  "open": [
+    {
+      "sha": "c8a601c0dfa5c7626e51e06d727076f6b840a005",
+      "disposition": "pending-verification",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "subject": "fix(cursor): /compact compacts with the SDK's summarize (#29398)"
+    },
+    {
+      "sha": "8a38c637069ff8c70f925dfc52220363f482944d",
+      "disposition": "pending-verification",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "subject": "fix(web): thread navigation shortcuts work from the terminal and macOS composer (#26433)"
+    },
+    {
+      "sha": "1ea523608b4fdcf3794fdcdf01c376faac21f594",
+      "disposition": "pending-verification",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "subject": "fix(mobile): HTML file previews play video inline on iPhone (#32343)"
+    },
+    {
+      "sha": "6a8f022b451f0d678c8da2ecee0042987e80d2d9",
+      "disposition": "pending-verification",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "subject": "perf(server): Windows terminals report exit 0.9 s sooner (PowerShell 1,034 → 138 ms) (#30880)"
+    },
+    {
+      "sha": "f82162f0336c226ae1f2927f781a0fb660869a51",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-11-20/commits.tsv",
+      "subject": "fix(provider-grok): steer queued messages into a running Grok turn (#37335)"
+    }
+  ]
+}
