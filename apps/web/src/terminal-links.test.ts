@@ -607,6 +607,11 @@ describe("extractTerminalLinks", () => {
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py", 12],
     [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`, 12],
     ["Build file '/home/dev/app/build.gradle' line: 12", "/home/dev/app/build.gradle", 12],
+    [
+      "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
+      "/home/dev/my play/site.yml",
+      12,
+    ],
     ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh", 3],
     ["run.sh: line 3: foo: command not found", "run.sh", 3],
     ["PHP Warning: x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php", 12],
