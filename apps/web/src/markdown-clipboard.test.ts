@@ -826,6 +826,22 @@ describe("copying a table as CSV", () => {
     vi.unstubAllGlobals();
   });
 
+  it("copies a table with more rows than the argument limit", () => {
+    const rowCount = 200_000;
+    const body = new FakeElement("TBODY");
+    for (let index = 0; index < rowCount; index++) body.append(row(td(new FakeText("x"))));
+    const footer = new FakeElement("TFOOT");
+    for (let index = 0; index < rowCount; index++) footer.append(row(td(new FakeText("y"))));
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Value")))),
+      body,
+      footer,
+    ) as unknown as Element;
+
+    expect(serializeTableElementToMarkdown(table).split("\n")).toHaveLength(2 * rowCount + 2);
+    expect(serializeTableElementForChat(table).text.split("\n")).toHaveLength(2 * rowCount + 4);
+  });
+
   it("counts emoji and CJK as two columns, and digits and combining marks as one", () => {
     const table = new FakeElement("TABLE").append(
       new FakeElement("THEAD").append(
