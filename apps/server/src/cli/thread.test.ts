@@ -727,3 +727,27 @@ it.effect("thread send resolves labels to option values and respects selection l
     assert.lengthOf(calls, 7);
   }),
 );
+
+it.effect("thread send keeps an incomplete custom multiselect answer pending", () =>
+  Effect.gen(function* () {
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [
+        { requestIds: ["one"] },
+        {
+          questions: [
+            {
+              id: "color",
+              options: [{ label: "Blue", value: "blue" }],
+              multiSelect: true,
+              minSelections: 2,
+              allowCustomAnswer: true,
+            },
+          ],
+        },
+      ],
+    });
+    const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, "blue"));
+    assert.match(error.message, /does not answer/);
+    assert.lengthOf(calls, 2);
+  }),
+);
