@@ -67,3 +67,17 @@ it.each([
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps RTF placeholder field text and drops hidden placeholders", async () => {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cox-rtf-placeholder-"));
+  try {
+    const path = NodePath.join(dir, "placeholder.rtf");
+    await NodeFSP.writeFile(
+      path,
+      String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
+    );
+    expect(await extractDocumentText(path, ".rtf")).toBe("Name: fill me [shown] once");
+  } finally {
+    await NodeFSP.rm(dir, { recursive: true, force: true });
+  }
+});
