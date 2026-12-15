@@ -31,6 +31,7 @@ it.each([
   ["a" + "\u001b[999999C\u001b[2Kb\u001b[1G".repeat(100_000), "a" + "b".repeat(100_000)],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
+  ["a\tBAD\u001b[ZOK!", "a       OK!"],
   ["界界界界\twaiting\u001b[17G\u001b[Kdone", "界界界界        done"],
   ["12345678waiting\r\t\u001b[Kdone", "12345678done"],
   ["done\t\u001b[K", "done"],
