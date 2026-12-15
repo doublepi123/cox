@@ -98,7 +98,7 @@ function trimClosingDelimiters(rawValue: string, punctuation: RegExp, emphasis: 
   const output = closesEmphasis
     ? unpunctuated.slice(0, -emphasis.length).replace(punctuation, "")
     : unpunctuated;
-  if (output.length === 0) return output;
+  if (!OPENER_BY_CLOSER.has(output.charAt(output.length - 1))) return output;
   const depth = new Map<string, number>();
   const unmatched = new Set<number>();
   for (let index = 0; index < output.length; index += 1) {
