@@ -157,6 +157,15 @@ it("shows live instances and their provider/model, with links only for app-owned
   expect(screen.container.querySelector("[data-thread-subagents-panel]")).toBeNull();
 });
 
+it("keeps a right-to-left agent title's opening words", async () => {
+  const title = "مراجعة ملفات الترحيل";
+  state.subagents = [agent({ title })];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await expect.element(screen.getByText(title, { exact: true })).toHaveAttribute("dir", "rtl");
+});
+
 it("counts workflow workers without duplicating the coordinator", async () => {
   using _language = languageScope();
   state.subagents = [

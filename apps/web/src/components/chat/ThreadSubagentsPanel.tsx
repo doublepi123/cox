@@ -44,6 +44,7 @@ import { cn } from "../../lib/utils";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { textDirection } from "~/textDirection";
 
 const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -178,7 +179,11 @@ function SubagentInstanceRow({
       />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={title}>
+          <span
+            className="min-w-0 flex-1 truncate font-medium text-foreground"
+            title={title}
+            dir={textDirection(title)}
+          >
             {title}
           </span>
           <span
