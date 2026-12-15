@@ -15,6 +15,8 @@ function foldThreadSearchCase(text: string): string {
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
+const WHOLE_CHARACTER_END = "(?![\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF])";
 
 // Whitespace in the query matches any run of whitespace, as search snippets collapse it.
 function scanThreadSearchOccurrences(
@@ -37,7 +39,9 @@ function scanThreadSearchOccurrences(
     // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
     const anchor = words[0] === "" ? "(?<!\\s)" : "";
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
-    const pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "g");
+    const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
+    if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
+    const pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
     for (const match of foldedText.matchAll(pattern)) {
       if (match[0].length === 0) continue;
       offsets?.push(match.index);
