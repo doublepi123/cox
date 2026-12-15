@@ -1232,9 +1232,9 @@ export function terminalOutputPlainText(text: string): string {
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
 // redraws leave on the line. Walking the frames from the last keeps this linear.
 function lastFrame(line: string): string {
+  if (!line.includes("\r")) return line;
   const frames = line.split("\r");
   let row = frames.pop()!;
-  if (frames.length === 0) return row;
   let width = textWidth(row);
   // Marks before a line's first glyph survive every later repaint, as in appendTerminalOutput.
   let leadingMarks = "";
