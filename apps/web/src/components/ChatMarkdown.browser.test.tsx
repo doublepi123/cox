@@ -1266,7 +1266,7 @@ it.each([
 });
 
 describe("ChatMarkdown alert copy", () => {
-  it("copies a fully selected callout as alert Markdown and a partial one as text", async () => {
+  it("copies a fully or partly selected callout as alert Markdown", async () => {
     await using screen = await renderText("> [!WARNING]\n> Back up first.");
     const [label, body] = screen.container.querySelectorAll('[role="note"] > p');
     const select = (startNode: Node, endNode: Node, endOffset: number) => {
@@ -1284,7 +1284,7 @@ describe("ChatMarkdown alert copy", () => {
     expect(select(labelText, bodyText, bodyText.textContent!.length)).toBe(
       "> [!WARNING]\n> Back up first.",
     );
-    expect(select(labelText, bodyText, "Back up".length)).toBe("Warning\n\nBack up");
+    expect(select(labelText, bodyText, "Back up".length)).toBe("> [!WARNING]\n> Back up");
   });
 });
 
@@ -1637,6 +1637,19 @@ describe("ChatMarkdown footnote copy", () => {
       "> > inner one\n> >\n> > inner two",
     ],
     ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+    ["> [!NOTE]\n> - item a\n> - item b", "item a", "item b", "> [!NOTE]\n> - item a\n> - item b"],
+    [
+      "> [!NOTE]\n> first para\n>\n> second para",
+      "first",
+      "second para",
+      "> [!NOTE]\n> first para\n>\n> second para",
+    ],
+    [
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "two",
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+    ],
   ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
     setup();
     await using screen = await renderText(source);
