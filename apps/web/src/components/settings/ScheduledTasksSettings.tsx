@@ -75,7 +75,7 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import { useProjects, useQuietThreadShell, useThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -1391,7 +1391,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? t("New thread each run")
         : t("Started by the first run");
-  const shells = useThreadShells(open && !disabled);
+  const shells = useDestinationThreadShells(open && !disabled);
   useThreadSearch(open && !disabled && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
     ...(projectId
