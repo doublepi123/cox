@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.93 — 2026-12-15
+
+- Switch between recent threads with Ctrl+Tab and Ctrl+Shift+Tab. Search shortcuts by modifier in any order and assign keys to commands that have no default.
+- Let agents arrange sidebar rows through Cox environment preferences. Later edits made on your device take precedence.
+- Opt into automatic provider CLI updates per environment. Updates wait for busy sessions to finish and coordinate with other local Cox servers using the same installation.
+- Keep tracked repositories in scheduled worktrees, preserve rescheduled runs across restarts, and check for new threads before deleting a project.
+- Restore drafts during attachment uploads, keep numbered lists intact when editing, and improve Markdown file links, image sizing and document previews.
+- Reduce repeated work on long threads and add database indexes in migrations 128–130.
+
 ## 0.2.92 — 2026-12-14
 
 - Threads and history: search archived conversations, open a thread at your last message, and keep long histories responsive when loading earlier pages.
