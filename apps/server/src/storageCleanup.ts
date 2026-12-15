@@ -541,7 +541,10 @@ const make = Effect.gen(function* () {
     const directories = Effect.fnUntraced(function* (parent: string, managedRoot: string) {
       if (inProject(parent, managedRoot)) return [];
       const result: string[] = [];
-      for (const name of yield* fs.readDirectory(parent).pipe(Effect.orElseSucceed(() => []))) {
+      for (const { name, type } of yield* fs
+        .readDirectoryEntries(parent)
+        .pipe(Effect.orElseSucceed(() => []))) {
+        if (type !== "Directory" && type !== "Unknown") continue;
         const target = path.join(parent, name);
         if (!inside(parent, target) || inProject(target, managedRoot)) continue;
         const directory = yield* Effect.gen(function* () {
@@ -2130,9 +2133,14 @@ const make = Effect.gen(function* () {
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
       directory: string,
     ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
-      for (const name of yield* fs.readDirectory(directory)) {
+      for (const { name, type } of yield* fs.readDirectoryEntries(directory)) {
         const target = path.join(directory, name);
         if (!inside(realRoot, target)) continue;
+        const eligibleFile =
+          !rotatedLogs ||
+          /\.(?:log|ndjson)\.\d+$/.test(name) ||
+          deletedThreadLogs.has(path.relative(realRoot, target));
+        if (type === "SymbolicLink" || (type === "File" && !eligibleFile)) continue;
         const realTarget = yield* fs.realPath(target).pipe(
           Effect.catchIf(
             (error) => error.reason._tag === "NotFound",
@@ -2143,12 +2151,7 @@ const make = Effect.gen(function* () {
         const stat = yield* fs.stat(target);
         if (stat.type === "Directory" && rotatedLogs) {
           yield* visit(target);
-        } else if (
-          stat.type === "File" &&
-          (!rotatedLogs ||
-            /\.(?:log|ndjson)\.\d+$/.test(name) ||
-            deletedThreadLogs.has(path.relative(realRoot, target)))
-        ) {
+        } else if (stat.type === "File" && eligibleFile) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
             const current = (yield* settingsService.getSettings).storageCleanup;

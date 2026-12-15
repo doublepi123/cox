@@ -169,7 +169,16 @@ it.effect("hydrates only the active projects on the requested page", () =>
       })),
     )}`;
 
-    const page = yield* service.listPage({ cursor: 1, limit: 1 });
+    const spans = new Set<string>();
+    const tracer = Tracer.make({
+      span(options) {
+        spans.add(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const page = yield* service.listPage({ cursor: 1, limit: 1 }).pipe(Effect.withTracer(tracer));
+    for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+    assert.isFalse(spans.has("WorkspaceFolders.discover"));
     assert.deepEqual(
       page.projects.map((project) => project.id),
       ["page:2"],

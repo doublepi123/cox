@@ -153,6 +153,28 @@ const layerTaskFolderPolicy = layerWithWorkspace(
   ),
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
+it.effect("resolves the checkpoint root without walking the workspace until turn start", () => {
+  let lookups = 0;
+  const workspaceFolders = Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+    forThread: ({ worktreePath }) => {
+      lookups++;
+      return Effect.succeed(worktreePath === null ? trackedWorkspace : noWorkspace);
+    },
+  });
+  return Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+    assert.equal(lookups, 0);
+    assert.equal(checkpoint.cwd, "/project-root");
+    assert.isUndefined(checkpoint.workspace);
+    const turn = yield* policy.resolve({ thread, modelSelection });
+    assert.equal(lookups, 1);
+    assert.equal(turn.cwd, checkpoint.cwd);
+    assert.deepEqual(turn.workspace, trackedWorkspace);
+  }).pipe(Effect.provide(layerWithWorkspace(workspaceFolders)));
+});
+
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
   it.effect("runs a mode the provider does not offer in Supervised", () =>
     Effect.gen(function* () {
