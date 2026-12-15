@@ -4818,6 +4818,59 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  // Claude's PowerShell tool is a shell command like Bash.
+  it.effect.each(["Bash", "PowerShell"])("records a Claude %s call as a command", (toolName) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`claude-shell-tool-${toolName}`),
+          text: "List this folder",
+          attachments: [],
+        }),
+      );
+      const id = `${toolName}-call`;
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "shell-tool-snapshot",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "shell-tool-message",
+            model: "claude-opus-5-5",
+            content: [
+              { type: "tool_use", id, name: toolName, input: { command: "Get-ChildItem" } },
+            ],
+          },
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "shell-result", result: "" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const item = harness.events
+        .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
+        .findLast((turnItem) => turnItem.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, { type: "command_execution", input: "Get-ChildItem" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("a model change after a Claude Code update", () => {
     /** An install as the Claude installer lays it out: one file per version and a link. */
     const makeInstall = Effect.gen(function* () {
