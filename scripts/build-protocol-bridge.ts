@@ -43,7 +43,7 @@ const moduleLines = execFileSync(
   .split("\n")
   .filter(Boolean);
 const notices = new Map<string, string>();
-const goroot = execFileSync(go, ["env", "GOROOT"], { encoding: "utf8" }).trim();
+const goroot = execFileSync(go, ["env", "GOROOT"], { cwd: directory, encoding: "utf8" }).trim();
 notices.set("Go standard library", readFileSync(join(goroot, "LICENSE"), "utf8"));
 for (const line of moduleLines) {
   const [name, version, moduleDirectory] = line.split("\t");
