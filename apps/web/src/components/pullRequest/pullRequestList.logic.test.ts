@@ -457,6 +457,50 @@ describe("partitioning with the hosts' own priority reads", () => {
   });
 });
 
+describe("ordering pull requests by time across host offsets", () => {
+  const mixedOffsets = (overrides: Partial<EnvironmentPullRequestEntry> = {}) => [
+    entry({ number: 1, updatedAt: "2026-07-05T01:00:00+02:00", ...overrides }),
+    entry({ number: 2, updatedAt: "2026-07-05T00:30:00Z", ...overrides }),
+    entry({ number: 3, updatedAt: "2026-07-05T00:30:00.5Z", ...overrides }),
+  ];
+  const numbers = (entries: ReadonlyArray<PullRequestListEntry>) =>
+    entries.map((item) => item.number);
+
+  it("orders the priority partitions by instant", () => {
+    const authored = mixedOffsets({ author: { login: "Bilal", name: null, avatarUrl: null } });
+    const reviewing = mixedOffsets({ viewerReviewRequested: true });
+    const groups = partitionPullRequestsWithPriority([], authored, []);
+    expect(numbers(groups[0]!.entries)).toEqual([3, 2, 1]);
+    expect(numbers(partitionPullRequestsWithPriority([], [], reviewing)[0]!.entries)).toEqual([
+      3, 2, 1,
+    ]);
+  });
+
+  it("breaks text match and merge readiness ties by instant", () => {
+    expect(numbers(rankPullRequestMatches(mixedOffsets(), "pull requests"))).toEqual([3, 2, 1]);
+    expect(numbers(rankPullRequestsByMergeReadiness(mixedOffsets()))).toEqual([3, 2, 1]);
+  });
+
+  it("orders the unsearched list by instant", () => {
+    const { entries } = pullRequestGroups({
+      known: mixedOffsets(),
+      providers: [],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "",
+      answeredLocally: false,
+      baselineEmpty: true,
+      held: undefined,
+      authored: undefined,
+      reviewing: undefined,
+      partitionsWanted: false,
+    });
+    expect(numbers(entries)).toEqual([3, 2, 1]);
+  });
+});
+
 describe("remembered pull request list controls", () => {
   const makeStorage = () => {
     const held = new Map<string, string>();
@@ -569,6 +613,20 @@ describe("merging the environments' own listings", () => {
       nextCursors: {},
       ...overrides,
     }) as Parameters<typeof mergePullRequestLists>[0][number][1];
+
+  it("orders host timestamps by instant across offsets and fractional seconds", () => {
+    const entries = [
+      entry({ number: 1, updatedAt: "2026-07-05T01:00:00+02:00" }),
+      entry({ number: 2, updatedAt: "2026-07-05T00:30:00Z" }),
+      entry({ number: 3, updatedAt: "2026-07-05T00:30:00.5Z" }),
+    ];
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ entries: entries.slice(0, 2) })],
+      [ENV_2, answer({ entries: entries.slice(2) })],
+    ]);
+
+    expect(merged?.entries.map((row) => row.number)).toEqual([3, 2, 1]);
+  });
 
   it("tags every row with the environment that read it, newest first", () => {
     const merged = mergePullRequestLists([
