@@ -2516,6 +2516,18 @@ layer("GitHubPullRequestApi.layer", (it) => {
     },
   });
 
+  it.effect.each([
+    { host: "acme.ghe.com", mergeQueue: true },
+    { host: "ghe.example.com", mergeQueue: false },
+  ])("asks $host for merge-queue removals: $mergeQueue", ({ host, mergeQueue }) =>
+    Effect.gen(function* () {
+      route(["query PullRequestCoreEnterprise", coreResponse()]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      yield* cli.getPullRequestDetail({ ...pullRequestInput, host });
+      expect(varsAt(0)["mergeQueue"]).toBe(mergeQueue);
+    }),
+  );
+
   it.effect("omits cloud branch fields from GitHub Enterprise detail and write queries", () =>
     Effect.gen(function* () {
       route(
