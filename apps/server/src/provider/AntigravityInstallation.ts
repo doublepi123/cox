@@ -520,6 +520,37 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return inspected.executable;
   });
 
+  // active.json can change outside this process (another server or a manual rollback). Keep the
+  // in-memory state behind setup aligned with what resolves on disk.
+  const syncManagedState = Effect.fn("AntigravityInstallation.syncManagedState")(function* (
+    installed: AntigravityExecutable | null,
+  ) {
+    const canRemove = installed === null ? yield* holdsManagedRuntime : true;
+    const next =
+      installed === null
+        ? { source: null, installedVersion: null, executablePath: null }
+        : {
+            source: "managed" as const,
+            installedVersion: installed.version,
+            executablePath: installed.executablePath,
+          };
+    const current = yield* SubscriptionRef.get(state);
+    if (
+      isRunning(current) ||
+      ((current.source ?? null) === next.source &&
+        current.installedVersion === next.installedVersion &&
+        (current.executablePath ?? null) === next.executablePath &&
+        current.canRemove === canRemove)
+    ) {
+      return;
+    }
+    yield* SubscriptionRef.update(state, (latest) =>
+      isRunning(latest)
+        ? latest
+        : ({ ...latest, ...next, canRemove } satisfies ProviderInstallState),
+    );
+  });
+
   const readActiveVersion = readRecord(activePath, StoredActiveRelease).pipe(
     Effect.flatMap((active) =>
       "version" in active
@@ -661,8 +692,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     }
     if (yield* fs.exists(activePath)) {
       yield* ensureRealManagedRoot("resolve");
-      return yield* completedRelease(yield* readActiveVersion);
+      const installed = yield* completedRelease(yield* readActiveVersion);
+      yield* syncManagedState(installed);
+      return installed;
     }
+    yield* syncManagedState(null);
     for (const command of [names.executable, "agy"]) {
       for (const candidate of yield* commandCandidates(command, processEnvironment)) {
         const selected = yield* fromExternal(candidate, "path");

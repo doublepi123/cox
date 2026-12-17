@@ -470,6 +470,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     );
   }
 
+  it.effect("syncs managed state when active.json changes outside the process", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { installation } = yield* makeHarness({ previous: true });
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: previousVersion,
+        canRemove: true,
+      });
+      const nextVersion = "1.5.40";
+      yield* writeRelease(installation.managedDirectory, {
+        version: nextVersion,
+        sha512: yield* sha512(Buffer.from("next")),
+        name: cliName,
+      });
+      const resolved = yield* installation.resolve();
+      expect(resolved).toMatchObject({ source: "managed", version: nextVersion });
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: nextVersion,
+        executablePath: resolved.executablePath,
+        canRemove: true,
+      });
+
+      // Removing the active pointer externally clears the installed state but keeps removal
+      // available while the versions directory still holds runtimes.
+      yield* fs.remove(path.join(installation.managedDirectory, "active.json"), { force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        canRemove: true,
+      });
+    }),
+  );
+
   it.effect(
     "offers no removal when the managed directory holds only an empty versions folder",
     () =>
