@@ -157,6 +157,56 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
     }).pipe(Effect.provide(forkRunnerLayer)),
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG_DIR", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-subagent-config-",
+      });
+      const subagentsDir = path.join(
+        yield* writeClaudeSession(configDir),
+        FORK_SESSION_ID,
+        "subagents",
+      );
+      yield* fileSystem.makeDirectory(subagentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.jsonl"),
+        JSON.stringify({
+          type: "user",
+          uuid: "bbbbbbbb-0000-4000-8000-000000000001",
+          parentUuid: null,
+          sessionId: FORK_SESSION_ID,
+          cwd: "/repo",
+          isSidechain: true,
+          agentId: "a1",
+          timestamp: "2026-10-01T00:00:00.000Z",
+          message: { role: "user", content: "launch brief" },
+        }),
+      );
+      // Current CLIs record the launch call only in this sidecar, not in the transcript.
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.meta.json"),
+        JSON.stringify({ agentType: "general-purpose", toolUseId: "toolu_launch" }),
+      );
+
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const toolUseId = yield* runner.subagentLaunchToolUseId({
+        sessionId: FORK_SESSION_ID,
+        agentId: "a1",
+        dir: "/repo",
+        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+        threadId: ThreadId.make("thread-subagent-config-dir"),
+        providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
+      });
+
+      assert.equal(toolUseId, "toolu_launch");
+    }).pipe(Effect.provide(forkRunnerLayer)),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const realQueryRunner = layerQueryRunner.pipe(
   Layer.provide(PortScanner.layerTest),
   Layer.provide(
