@@ -23,19 +23,31 @@ export function isSidebarUtilityPage(pathname: string) {
 const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
 
 let mainAppHref: string | null = null;
-let appModalReturnHref: string | null = null;
-let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
-let initialHistoryIndex = 0;
+interface AppModalReturnLocation {
+  readonly href: string;
+  readonly historyIndex: number;
+  readonly threadTarget: ThreadRouteTarget | null;
+}
+// Pages a modal can return to, in history order; the last one is under the current entry. A
+// stack, because a page opened from a modal (the project importer) can be left back to that modal.
+let appModalReturnLocations: AppModalReturnLocation[] = [];
 
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
+  appModalReturnLocations = [];
   const record = () => {
     const { pathname, href } = router.state.location;
-    if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
-    appModalReturnHref = href;
-    appModalReturnThreadTarget = resolveThreadRouteTarget(
-      router.state.matches.at(-1)?.params ?? {},
-    );
+    if (SHELL_LESS_PATHS.has(pathname)) return;
+    const historyIndex = router.state.location.state.__TSR_index;
+    while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
+      appModalReturnLocations.pop();
+    }
+    if (isAppModalPage(pathname)) return;
+    appModalReturnLocations.push({
+      href,
+      historyIndex,
+      threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+    });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
@@ -43,7 +55,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 }
 
 export function getAppModalReturnThreadTarget() {
-  return appModalReturnThreadTarget;
+  return appModalReturnLocations.at(-1)?.threadTarget ?? null;
 }
 
 export function useNavigateToMainApp() {
@@ -54,5 +66,5 @@ export function useNavigateToMainApp() {
 /** Leaves Settings or Usage for the page that opened it. */
 export function useCloseAppModal() {
   const navigate = useNavigate();
-  return () => navigate({ href: appModalReturnHref ?? mainAppHref ?? "/" });
+  return () => navigate({ href: appModalReturnLocations.at(-1)?.href ?? "/" });
 }
