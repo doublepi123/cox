@@ -377,3 +377,11 @@ it("tells screen readers when the menu of a menu button is open and names the me
   await expect(result).resolves.toBeNull();
   expect(menuButton.getAttribute("aria-expanded")).toBe("false");
 });
+
+it("keeps the in-app menu clickable over a desktop window drag region", async () => {
+  using _ = setup();
+  void showContextMenuFallback(items, { x: 20, y: 20 });
+  await vi.waitFor(() => expect(isContextMenuOpen()).toBe(true));
+  const menu = document.querySelector<HTMLElement>("body > .dropdown-glass")!;
+  expect(menu.className).toContain("[-webkit-app-region:no-drag]");
+});
