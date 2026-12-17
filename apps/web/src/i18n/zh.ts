@@ -5315,4 +5315,9 @@ export const zh = {
   "Editing {label}": "正在编辑 {label}",
   "Created {label}": "已创建 {label}",
   "Edited {label}": "已编辑 {label}",
+  "Preview unavailable": "无法预览",
+  "Could not load artifacts": "无法加载制品",
+  "No artifacts for this revision": "此修订没有制品",
+  Preview: "预览",
+  Artifacts: "制品",
 } as const;

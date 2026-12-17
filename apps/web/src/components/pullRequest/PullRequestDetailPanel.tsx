@@ -236,11 +236,13 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string }> = [
   { value: "guide", label: "Guide" },
   { value: "timeline", label: "Timeline" },
   { value: "code", label: "Code" },
+  { value: "artifacts", label: "Artifacts" },
 ];
 
 // Defer the diff viewer's worker pool until Code is approached.
 const loadCodeTab = () => import("./PullRequestCodeTab");
 const PullRequestCodeTab = lazy(loadCodeTab);
+const PullRequestArtifactsTab = lazy(() => import("./PullRequestArtifactsTab"));
 
 function reportCheckoutCommandError(error: Error) {
   toastManager.add({
@@ -447,10 +449,19 @@ export function PullRequestDetailPanel({
     observedAt,
   } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
   const codeTabAvailable = detail === null || detail.capabilities.diff;
+  const hostClient = sourceControlClients.get(detail?.provider);
+  const artifactsUrl = detail?.capabilities.artifacts
+    ? hostClient.changeRequestArtifactsUrl?.(detail.url)
+    : null;
   const isTabAvailable = (value: PullRequestDetailTab) =>
-    (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
+    (value !== "code" || codeTabAvailable) &&
+    (value !== "guide" || reviewGuidesEnabled) &&
+    (value !== "artifacts" || !!artifactsUrl);
   // An unavailable tab falls back without overwriting the saved selection.
-  const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
+  const tab =
+    detail === null || isTabAvailable(effectiveTabBeforeDetail)
+      ? effectiveTabBeforeDetail
+      : "summary";
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
@@ -628,7 +639,6 @@ export function PullRequestDetailPanel({
     detail === null
       ? null
       : (sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl ?? null);
-  const hostClient = sourceControlClients.get(detail?.provider);
   const openOnHostText = openOnHostLabel(hostClient);
   const markdownContext = useMemo(
     () =>
@@ -756,8 +766,10 @@ export function PullRequestDetailPanel({
     setIsInvalidating(false);
     return result._tag === "Success";
   };
+  const refreshArtifacts = useRef<(() => void) | null>(null);
   const refreshFromHost = async () => {
     await invalidateAndRefresh();
+    refreshArtifacts.current?.();
   };
   const revealHostRead = useRef<{ url: string; after: number | null } | null>(null);
   const timelineAnchor =
@@ -893,7 +905,7 @@ export function PullRequestDetailPanel({
       toastManager.add({ type: "success", title: "Branch deleted" });
     }
     if (pullRequestActionNeedsHostRefresh(action)) {
-      void refreshFromHost();
+      void invalidateAndRefresh();
     } else {
       activityQuery.refresh();
       nativeStackQuery.refresh();
@@ -2092,6 +2104,22 @@ export function PullRequestDetailPanel({
             />
           ) : detail ? (
             <PullRequestMarkdownContext value={markdownContext}>
+              {mountedTabs.has("artifacts") && artifactsUrl && !backgroundThread ? (
+                <Suspense
+                  fallback={tab === "artifacts" && <DiffPanelLoadingState label={t("Loading…")} />}
+                >
+                  <PullRequestArtifactsTab
+                    key={`${tabScopeKey}:${shownHeadSha}`}
+                    active={tab === "artifacts"}
+                    refreshRef={refreshArtifacts}
+                    environmentId={environmentId}
+                    reference={reference}
+                    headSha={shownHeadSha}
+                    cwd={detail.workspaceRoot}
+                    host={{ url: artifactsUrl, openLabel: openOnHostText, threadRef }}
+                  />
+                </Suspense>
+              ) : null}
               {mountedTabs.has("summary") ? (
                 <div className={cn("absolute inset-0", tab !== "summary" && "invisible")}>
                   <PullRequestSummaryTab

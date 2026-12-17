@@ -5520,4 +5520,9 @@ export const en = {
   "Editing {label}": "Editing {label}",
   "Created {label}": "Created {label}",
   "Edited {label}": "Edited {label}",
+  "Preview unavailable": "Preview unavailable",
+  "Could not load artifacts": "Could not load artifacts",
+  "No artifacts for this revision": "No artifacts for this revision",
+  Preview: "Preview",
+  Artifacts: "Artifacts",
 } as const;
