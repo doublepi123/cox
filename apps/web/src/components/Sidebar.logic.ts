@@ -5,10 +5,7 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import {
-  filterVisibleThreadListThreads,
-  type ThreadListSection,
-} from "@t3tools/client-runtime/state/thread-list";
+import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -1420,59 +1417,114 @@ export function sortProjectsForSidebar<
   );
 }
 
-export function sortLogicalProjectsForSidebar<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-): TProject[] {
-  const groupKeyByProjectRef = new Map(
-    projects.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (projectRef) =>
-          [`${projectRef.environmentId}\0${projectRef.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
-  const threadsByProjectKey = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
-    const projectKey = groupKeyByProjectRef.get(`${thread.environmentId}\0${thread.projectId}`);
-    if (!projectKey) continue;
-    const existing = threadsByProjectKey.get(projectKey);
-    if (existing) {
-      existing.push(thread);
-    } else {
-      threadsByProjectKey.set(projectKey, [thread]);
-    }
-  }
-
-  return sortProjectsByActivity(
-    projects,
-    sortOrder,
-    (project) => threadsByProjectKey.get(project.projectKey) ?? [],
-    (left, right) =>
-      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
-  );
+export interface ProjectSortRankEntry {
+  readonly physicalProjectKey: string;
+  readonly threadRank: number | null;
+  readonly fallbackRank: number;
 }
 
-export function sortSidebarV2ProjectGroups<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread &
-    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-  delegatedUnderParent: ReadonlySet<string>,
-): TProject[] {
-  return sortLogicalProjectsForSidebar(
-    projects,
-    filterVisibleThreadListThreads(threads, { delegatedUnderParent }),
-    sortOrder,
+export type ProjectSortRanks = ReadonlyArray<ProjectSortRankEntry>;
+
+export function sameProjectSortRanks(previous: ProjectSortRanks, next: ProjectSortRanks): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index += 1) {
+    const left = previous[index]!;
+    const right = next[index]!;
+    if (
+      left.physicalProjectKey !== right.physicalProjectKey ||
+      left.threadRank !== right.threadRank ||
+      left.fallbackRank !== right.fallbackRank
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Ranks keep only relative timestamp order, so non-reordering thread updates compare equal. */
+export function computeProjectSortRanks(
+  projects: ReadonlyArray<ScopedSidebarProject>,
+  threads: ReadonlyArray<ScopedSidebarThread>,
+  sortOrder: Exclude<SidebarProjectSortOrder, "manual">,
+): ProjectSortRanks {
+  const fallbackTimestampByKey = new Map<string, number>();
+  const finiteTimestamps = new Set<number>();
+  for (const project of projects) {
+    const projectKey = `${project.environmentId}\0${project.id}`;
+    const fallback =
+      (sortOrder === "created_at"
+        ? toSortableTimestamp(project.createdAt)
+        : toSortableTimestamp(project.updatedAt ?? project.createdAt)) ?? Number.NEGATIVE_INFINITY;
+    fallbackTimestampByKey.set(projectKey, fallback);
+    if (Number.isFinite(fallback)) finiteTimestamps.add(fallback);
+  }
+
+  const maxThreadTimestampByKey = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const projectKey = `${thread.environmentId}\0${thread.projectId}`;
+    if (!fallbackTimestampByKey.has(projectKey)) continue;
+    const timestamp = getThreadSortTimestamp(thread, sortOrder);
+    const existing = maxThreadTimestampByKey.get(projectKey);
+    if (existing === undefined || timestamp > existing) {
+      maxThreadTimestampByKey.set(projectKey, timestamp);
+    }
+  }
+  for (const timestamp of maxThreadTimestampByKey.values()) {
+    if (Number.isFinite(timestamp)) finiteTimestamps.add(timestamp);
+  }
+
+  const sortedTimestamps = [...finiteTimestamps].toSorted((a, b) => a - b);
+  const rankByTimestamp = new Map<number, number>();
+  for (let index = 0; index < sortedTimestamps.length; index += 1) {
+    rankByTimestamp.set(sortedTimestamps[index]!, index);
+  }
+  const toRank = (timestamp: number) =>
+    Number.isFinite(timestamp) ? (rankByTimestamp.get(timestamp) ?? -1) : -1;
+
+  const ranks: Array<ProjectSortRankEntry> = [];
+  for (const [physicalProjectKey, fallback] of fallbackTimestampByKey) {
+    const threadTimestamp = maxThreadTimestampByKey.get(physicalProjectKey);
+    ranks.push({
+      physicalProjectKey,
+      threadRank: threadTimestamp === undefined ? null : toRank(threadTimestamp),
+      fallbackRank: toRank(fallback),
+    });
+  }
+  return ranks;
+}
+
+export function sortLogicalProjectsByRanks<
+  TProject extends LogicalSidebarProject & { readonly environmentId: string },
+>(projects: readonly TProject[], ranks: ProjectSortRanks): TProject[] {
+  if (ranks.length === 0) return [...projects];
+  const rankByProjectKey = new Map(
+    ranks.map((entry) => [entry.physicalProjectKey, entry] as const),
   );
+  return projects
+    .map((project) => {
+      let bestThreadRank: number | null = null;
+      for (const ref of project.memberProjectRefs) {
+        const entry = rankByProjectKey.get(`${ref.environmentId}\0${ref.projectId}`);
+        if (entry !== undefined && entry.threadRank !== null) {
+          bestThreadRank =
+            bestThreadRank === null ? entry.threadRank : Math.max(bestThreadRank, entry.threadRank);
+        }
+      }
+      const rank =
+        bestThreadRank !== null
+          ? bestThreadRank
+          : (rankByProjectKey.get(`${project.environmentId}\0${project.id}`)?.fallbackRank ?? -1);
+      return { project, rank };
+    })
+    .toSorted(
+      (left, right) =>
+        right.rank - left.rank ||
+        left.project.title.localeCompare(right.project.title) ||
+        left.project.projectKey.localeCompare(right.project.projectKey),
+    )
+    .map(({ project }) => project);
 }
 
 export function sortScopedProjectsForSidebar<

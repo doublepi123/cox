@@ -32,7 +32,9 @@ import {
   sortPinnedThreadsForSidebar,
   sortProjectsForSidebar,
   sortScopedProjectsForSidebar,
-  sortSidebarV2ProjectGroups,
+  computeProjectSortRanks,
+  sameProjectSortRanks,
+  sortLogicalProjectsByRanks,
   shouldNavigateAfterThreadPark,
   type SidebarListItem,
   type SidebarListMarker,
@@ -45,6 +47,7 @@ import {
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
@@ -904,51 +907,94 @@ describe("sortScopedProjectsForSidebar", () => {
   });
 });
 
-describe("sortSidebarV2ProjectGroups", () => {
-  it("does not let a hidden subagent thread reorder projects", () => {
-    const olderProjectId = ProjectId.make("project-older");
-    const newerProjectId = ProjectId.make("project-newer");
-    const olderRootThreadId = ThreadId.make("thread-older-root");
-    const projects = [
-      {
-        ...makeProject({ id: olderProjectId, title: "A older project" }),
-        projectKey: "logical-older",
-        memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: olderProjectId }],
+describe("sortLogicalProjectsByRanks", () => {
+  const olderProjectId = ProjectId.make("project-older");
+  const newerProjectId = ProjectId.make("project-newer");
+  const idleProjectId = ProjectId.make("project-idle");
+  const olderRootThreadId = ThreadId.make("thread-older-root");
+  const projects = [
+    makeProject({ id: olderProjectId, title: "A older project" }),
+    makeProject({ id: newerProjectId, title: "Z newer project" }),
+    makeProject({
+      id: idleProjectId,
+      title: "M idle project",
+      createdAt: "2026-03-09T10:03:00.000Z",
+      updatedAt: "2026-03-09T10:03:00.000Z",
+    }),
+  ];
+  const groups = projects.map((project) => ({
+    ...project,
+    projectKey: `logical-${project.id}`,
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: project.id }],
+  }));
+  const threads = [
+    makeThread({
+      id: olderRootThreadId,
+      projectId: olderProjectId,
+      updatedAt: "2026-03-09T10:01:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("thread-newer-root"),
+      projectId: newerProjectId,
+      updatedAt: "2026-03-09T10:05:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("thread-hidden-subagent"),
+      projectId: olderProjectId,
+      updatedAt: "2026-03-09T10:10:00.000Z",
+      lineage: {
+        rootThreadId: olderRootThreadId,
+        parentThreadId: olderRootThreadId,
+        relationshipToParent: "subagent",
       },
-      {
-        ...makeProject({ id: newerProjectId, title: "Z newer project" }),
-        projectKey: "logical-newer",
-        memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: newerProjectId }],
-      },
-    ];
-    const threads = [
-      makeThread({
-        id: olderRootThreadId,
-        projectId: olderProjectId,
-        updatedAt: "2026-03-09T10:01:00.000Z",
-      }),
-      makeThread({
-        id: ThreadId.make("thread-newer-root"),
-        projectId: newerProjectId,
-        updatedAt: "2026-03-09T10:05:00.000Z",
-      }),
-      makeThread({
-        id: ThreadId.make("thread-hidden-subagent"),
-        projectId: olderProjectId,
-        updatedAt: "2026-03-09T10:10:00.000Z",
-        lineage: {
-          rootThreadId: olderRootThreadId,
-          parentThreadId: olderRootThreadId,
-          relationshipToParent: "subagent",
-        },
-      }),
-    ];
-
-    expect(
-      sortSidebarV2ProjectGroups(projects, threads, "updated_at", new Set()).map(
-        (project) => project.projectKey,
+    }),
+  ];
+  const sortedKeys = (input: typeof threads) =>
+    sortLogicalProjectsByRanks(
+      groups,
+      computeProjectSortRanks(
+        projects,
+        filterVisibleThreadListThreads(input, { delegatedUnderParent: new Set() }),
+        "updated_at",
       ),
-    ).toEqual(["logical-newer", "logical-older"]);
+    ).map((project) => project.projectKey);
+
+  it("does not let a hidden subagent thread reorder projects", () => {
+    expect(sortedKeys(threads)).toEqual([
+      "logical-project-newer",
+      "logical-project-idle",
+      "logical-project-older",
+    ]);
+  });
+
+  it("keeps equal ranks through thread updates that do not reorder projects", () => {
+    const visible = (input: typeof threads) =>
+      filterVisibleThreadListThreads(input, { delegatedUnderParent: new Set() });
+    const before = computeProjectSortRanks(projects, visible(threads), "updated_at");
+    const later = threads.map((thread) =>
+      thread.id === "thread-newer-root"
+        ? { ...thread, updatedAt: "2026-03-09T10:07:00.000Z" }
+        : thread,
+    );
+    expect(
+      sameProjectSortRanks(before, computeProjectSortRanks(projects, visible(later), "updated_at")),
+    ).toBe(true);
+    const reordered = threads.map((thread) =>
+      thread.id === olderRootThreadId
+        ? { ...thread, updatedAt: "2026-03-09T10:09:00.000Z" }
+        : thread,
+    );
+    expect(
+      sameProjectSortRanks(
+        before,
+        computeProjectSortRanks(projects, visible(reordered), "updated_at"),
+      ),
+    ).toBe(false);
+    expect(sortedKeys(reordered)).toEqual([
+      "logical-project-older",
+      "logical-project-newer",
+      "logical-project-idle",
+    ]);
   });
 });
 

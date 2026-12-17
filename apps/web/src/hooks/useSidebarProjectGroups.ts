@@ -1,22 +1,67 @@
-import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
+import { useAtomValue } from "@effect/atom-react";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
+import { Atom } from "effect/reactivity";
+
+import {
+  computeProjectSortRanks,
+  orderItemsByPreferredIds,
+  sameProjectSortRanks,
+  sortLogicalProjectsByRanks,
+  type ProjectSortRanks,
+} from "../components/Sidebar.logic";
 import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
-import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";
+import { useProjects } from "../state/entities";
+import { environmentProjects } from "../state/projects";
+import { environmentThreadShells } from "../state/threads";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
 
+const EMPTY_PROJECT_SORT_RANKS_ATOM = Atom.make<ProjectSortRanks>([]);
+
+const projectSortRanksAtomFamily = Atom.family(
+  (key: `${Exclude<SidebarProjectSortOrder, "manual">}:${"visible" | "all"}`) => {
+    const [sortOrder, scope] = key.split(":") as [
+      Exclude<SidebarProjectSortOrder, "manual">,
+      "visible" | "all",
+    ];
+    return Atom.make((get): ProjectSortRanks => {
+      const threads = get(environmentThreadShells.quietThreadShellsAtom);
+      return computeProjectSortRanks(
+        get(environmentProjects.projectsAtom),
+        scope === "visible"
+          ? filterVisibleThreadListThreads(threads, {
+              delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
+            })
+          : threads,
+        sortOrder,
+      );
+    }).pipe(Atom.withEquality(sameProjectSortRanks));
+  },
+);
+
+/** Project activity ranks, holding through thread updates that leave the project order alone. */
+export function useProjectSortRanks(
+  sortOrder: SidebarProjectSortOrder,
+  scope: "visible" | "all",
+): ProjectSortRanks {
+  return useAtomValue(
+    sortOrder === "manual"
+      ? EMPTY_PROJECT_SORT_RANKS_ATOM
+      : projectSortRanksAtomFamily(`${sortOrder}:${scope}`),
+  );
+}
+
 export function useSidebarProjectGroups() {
   const projects = useProjects();
-  // Activity order lags a running thread's streaming ticks until its next
-  // real change; reading every tick re-rendered the whole sidebar with it.
-  const threads = useQuietThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const ranks = useProjectSortRanks(sortOrder, "visible");
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -39,5 +84,5 @@ export function useSidebarProjectGroups() {
     primaryEnvironmentId,
     resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
   });
-  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+  return sortLogicalProjectsByRanks(unsortedGroups, ranks);
 }
