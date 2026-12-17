@@ -55,6 +55,24 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
+  it("switches legacy visualstudio.com remotes between Azure's SSH and HTTPS forms", () => {
+    expect(
+      cloneUrlForProtocol("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo", "ssh"),
+    ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo");
+    expect(
+      cloneUrlForProtocol(
+        "https://Fabrikam.visualstudio.com/DefaultCollection/Project1/_git/fab_repo",
+        "ssh",
+      ),
+    ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo");
+    expect(
+      cloneUrlForProtocol(
+        "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo",
+        "https",
+      ),
+    ).toBe("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo");
+  });
+
   it("switches between scp-style SSH and HTTPS", () => {
     expect(cloneUrlForProtocol("git@github.com:pingdotgg/t3code.git", "https")).toBe(
       "https://github.com/pingdotgg/t3code.git",

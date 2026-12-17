@@ -75,6 +75,16 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "vs-ssh.visualstudio.com") {
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(parsed.path);
+    return azure ? `https://${azure[1]}.visualstudio.com/${azure[2]}/_git/${azure[3]}` : null;
+  }
+  const legacyAzure = /^([^.]+)\.visualstudio\.com$/i.exec(parsed.host);
+  if (parsed.protocol === "https" && legacyAzure) {
+    const azure = /^(?:DefaultCollection\/)?([^/?#]+)\/_git\/([^/?#]+)$/i.exec(parsed.path);
+    const org = legacyAzure[1];
+    return azure ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1]}/${azure[2]}` : null;
+  }
   try {
     if (protocol === "ssh") {
       if (/[?#]/u.test(url)) return null;
