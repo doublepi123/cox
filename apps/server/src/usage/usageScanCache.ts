@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 15 as const;
+const USAGE_SCAN_CACHE_VERSION = 16 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,8 +18,11 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * both.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v15.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v16.json";
+/** Older versions that saved a `.changes` file next to their snapshot. */
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v15.json"] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v14.json",
   "usage-scan-cache-v13.json",
   "usage-scan-cache-v12.json",
@@ -385,11 +388,12 @@ export function decodeScanCache(
     ) {
       continue;
     }
-    // Keep history for deleted rollouts, but re-parse incompatible reducer state.
+    // Keep history for deleted rollouts, but re-parse incompatible reducer state;
+    // v16 re-parses Grok negative model costs.
     const legacy =
       (entry.p === "claude" && version < 14) ||
       (entry.p === "codex" && version < 12) ||
-      (entry.p === "grok" && version < 13) ||
+      (entry.p === "grok" && version < 16) ||
       (format.state !== undefined && version < 6);
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.

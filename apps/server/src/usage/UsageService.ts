@@ -80,6 +80,7 @@ import {
   decodeScanCache,
   dedupeWithinFile,
   LEGACY_SCAN_CACHE_FILE_NAMES,
+  LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
   scanCacheBase,
@@ -973,9 +974,11 @@ export const make = Effect.gen(function* () {
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       let loadedCurrent = current;
+      let legacyPath: string | undefined;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
+        legacyPath = path.join(config.stateDir, fileName);
+        document = yield* readDocument(legacyPath);
         loadedCurrent = false;
         cacheDirty = document !== null;
       }
@@ -995,6 +998,45 @@ export const make = Effect.gen(function* () {
             complete = complete && patch.complete;
             for (const [filePath, entry] of patch.files) decoded.set(filePath, entry);
             document = changes;
+          }
+        }
+      }
+      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
+      // included. One that cannot be read is merged on a later start.
+      let legacy = current ? undefined : snapshot;
+      for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
+        legacyPath = path.join(config.stateDir, fileName);
+        const saved = yield* readDocument(legacyPath);
+        if (saved === null) continue;
+        legacy = decodeSnapshot(saved);
+        // An older server sharing this directory may have saved usage this cache never held.
+        for (const [filePath, entry] of legacy.files) {
+          if (decoded.has(filePath)) continue;
+          decoded.set(filePath, entry);
+          cacheDirty = true;
+        }
+        break;
+      }
+      if (legacy?.id !== undefined && legacyPath !== undefined) {
+        const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
+          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+          Effect.catchCause(() => Effect.succeed(null)),
+        );
+        if (changes !== null) {
+          const patch = decodeSnapshot(changes);
+          if (patch.id === legacy.id) {
+            for (const [filePath, entry] of patch.files) {
+              // An entry scanned again since the legacy snapshot is newer than the changes file.
+              const loaded = decoded.get(filePath);
+              if (loaded === undefined || loaded.mtimeMs === legacy.files.get(filePath)?.mtimeMs) {
+                cacheDirty = true;
+                decoded.set(filePath, entry);
+              }
+            }
+            if (!current) {
+              document = changes;
+              cacheDirty = true;
+            }
           }
         }
       }

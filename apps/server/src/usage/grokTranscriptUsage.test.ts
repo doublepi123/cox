@@ -135,6 +135,26 @@ describe("parseGrokLine", () => {
     expect(records[0]?.modelCalls).toBe(10);
   });
 
+  it("splits a turn's cost once when a model reports a negative cost", () => {
+    const tokens = (outputTokens: number) => ({ inputTokens: 0, outputTokens });
+    const records = parseGrokLine(
+      turnCompleted({
+        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR },
+        modelUsage: {
+          negative: { ...tokens(100), costUsdTicks: -1 },
+          missing: tokens(300),
+          free: { ...tokens(50), costUsdTicks: 0 },
+        },
+      }),
+    );
+
+    expect(records.map((record) => [record.model, record.reportedCostUsd])).toEqual([
+      ["negative", 0.25],
+      ["missing", 0.75],
+      ["free", 0],
+    ]);
+  });
+
   it("falls back to a generic grok model when modelUsage is absent", () => {
     const records = parseGrokLine(turnCompleted({ modelUsage: null }));
 
