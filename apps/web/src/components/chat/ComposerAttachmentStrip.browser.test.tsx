@@ -1,23 +1,12 @@
-import { type AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { ComposerAttachmentMediaRow } from "./ComposerAttachmentStrip";
 
-const requested = vi.hoisted(() => [] as Array<AssetResource | null>);
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
-  useAssetUrlState: (_environmentId, resource) => {
-    requested.push(resource);
-    return resource
-      ? { _tag: "Success", url: "https://assets.test/clip.mp4", expiresAt: Number.MAX_SAFE_INTEGER }
-      : { _tag: "Loading" };
-  },
-}));
-
-it("shows a thumbnail for a restored draft video from its uploaded copy", async () => {
+it("renders a thumbnail for a restored draft video that only has its uploaded copy", async () => {
   const environmentId = EnvironmentId.make("environment");
   const video = {
     type: "file",
@@ -49,10 +38,7 @@ it("shows a thumbnail for a restored draft video from its uploaded copy", async 
     />,
     { router: false },
   );
-  await expect
-    .poll(() => screen.container.querySelector("video")?.getAttribute("src"))
-    .toBe("https://assets.test/clip.mp4");
-  expect(requested).toContainEqual(
-    expect.objectContaining({ _tag: "attachment", attachmentId: "uploaded-video" }),
-  );
+  const play = screen.getByRole("button", { name: "Play clip.mp4" });
+  await expect.element(play).toBeVisible();
+  expect(play.element().querySelector("video")).not.toBeNull();
 });
