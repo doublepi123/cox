@@ -2800,3 +2800,220 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
     }).pipe(Effect.provide(layerLive));
   }),
 );
+
+it.effect.each([
+  { label: "Stop drops", adapterCancels: false },
+  { label: "the provider drops", adapterCancels: true },
+])("tells the sending thread when $label its unread agent steer at Stop", ({ adapterCancels }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace(`thread-stop-dropped-steer-${adapterCancels}`);
+      const driver = adapter.driver;
+      const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const eventQueues = new Map<
+        ProviderSessionId,
+        Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+      >();
+      const liveAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        ...adapter,
+        openSession: (input) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            eventQueues.set(input.providerSessionId, events);
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                status: "ready",
+                cwd,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.fromQueue(events),
+              ensureThread: ({ threadId }) =>
+                Effect.succeed({
+                  id: ProviderThreadId.make(
+                    `provider-thread:${input.providerSessionId}:${threadId}`,
+                  ),
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId: input.providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) =>
+                Effect.gen(function* () {
+                  started.push(turn);
+                  yield* Queue.offer(events, {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: {
+                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                      providerThreadId: turn.providerThread.id,
+                      nodeId: turn.rootNodeId,
+                      runAttemptId: turn.attemptId,
+                      nativeTurnRef: {
+                        driver,
+                        nativeId: `native:${turn.attemptId}`,
+                        strength: "strong",
+                      },
+                      ordinal: turn.providerTurnOrdinal,
+                      status: "running",
+                      startedAt: now,
+                      completedAt: null,
+                    },
+                  });
+                }),
+              steerTurn: (steer) =>
+                Queue.offer(events, {
+                  type: "steer.updated",
+                  driver,
+                  threadId: steer.threadId,
+                  runId: steer.runId,
+                  messageId: steer.message.messageId,
+                  status: "pending",
+                }).pipe(Effect.asVoid),
+              interruptTurn: () =>
+                Effect.gen(function* () {
+                  const turn = started.at(-1)!;
+                  if (adapterCancels) {
+                    yield* Queue.offer(events, {
+                      type: "steer.updated",
+                      driver,
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      messageId: MessageId.make("message:dropped-steer:steer"),
+                      status: "cancelled",
+                    });
+                  }
+                  yield* Queue.offer(events, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId: turn.providerThread.id,
+                    providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                    runOrdinal: turn.runOrdinal,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                }),
+              respondToRuntimeRequest: () => Effect.die("unused"),
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      };
+      const layerLive = ThreadManagementService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerDatabase,
+            ProjectionStore.layer.pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provide(layerDatabase),
+            ),
+            EventStore.layer.pipe(Layer.provide(layerDatabase)),
+            EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "thread-stop-dropped-steer" },
+              ProviderAdapterRegistry.layerFromAdapters([liveAdapter]),
+              { databaseLayer: layerDatabase, runEffectWorker: false },
+            ),
+          ),
+        ),
+        Layer.provideMerge(ServerSettings.layerTest()),
+        Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sender = ThreadId.make("thread:dropped-steer-sender");
+        const target = ThreadId.make("thread:dropped-steer-target");
+        for (const threadId of [sender, target]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId: ProjectId.make("project:thread-stop"),
+            title: threadId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const runningTurn = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* send(target, "busy work", "start_immediately");
+        yield* worker.drain();
+        yield* Fiber.join(runningTurn);
+        const run = (yield* orchestrator.getThreadProjection(target)).runs[0]!;
+
+        const handoff = "Please review the auth module and reply to me";
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("steer:dropped-steer"),
+          threadId: target,
+          messageId: MessageId.make("message:dropped-steer:steer"),
+          text: handoff,
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: run.id },
+          senderThreadId: sender,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+
+        const senderWoke = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter((event) => event.type === "run.updated" && event.threadId === sender),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop:dropped-steer"),
+          threadId: target,
+        });
+        yield* worker.drain();
+        yield* Fiber.join(senderWoke);
+
+        const notices = (yield* orchestrator.getThreadProjection(sender)).messages.filter(
+          (message) => message.text.includes("may not have been delivered"),
+        );
+        assert.lengthOf(notices, 1);
+        assert.include(notices[0]!.text, handoff);
+        assert.include(notices[0]!.text, "cox_thread_read");
+        assert.equal(notices[0]!.notification?.summary, "Steer delivery not confirmed");
+      }).pipe(Effect.provide(layerLive));
+    }),
+  ),
+);
