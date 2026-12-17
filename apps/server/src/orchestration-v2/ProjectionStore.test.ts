@@ -4379,6 +4379,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
+  it.effect("getNodeErrorItems seeks the run instead of walking the whole thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const traced = traceSqlStatements();
+      yield* store
+        .getNodeErrorItems(
+          ThreadId.make("thread:node-error-items"),
+          RunId.make("run:node-error-items"),
+          null,
+        )
+        .pipe(Effect.withTracer(traced.tracer));
+      const query = traced.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_turn_items"),
+      );
+      assert.isDefined(query);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "run_id=?", plan);
+    }),
+  );
+
   it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
