@@ -4093,39 +4093,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
+    // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasOriginRemote, defaultBranch]] = yield* withPrivateLfs(
+    const [[statusResult, numstatResult], [hasOriginRemote, defaultBranch]] = yield* withPrivateLfs(
       (env) =>
         Effect.all(
           [
-            readStatus(env),
-            includeNumstat
-              ? readNumstat(env)("HEAD").pipe(
-                  Effect.filterOrElse(
-                    (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-                    () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
-                  ),
-                  Effect.flatMap((result) => {
-                    if (result.exitCode === 0) {
-                      return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
-                    }
-                    return Effect.fail(
-                      new GitCommandError({
-                        ...gitCommandContext({
-                          operation: "GitVcsDriver.statusDetails.numstat",
-                          cwd,
-                          args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
-                        }),
-                        detail: "git diff-index HEAD --numstat failed.",
-                        exitCode: result.exitCode,
-                        stdoutLength: result.stdout.length,
-                        stderrLength: result.stderr.length,
-                      }),
-                    );
-                  }),
-                  Effect.result,
-                )
-              : Effect.succeed(Result.succeed([])),
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                Effect.all(
+                  [
+                    readStatus(env),
+                    includeNumstat
+                      ? readNumstat(env)("HEAD").pipe(
+                          Effect.filterOrElse(
+                            (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
+                            () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
+                          ),
+                          Effect.flatMap((result) => {
+                            if (result.exitCode === 0) {
+                              return Effect.succeed(
+                                parseReviewNumstatWithMeta(result.stdout).files,
+                              );
+                            }
+                            return Effect.fail(
+                              new GitCommandError({
+                                ...gitCommandContext({
+                                  operation: "GitVcsDriver.statusDetails.numstat",
+                                  cwd,
+                                  args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
+                                }),
+                                detail: "git diff-index HEAD --numstat failed.",
+                                exitCode: result.exitCode,
+                                stdoutLength: result.stdout.length,
+                                stderrLength: result.stderr.length,
+                              }),
+                            );
+                          }),
+                          Effect.result,
+                        )
+                      : Effect.succeed(Result.succeed([])),
+                  ],
+                  { concurrency: "unbounded" },
+                ),
+              ),
+            ),
             readPrimaryRemoteExists(cwd, statusCacheKey).pipe(
               Effect.orElseSucceed(() => false),
               Effect.flatMap((hasRemote) =>
@@ -4140,7 +4155,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
           ],
           { concurrency: "unbounded" },
         ),
