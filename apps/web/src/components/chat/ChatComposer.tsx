@@ -1183,6 +1183,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const suggestionHintMousePressRef = useRef(false);
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [, setIsComposerFocused] = useState(false);
@@ -3930,8 +3932,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           tabIndex={-1}
                           aria-label={t("Use suggested prompt")}
                           className="pointer-events-auto ml-2 -top-px inline-flex cursor-pointer rounded [&:hover_kbd]:text-foreground"
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => {
+                          onPointerDown={(event) => {
+                            event.preventDefault();
+                            suggestionHintMousePressRef.current =
+                              !isCoarsePointer && event.pointerType === "mouse";
+                            if (suggestionHintMousePressRef.current) {
+                              composerEditorRef.current?.focusAt(0);
+                            }
+                          }}
+                          onClick={(event) => {
+                            const focusOnly = suggestionHintMousePressRef.current;
+                            suggestionHintMousePressRef.current = false;
+                            if (focusOnly && event.detail > 0) return;
                             const accepted = promptSuggestionToAccept(
                               offeredPromptSuggestion,
                               promptRef.current,
