@@ -2754,7 +2754,24 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.deepEqual(next.threadIds, [id("c"), id("d"), id("snoozed")]);
     assert.deepEqual(yield* list(before, 25, []), { threadIds: [], counts: [] });
     yield* assertShellIndexCoversShells();
-    const scoped = yield* list(before, 0, [ProjectId.make("project:b")]);
+    const scopedTrace = traceSqlStatements();
+    const scoped = yield* list(before, 0, [ProjectId.make("project:b")]).pipe(
+      Effect.withTracer(scopedTrace.tracer),
+    );
+    const scopedQuery = scopedTrace.statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads t"),
+    );
+    assert.isDefined(scopedQuery);
+    const scopedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${scopedQuery}`,
+      ["project:b", before.settledAt],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(
+      scopedPlan,
+      "SEARCH t USING INDEX orchestration_v2_projection_threads_project_settled_idx (project_id=?",
+    );
     assert.deepEqual(scoped, {
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
