@@ -168,6 +168,13 @@ function DialogPopup({
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       <DialogBackdrop elevated={variant === "media"} variant={variant} />
       <DialogViewport media={variant === "media"} bottomStickOnMobile={bottomStickOnMobile}>
+        {variant === "media" && surface === "image" && (
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-[var(--native-titlebar-height,0px)] max-h-[50dvh] [-webkit-app-region:drag]"
+            data-slot="dialog-titlebar-drag"
+          />
+        )}
         <DialogPrimitive.Popup
           className={cn(
             variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
