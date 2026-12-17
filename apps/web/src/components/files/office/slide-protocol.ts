@@ -13,15 +13,64 @@ export type SlideSummary = {
   readonly notes: string | undefined;
 };
 
-/** An SVG picture the worker cannot decode, which the window rasterizes at `size`, or at its own size when absent. */
+export type VectorSize = { readonly width: number; readonly height: number };
+
+/**
+ * An SVG picture the worker cannot decode, which the window rasterizes at `size`, or at its own capped size when
+ * absent. When `tile` is set alongside `size`, the raster covers both `size` and the picture's capped natural size.
+ */
 export type VectorRequest = {
   readonly asset: string;
   readonly blob: Blob;
-  readonly size: { readonly width: number; readonly height: number } | undefined;
+  readonly size: VectorSize | undefined;
+  readonly tile?: boolean | undefined;
 };
 
-/** A rasterized SVG picture, or none when the window could not decode it either. */
-export type VectorBitmap = { readonly asset: string; readonly bitmap: ImageBitmap | undefined };
+/** A rasterized SVG picture and its natural size, or none when the window could not decode it either. */
+export type VectorBitmap = {
+  readonly asset: string;
+  readonly bitmap: ImageBitmap | undefined;
+  readonly size?: VectorSize | undefined;
+};
+
+export function cappedVectorSize(natural: VectorSize): VectorSize {
+  const shrink = Math.min(1, maxImageSide / Math.max(natural.width, natural.height));
+  return {
+    width: Math.max(1, Math.round(natural.width * shrink)),
+    height: Math.max(1, Math.round(natural.height * shrink)),
+  };
+}
+
+export function vectorRasterSize(
+  request: Pick<VectorRequest, "size" | "tile">,
+  natural: VectorSize | undefined,
+): VectorSize | undefined {
+  if (!natural) return request.size;
+  const intrinsic = cappedVectorSize(natural);
+  if (!request.size) return intrinsic;
+  if (!request.tile) return request.size;
+  return {
+    width: Math.max(request.size.width, intrinsic.width),
+    height: Math.max(request.size.height, intrinsic.height),
+  };
+}
+
+export function intrinsicTileScale(
+  intrinsic: VectorSize | undefined,
+  bitmap: VectorSize | undefined,
+): { readonly x: number; readonly y: number } | undefined {
+  if (
+    !intrinsic ||
+    !bitmap ||
+    intrinsic.width <= 0 ||
+    intrinsic.height <= 0 ||
+    bitmap.width <= 0 ||
+    bitmap.height <= 0 ||
+    (intrinsic.width === bitmap.width && intrinsic.height === bitmap.height)
+  )
+    return undefined;
+  return { x: intrinsic.width / bitmap.width, y: intrinsic.height / bitmap.height };
+}
 
 export type SlidePainted =
   | {

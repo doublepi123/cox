@@ -10,10 +10,11 @@ import {
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import {
-  maxImageSide,
   type SlideMethods,
   type SlideSummary,
+  type VectorBitmap,
   type VectorRequest,
+  vectorRasterSize,
 } from "./slide-protocol";
 
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
@@ -167,17 +168,18 @@ export default function Presentation(props: {
     </div>
   );
 }
-async function rasterize(request: VectorRequest) {
+async function rasterize(request: VectorRequest): Promise<VectorBitmap> {
   const url = URL.createObjectURL(request.blob);
   const image = new Image();
   image.src = url;
   try {
     await image.decode();
-    const shrink = Math.min(1, maxImageSide / Math.max(image.naturalWidth, image.naturalHeight));
-    const size = request.size ?? {
-      width: Math.max(1, Math.round(image.naturalWidth * shrink)),
-      height: Math.max(1, Math.round(image.naturalHeight * shrink)),
-    };
+    const natural =
+      image.naturalWidth > 0 && image.naturalHeight > 0
+        ? { width: image.naturalWidth, height: image.naturalHeight }
+        : undefined;
+    const size = vectorRasterSize(request, natural);
+    if (!size) return { asset: request.asset, bitmap: undefined };
     return {
       asset: request.asset,
       bitmap: await createImageBitmap(image, {
@@ -185,6 +187,7 @@ async function rasterize(request: VectorRequest) {
         resizeHeight: size.height,
         resizeQuality: "high",
       }),
+      ...(natural ? { size: natural } : {}),
     };
   } catch {
     return { asset: request.asset, bitmap: undefined };
