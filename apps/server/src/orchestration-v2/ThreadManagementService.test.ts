@@ -289,105 +289,110 @@ it.effect.each([
     running: true,
     extra: { outputSchema: { type: "object" } },
   },
-])("sendToThread with a missing worktree that cannot be recreated $label", ({ running, extra }) => {
-  const projectId = ProjectId.make("project:thread-management:worktree-gone");
-  const threadId = ThreadId.make("thread:thread-management:worktree-gone");
-  const dispatched: Array<string> = [];
-  const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
-    Layer.provide(
-      Layer.mock(CommandOutputHub.CommandOutputHub)({ withLiveOutput: Effect.succeed }),
-    ),
-    Layer.provide(
-      Layer.succeed(ThreadWorktreeRestore, {
-        markSetupPending: () => Effect.void,
-        pendingSetup: () => Effect.undefined,
-        setupDone: () => Effect.void,
-        runSetupOnce: (_worktreePath, setup) => setup,
-        restoreLeased: () => Effect.void,
-        restore: () =>
-          Effect.fail(
-            new WorktreeRecreateError({
-              worktreePath: "/worktrees/gone",
-              branch: "t3/gone",
-              cause: "no base commit",
+  { label: "sends a /compact without recreating it", running: false, text: "/compact" },
+])(
+  "sendToThread with a missing worktree that cannot be recreated $label",
+  ({ running, extra, text }) => {
+    const projectId = ProjectId.make("project:thread-management:worktree-gone");
+    const threadId = ThreadId.make("thread:thread-management:worktree-gone");
+    const dispatched: Array<string> = [];
+    const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+      Layer.provide(
+        Layer.mock(CommandOutputHub.CommandOutputHub)({ withLiveOutput: Effect.succeed }),
+      ),
+      Layer.provide(
+        Layer.succeed(ThreadWorktreeRestore, {
+          markSetupPending: () => Effect.void,
+          pendingSetup: () => Effect.undefined,
+          setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
+          restoreLeased: () => Effect.void,
+          restore: () =>
+            Effect.fail(
+              new WorktreeRecreateError({
+                worktreePath: "/worktrees/gone",
+                branch: "t3/gone",
+                cause: "no base commit",
+              }),
+            ),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+          ensureTranscript: () =>
+            Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+        }),
+      ),
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                deletedAt: null,
+                archivedAt: null,
+                worktreePath: "/worktrees/gone",
+                branch: "t3/gone",
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+              },
+              runs: running
+                ? [
+                    {
+                      id: RunId.make("run:thread-management:worktree-gone"),
+                      status: "running",
+                      activeAttemptId: "attempt:thread-management:worktree-gone",
+                    },
+                  ]
+                : [],
+              providerTurns: running
+                ? [
+                    {
+                      runAttemptId: "attempt:thread-management:worktree-gone",
+                      status: "running",
+                    },
+                  ]
+                : [],
+              messages: [],
+              turnItems: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.type);
+              return { sequence: 1, storedEvents: [] } as never;
             }),
-          ),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
-        ensureTranscript: () => Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
-      }),
-    ),
-    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-    Layer.provide(
-      Layer.mock(Orchestrator.OrchestratorV2)({
-        getThreadRecords: () =>
-          Effect.succeed({
-            thread: {
-              id: threadId,
-              projectId,
-              deletedAt: null,
-              archivedAt: null,
-              worktreePath: "/worktrees/gone",
-              branch: "t3/gone",
-              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
-            },
-            runs: running
-              ? [
-                  {
-                    id: RunId.make("run:thread-management:worktree-gone"),
-                    status: "running",
-                    activeAttemptId: "attempt:thread-management:worktree-gone",
-                  },
-                ]
-              : [],
-            providerTurns: running
-              ? [
-                  {
-                    runAttemptId: "attempt:thread-management:worktree-gone",
-                    status: "running",
-                  },
-                ]
-              : [],
-            messages: [],
-            turnItems: [],
-          } as unknown as OrchestrationV2ThreadProjection),
-        dispatch: (command) =>
-          Effect.sync(() => {
-            dispatched.push(command.type);
-            return { sequence: 1, storedEvents: [] } as never;
-          }),
-      }),
-    ),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provideMerge(layerReceiptsTest),
-  );
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provideMerge(layerReceiptsTest),
+    );
 
-  return Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const error = yield* Effect.flip(
-      threads.sendToThread({
-        projectId,
-        threadId,
-        commandId: CommandId.make("command:thread-management:worktree-gone"),
-        messageId: MessageId.make("message:thread-management:worktree-gone"),
-        text: "Reply with ok.",
-        attachments: [],
-        mode: "auto",
-        ...extra,
-        createdBy: "agent",
-        creationSource: "mcp",
-      }),
-    );
-    const steers = running && extra === undefined;
-    // The mock records no message, so a dispatched send ends in the projection read.
-    expect(error._tag).toBe(
-      steers ? "ThreadManagementDurableRunProjectionError" : "OrchestratorCommandRejectedError",
-    );
-    expect(dispatched).toEqual(steers ? ["message.dispatch"] : []);
-  }).pipe(Effect.provide(layerTest));
-});
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const error = yield* Effect.flip(
+        threads.sendToThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make("command:thread-management:worktree-gone"),
+          messageId: MessageId.make("message:thread-management:worktree-gone"),
+          text: text ?? "Reply with ok.",
+          attachments: [],
+          mode: "auto",
+          ...extra,
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      const steers = (running && extra === undefined) || text !== undefined;
+      // The mock records no message, so a dispatched send ends in the projection read.
+      expect(error._tag).toBe(
+        steers ? "ThreadManagementDurableRunProjectionError" : "OrchestratorCommandRejectedError",
+      );
+      expect(dispatched).toEqual(steers ? ["message.dispatch"] : []);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
 
 for (const type of ["thread.project.move", "thread.project.move-agent"] as const) {
   it.effect(`${type} refuses a provider disabled by the target project before dispatch`, () => {

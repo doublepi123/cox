@@ -11,6 +11,7 @@ import type {
 import {
   type ChatAttachment,
   CommandId,
+  isCompactionCommandMessage,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   MessageId,
@@ -851,6 +852,11 @@ const make = Effect.gen(function* () {
                     thread.worktreePath === null ||
                     command.dispatchMode.type === "steer_active" ||
                     command.dispatchMode.type === "defer_start" ||
+                    isCompactionCommandMessage({
+                      role: "user",
+                      text: command.text,
+                      attachments: command.attachments,
+                    }) ||
                     (yield* hasReceipt(command.commandId))
                   )
                     return;

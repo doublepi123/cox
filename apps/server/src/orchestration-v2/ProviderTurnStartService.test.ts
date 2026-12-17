@@ -106,6 +106,7 @@ function startWithMissingWorktree(
     [`${managedWorktreesDir}/project`]: `${managedWorktreesDir}/project`,
   },
   createWorktreeFailure?: GitCommandError,
+  message?: { readonly text: string; readonly idleCompaction?: "beforeCacheExpires" },
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_projection_failure");
   const runId = RunId.make("run_provider_turn_start_projection_failure");
@@ -143,7 +144,18 @@ function startWithMissingWorktree(
     nodes: [{ id: rootNodeId, checkpointScopeId }],
     attempts: [{ id: attemptId }],
     providerThreads: [{ id: providerThreadId, providerSessionId }],
-    messages: [{ id: messageId, text: "Continue", attachments: [] }],
+    messages:
+      message === undefined
+        ? [{ id: messageId, text: "Continue", attachments: [] }]
+        : [
+            {
+              id: MessageId.make("message_provider_turn_start_earlier"),
+              role: "user",
+              text: "Continue",
+              attachments: [],
+            },
+            { id: messageId, role: "user", attachments: [], ...message },
+          ],
     providerTurns: [],
     checkpointScopes: [{ id: checkpointScopeId }],
     contextHandoffs: [],
@@ -362,6 +374,38 @@ it("offers a recovery when the thread's branch is checked out in the project fol
     );
   // Without a code the client shows no recovery action, so every later send fails the same way.
   expect(settled).toEqual([expect.objectContaining({ code: expect.any(String) })]);
+});
+
+it("fails a /compact without recreating the thread's removed worktree", async () => {
+  const harness = startWithMissingWorktree(
+    `${managedWorktreesDir}/project/feature-restore`,
+    undefined,
+    undefined,
+    { text: "/compact" },
+  );
+  await harness.start.catch(() => undefined);
+  await harness.startOnce;
+  const errors = harness.writeIfRunCurrent.mock.calls
+    .flatMap((call) => (call as unknown as [{ events: OrchestrationV2DomainEvent[] }])[0].events)
+    .flatMap((event) =>
+      event.type === "turn-item.updated" && event.payload.type === "error"
+        ? [event.payload.title]
+        : [],
+    );
+  expect([...new Set(errors)]).toEqual(["Cannot compact without the thread's worktree"]);
+  expect(harness.createWorktree).not.toHaveBeenCalled();
+  expect(harness.startRootRun).not.toHaveBeenCalled();
+});
+
+it("recreates a removed worktree for an idle /compact", async () => {
+  const harness = startWithMissingWorktree(
+    `${managedWorktreesDir}/project/feature-restore`,
+    undefined,
+    undefined,
+    { text: "/compact", idleCompaction: "beforeCacheExpires" },
+  );
+  await harness.start;
+  expect(harness.createWorktree).toHaveBeenCalledTimes(1);
 });
 
 const restoreLeaseExists = vi.fn(() => Effect.succeed(false));
