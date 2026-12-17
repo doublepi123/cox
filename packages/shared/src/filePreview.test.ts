@@ -309,6 +309,8 @@ describe("attachment preview classification", () => {
     ["Info.plist", "", "text"],
     ["Main.storyboard", "application/octet-stream", "text"],
     ["LaunchScreen.xib", "", "text"],
+    ["config.ru", "", "text"],
+    ["user.rbs", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
