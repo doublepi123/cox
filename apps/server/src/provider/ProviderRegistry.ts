@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ChildProcessSpawner } from "effect/process";
+import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -201,11 +202,16 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
+  fallbackCwd?: string,
 ): ServerProvider {
-  const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+  // A scan of another directory has nothing a pending scan of this one may keep.
+  const previousSnapshot = provider.workspaceSnapshots?.find(
+    (snapshot) => snapshot.cwd === cwd && snapshot.fallbackCwd === fallbackCwd,
+  );
   const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
   const workspaceSnapshot = {
     cwd,
+    ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
     checkedAt: scopedSnapshot.checkedAt,
     slashCommands: scopedSnapshot.slashCommandsPending
       ? (previousSnapshot?.slashCommands ?? scopedSnapshot.slashCommands)
@@ -1224,12 +1230,21 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
-    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
+    interface WorkspaceSnapshotRefresh {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-    }) {
+    }
+    const scanWorkspaceSnapshot = (
+      input: WorkspaceSnapshotRefresh,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>, ProviderDriverError> =>
+      refreshWorkspaceSnapshot(input);
+    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (
+      input: WorkspaceSnapshotRefresh,
+    ) {
+      const scanCwd = input.scanCwd ?? input.cwd;
+      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
       if (input.fresh) {
         yield* updateProviders((providers) =>
           providers.map((candidate) =>
@@ -1250,6 +1265,8 @@ export const layer = Layer.effect(
         !provider.enabled ||
         (!input.fresh &&
           scannedFrom &&
+          // A folder that is back is scanned at once; its fallback's TTL does not hold it off.
+          (scannedFrom.fallbackCwd === undefined || scannedFrom.fallbackCwd === fallbackCwd) &&
           !scannedFrom.slashCommandsPending &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
@@ -1266,7 +1283,7 @@ export const layer = Layer.effect(
           )
         : Effect.void;
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.andThen(instance.snapshotForCwd(input.scanCwd ?? input.cwd)),
+        Effect.andThen(instance.snapshotForCwd(scanCwd)),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap((scopedSnapshot) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
@@ -1280,13 +1297,19 @@ export const layer = Layer.effect(
                 return currentProviders.map((candidate) =>
                   candidate.instanceId === input.instanceId &&
                   Equal.equals(workspaceSnapshotOf(candidate), scannedFrom)
-                    ? upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                        ...scopedSnapshot,
-                        checkedAt: scannedAt,
-                        // Without driver command discovery, retain previous commands after failed health checks and retry.
-                        slashCommandsPending:
-                          scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                      })
+                    ? upsertProviderWorkspaceSnapshot(
+                        candidate,
+                        input.cwd,
+                        {
+                          ...scopedSnapshot,
+                          checkedAt: scannedAt,
+                          // Without driver command discovery, retain previous commands after failed health checks and retry.
+                          slashCommandsPending:
+                            scopedSnapshot.slashCommandsPending ??
+                            scopedSnapshot.status === "error",
+                        },
+                        fallbackCwd,
+                      )
                     : candidate,
                 );
               });
@@ -1327,7 +1350,16 @@ export const layer = Layer.effect(
       );
       // Wait for the running scan: on-demand clients get its result only in this reply.
       if ("inFlight" in claim) {
-        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(Ref.get(providersRef)));
+        const joined = yield* Deferred.await(claim.inFlight).pipe(
+          Effect.andThen(Ref.get(providersRef)),
+        );
+        const joinedFrom = workspaceSnapshotOf(
+          joined.find((candidate) => candidate.instanceId === input.instanceId),
+        )?.fallbackCwd;
+        // The joined scan read another directory in this cwd's place; this request scans its own.
+        return joinedFrom !== undefined && joinedFrom !== fallbackCwd
+          ? yield* scanWorkspaceSnapshot(input)
+          : joined;
       }
       return yield* Fiber.join(claim.scan);
     });

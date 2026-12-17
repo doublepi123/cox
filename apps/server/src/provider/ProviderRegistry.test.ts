@@ -2131,7 +2131,7 @@ it.layer(
         }),
     );
 
-    it.effect("scans scanCwd and keys the workspace snapshot by cwd", () =>
+    it.effect("scans scanCwd for a missing cwd, then the cwd once its folder is back", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
         const instanceId = ProviderInstanceId.make("codex");
@@ -2236,6 +2236,26 @@ it.layer(
               ?.skills?.map((skill) => skill.path),
             ["/project/finalize"],
           );
+
+          // Still missing: the cached fallback answers.
+          yield* registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/worktree",
+            scanCwd: "/project",
+          });
+          assert.deepStrictEqual(yield* Ref.get(scannedDirectories), ["/project"]);
+
+          const restored = (yield* registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/worktree",
+            scanCwd: "/worktree",
+          }))[0]?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === "/worktree");
+          assert.deepStrictEqual(yield* Ref.get(scannedDirectories), ["/project", "/worktree"]);
+          assert.deepStrictEqual(
+            restored?.skills.map((skill) => skill.path),
+            ["/worktree/finalize"],
+          );
+          assert.isUndefined(restored?.fallbackCwd);
         }).pipe(Effect.provide(runtimeServices));
       }),
     );
