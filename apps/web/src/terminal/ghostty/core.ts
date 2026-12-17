@@ -1059,9 +1059,21 @@ export class GhosttyTerminalCore {
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.selection, selection);
       this.runtime.bytes(this.scratch, 1)[0] = unwrap ? 1 : 0;
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.unwrap, this.scratch);
-      return this.encodeOutput(written, (output, outputSize) =>
-        this.runtime.call("ghostty_formatter_format_buf", formatter, output, outputSize, written),
+      const result = this.runtime.call(
+        "ghostty_formatter_format_alloc",
+        formatter,
+        0,
+        this.scratch,
+        written,
       );
+      if (result !== GHOSTTY_SUCCESS) return "";
+      const output = this.runtime.readPointer(this.scratch);
+      const length = this.runtime.readPointer(written);
+      try {
+        return decoder.decode(this.runtime.bytes(output, length));
+      } finally {
+        this.runtime.call("ghostty_free", 0, output, length);
+      }
     } finally {
       if (formatter !== 0) this.runtime.call("ghostty_formatter_free", formatter);
       this.runtime.free(written, USIZE_BYTES);
