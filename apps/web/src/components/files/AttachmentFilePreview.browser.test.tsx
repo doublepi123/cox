@@ -951,6 +951,51 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it("keeps the archive list scroll position when returning from a file", async () => {
+    let zip = new JSZip();
+    for (let index = 0; index < 200; index += 1) {
+      zip = zip.file(`file-${String(index).padStart(3, "0")}.txt`, `Contents ${index}`);
+    }
+    const bytes = await zip.generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(
+        <div className="flex h-[300px] flex-col">
+          <BinaryViewer src={src} name="many.zip" kind="archive" />
+        </div>,
+      );
+      await vi.waitFor(
+        () => expect(screen.container.querySelectorAll("tbody button")).toHaveLength(200),
+        10_000,
+      );
+      const list = () =>
+        screen.container.querySelector("table[aria-label='Archive entries']")!.parentElement!;
+      list().scrollTop = 1500;
+      const scrolled = list().scrollTop;
+      expect(scrolled).toBeGreaterThan(0);
+      const visible = [
+        ...screen.container.querySelectorAll<HTMLButtonElement>("tbody button"),
+      ].find(
+        (button) =>
+          button.getBoundingClientRect().top >= list().getBoundingClientRect().top &&
+          button.getBoundingClientRect().bottom <= list().getBoundingClientRect().bottom,
+      )!;
+      const name = visible.textContent!;
+      visible.click();
+      await vi.waitFor(
+        () =>
+          expect(screen.container.textContent).toContain(
+            name.replace(/^file-0*(\d+)\.txt$/, "Contents $1"),
+          ),
+        10_000,
+      );
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      await vi.waitFor(() => expect(list().scrollTop).toBe(scrolled));
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
   it("opens extensionless UTF-8 text archive entries while rejecting binary ones", async () => {
     const bytes = await new JSZip()
       .file("CHANGELOG", "Release 1.2.3 notes")
