@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
+import { setLanguagePreference } from "~/i18n";
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -178,6 +179,44 @@ describe("project action editor keybinding capture", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("project action editor icon picker", () => {
+  it("marks only the selected icon as pressed", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    const trigger = page.getByRole("button", { name: "Choose icon" });
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Play icon", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Build", exact: true }).click();
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Play icon", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("names the icons in the interface language", async () => {
+    setup();
+    setLanguagePreference("zh");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    await page.getByRole("button", { name: "选择图标" }).click();
+    for (const name of ["播放图标", "测试", "代码检查", "配置", "构建", "调试"]) {
+      await expect.element(page.getByRole("button", { name, exact: true })).toBeVisible();
+    }
   });
 });
 
