@@ -392,7 +392,11 @@ export function AttachmentFilePreview(props: {
       </Suspense>
     ) : kind === "markdown" && rendered ? (
       <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
-        <ScrollArea sizing="flex" onKeyDown={selectRenderedContentOnSelectAll}>
+        <ScrollArea
+          sizing="flex"
+          aria-keyshortcuts="Space Shift+Space"
+          onKeyDown={selectRenderedContentOnSelectAll}
+        >
           <div data-markdown-find-row={0}>
             <ChatMarkdown
               text={maskMarkdownFrontmatter(content.text)}
