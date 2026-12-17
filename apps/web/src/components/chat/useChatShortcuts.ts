@@ -50,13 +50,6 @@ const ESCAPE_LAYER =
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
 
-function isEscapeHandled(event: KeyboardEvent): boolean {
-  return (
-    event.defaultPrevented &&
-    !(event.target instanceof Element && event.target.classList.contains("ProseMirror"))
-  );
-}
-
 function isInsidePortalledPopup(target: Element): boolean {
   return isInsideComposerFloatingLayer(target) || target.closest(PORTALLED_POPUP) !== null;
 }
@@ -255,7 +248,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
-      isEscapeHandled(event) ||
+      event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||

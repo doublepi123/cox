@@ -745,6 +745,7 @@ function ProseMirrorComposer() {
     const view = new EditorView(element, {
       state: EditorState.create({ schema }),
       attributes: { "aria-label": "Composer" },
+      handleDOMEvents: { keydown: (_view, event) => event.key === "Escape" },
     });
     return () => view.destroy();
   };
@@ -753,6 +754,9 @@ function ProseMirrorComposer() {
 
 it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
   const stops: string[] = [];
+  const claim = (event: KeyboardEvent) => event.preventDefault();
+  window.addEventListener("keydown", claim, { once: true });
+  using _claim = { [Symbol.dispose]: () => window.removeEventListener("keydown", claim) };
   function ChatWithComposer() {
     useChatShortcuts({
       enabled: true,
@@ -777,6 +781,8 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
   }
   await using screen = await render(<ChatWithComposer />, options);
   await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
 });
