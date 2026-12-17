@@ -412,6 +412,11 @@ describe("Pi MCP tool exposure", () => {
         { systemPrompt: "" },
         { ...discoveryContext, model: { api } },
       );
+      assert.notInclude(bridge.getActiveTools(), "mcp__cox__preview_snapshot");
+      await bridge.handlers.get("model_select")!(
+        { systemPrompt: "" },
+        { ...discoveryContext, model: { api } },
+      );
       for (const name of ["orchestrator_capabilities", "delegate_task", "task_status"]) {
         assert.include(bridge.getActiveTools(), "mcp__cox__" + name);
       }
@@ -437,7 +442,10 @@ describe("Pi MCP tool exposure", () => {
         { ...discoveryContext, model: { api: "openai-completions" } },
       );
       assert.isTrue(bridge.getHealth().coxOrchestrationReady);
-      assert.include(bridge.getActiveTools(), "mcp__cox__preview_snapshot");
+      assert.equal(
+        bridge.getActiveTools().includes("mcp__cox__preview_snapshot"),
+        hook !== "session_start",
+      );
       assert.equal(bridge.requests.filter((request) => request.method === "initialize").length, 2);
     },
   );
@@ -611,6 +619,22 @@ describe("Pi MCP tool exposure", () => {
       }
     },
   );
+
+  it("keeps the startup model's eager tools out of the thread model's first turn", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      allowsTool: (name) => name !== "mcp__cox__delegate_task",
+    });
+    const event = { systemPrompt: "" };
+    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    assert.notInclude(bridge.getActiveTools(), "mcp__cox__preview_snapshot");
+    assert.notInclude(bridge.getActiveTools(), "mcp__cox__delegate_task");
+    assert.include(bridge.getActiveTools(), "tool_search");
+  });
 
   it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
     const bridge = await loadMcpBridge({

@@ -785,8 +785,8 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
-  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
-    selectedModel = ctx.model;
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
+    selectedModel = ctx?.model;
     let active = pi.getActiveTools();
     const builtinSearch = supportsExposure && hasBuiltinToolSearch();
     if (builtinSearch && !active.includes("tool_search")) {
@@ -802,17 +802,17 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
     const required = [
-      ...catalog.filter((tool) => directTools.has(tool.name) || !hasToolSearch || ctx.model?.api === "openai-completions")
+      ...catalog.filter((tool) => directTools.has(tool.name) || !hasToolSearch || ctx?.model?.api === "openai-completions")
         .map((tool) => "mcp__cox__" + tool.name),
     ];
     const missing = required.filter((name) => !active.includes(name));
     if (missing.length > 0) pi.setActiveTools([...active, ...missing]);
   };
 
-  const startAndReconcile = async (ctx: ExtensionContext) => {
+  const startAndReconcile = async (ctx: ExtensionContext, useModel = true) => {
     try {
       await ensureStarted();
-      reconcileDiscovery(ctx);
+      reconcileDiscovery(useModel ? ctx : undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(\`cox MCP unavailable: \${message}\`, "warning");
@@ -821,7 +821,7 @@ export default async function t3McpExtension(pi: ExtensionAPI, options?: { reado
 
   pi.on("session_tree", async (_event, ctx) => startAndReconcile(ctx));
   pi.on("model_select", async (_event, ctx) => startAndReconcile(ctx));
-  pi.on("session_start", async (_event, ctx) => startAndReconcile(ctx));
+  pi.on("session_start", async (_event, ctx) => startAndReconcile(ctx, false));
   pi.on("context", async (_event, ctx) => {
     await startAndReconcile(ctx);
   });
