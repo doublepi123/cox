@@ -53,6 +53,25 @@ describe("getProviderSummary", () => {
     });
   });
 
+  it("says checking, not Not found, while a provider's first check runs", () => {
+    const firstCheck: ServerProvider = {
+      ...provider,
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: undefined,
+    };
+    expect(getProviderSummary(firstCheck).headline).toBe("Checking provider status");
+    expect(getProviderSummary(firstCheck, "zh").headline).not.toBe(
+      getProviderSummary({ ...firstCheck, status: "error" }, "zh").headline,
+    );
+    expect(
+      getProviderSummary({ ...firstCheck, driver: ProviderDriverKind.make("acpRegistry") })
+        .headline,
+    ).toBe("Not found");
+  });
+
   it("does not hide a provider error behind a previous authenticated state", () => {
     expect(
       getProviderSummary({
@@ -125,9 +144,9 @@ describe("Antigravity with unchecked sign-in", () => {
       },
       {
         name: "missing CLI",
-        change: { installed: false },
+        change: { installed: false, status: "error" },
         headline: "Not found",
-        status: "warning",
+        status: "error",
       },
       {
         name: "API key authentication",

@@ -1,9 +1,13 @@
 import { translate, type Language } from "../../i18n/language";
-import type {
-  ServerProvider,
-  ServerProviderVersionAdvisory,
-  ServerProviderCompatibilityAdvisory,
+import {
+  ProviderDriverKind,
+  type ServerProvider,
+  type ServerProviderVersionAdvisory,
+  type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
+import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";
+
+const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
@@ -61,6 +65,15 @@ export function getProviderSummary(
       headline: t("Disabled"),
       detail:
         provider.message ?? t("This provider is installed but disabled for new sessions in Cox."),
+    };
+  }
+  if (
+    getOnboardingProviderState(provider) === "checking" &&
+    provider.driver !== ACP_REGISTRY_DRIVER
+  ) {
+    return {
+      headline: t("Checking provider status"),
+      detail: provider.message ?? null,
     };
   }
   if (!provider.installed) {
