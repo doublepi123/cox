@@ -171,3 +171,27 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   expect(rows[clippedIndex + 1]!.getAttribute("aria-selected")).toBe("true");
   expect(viewport.scrollTop).toBeGreaterThan(0);
 });
+
+it("shows a focus ring only on a result highlighted from the keyboard", async () => {
+  const { app, search, results } = await openSearchApp();
+  await using _app = app;
+  await userEvent.fill(search, "search-");
+  await expect.element(results.getByRole("option")).toHaveLength(2);
+  const options = () =>
+    Array.from(results.element().querySelectorAll<HTMLElement>('[role="option"]'));
+  const hasRing = (row: HTMLElement) => row.classList.contains("ring-2");
+
+  expect(options().some(hasRing)).toBe(false);
+  await userEvent.keyboard("{ArrowDown}");
+  const highlighted = options().find((row) => row.getAttribute("aria-selected") === "true")!;
+  expect(hasRing(highlighted)).toBe(true);
+
+  const other = options().find((row) => row !== highlighted)!;
+  await userEvent.hover(other);
+  expect(other.getAttribute("aria-selected")).toBe("true");
+  expect(options().some(hasRing)).toBe(false);
+
+  await userEvent.fill(search, "search-f");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  expect(options().some(hasRing)).toBe(false);
+});
