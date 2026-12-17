@@ -325,6 +325,7 @@ describe("attachment preview classification", () => {
     ["rack@3.1.8.rbi", "application/octet-stream", "text"],
     ["App.slnx", "", "text"],
     ["Engine.vcxproj", "application/octet-stream", "text"],
+    ["Package.nuspec", "", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
