@@ -833,3 +833,13 @@ it("hides the terminal drawer from its toolbar and sidebar", async () => {
   }
   expect(hide).toHaveBeenCalledTimes(2);
 });
+
+it("marks the active terminal in the sidebar list as pressed", async () => {
+  const { other } = setup();
+  await using screen = await render(
+    <SplitDrawer threadRef={other} onActiveTerminalChange={() => {}} onCloseTerminal={() => {}} />,
+  );
+  const tab = (name: string) =>
+    screen.getByRole("button", { name, exact: true }).element().getAttribute("aria-pressed");
+  expect([tab("Terminal 1"), tab("Terminal 2")]).toEqual(["false", "true"]);
+});
