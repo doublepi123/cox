@@ -1024,6 +1024,23 @@ function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
   return timelineEntries.findLastIndex(timelineEntryStartsResponse);
 }
 
+function timelineEntryIsCommandCompletion(entry: TimelineEntry): boolean {
+  const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+  return (
+    item?.type === "notification" && item.source.kind === "command" && item.outcome === "completed"
+  );
+}
+
+// A report delivered during a turn doesn't start a new response. A wake after the answer does.
+function lastZenResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>): number {
+  return timelineEntries.findLastIndex((entry, index) => {
+    if (!timelineEntryStartsResponse(entry)) return false;
+    if (!timelineEntryIsCommandCompletion(entry)) return true;
+    const previous = timelineEntries[index - 1];
+    return !previous || responseBoundaryRunId(previous) !== responseBoundaryRunId(entry);
+  });
+}
+
 function deriveActiveVisualResponseRunIds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   unsettledRunId: RunId | null;
@@ -1728,7 +1745,7 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
 }
 
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
-  const boundary = lastResponseBoundaryIndex(entries);
+  const boundary = lastZenResponseBoundaryIndex(entries);
   for (let index = entries.length - 1; index > boundary; index -= 1) {
     const entry = entries[index]!;
     const text =
@@ -1770,7 +1787,7 @@ function timelineRowEntries(
     const answeringRunId = answering
       ? deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null)
       : null;
-    const answeringFrom = answering ? lastResponseBoundaryIndex(entries) + 1 : entries.length;
+    const answeringFrom = answering ? lastZenResponseBoundaryIndex(entries) + 1 : entries.length;
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);

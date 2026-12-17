@@ -3186,6 +3186,35 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    const commandNotice: TimelineEntry = {
+      id: "command-notice",
+      kind: "work",
+      createdAt: at(10),
+      entry: {
+        id: "command-notice",
+        createdAt: at(10),
+        runId,
+        label: "Command finished",
+        tone: "info",
+        itemType: "notification",
+        projectedItem: {
+          item: {
+            id: "command-notice",
+            type: "notification",
+            runId,
+            source: { kind: "command" },
+            outcome: "completed",
+          },
+        } as never,
+      },
+    };
+    expect(liveAnswerPreview([user, step, passed, commandNotice])).toBe("step");
+    expect(rows([user, step, passed, commandNotice], "zen", running)).toEqual([
+      "user",
+      "command-notice",
+      "working-indicator-row",
+      "live-activity-row",
+    ]);
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([
