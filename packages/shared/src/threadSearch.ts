@@ -8,6 +8,15 @@ const foldThreadSearchCase = (text: string) =>
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
 const WHOLE_CHARACTER_END = "(?![\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF])";
+// A mark continues only into marks, a final jamo into marks or finals, a vowel jamo into vowels or finals too.
+const wholeCharacterEndFor = (text: string) =>
+  /[\u1160-\u11A7\uD7B0-\uD7CA]$/u.test(text)
+    ? WHOLE_CHARACTER_END
+    : /[\u11A8-\u11FF\uD7CB-\uD7FF]$/u.test(text)
+      ? "(?![\\p{M}\\u11A8-\\u11FF\\uD7CB-\\uD7FF])"
+      : /\p{M}$/u.test(text)
+        ? "(?!\\p{M})"
+        : "";
 // As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
 const splitsCharacter = (text: string, end: number) =>
   text.charCodeAt(end) >= 0x300 && text.slice(end - 1, end + 1).normalize("NFC").length === 1;
@@ -35,6 +44,7 @@ function scanThreadSearchOccurrences(
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
     if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
+    if (forms.length > 2) alternatives[0] += wholeCharacterEndFor(foldedQuery);
     const pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
     for (let match = pattern.exec(foldedText); match !== null; match = pattern.exec(foldedText)) {
       if (match[0].length === 0) {

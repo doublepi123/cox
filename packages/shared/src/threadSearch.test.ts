@@ -24,6 +24,9 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   expect(findThreadSearchOccurrences("le café".normalize("NFD"), "le cafe")).toEqual([]);
   // A rejected hit must not swallow a valid match that overlaps it.
   expect(findThreadSearchOccurrences("ée\u0301e", "ée")).toEqual([1]);
+  // A mixed NFC/NFD query keeps whole characters too.
+  expect(findThreadSearchOccurrences("ée\u0301\u0323", "ée\u0301")).toEqual([]);
+  expect(findThreadSearchOccurrences("ée\u0301 x", "ée\u0301")).toEqual([0]);
   const marked = "กิน नमस्ते ❤\uFE0F";
   expect(["ก", "नमस", "❤"].map((query) => findThreadSearchOccurrences(marked, query))).toEqual([
     [0],
