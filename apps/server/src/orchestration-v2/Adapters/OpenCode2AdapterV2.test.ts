@@ -829,8 +829,25 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         status: 429,
       },
     },
-  ] as const)("classifies $name as $failureClass", ({ error, failureClass }) =>
+    {
+      name: "a ChatGPT usage limit with its reset time (429)",
+      failureClass: "usage_limit",
+      error: {
+        type: "provider.quota",
+        message: "The usage limit has been reached",
+        status: 429,
+        response: {
+          body: JSON.stringify({
+            error: { type: "usage_limit_reached", resets_at: 1793114741, resets_in_seconds: 222 },
+          }),
+        },
+      },
+      resetAt: "2026-10-27T15:25:41.000Z",
+    },
+  ] as const)("classifies $name as $failureClass", (scenario) =>
     Effect.gen(function* () {
+      const { error, failureClass } = scenario;
+      const resetAt = "resetAt" in scenario ? { resetAt: scenario.resetAt } : {};
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -857,6 +874,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           code: error.type,
           message: error.message,
           retryable: true,
+          ...resetAt,
         },
       });
       const ended = seen.find((event) => event.type === "turn.terminal");
@@ -866,6 +884,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         code: error.type,
         message: error.message,
         retryable: null,
+        ...resetAt,
       });
     }).pipe(Effect.scoped),
   );

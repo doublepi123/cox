@@ -657,6 +657,17 @@ const wakeTurnId = (sessionId: string, attemptId: string) => `${sessionId}:wake:
 const isWakeTurn = (turn: OrchestrationV2ProviderTurn) =>
   turn.nativeTurnRef?.nativeId?.includes(":wake:") === true;
 
+// ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
+const decodeUsageLimitBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ resets_at: Schema.Finite }) })),
+);
+const usageLimitResetAt = (body: string | undefined) =>
+  decodeUsageLimitBody(body).pipe(
+    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
+
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
 const openCodeExecutionFailure = (
@@ -677,7 +688,7 @@ const openCodeExecutionFailure = (
     message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
     code: error.type,
     class: usageLimit ? "usage_limit" : "provider_error",
-    resetAt: claudeLimit?.resetAt ?? null,
+    resetAt: claudeLimit?.resetAt ?? usageLimitResetAt(error.response?.body),
     retryable: retryable ?? null,
   });
 };
