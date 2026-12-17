@@ -24,6 +24,7 @@ import {
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { htmlRenderFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Result from "effect/Result";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -667,6 +668,69 @@ describe("AntigravityAdapterV2 session open", () => {
         requiresSignIn,
       );
     }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+// regression: #58400 agy ignores the cwd sent with session/resume
+describe("AntigravityAdapterV2 workspace change", () => {
+  const NATIVE_SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  it.effect.each(["old", "new"] as const)(
+    "resumes the native session only in the checkout it recorded ($0 checkout)",
+    (recordedCwd) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const checkout = yield* fileSystem.makeTempDirectoryScoped();
+        const worktree = yield* fileSystem.makeTempDirectoryScoped();
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(conversations, `${NATIVE_SESSION_ID}.meta`),
+          JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let starts = 0;
+        const inner = {
+          start: () =>
+            Effect.sync(() => {
+              starts += 1;
+              return { sessionId: NATIVE_SESSION_ID };
+            }),
+        } as unknown as RuntimeService;
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-workspace-change-test"),
+          random,
+          fileSystem,
+          path,
+          host: { paths: { attachmentsDir: profileDirectory } } as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.succeed(inner),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: worktree,
+          mcpServers: [],
+          resumeSessionId: NATIVE_SESSION_ID,
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        const result = yield* Effect.result(runtime.start());
+        if (recordedCwd === "old") {
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) {
+            assert.deepInclude(result.failure, {
+              _tag: "AcpRequestError",
+              method: "session/resume",
+            });
+          }
+          assert.equal(starts, 0);
+        } else {
+          assert.isTrue(Result.isSuccess(result));
+          assert.equal(starts, 1);
+        }
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 
