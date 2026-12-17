@@ -1,7 +1,15 @@
 import { useTranslation } from "../../i18n";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
-import { type ComponentProps, createContext, type ReactNode, use, useState } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  type Ref,
+  use,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import {
@@ -15,6 +23,18 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 const DialogSuppressionContext = createContext(false);
+const DialogOpenerContext = createContext<HTMLElement | null>(null);
+
+function assignRef<T>(ref: Ref<T> | undefined, node: T) {
+  if (typeof ref === "function") ref(node);
+  else if (ref) ref.current = node;
+}
+
+function captureDialogOpener(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
 
 function RetainedWhileClosed({ open, children }: { open: boolean; children: ReactNode }) {
   const controlledOpen = use(ControlledOpenContext);
@@ -36,9 +56,23 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   const suppressed = use(DialogSuppressionContext);
+  const isOpen = props.open === true && !suppressed;
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  // Capture before commit so child autoFocus doesn't overwrite Base UI's return-focus target.
+  const [opener, setOpener] = useState<HTMLElement | null>(() =>
+    isOpen ? captureDialogOpener() : null,
+  );
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setOpener(captureDialogOpener());
+    }
+  }
   return (
     <ControlledOpenContext value={suppressed ? false : props.open}>
-      <DialogPrimitive.Root {...props} {...(suppressed ? { open: false } : {})} />
+      <DialogOpenerContext value={opener}>
+        <DialogPrimitive.Root {...props} {...(suppressed ? { open: false } : {})} />
+      </DialogOpenerContext>
     </ControlledOpenContext>
   );
 }
@@ -115,6 +149,20 @@ function DialogPopup({
   clipped?: boolean;
 }) {
   const { t } = useTranslation();
+  const opener = use(DialogOpenerContext);
+  const callerRef = props.ref;
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const fallbackFinalFocus: DialogPrimitive.Popup.Props["finalFocus"] = () => {
+    const popup = popupRef.current;
+    const ownerDoc = popup?.ownerDocument ?? document;
+    const active = ownerDoc.activeElement;
+    // A function makes finalFocus explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; preserve that check for the default fallback.
+    if (active && active !== ownerDoc.body && !popup?.contains(active)) {
+      return false;
+    }
+    return opener?.isConnected && !popup?.contains(opener) ? opener : null;
+  };
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
@@ -145,8 +193,13 @@ function DialogPopup({
             className,
           )}
           data-slot="dialog-popup"
+          finalFocus={fallbackFinalFocus}
           render={renderRetainedPopup}
           {...props}
+          ref={(node: HTMLDivElement | null) => {
+            popupRef.current = node;
+            assignRef(callerRef, node);
+          }}
         >
           {children}
           {showCloseButton && (
