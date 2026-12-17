@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import appCss from "~/index.css?inline";
 import { render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
@@ -37,6 +38,13 @@ vi.mock("../../state/query", async (original) => ({
         {
           id: "complete",
           name: "Complete account",
+          canRemove: false,
+          description: null,
+          type: "agent",
+        },
+        {
+          id: "workspace",
+          name: "ChatGPT workspace account with a long name",
           canRemove: false,
           description: null,
           type: "agent",
@@ -110,4 +118,32 @@ it("removes only an incomplete connection after confirmation and respects read-o
       input: { instanceId, methodId: "incomplete" },
     }),
   );
+});
+
+it("shows the whole selected sign-in method name", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  state.phase = "idle";
+  await using screen = await render(
+    <div style={{ width: 640 }}>
+      <ProviderAuthenticationSection
+        environmentId={environmentId}
+        environmentLabel="this computer"
+        instanceId={instanceId}
+        provider={provider}
+        readOnly={false}
+      />
+    </div>,
+  );
+  const trigger = screen.getByRole("combobox", { name: "Sign-in method" });
+  await trigger.click();
+  await page
+    .getByRole("option", { name: "ChatGPT workspace account with a long name", exact: true })
+    .click();
+  await expect.element(trigger).toHaveTextContent("ChatGPT workspace account with a long name");
+  const value = trigger.element().querySelector<HTMLElement>('[data-slot="select-value"]')!;
+  expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth);
 });

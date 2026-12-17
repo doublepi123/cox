@@ -188,7 +188,7 @@ export function ProviderAuthenticationSection({
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
-              <div className="min-w-0 w-44">
+              <div className="min-w-44 max-w-full">
                 <SelectTrigger fill size="sm" aria-label={t("Sign-in method")}>
                   <SelectValue>
                     {t(
