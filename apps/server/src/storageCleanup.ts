@@ -753,6 +753,10 @@ const make = Effect.gen(function* () {
       return detachedHead !== mergedHead && "detached";
     }
     const ref = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
+    // A deleted branch ref leaves HEAD unborn: nothing can resolve its commit.
+    const born = yield* read(["rev-parse", "--verify", "--quiet", ref], 1);
+    if (born === null) return true;
+    if (born.exitCode !== 0) return "unborn";
     const refName = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
     const name = refName?.startsWith("(") ? null : refName;
     return branch === undefined ? name === null : name !== branch;
@@ -1659,6 +1663,7 @@ const make = Effect.gen(function* () {
         const dirtyReason = dirtyWorktrees.get(checkoutKey);
         if (dirtyReason !== undefined) return keep(dirtyReason);
         const changed = yield* branchChanged(worktreePath, thread.branch);
+        if (changed === "unborn") return keep("branch ref is missing");
         const detached = changed === "detached" && !eligible && settings.worktreeOnMerge;
         const keepChanged = Effect.gen(function* () {
           if (!deleted) {
