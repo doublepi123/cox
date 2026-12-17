@@ -64,6 +64,31 @@ describe("collapseBinaryFormatPatches", () => {
     );
   });
 
+  it("keeps the target hunks of symlinks named like binary formats", () => {
+    const patch = [
+      "diff --git a/cover.png b/cover.png",
+      "index 1111111..2222222 120000",
+      "--- a/cover.png",
+      "+++ b/cover.png",
+      "@@ -1 +1 @@",
+      "-first-target.txt",
+      "\\ No newline at end of file",
+      "+second-target.txt",
+      "\\ No newline at end of file",
+      "diff --git a/manual.pdf b/manual.pdf",
+      "new file mode 120000",
+      "index 0000000..3333333",
+      "--- /dev/null",
+      "+++ b/manual.pdf",
+      "@@ -0,0 +1 @@",
+      "+second-target.txt",
+      "\\ No newline at end of file",
+      "",
+    ].join("\n");
+
+    expect(collapseBinaryFormatPatches(patch)).toBe(patch);
+  });
+
   it("keeps a truncation marker last", () => {
     const patch = [
       "diff --git a/scan.pdf b/scan.pdf",

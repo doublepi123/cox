@@ -6166,6 +6166,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "shows the new target of a symlink named like a PDF or image",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* fileSystem.symlink("first-target.txt", NodePath.join(cwd, "cover.png"));
+          yield* fileSystem.symlink("first-target.txt", NodePath.join(cwd, "manual.pdf"));
+          yield* git(cwd, ["add", "cover.png", "manual.pdf"]);
+          yield* git(cwd, ["commit", "-m", "add links"]);
+          yield* fileSystem.remove(NodePath.join(cwd, "cover.png"));
+          yield* fileSystem.symlink("second-target.txt", NodePath.join(cwd, "cover.png"));
+          yield* fileSystem.remove(NodePath.join(cwd, "manual.pdf"));
+          yield* fileSystem.symlink("second-target.txt", NodePath.join(cwd, "manual.pdf"));
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+          const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+          assert.deepStrictEqual(
+            source.files?.map((file) => [file.path, file.additions, file.deletions]),
+            [
+              ["cover.png", 1, 1],
+              ["manual.pdf", 1, 1],
+            ],
+          );
+          assert.include(source.diff, "+second-target.txt");
+          assert.notInclude(source.diff, "Binary files");
+        }),
+    );
+
     it.effect("reviews untracked files outside the sparse-checkout cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
