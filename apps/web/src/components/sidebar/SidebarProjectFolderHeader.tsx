@@ -209,10 +209,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <span className="inline-flex">
             <TopStatusIcon
               icon={status.icon}
-              className={cn(
-                "size-3.5",
-                status.icon === "waiting" ? "text-info-foreground" : status.className,
-              )}
+              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
             />
             <span className="sr-only">{t(status.label)}</span>
           </span>

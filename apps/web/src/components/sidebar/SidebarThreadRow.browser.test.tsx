@@ -16,7 +16,7 @@ import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { ThreadPullRequestBadgeControl } from "../ThreadStatusIndicators";
 import { InlineButton } from "../ui/button";
-import { SortableThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
+import { SortableThreadRow, TopStatusIcon, type SidebarProviderEntry } from "./SidebarThreadRow";
 
 const access = vi.hoisted(() => ({ canOperate: true }));
 vi.mock(import("../../state/session"), async (original) => ({
@@ -308,4 +308,21 @@ it("keeps the delete button on the archived shelf", async () => {
   expect(f.props.onDelete).toHaveBeenCalledExactlyOnceWith(
     scopeThreadRef(f.props.thread.environmentId, f.props.thread.id),
   );
+});
+
+describe("TopStatusIcon", () => {
+  it("draws filled and outline status icons at the same size", async () => {
+    await using screen = await render(
+      <div>
+        <TopStatusIcon icon="done" />
+        <TopStatusIcon icon="working" />
+      </div>,
+    );
+    const icons = [...screen.container.querySelectorAll("svg")];
+    expect(icons).toHaveLength(2);
+    for (const icon of icons) {
+      expect(icon.getBoundingClientRect().width).toBe(14);
+      expect(icon.querySelector("g[transform]")).toBeNull();
+    }
+  });
 });
