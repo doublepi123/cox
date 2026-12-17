@@ -767,3 +767,38 @@ it.effect("thread send keeps an incomplete custom multiselect answer pending", (
     assert.lengthOf(calls, 2);
   }),
 );
+
+it.effect("thread send selects a named checkbox even when custom answers are allowed", () =>
+  Effect.gen(function* () {
+    const question = {
+      id: "color",
+      options: [{ label: "Blue", value: "blue" }],
+      multiSelect: true,
+      allowCustomAnswer: true,
+    };
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [
+        { requestIds: ["one"] },
+        { questions: [question] },
+        { sequence: 1 },
+        { requestIds: ["two"] },
+        { questions: [question] },
+        { sequence: 2 },
+      ],
+    });
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "Blue"), "one");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId,
+      requestId: "one",
+      answers: { color: ["blue"] },
+    });
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "teal"), "two");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId,
+      requestId: "two",
+      answers: { color: "teal" },
+    });
+  }),
+);
