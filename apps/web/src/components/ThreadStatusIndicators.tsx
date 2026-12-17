@@ -59,6 +59,7 @@ import {
   useSharedThreadPullRequestBadge,
 } from "../state/pullRequests";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
+import { useBranchPullRequestLinkedElsewhere } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -838,7 +839,13 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequestStatus: linkedPullRequest,
     pullRequests: thread.pullRequests,
   };
-  const pr = resolveDisplayedThreadPr(displayedPrInput);
+  const detectedPr = resolveDisplayedThreadPr(displayedPrInput);
+  const branchPrLinkedElsewhere = useBranchPullRequestLinkedElsewhere(
+    thread.environmentId,
+    thread,
+    thread.linkedPullRequest == null ? detectedPr : null,
+  );
+  const pr = branchPrLinkedElsewhere ? null : detectedPr;
   const prStatus = prStatusIndicator(pr, resolveDisplayedThreadPrProvider(displayedPrInput));
   const threadStatus = resolveThreadStatusPill({
     thread: {
