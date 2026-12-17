@@ -2954,17 +2954,16 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       "write-tree",
       ...end,
     ]);
-    // HEAD lacks untracked.txt, so check-ignore runs; the last diff-tree checks .gitattributes.
-    assert.deepStrictEqual(commands, [
-      ...start,
-      "diff-tree",
-      "check-ignore",
-      "cat-file",
-      "add",
-      "write-tree",
-      "diff-tree",
-      ...end,
-    ]);
+    // HEAD lacks untracked.txt, so check-ignore runs. Some Git versions invalidate the index's
+    // TREE extension even on a no-op add, which costs a write-tree but no attributes diff.
+    const stage = [...start, "diff-tree", "check-ignore", "cat-file", "add"];
+    assert.deepInclude(
+      [
+        [...stage, ...end],
+        [...stage, "write-tree", ...end],
+      ],
+      commands,
+    );
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
