@@ -6,7 +6,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -197,6 +197,7 @@ function pendingTaskFromTurnItem(
   const description = descriptionFromTurnItem(item);
   const named = {
     taskId,
+    ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
