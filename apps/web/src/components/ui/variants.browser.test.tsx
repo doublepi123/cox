@@ -151,6 +151,26 @@ describe("semantic control variants", () => {
     },
   );
 
+  it("marks the active command row with a fill and no outline", async () => {
+    await using screen = await render(
+      <Command>
+        <CommandInput aria-label="Commands" />
+        <CommandPanel sizing="default">
+          <CommandList>
+            <CommandItem value="hello" active>
+              Hello
+            </CommandItem>
+          </CommandList>
+        </CommandPanel>
+      </Command>,
+    );
+    const row = screen.getByText("Hello").element().closest("[data-slot=command-item]");
+    expect(row).not.toBeNull();
+    expect(row!.className).toContain("dark:not-forced-colors:bg-foreground/8!");
+    expect(row!.className).not.toContain("ring-1");
+    expect(getComputedStyle(row!).boxShadow).toBe("none");
+  });
+
   it("keeps command input metrics and composition events on the native input", async () => {
     await page.viewport(1280, 800);
     const composing = vi.fn();
