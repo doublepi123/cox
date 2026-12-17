@@ -149,6 +149,31 @@ describe("native application menu placement", () => {
     expect(windows.some((item) => item.click === actions.pasteAsText)).toBe(false);
   });
 
+  it.each(["win32", "linux"])("never binds Ctrl+M to minimizing the window on %s", (platform) => {
+    for (const items of [
+      flatten(createDesktopMenuTemplate(platform, "en-US", menuActions())),
+      flatten(localizeDesktopMenu(template, "zh-CN", platform)),
+    ]) {
+      expect(
+        items.find((item) => item.role === "minimize" && item.registerAccelerator !== false),
+      ).toBeUndefined();
+      expect(items.find((item) => item.accelerator?.toLowerCase().endsWith("+m"))).toBeUndefined();
+      const minimize = items.find((item) => item.label === "Minimize" || item.label === "最小化");
+      const window = { minimize: vi.fn() };
+      minimize?.click?.(
+        {} as Parameters<NonNullable<MenuItemConstructorOptions["click"]>>[0],
+        window as unknown as Parameters<NonNullable<MenuItemConstructorOptions["click"]>>[1],
+        {} as Parameters<NonNullable<MenuItemConstructorOptions["click"]>>[2],
+      );
+      expect(window.minimize).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("keeps the macOS minimize role", () => {
+    const items = flatten(createDesktopMenuTemplate("darwin", "en-US", menuActions()));
+    expect(items.filter((item) => item.role === "minimize")).toHaveLength(1);
+  });
+
   it("uses one localized check action and one shared automatic policy", () => {
     const items = flatten(createDesktopMenuTemplate("darwin", "zh-CN", menuActions()));
     expect(items.filter((item) => item.label === "检查更新")).toHaveLength(1);

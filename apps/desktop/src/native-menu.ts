@@ -132,7 +132,7 @@ export function createDesktopMenuTemplate(
         submenu: [
           { label: text("Open Cox"), click: actions.openMain },
           { type: "separator" },
-          { role: "minimize" },
+          minimizeMenuItem(platform, locale),
           ...(mac
             ? ([
                 { role: "zoom" },
@@ -154,6 +154,14 @@ export function createDesktopMenuTemplate(
     platform,
     actions.pasteAsText,
   );
+}
+
+function minimizeMenuItem(platform: string, locale: string): MenuItemConstructorOptions {
+  if (platform === "darwin") return { role: "minimize" };
+  return {
+    label: desktopText(locale, "Minimize"),
+    click: (_item, window) => window?.minimize(),
+  };
 }
 
 export function localizeDesktopMenu(
@@ -204,7 +212,7 @@ export function localizeDesktopMenu(
       ];
     } else if (!submenu && item.role === "windowMenu") {
       submenu = [
-        { role: "minimize" },
+        minimizeMenuItem(platform, locale),
         ...(platform === "darwin"
           ? ([
               { role: "zoom" },
