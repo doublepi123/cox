@@ -12,6 +12,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -355,6 +359,51 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     expect(pages.join("")).toBe(`$ ${redacted}\n${commandOutput}`);
     expect(inputs.join("")).toBe(redacted);
     expect(outputs.join("")).toBe(commandOutput);
+
+    const replyId = TurnItemId.make("turn-item-mcp-reply");
+    const quotes = ["春", "夏", "秋"].map((season) => {
+      const quoted = season.repeat(200);
+      return serializeAssistantCitation({
+        version: 1,
+        environmentId,
+        threadId: parentThreadId,
+        messageId: MessageId.make(`answer-${season}`),
+        text: quoted,
+        start: 0,
+        end: quoted.length,
+        prefix: "",
+        suffix: "",
+      });
+    });
+    const reply = `読む順番は${quotes.join("、")}です。冬も追加してください。`;
+    (rows as Array<unknown>).push({
+      position: 60,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: replyId,
+      item: {
+        type: "user_message",
+        messageId: MessageId.make("reply"),
+        runId: activeRunId,
+        status: "completed",
+        title: null,
+        text: reply,
+        updatedAt: now,
+      },
+    });
+    const replyRead = { threadId: parentThreadId, itemId: replyId, maxCharsPerItem: 1_500 };
+    const replyPage = (yield* service.readThread(makeScope(), replyRead)).items[0]!;
+    expect(replyPage.text).toContain("冬も追加してください。\n\n<assistant_citations>");
+    expect(replyPage.text).not.toContain("citation://");
+    expect(replyPage.textTruncated).toBe(true);
+    const replyRest = yield* service.readThread(makeScope(), {
+      ...replyRead,
+      textOffset: replyPage.nextTextOffset!,
+    });
+    expect(replyRest.items[0]?.textTruncated).toBe(false);
+    expect([replyPage.text, replyRest.items[0]?.text].join("")).toBe(
+      expandAssistantCitationsForProvider(reply),
+    );
 
     (projection.thread as { title: string }).title = "標".repeat(30_000);
     const underHugeTitle = yield* service.readThread(makeScope(), {
