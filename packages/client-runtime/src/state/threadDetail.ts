@@ -434,18 +434,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const separator = key.lastIndexOf("\u0000");
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
-    let previous = EMPTY_VISIBLE_TURN_ITEMS;
     let index = -1;
     return Atom.make((get) => {
       const rows = get(visibleTurnItemsAtomFamily(thread));
-      // A delta that replaced only this row keeps it, and every earlier row, where it was.
-      if (
-        getProjectionArrayReplacementIndex(previous, rows) !== index ||
-        rows[index]?.item.id !== itemId
-      ) {
+      if (index < 0 || rows[index]?.item.id !== itemId) {
         index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
       }
-      previous = rows;
       const item = rows[index]?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
