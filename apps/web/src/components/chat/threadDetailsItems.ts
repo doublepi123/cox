@@ -7,7 +7,8 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },
   { id: "branch", label: "Branch and pull request", defaultVisible: true },
-  { id: "gitActions", label: "Git actions", defaultVisible: true },
+  { id: "gitActions", label: "Git actions", defaultVisible: false },
+  { id: "repositories", label: "Repositories", defaultVisible: true },
   { id: "changes", label: "Changes", defaultVisible: true },
   { id: "tasks", label: "Tasks", defaultVisible: true },
   { id: "agentTasks", label: "Agent tasks", defaultVisible: false },
@@ -51,10 +52,14 @@ type ThreadDetailsItemSettings = Pick<
   "threadDetailsItems" | "threadDetailsUsageEnabled"
 >;
 
+// Items split out of an older one start as that one was set, until changed here.
+const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
+
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
   if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
-  if (item.id === "workspace") return settings.threadDetailsItems.environment ?? true;
+  if (item.id === "repositories" || item.id === "workspace")
+    return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? true;
   return item.defaultVisible;
 }
 
@@ -77,8 +82,10 @@ export function setThreadDetailsItem(
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
   const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
-  return item.id === "environment" && rest.workspace === undefined
-    ? { ...next, workspace: settings.threadDetailsItems.environment ?? true }
+  // Changing the older item would otherwise change the split one's default with it.
+  const split = Object.entries(SPLIT_FROM).find(([, from]) => from === item.id)?.[0];
+  return split !== undefined && rest[split] === undefined
+    ? { ...next, [split]: settings.threadDetailsItems[item.id] ?? true }
     : next;
 }
 

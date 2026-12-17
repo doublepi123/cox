@@ -1224,7 +1224,8 @@ function CheckoutGitActionsControl({
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
-        if (event.kind === "action_failed") createdBranch = event.createdBranch;
+        if (action !== "commit_push" && event.kind !== "action_failed") return;
+        if ("createdBranch" in event) createdBranch = event.createdBranch;
       },
     });
 
@@ -1240,6 +1241,26 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) {
+        if (
+          featureBranch &&
+          createdBranch &&
+          activeEnvironmentId !== null &&
+          gitCwd !== null &&
+          branchFollower?.canFollow()
+        ) {
+          const status = await refreshVcsStatus({
+            environmentId: activeEnvironmentId,
+            input: { cwd: gitCwd, localOnly: true },
+          });
+          if (
+            status._tag === "Success" &&
+            !("omitted" in status.value) &&
+            status.value.refName === createdBranch &&
+            branchFollower.canFollow()
+          ) {
+            branchFollower.follow(createdBranch);
+          }
+        }
         return false;
       }
 
@@ -1624,7 +1645,13 @@ function CheckoutGitActionsControl({
               </span>
             </ThreadDetailsControl>
           )}
-          {gitActionProgress ? (
+          {gitActionProgress && vcsActionState.cancel ? (
+            <div className="flex h-8 shrink-0 items-center self-start pe-2">
+              <Button size="xs" variant="ghost-destructive" onClick={vcsActionState.cancel}>
+                {t("Cancel")}
+              </Button>
+            </div>
+          ) : gitActionProgress ? (
             <GitActionElapsedTime
               startedAtMs={gitActionProgress.startedAtMs}
               className="flex h-8 shrink-0 items-center self-start pe-2.5 text-2xs font-normal tabular-nums text-muted-foreground"
@@ -2014,7 +2041,7 @@ export default function ThreadGitActionsControl({
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
-  const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
+  const draftTarget = draftId ?? activeThreadRef;
   const changesBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, activeThreadRef),
   );
@@ -2054,14 +2081,25 @@ export default function ThreadGitActionsControl({
       return;
     }
 
-    if (!activeDraftThread || activeDraftThread.branch === branch) {
+    if (!draftTarget || !activeDraftThread || activeDraftThread.branch === branch) {
       return;
     }
 
-    setDraftThreadContext(draftId ?? activeThreadRef, {
-      branch,
-      worktreePath: activeDraftThread.worktreePath,
-    });
+    const drafts = useComposerDraftStore.getState();
+    const draft = drafts.getDraftThread(draftTarget);
+    if (
+      !draft ||
+      draft.promotedTo ||
+      draft.environmentId !== activeDraftThread.environmentId ||
+      draft.projectId !== activeDraftThread.projectId ||
+      draft.envMode !== activeDraftThread.envMode ||
+      draft.worktreePath !== activeDraftThread.worktreePath ||
+      draft.branch !== activeDraftThread.branch
+    ) {
+      return;
+    }
+
+    drafts.setDraftThreadContext(draftTarget, { branch });
   };
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {
     persistThreadBranchSync(branch);

@@ -20,7 +20,7 @@ Cox discovers repositories one level below the project folder and one level deep
 ## Review, commit, and open pull requests
 
 - **Turn diffs** group changed files by repository. The Diff pane's **Uncommitted**, **Changes**, and **Commits** sources read one repository at a time. The repository picker also lists repositories that only contain edits you made by hand.
-- **Git actions** run one repository at a time. Expand a repository in the thread details panel to commit, push, or open a pull request. Use **Other repositories...** to include an untouched repository. Cox links the pull request under the repository that opened it.
+- **Git actions** run one repository at a time and are hidden by default. Turn on **Git actions** in the thread details menu (and **Repositories** if that list is hidden), then expand a repository to commit, push, or open a pull request. A running push can be stopped with **Cancel**. Use **Other repositories...** to include an untouched repository. Cox links the pull request under the repository that opened it.
 
 ## Worktree threads
 

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -493,6 +494,8 @@ describe("vcsActionState", () => {
         const successfulActionId = "invalidate-success";
         const failedActionId = "invalidate-failure";
         const interruptedActionId = "invalidate-interrupted";
+        const cancelledActionId = "invalidate-cancelled";
+        const cancelledStarted = yield* Deferred.make<void>();
         const successfulTransportActionId = createVcsActionTransportId(
           targetKey,
           successfulActionId,
@@ -517,16 +520,20 @@ describe("vcsActionState", () => {
                 )
               : input.actionId === interruptedTransportActionId
                 ? Stream.fromEffect(Effect.interrupt)
-                : Stream.make(
-                    progress({
-                      kind: "action_failed",
-                      actionId: failedTransportActionId,
-                      cwd,
-                      action,
-                      phase: "push",
-                      message: "push failed after creating the branch",
-                    }),
-                  ),
+                : input.actionId === createVcsActionTransportId(targetKey, cancelledActionId)
+                  ? Stream.fromEffect(Deferred.succeed(cancelledStarted, undefined)).pipe(
+                      Stream.flatMap(() => Stream.never),
+                    )
+                  : Stream.make(
+                      progress({
+                        kind: "action_failed",
+                        actionId: failedTransportActionId,
+                        cwd,
+                        action,
+                        phase: "push",
+                        message: "push failed after creating the branch",
+                      }),
+                    ),
         } as unknown as WsRpcProtocolClient;
         const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
           target,
@@ -618,9 +625,48 @@ describe("vcsActionState", () => {
         expect(registry.get(manager.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
         expect(registry.get(state).revision).toBe(3);
         expect(removed).toEqual([`${environmentId}:*`, `${environmentId}:*`, `${environmentId}:*`]);
+
+        const cancelled = manager.runStackedAction(targetKey).run(registry, {
+          actionId: cancelledActionId,
+          action: "push",
+        });
+        yield* Deferred.await(cancelledStarted);
+        const running = registry.get(manager.stateAtom(targetKey));
+        expect(running).toMatchObject({ isRunning: true, actionId: cancelledActionId });
+        running.cancel?.();
+        const cancelledResult = yield* Effect.promise(() => cancelled);
+        expect(AsyncResult.isFailure(cancelledResult)).toBe(true);
+        if (AsyncResult.isFailure(cancelledResult)) {
+          expect(Cause.hasInterruptsOnly(cancelledResult.cause)).toBe(true);
+        }
+        expect(registry.get(manager.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
       }),
     ),
   );
+
+  it("clears the cancel control once the action settles", () => {
+    const running = {
+      ...beginVcsActionState({
+        operation: "run_change_request",
+        label: "Running source control action",
+        actionId,
+      }),
+      cancel: () => undefined,
+    };
+    for (const event of [
+      progress({ actionId, action, cwd, kind: "action_finished", result }),
+      progress({
+        actionId,
+        action,
+        cwd,
+        kind: "action_failed",
+        phase: "push",
+        message: "push failed",
+      }),
+    ]) {
+      expect(applyVcsActionProgressEvent(running, event).cancel).toBeUndefined();
+    }
+  });
 });
 
 vi.mock("./session.ts", () => ({
