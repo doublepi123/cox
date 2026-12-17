@@ -88,6 +88,8 @@ const PHP_ERROR_PATTERN = new RegExp(
 );
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+const TSC_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
 const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
 const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
 const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
@@ -480,11 +482,14 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
-  const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
+  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line);
+  const quoted = quotedPathCandidates(line);
+  const mayIncludeProse = (match: TerminalLinkMatch) =>
+    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
+  const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
-  ]).filter((match) => !isProse(match) || isPath(match));
+  ]).filter((match) => !mayIncludeProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
       ? collectMatches(
@@ -529,11 +534,11 @@ export function extractTerminalLinks(
   );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
-    const quoted = quotedMatches.find((other) => overlaps(match, other));
-    if (!quoted) unquotedMatches.push(match);
-    else if (isProse(quoted) && isPath(match)) (quoted.inner ??= []).push(match);
+    const delimited = delimitedMatches.find((other) => overlaps(match, other));
+    if (!delimited) unquotedMatches.push(match);
+    else if (mayIncludeProse(delimited) && isPath(match)) (delimited.inner ??= []).push(match);
   }
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...unquotedMatches]
+  return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
       (match) =>
         (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
