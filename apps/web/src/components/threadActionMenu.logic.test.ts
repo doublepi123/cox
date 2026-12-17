@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
   formatSnoozePresetMenuLabel,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
@@ -243,4 +244,15 @@ it.each([
 ])("omits mark unread %s", (_, overrides) => {
   const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
   expect(items.map((item) => item.id)).not.toContain("mark-unread");
+});
+
+describe("canMarkLatestRunUnread", () => {
+  const completed = { status: "completed", completedAt: "2026-01-01T00:00:00.000Z" };
+
+  it("does not offer Mark unread after a scheduled check that said nothing", () => {
+    expect(canMarkLatestRunUnread(completed)).toBe(true);
+    expect(canMarkLatestRunUnread(completed, { latestRunQuiet: false })).toBe(true);
+    expect(canMarkLatestRunUnread(completed, { latestRunQuiet: true })).toBe(false);
+    expect(canMarkLatestRunUnread({ ...completed, status: "interrupted" })).toBe(false);
+  });
 });
