@@ -1544,6 +1544,23 @@ const isProxyInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isProxyInternalError = Schema.is(McpSchema.InternalError);
 const PROXY_SEARCH = "cox_tool_search";
 const PROXY_CALL = "cox_tool_call";
+
+/**
+ * agy requires a display-only `toolSummary` on every MCP call and models copy it into the
+ * proxied arguments, where the target tool's strict argument check would reject the call.
+ */
+const withoutUndeclaredToolSummary = (
+  args: Record<string, unknown>,
+  inputSchema: unknown,
+): Record<string, unknown> => {
+  if (!("toolSummary" in args)) return args;
+  const properties = Predicate.isObject(inputSchema)
+    ? (inputSchema as { readonly properties?: unknown }).properties
+    : undefined;
+  if (Predicate.isObject(properties) && "toolSummary" in properties) return args;
+  const { toolSummary: _toolSummary, ...rest } = args;
+  return rest;
+};
 const directProxyTools = new Set([
   PROXY_SEARCH,
   PROXY_CALL,
@@ -1694,7 +1711,13 @@ const registerDeferredProxy = Effect.gen(function* () {
               message: "arguments must be a JSON object.",
             });
           return yield* server
-            .callTool({ name, arguments: (args as Record<string, unknown> | undefined) ?? {} })
+            .callTool({
+              name,
+              arguments: withoutUndeclaredToolSummary(
+                (args as Record<string, unknown> | undefined) ?? {},
+                server.tools.find((candidate) => candidate.tool.name === name)?.tool.inputSchema,
+              ),
+            })
             .pipe(
               Effect.mapError((error) =>
                 isProxyInvalidParams(error) || isProxyInternalError(error)

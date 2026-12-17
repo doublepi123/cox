@@ -1253,8 +1253,26 @@ it.effect(
           ["parentToken", scopeFor("parentToken", false)],
           ["childToken", scopeFor("childToken", true)],
         ]);
+        const ProbeToolkit = Toolkit.make(
+          Tool.make("probe", {
+            description: "Takes no arguments.",
+            parameters: Tool.EmptyParams,
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+        );
         const serverLayer = McpHttpServer.layerMcpTransport(
-          Layer.mergeAll(McpHttpServer.layerPullRequestsToolkit, McpHttpServer.layerDeferredProxy),
+          Layer.mergeAll(
+            McpHttpServer.layerPullRequestsToolkit,
+            McpHttpServer.layerDeferredProxy,
+            McpHttpServer.toolkitRegistration(
+              ProbeToolkit,
+              McpToolAccess.toLayer(ProbeToolkit, {
+                probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+              }),
+            ),
+          ),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
@@ -1353,6 +1371,13 @@ it.effect(
             arguments: { name: "cox_tool_call" },
           }),
         ).toMatchObject({ error: expect.any(Object) });
+        // Antigravity models copy agy's display-only toolSummary into the proxied arguments.
+        expect(
+          yield* parent("tools/call", {
+            name: "cox_tool_call",
+            arguments: { name: "probe", arguments: { toolSummary: "Probe" } },
+          }),
+        ).toMatchObject({ result: { structuredContent: { ok: true } } });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
