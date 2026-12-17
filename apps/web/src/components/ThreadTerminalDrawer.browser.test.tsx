@@ -59,6 +59,7 @@ const fixture = vi.hoisted(() => ({
   >(),
   attachedTerminalIds: new Set<string>(),
   pressedKeys: [] as unknown[],
+  emitFocusInput: false,
   compact: false,
   coarsePointer: false,
 }));
@@ -68,6 +69,9 @@ const fakeSurface: object = new Proxy(
   {
     input: document.createElement("textarea"),
     pressKey: (press: unknown) => fixture.pressedKeys.push(press),
+    focus: () => {
+      if (fixture.emitFocusInput) fixture.surfaceOptions.at(-1)!.onData("\u001b[I");
+    },
     // The real surface re-reports its measured grid.
     resendSize: () => {
       const size = fixture.reportedSize;
@@ -287,6 +291,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.metadata.clear();
   fixture.attachedTerminalIds = new Set();
   fixture.pressedKeys = [];
+  fixture.emitFocusInput = false;
   fixture.compact = false;
   fixture.coarsePointer = false;
   return { original, other };
@@ -324,6 +329,19 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
     true,
   ]);
+});
+
+it("accepts focus reports when a terminal finishes loading while focused", async () => {
+  const { other: threadRef } = setup();
+  fixture.emitFocusInput = true;
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  const mount = fixture.surfaceMounts.at(-1)!;
+  mount.focus();
+  expect(mount.ownerDocument.activeElement).toBe(mount);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await vi.waitFor(() => expect(fixture.writes).toContain("\u001b[I"));
 });
 
 function SplitDrawer(props: {
