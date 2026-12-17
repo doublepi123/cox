@@ -51,6 +51,14 @@ describe("getProjectFilePickerMatches", () => {
     );
   });
 
+  it("highlights the file name match in the path instead of letters across folders", () => {
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "src/components/Card.tsx" }], "card")[0]
+        ?.pathMatchIndices,
+      [15, 16, 17, 18],
+    );
+  });
+
   it("highlights a whole skin-tone emoji or Hindi syllable", () => {
     assert.deepEqual(
       getProjectFilePickerMatches([{ kind: "file", path: "👍🏽.png" }], "👍")[0]?.nameMatchIndices,
@@ -73,7 +81,7 @@ describe("getProjectFilePickerMatches", () => {
       [2, 3, 4, 5],
       [8, 9, 10, 11],
     ]);
-    assert.deepEqual(indices("İ"), [[0], [0]]);
+    assert.deepEqual(indices("İ"), [[0], [6]]);
     assert.deepEqual(
       getProjectFilePickerMatches([{ kind: "file", path: "docs/café.md" }], "cafe")[0]
         ?.nameMatchIndices,
