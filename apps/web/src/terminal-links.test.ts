@@ -822,6 +822,7 @@ describe("extractTerminalLinks", () => {
     ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
     ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
     ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
+    ["main.nim(12, 5)", " Error: undeclared identifier: 'x'", "main.nim:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {
