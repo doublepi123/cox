@@ -79,6 +79,16 @@ describe("getProviderSkillsForSlashMenu", () => {
     ]);
   });
 
+  it("shows one row for NFD and NFC spellings of the same skill name", () => {
+    const skills = [
+      { name: "Cafe\u0301", path: "/a/SKILL.md", enabled: true },
+      { name: "caf\u00e9", path: "/b/SKILL.md", enabled: true },
+    ];
+    expect(getProviderSkillsForSlashMenu(skills, true).map((skill) => skill.path)).toEqual([
+      "/a/SKILL.md",
+    ]);
+  });
+
   it("keeps an enabled skill when a disabled duplicate appears first", () => {
     const enabledSkill = {
       name: "babysit-pr",
@@ -135,6 +145,17 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
+    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
+  });
+
+  it("matches a native command and a skill spelled with different Unicode forms", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const skill = { name: "cafe\u0301", path: "/cafe/SKILL.md", enabled: true };
+    const command = { name: "Caf\u00e9" };
+    const skillItem = { type: "skill", skill };
+    const commandItem = { type: "provider-slash-command", command };
+
+    expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
   });
 });
