@@ -142,3 +142,22 @@ it("centers a provider's fallback initials within its usage icon", async () => {
   expect(Math.abs(icon.x + icon.width / 2 - glyph.x - glyph.width / 2)).toBeLessThan(1);
   expect(Math.abs(icon.y + icon.height / 2 - glyph.y - glyph.height / 2)).toBeLessThan(2);
 });
+
+it.each([
+  { name: "default", size: "default" as const, fontSize: 10 },
+  { name: "compact", size: "compact" as const, fontSize: 9 },
+])("keeps $name account initials at a readable size", async ({ size, fontSize }) => {
+  await using screen = await render(
+    <ProviderInstanceIcon
+      driverKind={ProviderDriverKind.make("codex")}
+      displayName="Work Account"
+      accentColor="#2563eb"
+      showBadge
+      size={size}
+      iconClassName="size-4"
+    />,
+    { router: false },
+  );
+  const tab = screen.getByText("WA", { exact: true }).element();
+  expect(Number.parseFloat(getComputedStyle(tab).fontSize)).toBe(fontSize);
+});

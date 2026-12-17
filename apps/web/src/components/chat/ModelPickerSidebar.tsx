@@ -121,9 +121,9 @@ export function ModelPickerProviderChips(props: {
               acpRegistryIconUrl={entry.acpRegistryIconUrl}
               showBadge={shouldShowInstanceBadge(entry, props.instanceEntries)}
               className="size-4"
+              size="compact"
               iconClassName="size-4"
               indicatorBackground="var(--popover)"
-              badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
             />
             {entry.displayName}
           </Toolbar.Button>
@@ -203,7 +203,6 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
               ? "var(--background)"
               : "color-mix(in oklab, var(--muted) 30%, transparent)"
         }
-        {...(entry.accentColor ? { badgeClassName: "h-3 min-w-3 px-0.5 text-5xs" } : {})}
       />
     </Toolbar.Button>
   );
