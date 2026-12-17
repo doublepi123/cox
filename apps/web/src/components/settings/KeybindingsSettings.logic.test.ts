@@ -11,6 +11,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import { translate } from "../../i18n";
 
 import {
+  buildKeybindingCommandOptions,
   buildKeybindingRows,
   commandLabel,
   commandMatchesQuery,
@@ -35,6 +36,15 @@ describe("KeybindingsSettings.logic", () => {
   it("names the thread read toggle in both languages", () => {
     expect(commandLabel("thread.toggleRead")).toBe("Thread: Toggle Read/Unread");
     expect(translate("zh", commandLabel("thread.toggleRead"))).toBe("会话：切换已读/未读");
+  });
+
+  it("offers the previous and next turn commands in both languages", () => {
+    const commands = buildKeybindingCommandOptions([]);
+    expect(commands).toContain("thread.previousTurn");
+    expect(commands).toContain("thread.nextTurn");
+    expect(commandLabel("thread.previousTurn")).toBe("Thread: Previous Turn");
+    expect(translate("zh", commandLabel("thread.previousTurn"))).toBe("会话：上一轮");
+    expect(translate("zh", commandLabel("thread.nextTurn"))).toBe("会话：下一轮");
   });
 
   it("finds shortcuts by the translated source badges", () => {

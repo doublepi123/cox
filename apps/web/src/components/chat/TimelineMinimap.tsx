@@ -65,7 +65,10 @@ export function TimelineMinimap({
   onSelect,
 }: {
   gutter: number;
-  ref: Ref<{ setCurrentIndex(index: number | null): void }>;
+  ref: Ref<{
+    setCurrentIndex(index: number | null): void;
+    step(direction: "previous" | "next"): boolean;
+  }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
@@ -73,7 +76,6 @@ export function TimelineMinimap({
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
-  useImperativeHandle(ref, () => ({ setCurrentIndex }));
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
@@ -109,6 +111,14 @@ export function TimelineMinimap({
   const previousItem =
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
   const nextItem = resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex + 1] ?? null);
+  useImperativeHandle(ref, () => ({
+    setCurrentIndex,
+    step: (direction) => {
+      const item = direction === "previous" ? previousItem : nextItem;
+      if (item) onSelect(item);
+      return item !== null;
+    },
+  }));
 
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.

@@ -1473,6 +1473,8 @@ export const zh = {
   "Thread: Stop": "会话：停止",
   "Thread: Previous": "会话：上一个",
   "Thread: Next": "会话：下一个",
+  "Thread: Previous Turn": "会话：上一轮",
+  "Thread: Next Turn": "会话：下一轮",
   "Thread: Toggle Read/Unread": "会话：切换已读/未读",
   "Thread: Settle": "会话：搞定",
   "Thread: Pin": "会话：置顶",

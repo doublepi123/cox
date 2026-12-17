@@ -43,6 +43,8 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.toggleRead",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
+  "thread.previousTurn",
+  "thread.nextTurn",
 ]);
 const PORTALLED_POPUP = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"]):not([data-slot="sidebar"])`;
 const ESCAPE_LAYER =
