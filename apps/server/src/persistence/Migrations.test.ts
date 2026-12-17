@@ -170,6 +170,7 @@ describe("runMigrations", () => {
         [133, "WorkflowRunsByWorkflowIndex"],
         [134, "WorkflowExpiryIndexes"],
         [135, "WorkflowRunningStepIndex"],
+        [136, "FreshContextRunIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
@@ -339,6 +340,29 @@ describe("runMigrations", () => {
       );
       assert.isFalse(
         details.some((detail) => detail.includes("TEMP B-TREE")),
+        details.join("\n"),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeks a thread's newest /clear run through the fresh context index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT COALESCE(MAX(b.ordinal), 0) AS min_ordinal
+        FROM orchestration_v2_projection_runs AS b
+        WHERE b.thread_id = 'thread'
+          AND json_valid(b.payload_json)
+          AND json_extract(b.payload_json, '$.freshContext') = 1
+          AND b.status <> 'queued'
+      `;
+      const details = rows.map((row) => row.detail);
+      assert.isTrue(
+        details.some((detail) =>
+          detail.includes("orchestration_v2_projection_runs_fresh_context_idx"),
+        ),
         details.join("\n"),
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
