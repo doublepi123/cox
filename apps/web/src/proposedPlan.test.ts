@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
+  buildProposedPlanMarkdownFilename,
   resolvePlanFollowUpSubmission,
 } from "./proposedPlan";
 
@@ -115,5 +116,16 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
 
   it("falls back to the title as authored, since the preview renders Markdown", () => {
     expect(buildCollapsedProposedPlanPreviewMarkdown("# Fix \\*.ts\n")).toBe("Fix \\*.ts");
+  });
+});
+
+describe("buildProposedPlanMarkdownFilename", () => {
+  it.each([
+    ["# CON\n", "con-plan.md"],
+    ["# LPT1\n", "lpt1-plan.md"],
+    ["# COM³\n", "com³-plan.md"],
+    ["# Console\n", "console.md"],
+  ])("avoids Windows device names for %j", (markdown, filename) => {
+    expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
   });
 });
