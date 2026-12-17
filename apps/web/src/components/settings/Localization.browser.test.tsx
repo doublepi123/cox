@@ -362,6 +362,26 @@ it("prefills reported model context and image support in the localized editor", 
   });
 });
 
+it("announces why a custom model edit was not saved", async () => {
+  using _language = chineseLanguage();
+  const save = vi.fn();
+  await using screen = await render(
+    <CustomModelEditor
+      instanceId="gateway"
+      driverKind={ProviderDriverKind.make("codex")}
+      entry={{ slug: "gateway-model", name: "gateway-model" }}
+      builtInModels={[]}
+      onSave={save}
+      onCancel={vi.fn()}
+    />,
+    { router: false },
+  );
+  await screen.getByLabelText("上下文窗口（令牌数）").fill("-1");
+  await screen.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("上下文窗口必须是正整数。");
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("localizes the notification description, selected value and all dropdown options", async () => {
   using _language = chineseLanguage();
   await using screen = await render(<NotificationSettings />, { router: false });
