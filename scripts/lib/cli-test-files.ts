@@ -9,13 +9,16 @@ async function existingTestFiles(filter: ReadonlyArray<string>, cwd: string) {
   for (const arg of filter) {
     const file = NodePath.resolve(cwd, arg.replace(/:\d+$/, ""));
     if (!TEST_FILE.test(file)) return undefined;
-    const info = await NodeFSP.stat(file).catch(() => undefined);
-    if (!info?.isFile()) return undefined;
     const relative = NodePath.relative(repoRoot, file).replaceAll("\\", "/");
     if (relative.startsWith("../") || NodePath.isAbsolute(relative)) return undefined;
-    files.push(relative);
+    files.push(file);
   }
-  return files;
+  for (let index = 0; index < files.length; index += 16) {
+    const batch = files.slice(index, index + 16);
+    const stats = await Promise.all(batch.map((file) => NodeFSP.stat(file).catch(() => undefined)));
+    if (stats.some((info) => !info?.isFile())) return undefined;
+  }
+  return files.map((file) => NodePath.relative(repoRoot, file).replaceAll("\\", "/"));
 }
 
 /**
