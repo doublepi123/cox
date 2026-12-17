@@ -99,10 +99,12 @@ import {
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
+  pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
+  stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
@@ -1613,6 +1615,16 @@ export const layer: Layer.Layer<
                 { subagentRunIds: stoppedRunIds },
               )).subagents,
             });
+      const stoppedPullRequestWatches = compactionMessageIds.has(run.userMessageId)
+        ? []
+        : pendingStoppedPullRequestWatches({
+            providerThreadId: run.providerThreadId,
+            runs: projection.runs,
+            providerTurns: projection.providerTurns,
+            attempts: projection.attempts,
+            pullRequests: projection.thread.pullRequests,
+            compactionMessageIds,
+          });
       const restartNote = [
         !compactionMessageIds.has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -1622,6 +1634,9 @@ export const layer: Layer.Layer<
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        stoppedPullRequestWatches.length === 0
+          ? ""
+          : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
       ]
         .filter((part) => part !== "")
         .join("\n\n");
