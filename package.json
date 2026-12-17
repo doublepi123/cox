@@ -10,6 +10,7 @@
     "dev:web": "node scripts/dev-runner.ts dev:web",
     "build": "node scripts/build-protocol-bridge.ts && pnpm --filter @t3tools/web build && pnpm --filter cox build",
     "pages:build": "node scripts/build-pages.mjs",
+    "html-render:generate": "node scripts/generate-html-render.ts",
     "pages:test": "node --test scripts/test-pages.mjs",
     "pages:test:browser": "node --test scripts/test-pages-browser.mjs",
     "start": "pnpm --filter cox start",
