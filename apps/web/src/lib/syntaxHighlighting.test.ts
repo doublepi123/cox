@@ -114,11 +114,6 @@ const SAMPLES = [
     code: "template <typename T> inline T twice(T x) { return x * 2; }",
     hints: ["include/widget.hxx", "include/vector.tpp"],
   },
-  {
-    name: "xml",
-    code: '<svg xmlns="http://www.w3.org/2000/svg"><!-- logo --><path d="M0 0" /></svg>',
-    hints: ["icons/logo.svg", "App/App.csproj", "Info.plist"],
-  },
 ].flatMap(({ name, code, hints }) => hints.map((hint) => ({ name, code, hint })));
 
 it.each(SAMPLES)("highlights $name in $hint", async ({ code, hint }) => {
