@@ -652,8 +652,10 @@ class Terminal {
       case "A":
         return this.moveTo(this.row - count, this.col);
       case "B":
+      case "e":
         return this.moveTo(this.row + count, this.col);
       case "C":
+      case "a":
         return this.moveTo(this.row, this.col + count);
       case "D":
         return this.moveTo(this.row, this.col - count);
@@ -662,6 +664,7 @@ class Terminal {
       case "F":
         return this.moveTo(this.row - count, 0);
       case "G":
+      case "`":
         return this.moveTo(this.row, count - 1);
       case "Z":
         return this.moveTo(
