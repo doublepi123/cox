@@ -1438,7 +1438,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
         if (!replayEdits) continue;
-        const [, rawParams, intermediates, command] = csi;
+        const [, rawParams, intermediates, final] = csi;
+        const command = final === "`" ? "G" : final === "a" ? "C" : final;
         const params = rawParams!.replaceAll("\0", "");
         if (intermediates || !/^[\d;]*$/u.test(params)) continue;
         const [first, second] = params.split(";", 2).map(Number);
