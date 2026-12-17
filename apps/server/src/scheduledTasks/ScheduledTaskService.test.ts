@@ -711,6 +711,7 @@ it.effect.each([
         interactionMode: "default",
       });
       yield* service.runNow({ id: task.id });
+      assert.isTrue((yield* service.list()).tasks[0]?.lastRunInProgress);
       if ("held" in outcome) {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`
@@ -735,7 +736,8 @@ it.effect.each([
         Stream.filter(
           (current) =>
             current?.lastRunStatus === outcome.expectedStatus &&
-            current.lastRunError === outcome.error,
+            current.lastRunError === outcome.error &&
+            current.lastRunInProgress !== true,
         ),
         Stream.runHead,
         Effect.forkChild,

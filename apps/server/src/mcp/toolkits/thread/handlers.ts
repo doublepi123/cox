@@ -196,7 +196,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
         lastRunStatus:
-          task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+            ? "running"
+            : task.lastRunStatus,
         ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
         runCount: task.runCount,
         nextRunAt: task.nextRunAt,
