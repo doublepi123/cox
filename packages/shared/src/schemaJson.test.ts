@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { extractJsonObject, fromLenientJson } from "./schemaJson.ts";
+import { extractJsonObject, fromJsonStringPretty, fromLenientJson } from "./schemaJson.ts";
 
 const decodeLenientJson = Schema.decodeUnknownSync(fromLenientJson(Schema.Unknown));
 
@@ -93,5 +93,15 @@ Done.`),
     expect(decodeLenientJson('\uFEFF// comment\n{"value":"\uFEFFkeep",}')).toEqual({
       value: "\uFEFFkeep",
     });
+  });
+
+  it("encodes pretty JSON with two-space indentation and decodes it back", () => {
+    const schema = fromJsonStringPretty(
+      Schema.Struct({ name: Schema.String, tags: Schema.Array(Schema.String) }),
+    );
+    const value = { name: "cox", tags: ["a"] };
+    const encoded = Schema.encodeSync(schema)(value);
+    expect(encoded).toBe('{\n  "name": "cox",\n  "tags": [\n    "a"\n  ]\n}');
+    expect(Schema.decodeUnknownSync(schema)('{"name":"cox","tags":["a"]}')).toEqual(value);
   });
 });
