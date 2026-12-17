@@ -2970,6 +2970,23 @@ describe("question answer paths", () => {
       expected: ["Use 1/2 cup per batch.", "Add 2 1/(x+4) kg.", "Choose (n, k) ways."],
       absent: ["\\frac{1}{2}"],
     },
+    {
+      ext: "odt",
+      bounded: true,
+      staleSidecars: { ".txt": "103 L vs 103 L" },
+      parts: {
+        "content.xml":
+          '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+          '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
+          "<office:body><office:text>" +
+          '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+          '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
+          "</office:text></office:body></office:document-content>",
+      },
+      expected: ["10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
