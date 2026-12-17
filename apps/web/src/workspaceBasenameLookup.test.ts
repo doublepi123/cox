@@ -233,6 +233,12 @@ describe("agentWorkingDirectories", () => {
     ]);
   });
 
+  it("finds the home directory after a bare cd but not a directory switch", () => {
+    expect(directories("cd /work/repo && cd && pwd")).toEqual(["/home/user", "/work/repo"]);
+    expect(directories("cd /tmp && cd --")).toEqual(["/home/user", "/tmp"]);
+    expect(directories("cd -", "cd -- -")).toEqual([]);
+  });
+
   it("skips operands only the shell can resolve and words that are not the command", () => {
     expect(
       directories(
