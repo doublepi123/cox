@@ -2256,7 +2256,7 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
-      const firstPromptLine = input.prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
+      const firstPromptLine = firstLineTitle(input.prompt) ?? "";
       const titleEnd = graphemeSegmenter().segment(firstPromptLine).containing(80)?.index ?? 80;
       const derivedTitle = firstPromptLine.slice(0, titleEnd);
       const title =

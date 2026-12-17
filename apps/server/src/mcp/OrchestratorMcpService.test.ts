@@ -3853,7 +3853,13 @@ describe("OrchestratorMcpService provider resolution", () => {
           prompt: "Check the build",
           schedule: { type: "webhook" },
         });
-        assert.deepEqual(titles, ["Review merge"]);
+        // Without a title, the prompt's first non-blank line names the task.
+        yield* mcp.scheduleTask(supervisedClient, {
+          projectId,
+          prompt: "  \n  Check the build every morning\nThen report",
+          schedule: { type: "webhook" },
+        });
+        assert.deepEqual(titles, ["Review merge", "Check the build every morning"]);
       }),
     );
   });
