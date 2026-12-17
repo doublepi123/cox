@@ -5262,6 +5262,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {
                   ...existing,
                   source: command.source,
+                  // Restoring a dismissed link links it anew; settlement and sync read linkedAt.
+                  linkedAt: DateTime.formatIso(now),
                   url,
                   ...(command.repositoryWebUrl !== undefined && {
                     repositoryWebUrl: command.repositoryWebUrl,
