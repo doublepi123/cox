@@ -33,6 +33,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { plainSearchText, readableSearchText } from "./messageSearchIndex.ts";
 
 const layerSearch = Layer.mergeAll(
   ThreadSearch.layer,
@@ -2099,3 +2100,10 @@ it.effect.each([true, false])(
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("keeps bracketed source text intact and still resolves a trailing inline link", () => {
+  const code = "const rows = [a[0], b[1]]; // [docs] [ref]";
+  assert.equal(plainSearchText(code), code);
+  assert.isNull(readableSearchText(code));
+  assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
+});
