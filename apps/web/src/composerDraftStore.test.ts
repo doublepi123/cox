@@ -117,6 +117,14 @@ import { formatTerminalContextReference, type TerminalContextDraft } from "./lib
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
 
+function uploadGate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function makeImage(input: {
   id: string;
   previewUrl: string;
@@ -973,7 +981,7 @@ describe("composerDraftStore context persistence", () => {
       "does not give an image saved while a message uploads to a follow-up typed %s the upload",
       async (_name, finishUpload) => {
         const { uploader, editor } = await openTabs(seedText);
-        const upload = Promise.withResolvers<void>();
+        const upload = uploadGate();
         editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
         await vi.advanceTimersByTimeAsync(300);
         await saveFirstImage(uploader);
@@ -989,7 +997,7 @@ describe("composerDraftStore context persistence", () => {
 
     it("does not give the other tab's image to a follow-up typed after an upload finishes", async () => {
       const editor = await openEditorBeforeUpload(seedText);
-      const upload = Promise.withResolvers<void>();
+      const upload = uploadGate();
       editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
       await vi.advanceTimersByTimeAsync(300);
       upload.resolve();
@@ -1575,7 +1583,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     store.setPrompt(draftId, "unsent message");
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
-    const upload = Promise.withResolvers<void>();
+    const upload = uploadGate();
     store.clearComposerContent(draftId, { keepSavedUntil: upload.promise });
     const reload = () =>
       useComposerDraftStore.persist.getOptions().merge!(
