@@ -224,6 +224,8 @@ export function CustomSnoozeDialog() {
             <span className="inline-flex min-w-0 sm:mr-auto">
               <Button
                 type="button"
+                size="multiline"
+                shrink
                 variant="ghost-muted"
                 onClick={() => {
                   finishCustomSnooze(null);
