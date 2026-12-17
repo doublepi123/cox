@@ -207,6 +207,40 @@ function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
   );
 }
 
+function sameSpeedRates(a: SpeedRates, b: SpeedRates): boolean {
+  return (
+    sameTokenRates(a, b) &&
+    sameTokenRates(a.fast, b.fast) &&
+    sameTokenRates(a.ultrafast, b.ultrafast)
+  );
+}
+
+function sameModelRate(a: ModelRate, b: ModelRate): boolean {
+  const left = a.contextTiers ?? [];
+  const right = b.contextTiers ?? [];
+  return (
+    sameSpeedRates(a, b) &&
+    left.length === right.length &&
+    left.every((tier, index) => {
+      const other = right[index]!;
+      return (
+        tier.thresholdTokens === other.thresholdTokens && sameSpeedRates(tier.rate, other.rate)
+      );
+    })
+  );
+}
+
+/** Whether two tables price every model, alias and speed identically, regardless of key order. */
+export function sameRateTable(a: RateTable, b: RateTable): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, rate] of a) {
+    const other = b.get(key);
+    if (other === undefined || !sameModelRate(rate, other)) return false;
+  }
+  return true;
+}
+
 // Resellers often omit speed tiers, so a missing tier fills from the other entry instead of conflicting.
 function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
   const fast = a.fast ?? b.fast;
