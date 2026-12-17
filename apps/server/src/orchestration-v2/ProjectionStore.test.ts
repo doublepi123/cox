@@ -1518,7 +1518,7 @@ it.effect("SQL shells use the latest subagent owner for duplicate provider-threa
         );
       }
     });
-    const owned = (runId: RunId) => [
+    const owned = (runId: RunId | null) => [
       {
         taskId: nativeTaskId,
         runId,
