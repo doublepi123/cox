@@ -134,6 +134,9 @@ it("opens full command details for short labels and keeps pending tasks current"
     .element(page.getByRole("heading", { name: "Check remaining modules" }))
     .toBeVisible();
   await expect.element(page.getByText("Command output stream")).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Output" }))
+    .toHaveTextContent("Command output stream");
   await screen.rerender(view("Native fallback", "completed", false));
   await expect.element(page.getByText("Command output stream")).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();

@@ -120,19 +120,16 @@ export function BackgroundWorkDetails(props: {
                       {t(backgroundWorkHoldsCompletion([task]) ? "Waiting" : "Running")}
                     </span>
                   </div>
-                  {command ? (
-                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                      <ShellCommandBlock command={command} />
-                    </div>
-                  ) : null}
-                  {outputItemId ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
-                      <CommandOutputPanel
-                        environmentId={props.environmentId}
-                        threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                        itemId={outputItemId}
-                      />
-                    </div>
+                  {command || outputItemId ? (
+                    <ShellCommandBlock command={command}>
+                      {outputItemId ? (
+                        <CommandOutputPanel
+                          environmentId={props.environmentId}
+                          threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                          itemId={outputItemId}
+                        />
+                      ) : null}
+                    </ShellCommandBlock>
                   ) : null}
                   {childThreadId ? (
                     <Button
