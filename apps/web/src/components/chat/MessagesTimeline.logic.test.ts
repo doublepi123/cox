@@ -3938,6 +3938,29 @@ it.each([
   ).toBe(next);
 });
 
+it("keeps the latest stable rows when a label change is followed by a reorder", () => {
+  const row = (id: string, label: string): Extract<MessagesTimelineRow, { kind: "turn-fold" }> => ({
+    kind: "turn-fold",
+    id,
+    runId: RunId.make(`run-${id}`),
+    createdAt: "2026-01-01T00:00:00Z",
+    label,
+    expanded: true,
+  });
+  const first = row("a", "one");
+  const initial = computeStableMessagesTimelineRows([first, row("b", "two")], {
+    result: [],
+    byId: new Map(),
+  });
+  const latest = row("b", "updated");
+  const changed = computeStableMessagesTimelineRows([first, latest], initial);
+  expect(changed.byId).toBe(initial.byId);
+  const moved = computeStableMessagesTimelineRows([{ ...latest }, { ...first }], changed);
+  expect(moved.result[0]).toBe(latest);
+  expect(moved.result[1]).toBe(first);
+  expect(computeStableMessagesTimelineRows([{ ...first }], moved).result[0]).toBe(first);
+});
+
 describe("streaming v2 row projection", () => {
   function fixture(text = "") {
     const source = makeStreamingTimelineFixture(text);
