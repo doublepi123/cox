@@ -82,6 +82,7 @@ const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
 const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
+const ROLLUP_POSITION_AFTER_PATH_PATTERN = /^ \((\d+):\d+\)(?=: |\s*$)/u;
 const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?…]+$/;
@@ -308,6 +309,7 @@ function collectMatches(
               (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
+              (continues ? null : ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(afterPath)) ??
               SPAN_AFTER_PATH_PATTERN.exec(afterPath) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
             : LINE_AFTER_QUOTE_PATTERN.exec(afterPath)

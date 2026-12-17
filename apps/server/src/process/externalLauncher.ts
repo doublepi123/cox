@@ -608,7 +608,16 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
 
-  const fileManagerTarget = yield* toWslDrivePath(input.cwd);
+  const hostTarget = yield* toWslDrivePath(input.cwd);
+  const parsedTarget =
+    input.position === undefined ? parseTargetPathAndPosition(hostTarget) : Option.none();
+  const fileManagerTarget =
+    Option.isSome(parsedTarget) &&
+    !(yield* (yield* FileSystem.FileSystem)
+      .exists(hostTarget)
+      .pipe(Effect.orElseSucceed(() => true)))
+      ? parsedTarget.value.path
+      : hostTarget;
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.
     const fs = yield* FileSystem.FileSystem;
