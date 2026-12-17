@@ -647,12 +647,17 @@ async function addBundledModulePackages(
   moduleIds: ReadonlyArray<string>,
   bundle: string,
 ): Promise<void> {
+  const scanned = new Set<string>();
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
     if (!filePath) continue;
     let found: Awaited<ReturnType<typeof findPackageRoot>>;
     try {
-      found = await findPackageRoot(await NodeFSP.realpath(filePath));
+      const resolved = await NodeFSP.realpath(filePath);
+      const directory = NodePath.dirname(resolved);
+      if (scanned.has(directory)) continue;
+      scanned.add(directory);
+      found = await findPackageRoot(resolved);
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code === "ENOENT" || code === "ENOTDIR") continue;
