@@ -37,6 +37,15 @@ describe("dialect file types", () => {
     ["styles/page.xslt", "xml"],
     ["docs/MAIN.PY", "python"],
     ["src/foo.D.TS", "typescript"],
+    ["include/widget.hxx", "cpp"],
+    ["include/vector.ipp", "cpp"],
+    ["include/vector.tpp", "cpp"],
+    ["include/inline.inl", "cpp"],
+    ["app/build.gradle", "groovy"],
+    ["APP/BUILD.GRADLE", "groovy"],
+    ["deps.edn", "clojure"],
+    ["templates/page.mustache", "handlebars"],
+    ["scripts/build.csx", "csharp"],
   ])("%s highlights as %s", (path, language) => {
     expect(getFiletypeFromFileName(path)).toBe(language);
   });
@@ -67,6 +76,26 @@ const SAMPLES = [
     name: "vhdl",
     code: "entity top is\n  port (clk : in std_logic); -- clock\nend entity;",
     hints: ["vhdl", "src/top.vhd", "src/top.vhdl"],
+  },
+  {
+    name: "groovy",
+    code: "plugins {\n  id 'java' // build\n}",
+    hints: ["app/build.gradle"],
+  },
+  {
+    name: "clojure",
+    code: '{:deps {org.clojure/clojure {:mvn/version "1.12.0"}}}',
+    hints: ["app/deps.edn"],
+  },
+  {
+    name: "handlebars",
+    code: "<p>{{#if user}}{{user.name}}{{/if}}</p>",
+    hints: ["templates/page.mustache"],
+  },
+  {
+    name: "cpp",
+    code: "template <typename T> inline T twice(T x) { return x * 2; }",
+    hints: ["include/widget.hxx", "include/vector.tpp"],
   },
 ].flatMap(({ name, code, hints }) => hints.map((hint) => ({ name, code, hint })));
 

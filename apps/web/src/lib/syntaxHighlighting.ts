@@ -20,6 +20,15 @@ setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
 
+// Pierre maps these to no language, though Highlights bundles a lexer for each.
+for (const extension of ["hxx", "ipp", "tpp", "inl"]) {
+  setCustomExtension(extension, "cpp");
+}
+setCustomExtension("gradle", "groovy");
+setCustomExtension("edn", "clojure");
+setCustomExtension("mustache", "handlebars");
+setCustomExtension("csx", "csharp");
+
 const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
 for (const [extension, language] of Object.entries(knownExtensions)) {
   const uppercase = extension.toUpperCase();
