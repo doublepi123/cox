@@ -168,6 +168,7 @@ describe("runMigrations", () => {
         [131, "WebhookTaskDueIndex"],
         [132, "RunUpdatedEventIndex"],
         [133, "WorkflowRunsByWorkflowIndex"],
+        [134, "WorkflowExpiryIndexes"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
