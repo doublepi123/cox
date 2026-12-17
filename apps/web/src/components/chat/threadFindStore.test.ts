@@ -8,11 +8,13 @@ import { hostRightPanel } from "../../rightPanelStore";
 import {
   attachThreadFindTimeline,
   closeThreadFind,
+  closeThreadFindIn,
   findForMessageMatch,
   openThreadFind,
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  setThreadFindSelection,
   useThreadFindStore,
 } from "./threadFindStore";
 
@@ -51,6 +53,30 @@ describe("thread find store", () => {
     detach();
   });
 
+  it("seeds a closed thread's find with a selection and keeps an open one in place", () => {
+    const { timeline } = setup();
+    const detach = attachThreadFindTimeline(timeline);
+    setThreadFindSelection(threadKey, "selected");
+    expect(useThreadFindStore.getState()).toMatchObject({
+      threadKey: null,
+      seed: { threadKey, query: "selected" },
+    });
+    openThreadFind(threadKey);
+    expect(useThreadFindStore.getState()).toMatchObject({
+      threadKey,
+      query: "selected",
+      seed: null,
+      focusRequestId: 1,
+    });
+    setThreadFindSelection(threadKey, "again");
+    expect(useThreadFindStore.getState()).toMatchObject({ query: "again", focusRequestId: 1 });
+    closeThreadFindIn(threadKey);
+    setThreadFindSelection("env-1:thread-2", "other");
+    retainThreadFindForRoute({ modalPage: false, threadRef });
+    expect(useThreadFindStore.getState().seed).toBeNull();
+    detach();
+  });
+
   it("opens a search result's find for a thread before its timeline shows it", () => {
     const { navigate, readPosition, timeline } = setup();
     const detach = attachThreadFindTimeline({ ...timeline, threadKey: "env-1:thread-2" });
@@ -77,7 +103,10 @@ describe("thread find store", () => {
     retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey: null, query: "" });
 
+    setThreadFindSelection("env-1:thread-2", "unrelated");
     openThreadFindOnQuery(threadKey, { query: "x" });
+    retainThreadFindForRoute({ modalPage: false, threadRef });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, seed: null });
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });

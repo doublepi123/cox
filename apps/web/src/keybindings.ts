@@ -617,6 +617,21 @@ export function isTerminalClearShortcut(
     !event.shiftKey
   );
 }
+
+export function isUseSelectionForFindShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    isMacPlatform(platform) &&
+    resolveEventKeys(event).has("e")
+  );
+}
+
 export function terminalDeleteShortcutData(
   event: ShortcutEventLike,
   platform = navigator.platform,

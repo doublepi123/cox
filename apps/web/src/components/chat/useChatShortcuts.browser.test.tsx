@@ -21,6 +21,7 @@ import { Popover, PopoverPopup } from "../ui/popover";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ThreadFindBar } from "./ThreadFindBar";
+import { closeThreadFind, useThreadFindStore } from "./threadFindStore";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const shortcutContext = {
@@ -645,39 +646,13 @@ it("skips reading shortcut context when typing in a normal input", async () => {
   expect(readContext).not.toHaveBeenCalled();
 });
 
-it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
-  const steps: number[] = [];
-  await using screen = await render(
-    <ThreadFindBar
-      open
-      query="clamp"
-      matchCount={4}
-      status={null}
-      onRetry={() => {}}
-      activeIndex={0}
-      focusRequestId={0}
-      onQueryChange={() => {}}
-      onNext={() => steps.push(1)}
-      onPrevious={() => steps.push(-1)}
-      onClose={() => {}}
-    />,
-    options,
-  );
-  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
-
-  await userEvent.keyboard("{Control>}g{/Control}");
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-
-  expect(steps).toEqual([1, -1]);
-});
-
-function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
-  useChatShortcuts({
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed?: boolean }) {
+  const stepRef = useChatShortcuts({
     enabled: true,
     keybindings: [ctrl("g", "composer.branch", true)],
     scriptKeybindings: [],
     getShortcutContext: () => shortcutContext,
-    threadFindActive: true,
+    threadFindActive: !props.closed,
     composerRef: { current: null },
     branchToolbarRef: {
       // The stand-in branch toolbar implements only the method this test invokes.
@@ -693,7 +668,8 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
     <>
       <textarea aria-label="Composer" />
       <ThreadFindBar
-        open
+        open={!props.closed}
+        stepRef={stepRef}
         query="clamp"
         matchCount={4}
         status={null}
@@ -701,15 +677,53 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
         activeIndex={0}
         focusRequestId={0}
         onQueryChange={() => {}}
-        onNext={() => props.steps.push(1)}
-        onPrevious={() => props.steps.push(-1)}
+        onStep={(step) => props.steps.push(step)}
         onClose={() => {}}
       />
     </>
   );
 }
 
-it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
+function ChatWithTimelineSelection() {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [],
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: false,
+    threadFindKey: "env-1:thread-1",
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <div data-thread-find-key="env-1:thread-1">
+      <p>clamp the value</p>
+    </div>
+  );
+}
+
+it("uses the timeline selection for Find on Cmd+E without opening it", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  closeThreadFind();
+  await using screen = await render(<ChatWithTimelineSelection />, options);
+  const text = screen.getByText("clamp the value").element().firstChild!;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, 5);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(useThreadFindStore.getState()).toMatchObject({
+    threadKey: null,
+    seed: { threadKey: "env-1:thread-1", query: "clamp" },
+  });
+  closeThreadFind();
+});
+
+it("steps an open find before the branch picker even after focus leaves the input", async () => {
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using screen = await render(
@@ -717,19 +731,27 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
     options,
   );
   await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard("{Control>}g{/Control}");
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(steps).toEqual([-1]);
+  expect(steps).toEqual([1, -1]);
   expect(branchOpens).toEqual([]);
 
   await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
   steps.length = 0;
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(branchOpens).toEqual(["open"]);
+  expect(steps).toEqual([-1]);
 
-  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}g{/Control}");
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(steps).toEqual([]);
-  expect(branchOpens).toEqual(["open", "open"]);
+  expect(steps).toEqual([-1, 1, -1]);
+  await expect.element(composer).toHaveFocus();
+  expect(branchOpens).toEqual([]);
+
+  await screen.rerender(<ChatWithFindBar closed branchOpens={branchOpens} steps={steps} />);
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(branchOpens).toEqual(["open"]);
 });
 
 function ProseMirrorComposer() {
