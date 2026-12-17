@@ -127,6 +127,15 @@ it("leaves dialog, unrelated input and question button shortcuts alone while the
   await expect.element(editor()).toHaveValue("Unsent draft");
 });
 
+it("closes the stash on Escape from a composer button", async () => {
+  await using _screen = await render(<Composer />);
+  await expect.element(stash()).toBeVisible();
+  await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
+  await press("{Escape}");
+  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(editor()).toHaveValue("Unsent draft");
+});
+
 it("leaves IME composition keys in the composer alone while the stash is open", async () => {
   for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
     for (const key of ["ArrowDown", "Enter", "Escape"]) {
