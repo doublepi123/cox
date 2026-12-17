@@ -7648,6 +7648,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("sends a leading path as literal text without disabling slash commands", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("path-steer"),
+        text: "Find the trace files.",
+        attachments: [],
+        modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+      });
+      yield* harness.runtime.startTurn(input);
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const steer = (messageId: string, text: string) =>
+        harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${input.attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(messageId),
+            text,
+            attachments: [],
+          },
+        });
+      const path = "/private/var/tmp/traces";
+      yield* steer("path-steer-path", path);
+      yield* steer("path-steer-command", `/review ${path}`);
+      const [, pathSteer, command] = harness.offeredMessages;
+      assert.equal(pathSteer?.message.content, path);
+      assert.equal(pathSteer?.priority, "next");
+      assert.isTrue(pathSteer?.client_composed);
+      assert.isUndefined(command?.client_composed);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #15475 MCP title arriving after the tool starts must survive to completion
   it.effect.each([
     { isError: false, title: "Check weather" },
