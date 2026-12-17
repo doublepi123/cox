@@ -283,6 +283,7 @@ import {
   primaryServerAvailableEditorsAtom,
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
+  serverEnvironment,
 } from "../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
