@@ -674,6 +674,17 @@ class Terminal {
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "b": {
+        const cell = (start: number) =>
+          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+            .map((run) => run.text)
+            .join("");
+        const wide = cell(this.col - 2);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
+        if (character !== "") this.write(character.repeat(copies));
+        return;
+      }
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
