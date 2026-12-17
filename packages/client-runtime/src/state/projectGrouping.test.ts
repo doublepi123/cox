@@ -8,6 +8,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
   memberIconFallbacks,
+  projectIconFallbacksByKey,
   pickableProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
@@ -628,5 +629,23 @@ describe("memberIconFallbacks", () => {
     const members = [web, server, root, remoteRoot];
     expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
     expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
+  });
+});
+
+describe("projectIconFallbacksByKey", () => {
+  it("gives each grouped checkout its member fallbacks and skips single-project groups", () => {
+    const root = makeProject("root", "/work/t3code");
+    const clone = makeProject("clone", "/work/t3code-clone", {
+      projectIcon: { kind: "emoji", emoji: "🌐" },
+    });
+    const alone = makeProject("alone", "/work/alone", { repositoryIdentity: null });
+    const byKey = projectIconFallbacksByKey({
+      projects: [root, clone, alone],
+      settings: settings("repository"),
+      preferredEnvironmentId: environmentId,
+    });
+    expect(byKey.get(`${environmentId}:clone`)?.map((project) => project.id)).toEqual(["root"]);
+    expect(byKey.get(`${environmentId}:root`)?.map((project) => project.id)).toEqual(["clone"]);
+    expect(byKey.has(`${environmentId}:alone`)).toBe(false);
   });
 });

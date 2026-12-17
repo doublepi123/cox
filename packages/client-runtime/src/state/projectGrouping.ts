@@ -122,6 +122,26 @@ export function memberIconFallbacks<
   return first ? [first, ...others.filter((candidate) => candidate !== first)] : others;
 }
 
+/** Each grouped checkout's icon fallbacks by `environmentId:projectId`, matching its group's rows. */
+export function projectIconFallbacksByKey<TProject extends EnvironmentProject>(input: {
+  readonly projects: ReadonlyArray<TProject>;
+  readonly settings: ProjectGroupingSettings;
+  readonly preferredEnvironmentId: EnvironmentId | null;
+}): ReadonlyMap<string, ReadonlyArray<TProject>> {
+  const byKey = new Map<string, ReadonlyArray<TProject>>();
+  for (const group of buildProjectGroups({ ...input, groupScratchProjects: true })) {
+    if (group.members.length < 2) continue;
+    const members = group.members.map(({ project }) => project);
+    for (const member of members) {
+      byKey.set(
+        `${member.environmentId}:${member.id}`,
+        memberIconFallbacks(members, group.representative, member),
+      );
+    }
+  }
+  return byKey;
+}
+
 export function derivePhysicalProjectKeyFromPath(environmentId: string, cwd: string): string {
   return `${environmentId}:${normalizeProjectPathForComparison(cwd)}`;
 }

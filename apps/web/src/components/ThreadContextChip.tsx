@@ -1,10 +1,13 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { ThreadContextRecord, ProjectId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { useProject, useServerConfigs, useQuietThreadShell } from "~/state/entities";
+import { useProjectIconFallbacks } from "~/state/projects";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { textDirection } from "~/textDirection";
@@ -36,6 +39,8 @@ export function ThreadContextChip(props: {
     lookup.data && Object.hasOwn(lookup.data, threadId) ? lookup.data[threadId] : undefined;
   const projectId = shell?.projectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
   const title = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
   return (
     <Tooltip>
@@ -58,7 +63,11 @@ export function ThreadContextChip(props: {
             className="no-underline"
           >
             {project ? (
-              <ProjectFavicon project={project} className="size-[1em] self-center" />
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={iconFallbacks}
+                className="size-[1em] self-center"
+              />
             ) : (
               <MessagesSquareIcon />
             )}
@@ -70,6 +79,7 @@ export function ThreadContextChip(props: {
         <ThreadChipHoverCard
           title={title}
           project={project}
+          iconFallbacks={iconFallbacks}
           shell={shell}
           unreadable={props.unreadable === true}
         />
