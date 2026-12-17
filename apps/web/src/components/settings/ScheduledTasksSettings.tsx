@@ -45,6 +45,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -1676,7 +1677,10 @@ function ScheduledTaskEditorForm({
       reportFailure(t("Invalid filter"), parsedFilters.error);
       return;
     }
-    const schedule = scheduleFromDraft(draft);
+    const schedule = scheduleFromDraft(
+      draft,
+      cannotInheritWebhookSettings(task?.schedule.type, liveTask?.schedule.type),
+    );
     if (
       draft.scheduleMode === "once" &&
       (schedule?.type !== "once" || !isFutureRunAt(schedule.runAt))

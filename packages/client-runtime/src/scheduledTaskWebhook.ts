@@ -163,6 +163,13 @@ export function parseWebhookFilterDrafts(
  * leaves `filters` out unless they did, so editing only the title can't
  * overwrite filters another device changed in the meantime.
  */
+export function cannotInheritWebhookSettings(
+  openedType: ScheduledTaskSchedule["type"] | undefined,
+  liveType: ScheduledTaskSchedule["type"] | undefined,
+): boolean {
+  return liveType !== undefined && !(openedType === "webhook" && liveType === "webhook");
+}
+
 export function webhookFilterDraftsChanged(
   saved: ReadonlyArray<WebhookFilterDraft>,
   current: ReadonlyArray<WebhookFilterDraft>,

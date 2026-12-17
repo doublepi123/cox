@@ -9,6 +9,7 @@ import {
   type ScheduledTask,
   ThreadId,
 } from "@t3tools/contracts";
+import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { describe, expect, it } from "vite-plus/test";
 
 import type {
@@ -328,6 +329,21 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
+  });
+
+  it("saves the webhook settings the form shows after the schedule type changed elsewhere", () => {
+    const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: { type: "webhook", signature, filters, dedupe },
+    });
+    expect(cannotInheritWebhookSettings("webhook", "webhook")).toBe(false);
+    expect(cannotInheritWebhookSettings("webhook", undefined)).toBe(false);
+    expect(cannotInheritWebhookSettings("webhook", "interval")).toBe(true);
+    expect(cannotInheritWebhookSettings("interval", "webhook")).toBe(true);
+    expect(scheduleFromDraft(draft, false)).not.toHaveProperty("filters");
+    expect(scheduleFromDraft(draft, true)).toMatchObject({ filters, dedupe });
   });
 });
 
