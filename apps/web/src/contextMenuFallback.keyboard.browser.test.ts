@@ -341,3 +341,21 @@ it("cancels a pending submenu safe-polygon hover when keyboard navigation preser
   expect(document.querySelector('[data-context-menu="true"][data-level="1"]')).not.toBeNull();
   expect(document.activeElement).toBe(snoozeTrigger);
 });
+
+it("keeps a root menu with a long action inside a narrow window", async () => {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(240, 600);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+  using _fixture = setup();
+  void showContextMenuFallback(
+    [{ id: "long", label: "Move this thread to a project with a very long descriptive name" }],
+    { x: 0, y: 10 },
+  );
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  await new Promise(requestAnimationFrame);
+  const rect = menu.getBoundingClientRect();
+  expect(rect.left).toBeGreaterThanOrEqual(4);
+  expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 4);
+});
