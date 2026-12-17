@@ -463,6 +463,18 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(signInStep()).toBeNull();
   });
 
+  it("announces why Add provider would not continue", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    const alerts = () =>
+      [...document.querySelectorAll('[role="alert"]')].map((element) => element.textContent);
+    await click("Show more");
+    await click("Use local command");
+    await click("Next");
+    expect(alerts()).toContain("Executable is required.");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
   it("rejects a queued save after the provider grant is revoked", async () => {
     setup();
     await using screen = await prepareCodexInstance();
