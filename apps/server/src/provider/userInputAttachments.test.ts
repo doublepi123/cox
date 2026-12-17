@@ -3155,6 +3155,23 @@ describe("question answer paths", () => {
       },
       expected: ["Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after."],
     },
+    {
+      ext: "odt",
+      bounded: true,
+      staleSidecars: { "-v2.txt": "log216 = 4; H2O", "-v3.txt": "log216 = 4; H2O" },
+      parts: {
+        "content.xml":
+          '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Lowered" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style>' +
+          '<style:style style:name="Drop" style:family="text"><style:text-properties style:text-position="-33% 58%"/></style:style></office:automatic-styles>' +
+          "<office:body><office:text>" +
+          '<text:p>10<text:span text:style-name="Raised">3</text:span> L</text:p>' +
+          '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O</text:p>' +
+          "</office:text></office:body></office:document-content>",
+      },
+      expected: ["10³ L\nlog₂16 = 4; H₂O"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
