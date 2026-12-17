@@ -49,13 +49,16 @@ export function latestProviderTurnTokenUsage(
   providerThread?: Pick<OrchestrationV2ProviderThread, "contextUsage"> | null,
 ): OrchestrationV2ProviderTurnTokenUsage | null {
   let latest: OrchestrationV2ProviderTurnTokenUsage | null = null;
+  let latestMs = 0;
   const activeProviderThreadId = projection?.thread.activeProviderThreadId;
   for (const { providerThreadId, tokenUsage } of turns) {
     if (activeProviderThreadId != null && providerThreadId !== activeProviderThreadId) continue;
     if (tokenUsage === undefined) continue;
+    const ms = Date.parse(tokenUsage.updatedAt);
     // Ties go to the later entry, since live upserts append.
-    if (latest === null || Date.parse(tokenUsage.updatedAt) >= Date.parse(latest.updatedAt)) {
+    if (latest === null || ms >= latestMs) {
       latest = tokenUsage;
+      latestMs = ms;
     }
   }
   if (latest !== null || projection == null || providerThread?.contextUsage != null) return latest;
