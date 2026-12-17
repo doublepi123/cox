@@ -3742,3 +3742,55 @@ it.effect(
     }).pipe(Effect.provide(layerTestFor(state)));
   },
 );
+
+it.effect("shares one compact working tree status between summary subscribers", () => {
+  const state = newState();
+  state.currentLocalStatus = {
+    ...baseLocalStatus,
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [
+        { path: "a.ts", insertions: 3, deletions: 1 },
+        { path: "b.ts", insertions: 2, deletions: 0 },
+      ],
+      insertions: 5,
+      deletions: 1,
+    },
+  };
+  return Effect.gen(function* () {
+    const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const summaryPull = yield* Stream.toPull(
+      b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true }),
+    );
+    const secondSummaryPull = yield* Stream.toPull(
+      b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true }),
+    );
+    const [summarySnapshot] = yield* summaryPull;
+    const [secondSummarySnapshot] = yield* secondSummaryPull;
+    assert.equal(summarySnapshot?._tag, "snapshot");
+    assert.equal(secondSummarySnapshot?._tag, "snapshot");
+    if (summarySnapshot?._tag !== "snapshot" || secondSummarySnapshot?._tag !== "snapshot") return;
+    assert.deepEqual(summarySnapshot.local.workingTree.files, []);
+    assert.equal(summarySnapshot.local.workingTree.fileCount, 2);
+    assert.strictEqual(secondSummarySnapshot.local, summarySnapshot.local);
+
+    state.currentLocalStatus = {
+      ...state.currentLocalStatus,
+      workingTree: {
+        files: [{ path: "c.ts", insertions: 1, deletions: 0 }],
+        insertions: 1,
+        deletions: 0,
+      },
+    };
+    yield* b.refreshLocalStatus("/repo");
+    const [summaryUpdate] = yield* summaryPull;
+    const [secondSummaryUpdate] = yield* secondSummaryPull;
+    assert.equal(summaryUpdate?._tag, "localUpdated");
+    assert.equal(secondSummaryUpdate?._tag, "localUpdated");
+    if (summaryUpdate?._tag !== "localUpdated" || secondSummaryUpdate?._tag !== "localUpdated") {
+      return;
+    }
+    assert.equal(summaryUpdate.local.workingTree.fileCount, 1);
+    assert.strictEqual(secondSummaryUpdate.local, summaryUpdate.local);
+  }).pipe(Effect.scoped, Effect.provide(layerTestFor(state)));
+});
