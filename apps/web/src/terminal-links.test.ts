@@ -90,6 +90,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["CMake Error at CMakeLists.txt:12 (find_package):", "CMakeLists.txt:12"],
+    ["CMake Warning (dev) at toolchain.cmake:4 (set):", "toolchain.cmake:4"],
+  ])("opens the CMake file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a Python file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see app.py:12 for details")).toEqual([]);
   });
