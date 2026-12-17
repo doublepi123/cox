@@ -86,6 +86,7 @@ function foldPdfFindCharacters(text: string) {
     .toLowerCase()
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
+    .replace(/\u2010/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"')
     .replace(/¼/g, "1/4")
