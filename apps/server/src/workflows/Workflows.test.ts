@@ -1043,6 +1043,7 @@ const asTheServerReads = <A>(answer: () => A) =>
 
 const fakeForge = () => {
   const open: Array<PullRequest> = [];
+  const unreadablePullRequestRepositories = new Set<string>();
   const asked: Array<Parameters<WorkflowForge["Service"]["pullRequests"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -1053,6 +1054,7 @@ const fakeForge = () => {
   };
   return {
     open,
+    unreadablePullRequestRepositories,
     asked,
     comments,
     pullRequest,
@@ -1084,12 +1086,16 @@ const fakeForge = () => {
             asked.push(query);
             const from = Number(query.cursors?.["me/app"] ?? 0);
             const to = from + (query.limit ?? 30);
-            const sorted = open.toSorted(
+            const readable = open.filter(
+              (entry) => !unreadablePullRequestRepositories.has(entry.repository),
+            );
+            const sorted = readable.toSorted(
               (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
             );
             return {
               entries: sorted.slice(from, to),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+              incomplete: readable.length < open.length,
             };
           }),
         comment: (address, body) =>
@@ -2844,6 +2850,63 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a pull request in a temporarily unreadable repository still starts a run", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    const review = workflow(
+      "review",
+      {
+        version: 1,
+        payload: PullRequest,
+        returns: Schema.String,
+        triggers: [pullRequests.opened({ project: PROJECT })],
+      },
+      (pullRequest) => Effect.succeed(String(pullRequest.number)),
+    );
+    const older = decodePullRequest({
+      ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+      provider: "gitlab",
+      host: "gitlab.com",
+      repository: "me/docs",
+      url: "https://gitlab.com/me/docs/-/merge_requests/1000",
+    });
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        forge.unreadablePullRequestRepositories.add(older.repository);
+        forge.open.push(
+          older,
+          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        const runs = yield* workflows.list();
+        assert.lengthOf(runs, 1);
+        assert.equal(
+          (yield* workflows.waitFor(runs[0]!.runId, status("completed"))).result,
+          "2000",
+        );
+      }),
+      [review],
+    );
+
+    forge.unreadablePullRequestRepositories.delete(older.repository);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const runs = yield* workflows.list();
+        const results = yield* Effect.forEach(runs, (run) =>
+          Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
+        );
+        assert.deepStrictEqual(results.toSorted(), ["1000", "2000"]);
+      }),
+      [review],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(

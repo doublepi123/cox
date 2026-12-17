@@ -251,6 +251,7 @@ export class WorkflowForge extends Context.Service<
         {
           readonly entries: ReadonlyArray<PullRequest>;
           readonly cursors: PullRequestListCursors | undefined;
+          readonly incomplete: boolean;
         },
         WorkflowForgeError
       >;
@@ -344,7 +345,6 @@ export const layer = Layer.effect(
 
     const listPage = Effect.fn("WorkflowForge.pullRequests.listPage")(function* (
       query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
-      requireComplete: boolean,
     ) {
       const result = yield* pullRequests
         .list({
@@ -360,7 +360,7 @@ export const layer = Layer.effect(
           ),
         );
       const problem = result.errors[0];
-      if (problem !== undefined && (requireComplete || result.entries.length === 0)) {
+      if (problem !== undefined && result.entries.length === 0) {
         return yield* new WorkflowForgeError({
           reason: "Could not list pull requests",
           cause: problem,
@@ -370,13 +370,14 @@ export const layer = Layer.effect(
       return {
         entries: result.entries,
         cursors: Object.keys(result.nextCursors).length > 0 ? result.nextCursors : undefined,
+        incomplete: result.errors.length > 0,
       };
     });
 
     return WorkflowForge.of({
       pullRequests: {
-        list: (query) => Effect.map(listPage(query, false), (page) => page.entries),
-        listPage: (query) => listPage(query, true),
+        list: (query) => Effect.map(listPage(query), (page) => page.entries),
+        listPage,
         read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
           const ref = yield* pullRequestRef(pullRequest);
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.

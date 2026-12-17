@@ -522,6 +522,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   ) {
     const fresh: PullRequest[] = [];
     let cursors: PullRequestListCursors | undefined;
+    let incomplete = false;
     const seen = new Set<string>();
     do {
       const page = yield* forge.pullRequests.listPage({
@@ -534,6 +535,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       fresh.push(
         ...page.entries.filter((entry) => (millisOf(entry.createdAt) ?? -Infinity) >= since),
       );
+      incomplete ||= page.incomplete;
       if (
         page.entries.length > 0 &&
         page.entries.every((entry) => (millisOf(entry.updatedAt) ?? Infinity) < since)
@@ -551,7 +553,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         seen.add(key);
       }
     } while (cursors !== undefined);
-    return fresh;
+    return { entries: fresh, incomplete };
   });
   /**
    * Start a run for each pull request opened since the trigger last looked. The first
@@ -576,7 +578,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const found = newlyOpenedPullRequests(trigger, sinceMillis);
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              incomplete,
+            }: {
+              entries: ReadonlyArray<PullRequest>;
+              incomplete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -608,7 +616,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // A failed repository read may hide an earlier opening until the next poll.
+                if (!incomplete)
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }
             }),
           ),
