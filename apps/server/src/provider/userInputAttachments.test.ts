@@ -3251,6 +3251,17 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\n[[, 123], [4, 5]]"],
     },
+    {
+      ext: "epub",
+      staleSidecars: {
+        "-v5.txt": "106 vs 106, 10−3, log216 = 4, Ca2+",
+        "-v6.txt": "106 vs 106, 10−3, log216 = 4, Ca2+",
+      },
+      parts: epubChapter(
+        "<p>10<sup>6</sup> vs 106, 10<sup>−<em>3</em></sup>, log<sub>2</sub>16 = 4, Ca<sup>2+</sup></p>",
+      ),
+      expected: ["10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
