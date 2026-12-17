@@ -3081,6 +3081,27 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\nroot[3](125)"],
     },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: {
+        ".txt": "Slide without a picture description.",
+        "-v2.txt": "Slide without a picture description.",
+        "-v3.txt": "Slide without a picture description.",
+        "-v4.txt": "Slide without a picture description.",
+      },
+      parts: pptxSlide(
+        "",
+        "<a:p><a:r><a:t>Deliveries</a:t></a:r></a:p></p:txBody></p:sp>" +
+          '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+          '<p:pic><p:nvPicPr><p:cNvPr id="4" name="Hidden chart" descr="Hidden numbers" hidden="1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+          '<p:pic><p:nvPicPr><p:cNvPr id="5" name="Separator" descr="Only decoration"><a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+          '<p:pic><p:nvPicPr><p:cNvPr id="6" name="UnnamedImage.png"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+          "<p:sp><p:txBody>",
+      ),
+      expected: ["## Slide 1\nDeliveries\nWeekly deliveries rose from 22 to 31"],
+      absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
