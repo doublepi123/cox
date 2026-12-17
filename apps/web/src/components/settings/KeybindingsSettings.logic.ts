@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
@@ -602,13 +603,12 @@ export function keybindingFromKeyboardEvent(
     readonly layoutCharacter?: boolean;
   },
 ): string | null {
+  if (createKeybindingShortcutMatcher(event, platform).keys.size === 0) return null;
   const key = options?.layoutCharacter
     ? recordedLayoutShortcutKey(event, platform)
     : shortcutKeyFromEvent(event, platform);
   const deadLetter =
-    key === "dead" &&
-    (event.altKey || event.metaKey || event.ctrlKey) &&
-    (isMacPlatform(platform) || !event.getModifierState?.("AltGraph"))
+    key === "dead" && (event.altKey || event.metaKey || event.ctrlKey)
       ? event.code.match(/^Key([A-Z])$/)?.[1]
       : undefined;
   const keyToken = normalizeShortcutKeyToken(deadLetter ?? key);
