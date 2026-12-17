@@ -508,4 +508,18 @@ describe("workspace card beside chat", () => {
       insetEnd: 276,
     });
   });
+  it("stays out of a panel animation that ends or starts too narrow for it", () => {
+    const place = (width: number, narrowestWidth: number) =>
+      resolveThreadDetailsCardLayout({
+        container: { width, height: 900 },
+        narrowestWidth,
+        width: 280,
+        lane: { padding: 48, minChatWidth: 640 },
+        frame: null,
+      });
+    expect(place(1344, 1344)).toMatchObject({ x: 1052 });
+    expect(place(1344, 804)).toBeNull();
+    expect(place(1344, 1124)).toMatchObject({ x: 1052 });
+    expect(place(900, 1344)).toBeNull();
+  });
 });
