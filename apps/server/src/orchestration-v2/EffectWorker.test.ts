@@ -551,10 +551,9 @@ it.effect.each([
       Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
     );
 
-    const daemon = yield* EffectWorker.runDaemonWithOptions({ concurrency: 1 }).pipe(
-      Effect.provide(layerWorker),
-      Effect.forkChild,
-    );
+    const daemon = yield* EffectWorker.runDaemonWithOptions({
+      lanes: { turns: { concurrency: 1 } },
+    }).pipe(Effect.provide(layerWorker), Effect.forkChild);
     yield* Deferred.await(settlementStarted);
     const shutdown = yield* Fiber.interrupt(daemon).pipe(
       Effect.timeoutOption(Duration.millis(100)),
