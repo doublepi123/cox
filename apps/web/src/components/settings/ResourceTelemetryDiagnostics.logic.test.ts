@@ -102,3 +102,9 @@ it("formats diagnostic durations using the selected locale", () => {
   expect(formatDurationSeconds(2.25, "de")).toBe("2,25");
   expect(formatDurationMicros(1_999_999)).toBe("2 s");
 });
+
+it("picks the duration unit after rounding", () => {
+  expect(formatDurationMicros(999.6)).toBe("1 ms");
+  expect(formatDurationMicros(999_995)).toBe("1 s");
+  expect(formatDurationMicros(999_994)).toBe("999.99 ms");
+});

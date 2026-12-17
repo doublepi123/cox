@@ -72,8 +72,11 @@ export function formatDurationSeconds(value: number, locale?: string): string {
 }
 
 export function formatDurationMicros(value: number, locale?: string): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000, locale)} ms`;
+  if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
+  const milliseconds = value / 1_000;
+  if (Number(milliseconds.toFixed(2)) < 1_000) {
+    return `${formatDurationSeconds(milliseconds, locale)} ms`;
+  }
   return `${formatDurationSeconds(value / 1_000_000, locale)} s`;
 }
 
