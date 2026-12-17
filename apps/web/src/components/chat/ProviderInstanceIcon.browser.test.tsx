@@ -184,3 +184,30 @@ it("sets a compact account tab beside the logo instead of over it", async () => 
   expect(logo.right - tabBounds.left).toBeLessThanOrEqual(4.5);
   expect(host.getBoundingClientRect().right).toBeGreaterThanOrEqual(tabBounds.right - 0.5);
 });
+
+it("gives an account tab without an accent a lighter chip in light mode than in dark mode", async () => {
+  const chip = async (theme: "light" | "dark") => {
+    using _theme = setTheme(theme);
+    await using screen = await render(
+      <div className="bg-background text-foreground">
+        <ProviderInstanceIcon
+          driverKind={ProviderDriverKind.make("codex")}
+          displayName="Work Account"
+          showBadge
+          size="compact"
+          iconClassName="size-4"
+        />
+      </div>,
+      { router: false },
+    );
+    const tab = screen.getByText("WA", { exact: true }).element();
+    return {
+      tab: getComputedStyle(tab).backgroundColor,
+      surface: getComputedStyle(tab.closest(".bg-background")!).backgroundColor,
+    };
+  };
+  const light = await chip("light");
+  const dark = await chip("dark");
+  expect(wcagContrast(light.tab, light.surface)).toBeLessThan(1.3);
+  expect(wcagContrast(dark.tab, dark.surface)).toBeGreaterThan(1.3);
+});
