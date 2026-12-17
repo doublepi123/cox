@@ -14,6 +14,8 @@ const MAX_OUTPUT = 1_000_000;
 const CELL_START = Symbol("cell-start");
 const CELL_END = Symbol("cell-end");
 const LINE_START = Symbol("line-start");
+const PRE_START = Symbol("pre-start");
+const PRE_END = Symbol("pre-end");
 const THEMATIC_BREAK = Symbol("thematic-break");
 const RTF_NOTE_START = Symbol("rtf-note-start");
 const RTF_NOTE_END = Symbol("rtf-note-end");
@@ -81,6 +83,8 @@ type TextPart =
   | typeof CELL_START
   | typeof CELL_END
   | typeof LINE_START
+  | typeof PRE_START
+  | typeof PRE_END
   | typeof THEMATIC_BREAK
   | typeof RTF_NOTE_START
   | typeof RTF_NOTE_END
@@ -1146,9 +1150,9 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
     else if (child.name === "hr") yield THEMATIC_BREAK;
     else if (["tbl", "table"].includes(child.name)) yield* table(child);
     else if (child.name === "pre" && child.hasText) {
-      yield LINE_START;
+      yield PRE_START;
       yield* text(child);
-      yield LINE_START;
+      yield PRE_END;
     } else if (["p", "h"].includes(child.name) || /^h[1-6]$/.test(child.name)) {
       yield THEMATIC_BREAK;
       const style = all(child, "pStyle", ["pPrChange", "txbxContent"]).next().value;
@@ -2384,6 +2388,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let started = false;
   let space = false;
   let midLine = false;
+  const preformatted: Array<{ start: number; end: number }> = [];
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
@@ -2448,8 +2453,12 @@ export async function extractDocumentText(path: string, extension: string): Prom
         if (midLine) pendingThematicBreak ??= "";
         continue;
       }
-      if (part === LINE_START) {
-        // A list starts its own line unless the text before it already ended one.
+      if (part === LINE_START || part === PRE_START || part === PRE_END) {
+        if (extension === ".epub") {
+          if (part === PRE_START) preformatted.push({ start: result.length, end: MAX_OUTPUT });
+          if (part === PRE_END) preformatted.at(-1)!.end = result.length;
+        }
+        // Start a new line unless the text before it already ended one.
         if (!midLine) continue;
         part = "\n";
       }
@@ -2580,7 +2589,17 @@ export async function extractDocumentText(path: string, extension: string): Prom
     truncated = true;
   }
   if (rtfNote !== undefined) result += rtfNote;
-  if (extension !== ".ipynb") result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
+  const blankLines = /\n(?:[ \t]*\n){2,}/g;
+  if (preformatted.length) {
+    const ranges = preformatted.values();
+    let range = ranges.next().value;
+    result = result
+      .replaceAll(blankLines, (lines, offset: number) => {
+        while (range && range.end <= offset) range = ranges.next().value;
+        return range && range.start < offset && offset + lines.length < range.end ? lines : "\n\n";
+      })
+      .trimEnd();
+  } else if (extension !== ".ipynb") result = result.replaceAll(blankLines, "\n\n").trimEnd();
   if (!result && !truncated) throw new Error("No text extracted");
   if (!truncated) return result;
   const prefix = result.replace(TRAILING_HIGH_SURROGATE, "");

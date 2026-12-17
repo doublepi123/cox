@@ -727,6 +727,12 @@ describe("question answer paths", () => {
     '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
   const ops = "http://www.idpf.org/2007/ops";
   const math = "http://www.w3.org/1998/Math/MathML";
+  const epubChapter = (body: string) => ({
+    "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+    "book.opf":
+      '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+    "chapter.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`,
+  });
   const officeArchiveCases = [
     {
       ext: "epub",
@@ -2852,6 +2858,14 @@ describe("question answer paths", () => {
       },
       exact: "## Sheet: Sheet\nHelloWorld",
       expected: [],
+    },
+    {
+      ext: "epub",
+      legacySidecar: 'payload = """A\n\nB"""',
+      parts: epubChapter(
+        '<p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>',
+      ),
+      expectedSidecar: '## Chapter 1\nLast chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
     },
   ];
 
