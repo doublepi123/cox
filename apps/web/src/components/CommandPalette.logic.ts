@@ -625,12 +625,6 @@ export function filterCommandPaletteGroups(input: {
     }
   }
 
-  const now = input.now ?? Date.now();
-  const ranked = rankSearchGroups(
-    searchableGroups.map((group) => ({ group, items: group.items })),
-    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
-  );
-  const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
   const currentQuery = searchQuery.trim();
   const phraseItems = messageItems.filter(
@@ -639,6 +633,23 @@ export function filterCommandPaletteGroups(input: {
       isMessagePhraseMatch(item.threadContentMatch.quality),
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));
+  const now = input.now ?? Date.now();
+  const ranked = rankSearchGroups(
+    searchableGroups.map((group) => {
+      if (group.value !== "threads-search") return { group, items: group.items };
+      let secondaryCount = 0;
+      for (const item of group.items) {
+        if (item.secondary) secondaryCount += 1;
+      }
+      return {
+        group,
+        items: group.items,
+        limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
+      };
+    }),
+    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
+  );
+  const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const wholeNames: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
   for (const { group, ranked: entries } of ranked) {
