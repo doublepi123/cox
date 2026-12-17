@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - Windows needs a node:fs junction symlink to link without elevation.
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
