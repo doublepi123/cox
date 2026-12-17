@@ -334,6 +334,28 @@ describe("CommandPalette open intents", () => {
     await expect.element(rootInput).toHaveFocus();
   });
 
+  it("steps back from a submenu on Escape before closing", async () => {
+    setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const rootInput = page.getByPlaceholder("Search commands, projects, and threads...");
+    await expect.element(rootInput).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(rootInput).toHaveFocus();
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
+  });
+
   it("ignores repeated Escape keydowns after stepping back from file search", async () => {
     setup();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

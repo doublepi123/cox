@@ -187,7 +187,9 @@ it.each([
   const search = page.getByRole("combobox");
   await search.fill(input);
   await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Escape}");
+  for (let step = 0; step < 4 && search.query() !== null; step += 1) {
+    await userEvent.keyboard("{Escape}");
+  }
   await expect.element(search).not.toBeInTheDocument();
   await act(() => openCommandPalette());
   await search.fill("another search");
