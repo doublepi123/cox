@@ -3963,6 +3963,8 @@ export const en = {
   "Thread search results": "Thread search results",
   "No projects yet": "No projects yet",
   "No terminal sessions for this thread yet.": "No terminal sessions for this thread yet.",
+  "Hide Terminal": "Hide Terminal",
+  "Hide Terminal ({shortcut})": "Hide Terminal ({shortcut})",
   "Thread breadcrumb": "Thread breadcrumb",
   "or start without a project": "or start without a project",
   "Add a project to start": "Add a project to start",

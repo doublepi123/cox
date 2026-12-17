@@ -232,12 +232,16 @@ function Drawer(props: {
   threadRef: ScopedThreadRef;
   cwd?: string;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
+  onHideTerminal?: () => void;
 }) {
   return (
     <ThreadTerminalDrawer
       threadRef={props.threadRef}
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
+      {...(props.onHideTerminal
+        ? { onHideTerminal: props.onHideTerminal, toggleShortcutLabel: "Ctrl+J" }
+        : {})}
       height={240}
       terminalIds={["term-1"]}
       activeTerminalId="term-1"
@@ -326,12 +330,14 @@ function SplitDrawer(props: {
   threadRef: ScopedThreadRef;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
+  onHideTerminal?: () => void;
 }) {
   return (
     <ThreadTerminalDrawer
       threadRef={props.threadRef}
       threadId={props.threadRef.threadId}
       cwd="/repo"
+      {...(props.onHideTerminal ? { onHideTerminal: props.onHideTerminal } : {})}
       height={240}
       terminalIds={["term-1", "term-2"]}
       activeTerminalId="term-2"
@@ -803,4 +809,27 @@ it("stops a split paste on its original process once that process is replaced", 
     ["\x1b[201~", 123],
     ["after", undefined],
   ]);
+});
+
+it("hides the terminal drawer from its toolbar and sidebar", async () => {
+  const { other } = setup();
+  const hide = vi.fn();
+  {
+    await using screen = await render(
+      <Drawer threadRef={other} onCloseTerminal={() => {}} onHideTerminal={hide} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Hide Terminal (Ctrl+J)" }));
+  }
+  {
+    await using screen = await render(
+      <SplitDrawer
+        threadRef={other}
+        onActiveTerminalChange={() => {}}
+        onCloseTerminal={() => {}}
+        onHideTerminal={hide}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Hide Terminal", exact: true }));
+  }
+  expect(hide).toHaveBeenCalledTimes(2);
 });

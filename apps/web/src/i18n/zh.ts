@@ -3736,6 +3736,8 @@ export const zh = {
   "Thread search results": "对话搜索结果",
   "No projects yet": "暂无项目",
   "No terminal sessions for this thread yet.": "此对话尚无终端会话。",
+  "Hide Terminal": "隐藏终端",
+  "Hide Terminal ({shortcut})": "隐藏终端（{shortcut}）",
   "Thread breadcrumb": "对话面包屑",
   "or start without a project": "或不使用项目开始",
   "Add a project to start": "添加项目以开始",
