@@ -3139,6 +3139,22 @@ describe("question answer paths", () => {
       },
       expected: ["log₂16 = 4; 10⁻³"],
     },
+    {
+      ext: "odt",
+      bounded: true,
+      staleSidecars: { ".txt": "Revenue100200", "-v2.txt": "Revenue100200" },
+      parts: {
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+          "<office:body><office:text>" +
+          '<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>' +
+          "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
+          "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>" +
+          "<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>" +
+          "</office:text></office:body></office:document-content>",
+      },
+      expected: ["Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after."],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
