@@ -1649,3 +1649,20 @@ it.effect("waits for a fresh check status before clearing a workflow approval", 
     });
   }),
 );
+
+it.effect("reads viewed files through one query whatever the reference's field order", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { atoms } = yield* makeTestRuntime({} as WsRpcProtocolClient);
+      const reordered = {
+        number: actionReference.number,
+        repository: actionReference.repository,
+        host: actionReference.host,
+        projectId: actionReference.projectId,
+      };
+      expect(atoms.filesViewed({ environmentId: TARGET.environmentId, input: reordered })).toBe(
+        atoms.filesViewed({ environmentId: TARGET.environmentId, input: actionReference }),
+      );
+    }),
+  ),
+);
