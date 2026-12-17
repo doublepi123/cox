@@ -8,7 +8,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus } from "./status.ts";
+import { buildInitialFxProviderSnapshot, checkFxProviderStatus } from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -59,6 +59,15 @@ const check = (statusJson: string) =>
   }).pipe(Effect.provide(NodeServices.layer));
 
 describe("checkFxProviderStatus", () => {
+  it.effect("reads as checking, not installed, before the first status check", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* buildInitialFxProviderSnapshot(settings);
+      assert.isFalse(snapshot.installed);
+      assert.strictEqual(snapshot.status, "warning");
+      assert.strictEqual(snapshot.auth.status, "unknown");
+    }),
+  );
+
   // `fx status --json` from fx 0.0.13, trimmed to the fields T3 reads plus a few it ignores.
   it.effect("reports sign-in from `fx status` without opening an ACP session", () =>
     Effect.gen(function* () {

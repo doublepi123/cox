@@ -9,7 +9,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { checkPiProviderStatus, MINIMUM_PI_VERSION } from "./status.ts";
+import {
+  buildInitialPiProviderSnapshot,
+  checkPiProviderStatus,
+  MINIMUM_PI_VERSION,
+} from "./status.ts";
 
 const encoder = new TextEncoder();
 const decodeRpcRequest = Schema.decodeSync(
@@ -132,6 +136,15 @@ const settings = {
 } as const;
 
 describe("PiProvider", () => {
+  it.effect("reads as checking, not installed, before the first status check", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* buildInitialPiProviderSnapshot(settings);
+      assert.isFalse(snapshot.installed);
+      assert.strictEqual(snapshot.status, "warning");
+      assert.strictEqual(snapshot.auth.status, "unknown");
+    }),
+  );
+
   it.effect.each([
     { launchArgs: "", startupDialog: true, models: ["default", "anthropic/claude-opus"] },
     { launchArgs: "--approve", startupDialog: true, models: ["default"] },
