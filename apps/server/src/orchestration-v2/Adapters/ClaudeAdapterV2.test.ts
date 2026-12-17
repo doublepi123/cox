@@ -16097,7 +16097,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         originalFile: null,
         userModified: false,
       },
-      diffStr: "--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
+      diffStr:
+        "diff --git a//workspace/notes.md b//workspace/notes.md\nnew file mode 100644\n--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
     },
     {
       case: "a Write to a filename containing a tab",
@@ -16112,7 +16113,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         originalFile: null,
         userModified: false,
       },
-      diffStr: '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n',
+      diffStr:
+        'diff --git "a//w/name\\tpart.txt" "b//w/name\\tpart.txt"\nnew file mode 100644\n--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n',
     },
     {
       case: "a Write that creates an empty file",
