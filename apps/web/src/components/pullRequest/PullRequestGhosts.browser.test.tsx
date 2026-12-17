@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
+import appCss from "~/index.css?inline";
 import { render } from "../../../test/render";
 import { PullRequestDetailGhost } from "./PullRequestGhosts";
 
@@ -38,4 +39,25 @@ it("keeps a right-to-left pull request title's opening words while details load"
   await expect
     .element(screen.getByRole("heading", { level: 1, name: title }))
     .toHaveAttribute("dir", "rtl");
+});
+
+it("wraps a long pull request title to two lines while details load", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const longTitle =
+    "Make the pull request header readable when the title is far too long for one line";
+  await using screen = await render(
+    <div style={{ width: 360 }}>
+      <PullRequestDetailGhost seed={{ ...seed, title: longTitle }} />
+    </div>,
+  );
+  const heading = screen.getByRole("heading", { level: 1, name: longTitle });
+  await expect.element(heading).toBeVisible();
+  const element = heading.element() as HTMLElement;
+  const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+  expect(element.clientHeight).toBeGreaterThan(lineHeight * 1.5);
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
 });
