@@ -2,6 +2,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
 } from "@t3tools/client-runtime/state/threads";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   MessageId,
@@ -14,7 +15,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRunningThreadKeepAliveAtom } from "./threads";
+import { createRunningThreadKeepAliveAtom, settleTurnOnRunEnd } from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
@@ -165,5 +166,57 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual(["remote:d"]);
     h.registry.set(h.environmentIds, [LOCAL]);
     expect(h.openStreams()).toEqual([]);
+  });
+});
+
+describe("settleTurnOnRunEnd", () => {
+  it("settles a send once its message's run has ended, even before the dispatch reply", async () => {
+    const registry = AtomRegistry.make();
+    const running = AsyncResult.getOrThrow(detail("thread-1", "running", { sequence: 4 }));
+    const state = Atom.make<EnvironmentThreadState>(running).pipe(Atom.keepAlive);
+    const dispatch = new Promise<AtomCommandResult<{ sequence: number }, never>>(() => {});
+    const settled = settleTurnOnRunEnd(
+      dispatch,
+      registry,
+      state,
+      MessageId.make("message-thread-1"),
+      (sequence) => ({ sequence }),
+    );
+    let done = false;
+    void settled.then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    const thread = Option.getOrThrow(running.data);
+    registry.set(state, {
+      ...running,
+      sequence: 7,
+      data: Option.some({
+        ...thread,
+        runs: thread.runs.map((run) => ({
+          ...run,
+          status: "completed",
+          completedAt: thread.updatedAt,
+        })),
+      }),
+    } as EnvironmentThreadState);
+    const result = await settled;
+    expect(AsyncResult.isSuccess(result) && result.value).toEqual({ sequence: 7 });
+  });
+
+  it("keeps the dispatch result when the reply arrives first", async () => {
+    const registry = AtomRegistry.make();
+    const running = AsyncResult.getOrThrow(detail("thread-1", "running"));
+    const state = Atom.make<EnvironmentThreadState>(running).pipe(Atom.keepAlive);
+    const result = await settleTurnOnRunEnd(
+      Promise.resolve(AsyncResult.success({ sequence: 2 })),
+      registry,
+      state,
+      MessageId.make("message-thread-1"),
+      (sequence) => ({ sequence }),
+    );
+    expect(AsyncResult.isSuccess(result) && result.value).toEqual({ sequence: 2 });
   });
 });

@@ -15,9 +15,15 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2ThreadShell,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -42,6 +48,54 @@ export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+/**
+ * The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+ * host took the message, so the send settles instead of holding the composer and the thread's queue.
+ */
+export function settleTurnOnRunEnd<A, E>(
+  dispatch: Promise<AtomCommandResult<A, E>>,
+  registry: AtomRegistry.AtomRegistry,
+  stateAtom: Atom.Atom<EnvironmentThreadState>,
+  messageId: MessageId,
+  resultForSequence: (sequence: number) => A,
+): Promise<AtomCommandResult<A, E>> {
+  let unsubscribe: (() => void) | undefined;
+  let settled = false;
+  const runEnded = new Promise<AtomCommandResult<A, E>>((resolve) => {
+    unsubscribe = registry.subscribe(
+      stateAtom,
+      (state) => {
+        const ended = Option.exists(state.data, (thread) =>
+          thread.runs.some((run) => run.userMessageId === messageId && run.completedAt !== null),
+        );
+        if (ended) resolve(AsyncResult.success(resultForSequence(state.sequence)));
+      },
+      { immediate: true },
+    );
+    if (settled) unsubscribe();
+  });
+  return Promise.race([dispatch, runEnded]).finally(() => {
+    settled = true;
+    unsubscribe?.();
+  });
+}
+
+export const startComposerTurn: typeof threadEnvironment.startTurn = {
+  label: threadEnvironment.startTurn.label,
+  run: (registry, target) => {
+    const dispatch = threadEnvironment.startTurn.run(registry, target);
+    const { environmentId, input } = target;
+    if (input.bootstrap) return dispatch;
+    return settleTurnOnRunEnd(
+      dispatch,
+      registry,
+      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
+      input.message.messageId,
+      (sequence) => ({ sequence }),
+    );
+  },
+};
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
