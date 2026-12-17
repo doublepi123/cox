@@ -1,5 +1,11 @@
-import { EnvironmentId, ProjectId, ThreadId, type PullRequestCheck } from "@t3tools/contracts";
-import { DraftId } from "~/composerDraftStore";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type PullRequestCheck,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -196,6 +202,43 @@ it("requires a new merge click after passing checks become pending and pass agai
   await clickMerge();
   expect(dialogs()).toHaveLength(1);
   expect(state.perform).not.toHaveBeenCalled();
+});
+
+const threadRef: ScopedThreadRef = {
+  environmentId: EnvironmentId.make("environment"),
+  threadId: ThreadId.make("thread"),
+};
+
+it("adds the failing checks to a given composer instead of opening a new thread", async () => {
+  await using screen = await setup();
+  useComposerDraftStore.getState().clearComposerContent(threadRef);
+  state.status = "failure";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={null}
+        label="Test PR"
+        openAriaLabel="Open PR"
+        onOpen={vi.fn()}
+        composerTarget={threadRef}
+      />,
+    );
+  });
+  await act(async () => {
+    [...screen.container.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === "Fix")!
+      .click();
+  });
+  expect(state.newThread).not.toHaveBeenCalled();
+  expect(state.prepareThread).not.toHaveBeenCalled();
+  const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
+  expect(prompt).toContain("https://github.com/owner/repo/pull/1");
+  expect(prompt).not.toMatch(/prepared/u);
+  useComposerDraftStore.getState().clearComposerContent(threadRef);
 });
 
 async function setup() {

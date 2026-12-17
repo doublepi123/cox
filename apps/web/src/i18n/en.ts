@@ -5538,4 +5538,9 @@ export const en = {
   "Include {path}": "Include {path}",
   "Recent searches": "Recent searches",
   "Clear search history": "Clear search history",
+  "Added to the composer": "Added to the composer",
+  "The task is in the composer. Read it over, then send.":
+    "The task is in the composer. Read it over, then send.",
+  "Resolve the conflicts in this thread": "Resolve the conflicts in this thread",
+  "Fix the failing checks in this thread": "Fix the failing checks in this thread",
 } as const;

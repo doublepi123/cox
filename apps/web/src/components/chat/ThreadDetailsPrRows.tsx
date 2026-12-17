@@ -16,6 +16,7 @@ import { type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
 
+import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -33,6 +34,7 @@ function ThreadDetailsPrLinkRow({
   onOpen,
   onActed,
   onStopWatching,
+  composerTarget,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
@@ -40,6 +42,7 @@ function ThreadDetailsPrLinkRow({
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: (() => void) | undefined;
   onStopWatching?: (() => void) | undefined;
+  composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const projects = useProjects();
   const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
@@ -64,6 +67,7 @@ function ThreadDetailsPrLinkRow({
       openAriaLabel={link.url}
       onOpen={onOpen}
       onStopWatching={onStopWatching}
+      composerTarget={composerTarget}
       {...(onActed ? { onActed } : {})}
     />
   );
@@ -138,6 +142,7 @@ export function ThreadDetailsPrRows({
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onActed={row.onActed}
+              composerTarget={row.composerTarget}
               onStopWatching={stopWatching(link)}
             />
           ))}

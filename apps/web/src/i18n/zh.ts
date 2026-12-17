@@ -5333,4 +5333,8 @@ export const zh = {
   "Include {path}": "包含 {path}",
   "Recent searches": "最近搜索",
   "Clear search history": "清除搜索历史",
+  "Added to the composer": "已添加到输入框",
+  "The task is in the composer. Read it over, then send.": "任务已放入输入框。检查一遍后再发送。",
+  "Resolve the conflicts in this thread": "在此对话中解决冲突",
+  "Fix the failing checks in this thread": "在此对话中修复失败的检查",
 } as const;
