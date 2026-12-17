@@ -114,6 +114,7 @@ describe("V2 preview upgrade", () => {
         [132, "RunUpdatedEventIndex"],
         [133, "WorkflowRunsByWorkflowIndex"],
         [134, "WorkflowExpiryIndexes"],
+        [135, "WorkflowRunningStepIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -271,6 +272,7 @@ describe("V2 preview upgrade", () => {
         [132, "RunUpdatedEventIndex"],
         [133, "WorkflowRunsByWorkflowIndex"],
         [134, "WorkflowExpiryIndexes"],
+        [135, "WorkflowRunningStepIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

@@ -169,6 +169,7 @@ describe("runMigrations", () => {
         [132, "RunUpdatedEventIndex"],
         [133, "WorkflowRunsByWorkflowIndex"],
         [134, "WorkflowExpiryIndexes"],
+        [135, "WorkflowRunningStepIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
@@ -311,6 +312,29 @@ describe("runMigrations", () => {
           (detail) =>
             detail.includes("idx_webhook_pending_task_due") && detail.includes("task_id=?"),
         ),
+        details.join("\n"),
+      );
+      assert.isFalse(
+        details.some((detail) => detail.includes("TEMP B-TREE")),
+        details.join("\n"),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeks a run's earliest running step without sorting its completed steps", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT name FROM workflow_steps
+        WHERE run_id = 'run' AND status = 'running'
+          AND kind IN ('wait', 'ask', 'agent', 'sleep', 'queue')
+        ORDER BY started_at, rowid LIMIT 1
+      `;
+      const details = rows.map((row) => row.detail);
+      assert.isTrue(
+        details.some((detail) => detail.includes("workflow_steps_running")),
         details.join("\n"),
       );
       assert.isFalse(
