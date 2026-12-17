@@ -315,6 +315,8 @@ describe("attachment preview classification", () => {
     ["vector.pxd", "application/octet-stream", "text"],
     ["helpers.pxi", "", "text"],
     ["configure.ac", "application/octet-stream", "text"],
+    ["binding.gyp", "", "text"],
+    ["common.gypi", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
