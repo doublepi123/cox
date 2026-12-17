@@ -422,6 +422,23 @@ describe("resolveSnoozePresets", () => {
     ).toEqual(["In 3 hours 23:00", "In 6 hours Thu 2:00", "Tomorrow 21:00", "Next week Mon 18:00"]);
   });
 
+  it("names the date instead of a bare weekday for a wake a week or more away", () => {
+    const whenLabels = (now: Date, presets: ReadonlyArray<SnoozePresetSetting>) =>
+      resolveSnoozePresets(now, { formatTime, locale: "en-US", presets })
+        .filter((preset) => preset.id !== "indefinite")
+        .map((preset) => preset.whenLabel);
+    // Monday 18:30: next Monday is a week out, six days is not.
+    expect(
+      whenLabels(localDate(2026, 4, 13, 18, 30), [
+        { kind: "at", day: "monday", time: "09:00" },
+        { kind: "after", minutes: 6 * 24 * 60 },
+      ]),
+    ).toEqual(["Sun 18:30", "Apr 20 9:00"]);
+    expect(
+      whenLabels(localDate(2026, 12, 28, 12), [{ kind: "after", minutes: 8 * 24 * 60 }]),
+    ).toEqual(["Jan 5, 2027 12:00"]);
+  });
+
   it("drops a today preset once its time passes and moves a weekday on that day to next week", () => {
     // Monday 18:30.
     const now = localDate(2026, 4, 13, 18, 30);
