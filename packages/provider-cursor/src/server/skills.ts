@@ -9,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   SKILL_MENTION_PATTERN,
@@ -95,7 +94,12 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
   }
 }
 
-function parseSkillFrontmatter(contents: string): CursorSkillFrontmatter | undefined {
+type ParseYamlDocument = typeof import("yaml").parse;
+
+function parseSkillFrontmatter(
+  contents: string,
+  parseYamlDocument: ParseYamlDocument,
+): CursorSkillFrontmatter | undefined {
   const match = FRONTMATTER_PATTERN.exec(contents);
   if (!match) return { cliVisible: true };
 
@@ -182,7 +186,10 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         const contents = yield* orUndefined(fileSystem.readFileString(skillPath));
         if (contents !== undefined) {
           input.budget.remainingBytes -= skillInfo.size;
-          frontmatter = parseSkillFrontmatter(contents);
+          frontmatter = parseSkillFrontmatter(
+            contents,
+            (yield* Effect.promise(() => import("yaml"))).parse,
+          );
         }
       }
       const name = path.basename(directory).trim();

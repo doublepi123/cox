@@ -2,7 +2,6 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { parse as parseYamlDocument } from "yaml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
@@ -21,10 +20,13 @@ function frontmatterFlag(value: unknown): boolean | undefined {
   return normalized === "true" ? true : normalized === "false" ? false : undefined;
 }
 
+type ParseYamlDocument = typeof import("yaml").parse;
+
 export function parseDshSkill(
   contents: string,
   path: string,
   scope: SkillRoot["scope"],
+  parseYamlDocument: ParseYamlDocument,
 ): ServerProviderSkill | undefined {
   const match = FRONTMATTER_PATTERN.exec(contents);
   if (!match) return undefined;
@@ -86,7 +88,9 @@ const readSkill = Effect.fn("readDshSkill")(function* (file: string, scope: Skil
   const fileSystem = yield* FileSystem.FileSystem;
   const info = yield* fileSystem.stat(file);
   if (info.type !== "File" || Number(info.size) > MAX_SKILL_BYTES) return undefined;
-  return parseDshSkill(yield* fileSystem.readFileString(file), file, scope);
+  const contents = yield* fileSystem.readFileString(file);
+  const { parse } = yield* Effect.promise(() => import("yaml"));
+  return parseDshSkill(contents, file, scope, parse);
 });
 
 export const discoverDshSkills = Effect.fn("discoverDshSkills")(function* (

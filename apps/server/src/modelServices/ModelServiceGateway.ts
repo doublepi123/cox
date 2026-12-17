@@ -81,7 +81,6 @@ import {
   makeAnthropicResponseModelStream,
   withAnthropicResponseModel,
 } from "./anthropicResponseModel.ts";
-import { parse as parseYamlText, stringify as stringifyYamlValue } from "yaml";
 import { parse as parseTomlText, stringify as stringifyTomlValue } from "smol-toml";
 import {
   HttpClient,
@@ -293,6 +292,7 @@ export const make = Effect.gen(function* () {
     file: string,
     value: unknown,
   ) {
+    const { stringify: stringifyYamlValue } = yield* Effect.promise(() => import("yaml"));
     yield* writeRuntimeText(file, stringifyYamlValue(value));
   });
   const materialize = Effect.fn("ModelServiceGateway.materialize")(
@@ -929,6 +929,7 @@ export const make = Effect.gen(function* () {
               const existingText = (yield* fs.exists(configPath))
                 ? yield* fs.readFileString(configPath)
                 : "{}";
+              const { parse: parseYamlText } = yield* Effect.promise(() => import("yaml"));
               const existing = record(
                 yield* Effect.try({
                   try: () => parseYamlText(existingText) as unknown,

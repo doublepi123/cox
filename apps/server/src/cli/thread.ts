@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   ModelSelection,
   NonNegativeInt,
@@ -48,8 +49,6 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const READ_PAGE_LIMIT = 100;
 const TITLE_MAX_CHARS = 80;
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServerNotRunningError>()(
   "ThreadServerNotRunningError",
   { baseDir: Schema.String },
@@ -723,7 +722,7 @@ export const titleFromMessage = (message: string) => {
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   const cut = TITLE_MAX_CHARS - 1;
-  const segments = titleGraphemes.segment(firstLine);
+  const segments = graphemeSegmenter().segment(firstLine);
   let end = segments.containing(cut)?.index ?? cut;
   while (end > 0 && /^\p{M}/u.test(firstLine.slice(end, end + 2))) {
     end = segments.containing(end - 1)?.index ?? 0;

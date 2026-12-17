@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
@@ -505,8 +506,6 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
-const importedTitleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function piRequestText(text: string): string {
   const skill = PI_SKILL_BLOCK.exec(text);
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
@@ -527,7 +526,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
-  const boundary = importedTitleGraphemes.segment(line).containing(100)?.index ?? 100;
+  const boundary = graphemeSegmenter().segment(line).containing(100)?.index ?? 100;
   return line.slice(0, boundary).trim() || undefined;
 }
 

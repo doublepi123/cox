@@ -10,7 +10,6 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
-import { parse as parseYamlDocument } from "yaml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
@@ -61,7 +60,12 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
   }
 }
 
-function parseSkillFrontmatter(contents: string): SkillFrontmatter {
+type ParseYamlDocument = typeof import("yaml").parse;
+
+function parseSkillFrontmatter(
+  contents: string,
+  parseYamlDocument: ParseYamlDocument,
+): SkillFrontmatter {
   const match = FRONTMATTER_PATTERN.exec(contents);
   if (!match) {
     return { kind: "missing" };
@@ -1006,7 +1010,10 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         continue;
       }
 
-      const frontmatter = parseSkillFrontmatter(contents);
+      const frontmatter = parseSkillFrontmatter(
+        contents,
+        (yield* Effect.promise(() => import("yaml"))).parse,
+      );
       if (frontmatter.kind === "malformed") {
         continue;
       }

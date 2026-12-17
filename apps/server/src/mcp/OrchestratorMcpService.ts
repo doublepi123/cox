@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -168,8 +169,6 @@ const DEFAULT_THREAD_ITEM_MAX_CHARS = 20_000;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). Raise `maxCharsPerItem` or read again with the item’s `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -932,7 +931,7 @@ function threadTitle(input: {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (length + segment.length > 77) {
       next = segment;
       break;
@@ -2256,7 +2255,7 @@ const make = Effect.gen(function* () {
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       const firstPromptLine = input.prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
-      const titleEnd = titleGraphemes.segment(firstPromptLine).containing(80)?.index ?? 80;
+      const titleEnd = graphemeSegmenter().segment(firstPromptLine).containing(80)?.index ?? 80;
       const derivedTitle = firstPromptLine.slice(0, titleEnd);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");

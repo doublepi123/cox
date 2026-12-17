@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 import {
   type CommandId,
   type ProviderUserInputAnswers,
@@ -33,13 +34,12 @@ import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 import * as ThreadProjectMoveMcpService from "../../ThreadProjectMoveMcpService.ts";
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
 
 function cutQueuedText(text: string, limit: number) {
   const starts: number[] = [];
   let count = 0;
-  for (const { index, segment } of graphemes.segment(text)) {
+  for (const { index, segment } of graphemeSegmenter().segment(text)) {
     count += Array.from(segment).length;
     if (count > limit) {
       let end = index;

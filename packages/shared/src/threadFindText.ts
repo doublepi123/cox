@@ -93,10 +93,8 @@ function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
-const assistantProcessor = assistantTextProcessor(false, true);
-const assistantBreaksProcessor = assistantTextProcessor(true, true);
-const insightProcessor = assistantTextProcessor(false, true);
-const insightBreaksProcessor = assistantTextProcessor(true, true);
+let assistantProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let assistantBreaksProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
 // Tight <li> unwraps child paragraphs; over-indented <li> skips breakLines in wordsHast.ts.
 const listItemHtml = new WeakSet<object>();
 const recoveredListItems = new WeakSet<object>();
@@ -106,31 +104,34 @@ const markRecoveredHtml = (node: Nodes): void => {
   if (node.type === "html") recoveredMdastHtml.add(node);
   else if ("children" in node) node.children.forEach(markRecoveredHtml);
 };
-const userProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
-  .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, {
-    allowDangerousHtml: true,
-    handlers: {
-      listItem(state, node, parent) {
-        const blocks = recoveredListItemBlocks.get(node);
-        if (blocks) {
-          for (const child of node.children)
-            if (blocks.has(child) && child.type === "paragraph") markRecoveredHtml(child);
-        }
-        const out = defaultHandlers.listItem(state, node, parent);
-        if (blocks && out) recoveredListItems.add(out);
-        return out;
+function createUserProcessor() {
+  return unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
+    .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, {
+      allowDangerousHtml: true,
+      handlers: {
+        listItem(state, node, parent) {
+          const blocks = recoveredListItemBlocks.get(node);
+          if (blocks) {
+            for (const child of node.children)
+              if (blocks.has(child) && child.type === "paragraph") markRecoveredHtml(child);
+          }
+          const out = defaultHandlers.listItem(state, node, parent);
+          if (blocks && out) recoveredListItems.add(out);
+          return out;
+        },
+        html(state, node, parent) {
+          const out = defaultHandlers.html(state, node);
+          if (out && parent?.type === "listItem") listItemHtml.add(out);
+          if (out && recoveredMdastHtml.has(node)) recoveredParagraphHtml.add(out);
+          return out;
+        },
       },
-      html(state, node, parent) {
-        const out = defaultHandlers.html(state, node);
-        if (out && parent?.type === "listItem") listItemHtml.add(out);
-        if (out && recoveredMdastHtml.has(node)) recoveredParagraphHtml.add(out);
-        return out;
-      },
-    },
-  });
+    });
+}
+let userProcessor: ReturnType<typeof createUserProcessor> | undefined;
 
 interface TextTree {
   readonly type: string;
@@ -191,10 +192,10 @@ function markdownThreadFindText(
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
   if (fast !== null) return fast;
   const processor = userMessage
-    ? userProcessor
+    ? (userProcessor ??= createUserProcessor())
     : lineBreaks
-      ? assistantBreaksProcessor
-      : assistantProcessor;
+      ? (assistantBreaksProcessor ??= assistantTextProcessor(true, true))
+      : (assistantProcessor ??= assistantTextProcessor(false, true));
   const tree = processor.runSync(processor.parse(markdown), { value: markdown });
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(

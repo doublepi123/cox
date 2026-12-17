@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -504,11 +505,9 @@ const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const truncatePreviewText = (text: string, limit: number) => {
   if (text.length <= limit) return text;
-  const boundary = previewGraphemes.segment(text).containing(limit)?.index ?? limit;
+  const boundary = graphemeSegmenter().segment(text).containing(limit)?.index ?? limit;
   return text.slice(0, boundary);
 };
 
