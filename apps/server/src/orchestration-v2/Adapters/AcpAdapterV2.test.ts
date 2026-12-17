@@ -6478,6 +6478,21 @@ describe("AcpAdapterV2", () => {
         output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
       },
     },
+    {
+      name: "keeps the agent's title for a fetched page",
+      toolCallId: "grok-web-fetch",
+      fields: {
+        title: "Fetch: https://t3.codes",
+        kind: "fetch",
+        rawInput: { variant: "WebFetch", url: "https://t3.codes" },
+        rawOutput: {
+          type: "WebFetch",
+          Content: { url: "https://t3.codes", content: "T3 Code page" },
+        },
+        content: [{ type: "content", content: { type: "text", text: "T3 Code page" } }],
+      },
+      expected: { type: "web_search", title: "Fetch: https://t3.codes" },
+    },
   ] as const)("$name", ({ toolCallId, fields, expected }) =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
