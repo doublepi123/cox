@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -9,6 +10,25 @@ import {
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+
+describe("htmlRenderHeightFollower", () => {
+  it("follows a page that grows and shrinks at a normal pace", () => {
+    const follow = htmlRenderHeightFollower();
+    expect([300, 500, 400, 600, 450].map((height, index) => follow(height, index * 2000))).toEqual([
+      300, 500, 400, 600, 450,
+    ]);
+  });
+
+  it("holds the taller height once a page resizes back and forth within a second", () => {
+    const follow = htmlRenderHeightFollower();
+    const heights = [300, 500, 300, 500, 300, 500, 300].map((height, index) =>
+      follow(height, index * 50),
+    );
+    expect(heights.slice(0, 4)).toEqual([300, 500, 300, 500]);
+    expect(heights.slice(5)).toEqual([500, 500]);
+    expect(follow(200, 5000)).toBe(500);
+  });
+});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {
