@@ -299,6 +299,17 @@ describe("question answer paths", () => {
       "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
     ],
     [
+      "table with a leading empty cell",
+      String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
+      "\tQ1\tQ2\t\nRevenue\t100\t200",
+    ],
+    [
+      "nested table before an outer cell",
+      String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+      "A B\tOuter\t\nDone",
+    ],
+    ["leading tab before text", String.raw`{\rtf1\ansi\tab Pages 1\endash 5}`, "Pages 1–5"],
+    [
       "table cells with TextEdit paragraphs",
       "{\\rtf1\\ansi Stock\\\n\\trowd\\cellx2000\\cellx4000\\pard\\intbl Item\\cell Qty\\cell\\row\\trowd\\cellx2000\\cellx4000\\pard\\intbl Apples\\\ngreen\\cell 3\\cell\\row\\pard After\\\n}",
       "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
