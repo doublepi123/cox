@@ -27,6 +27,7 @@ import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   isTimelineMinimapTurnVisible,
+  resolveTimelineMinimapCurrentIndex,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
@@ -3960,6 +3961,26 @@ it("keeps the latest stable rows when a label change is followed by a reorder", 
   expect(moved.result[1]).toBe(first);
   expect(computeStableMessagesTimelineRows([{ ...first }], moved).result[0]).toBe(first);
 });
+
+it.each([
+  [null, 10, [0, 5], null],
+  [3, null, [0, 5], null],
+  [0, 4, [], null],
+  [0, 4, [0, 5, 9], 0],
+  [3, 7, [0, 5, 9], 1],
+  [6, 8, [0, 5, 9], 1],
+  [10, 12, [0, 5, 9], 2],
+  [5, 5, [0, 5, 9], 1],
+  [0, 3, [2, 5], 0],
+  [0, 1, [2, 5], null],
+] as const)(
+  "resolves the active minimap turn for visible rows %s-%s over %j",
+  (visibleStart, visibleEnd, rowIndices, expected) => {
+    expect(resolveTimelineMinimapCurrentIndex({ visibleStart, visibleEnd, rowIndices })).toBe(
+      expected,
+    );
+  },
+);
 
 describe("streaming v2 row projection", () => {
   function fixture(text = "") {
