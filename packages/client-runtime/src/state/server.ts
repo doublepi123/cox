@@ -22,15 +22,17 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
@@ -738,7 +740,14 @@ export function createServerEnvironmentAtoms<R, E>(
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
-  const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
+  // A manual Refresh holds its own query's reads until new rates land, then forces them past the
+  // server's scan reuse until it settles. Reads of other windows or registries are untouched.
+  const usageRefreshes = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<string, { readonly ready: Deferred.Deferred<boolean>; readonly done: Promise<void> }>
+  >();
+  const usageRefreshKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
+    JSON.stringify([environmentId, input]);
 
   const configConcurrency = {
     mode: "serial" as const,
@@ -1286,20 +1295,23 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan.
-    usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
+    usageSummary: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
-      tag: WS_METHODS.serverGetUsageSummary,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
-      refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        usageScanSettingsAtom(environmentId),
       execute: Effect.fn("serverEnvironment.usageSummary")(function* (
         input: UsageSummaryInput,
         emit: (value: UsageSummary) => Effect.Effect<void>,
         previous: Option.Option<UsageSummary>,
       ) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
+        const hold = usageRefreshes
+          .get(yield* AtomRegistry.AtomRegistry)
+          ?.get(usageRefreshKey(target.environmentId, input));
+        const forced = hold === undefined ? false : yield* Deferred.await(hold.ready);
         const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
@@ -1669,12 +1681,44 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    /**
+     * Runs one manual Refresh of a Usage query. Its reads wait until `run` calls `ready`, then
+     * skip provisional and reused scans when `ready(true)` until `run` ends. A Refresh of a held
+     * query joins it.
+     */
+    async holdUsageSummary(
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly input: UsageSummaryInput },
+      run: (ready: (forced: boolean) => void) => Promise<void>,
+    ): Promise<void> {
+      let holds = usageRefreshes.get(registry);
+      if (holds === undefined) {
+        holds = new Map();
+        usageRefreshes.set(registry, holds);
+      }
+      const key = usageRefreshKey(target.environmentId, target.input);
+      const existing = holds.get(key);
+      if (existing !== undefined) return existing.done;
+      const ready = Deferred.makeUnsafe<boolean>();
+      let resolveDone = () => {};
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const hold = { ready, done };
+      holds.set(key, hold);
+      try {
+        await run((forced) => {
+          Deferred.doneUnsafe(ready, Exit.succeed(forced));
+        });
+      } finally {
+        if (holds.get(key) === hold) holds.delete(key);
+        Deferred.doneUnsafe(ready, Exit.succeed(false));
+        resolveDone();
+      }
+    },
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,
-      onStart: ({ environmentId }) => {
-        forcedFreshUsageEnvironments.add(environmentId);
-      },
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,

@@ -46,7 +46,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
-import { runAtomCommand } from "./runtime.ts";
 
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -1804,24 +1803,29 @@ describe("usage summary revision deduplication", () => {
           expect(refreshed.revision).toBe("rev-2");
           expect(refreshed.buckets).toEqual([{ ...bucket, records: 2 }]);
 
-          // Explicit refresh via refreshUsageRates omits maxStaleMs while keeping ifRevision hydration.
+          // A held manual refresh omits maxStaleMs while keeping ifRevision hydration.
+          let forced: UsageSummary | undefined;
+          const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
           yield* Effect.promise(() =>
-            runAtomCommand(registry, atoms.refreshUsageRates, {
-              environmentId: TARGET.environmentId,
-              input: {},
-            }),
+            atoms.holdUsageSummary(
+              registry,
+              { environmentId: TARGET.environmentId, input: queryInput },
+              async (ready) => {
+                registry.refresh(query);
+                ready(true);
+                forced = await runPromise(
+                  AtomRegistry.getResult(registry, query, { suspendOnWaiting: true }),
+                );
+              },
+            ),
           );
-          registry.refresh(query);
-          const forced = yield* AtomRegistry.getResult(registry, query, {
-            suspendOnWaiting: true,
-          });
           expect(requests[4]).toEqual({
             ...queryInput,
             ifRevision: "rev-2",
           });
-          expect(forced.revision).toBe("rev-2");
-          expect(forced.notModified).toBeUndefined();
-          expect(forced.buckets).toEqual([{ ...bucket, records: 2 }]);
+          expect(forced?.revision).toBe("rev-2");
+          expect(forced?.notModified).toBeUndefined();
+          expect(forced?.buckets).toEqual([{ ...bucket, records: 2 }]);
           unmount();
         }),
       ),

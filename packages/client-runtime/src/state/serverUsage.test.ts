@@ -36,7 +36,6 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
-import { runAtomCommand } from "./runtime.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -394,19 +393,25 @@ it.effect(
       yield* settledSummary(second.registry, secondSummary);
 
       // Explicit refresh via refreshUsageRates forces the next read to omit maxStaleMs.
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       yield* Effect.promise(() =>
-        runAtomCommand(second.registry, second.atoms.refreshUsageRates, {
-          environmentId: TARGET.environmentId,
-          input: {},
-        }),
-      );
-      second.registry.refresh(secondSummary);
-      yield* AtomRegistry.toStream(second.registry, secondSummary).pipe(
-        Stream.filter(
-          (result) =>
-            AsyncResult.isSuccess(result) && !result.waiting && second.inputs().length >= 2,
+        second.atoms.holdUsageSummary(
+          second.registry,
+          { environmentId: TARGET.environmentId, input: INPUT },
+          async (ready) => {
+            second.registry.refresh(secondSummary);
+            ready(true);
+            await runPromise(
+              AtomRegistry.toStream(second.registry, secondSummary).pipe(
+                Stream.filter(
+                  (result) =>
+                    AsyncResult.isSuccess(result) && !result.waiting && second.inputs().length >= 2,
+                ),
+                Stream.runHead,
+              ),
+            );
+          },
         ),
-        Stream.runHead,
       );
       expect(second.inputs()[1]?.maxStaleMs).toBeUndefined();
       unmountSecond();
@@ -432,20 +437,25 @@ it.effect(
       yield* settledSummary(forcedHarness.registry, forcedSummary);
       const countBeforeForced = forcedHarness.inputs().length;
       yield* Effect.promise(() =>
-        runAtomCommand(forcedHarness.registry, forcedHarness.atoms.refreshUsageRates, {
-          environmentId: TARGET.environmentId,
-          input: {},
-        }),
-      );
-      forcedHarness.registry.refresh(forcedSummary);
-      yield* AtomRegistry.toStream(forcedHarness.registry, forcedSummary).pipe(
-        Stream.filter(
-          (result) =>
-            AsyncResult.isSuccess(result) &&
-            !result.waiting &&
-            forcedHarness.inputs().length >= countBeforeForced + 2,
+        forcedHarness.atoms.holdUsageSummary(
+          forcedHarness.registry,
+          { environmentId: TARGET.environmentId, input: { ...INPUT, maxStaleMs: 30_000 } },
+          async (ready) => {
+            forcedHarness.registry.refresh(forcedSummary);
+            ready(true);
+            await runPromise(
+              AtomRegistry.toStream(forcedHarness.registry, forcedSummary).pipe(
+                Stream.filter(
+                  (result) =>
+                    AsyncResult.isSuccess(result) &&
+                    !result.waiting &&
+                    forcedHarness.inputs().length >= countBeforeForced + 2,
+                ),
+                Stream.runHead,
+              ),
+            );
+          },
         ),
-        Stream.runHead,
       );
       const forcedCalls = forcedHarness.inputs().slice(countBeforeForced);
       expect(

@@ -81,6 +81,7 @@ function harness(ids = ["a"]) {
     if (!environment) throw new Error(`Unknown environment: ${environmentId}`);
     return environment;
   }
+  const holds: Array<{ environmentId: EnvironmentId; forced: boolean | null }> = [];
   const options = {
     registry,
     environmentIds: environments.map((entry) => entry.environmentId),
@@ -88,6 +89,20 @@ function harness(ids = ["a"]) {
     server: {
       usageSummary: ({ environmentId }: { environmentId: EnvironmentId }) =>
         get(environmentId).query,
+      holdUsageSummary: (
+        _registry: AtomRegistry.AtomRegistry,
+        { environmentId }: { environmentId: EnvironmentId },
+        run: (ready: (forced: boolean) => void) => Promise<void>,
+      ) => {
+        const hold: { environmentId: EnvironmentId; forced: boolean | null } = {
+          environmentId,
+          forced: null,
+        };
+        holds.push(hold);
+        return run((forced) => {
+          hold.forced = forced;
+        });
+      },
       refreshUsageRates: {
         label: "test:rates",
         requiredScopes: () => [],
@@ -102,7 +117,7 @@ function harness(ids = ["a"]) {
       presentationAtom: (environmentId: EnvironmentId) => get(environmentId).presentation,
     },
   } satisfies Parameters<typeof refreshUsage>[0];
-  return { registry, environments, refresh: () => refreshUsage(options) };
+  return { registry, environments, holds, refresh: () => refreshUsage(options) };
 }
 
 describe("manual usage refresh", () => {
@@ -127,6 +142,25 @@ describe("manual usage refresh", () => {
     entry.scan.resolve(summary);
     await refreshing;
     expect(finished).toBe(true);
+  });
+
+  it("holds each window's reads until new rates land and forces them only while connected", async () => {
+    const { registry, environments, holds, refresh } = harness(["online", "offline"]);
+    const [online, offline] = environments;
+    registry.set(offline!.presentation, null);
+    const refreshing = refresh();
+    expect(holds.map(({ environmentId, forced }) => [environmentId, forced])).toEqual([
+      [online!.environmentId, null],
+      [offline!.environmentId, null],
+    ]);
+    for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
+    await online!.scanStarted.promise;
+    online!.scan.resolve(summary);
+    await refreshing;
+    expect(holds.map(({ environmentId, forced }) => [environmentId, forced])).toEqual([
+      [online!.environmentId, true],
+      [offline!.environmentId, false],
+    ]);
   });
 
   it("settles when an environment disconnects during the rescan", async () => {
