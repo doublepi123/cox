@@ -11,12 +11,9 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  useProjects,
-  useServerConfigs,
-  useQuietThreadShell,
-  useThreadShells,
-} from "~/state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { useProjects, useQuietThreadShellSelector, useThreadShells } from "~/state/entities";
+import { environmentPresentations } from "~/state/presentation";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useThreadSearch } from "~/state/queries";
@@ -40,11 +37,13 @@ interface PullRequestThreadLinksProps {
 }
 
 export function PullRequestThreadLinks(props: PullRequestThreadLinksProps) {
-  const configs = useServerConfigs();
-  if (
-    threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) ===
-    "unsupported"
-  ) {
+  const supported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) !==
+      "unsupported",
+  );
+  if (!supported) {
     return null;
   }
   return <EnabledPullRequestThreadLinks key={`${props.environmentId}:${props.url}`} {...props} />;
@@ -63,10 +62,14 @@ function EnabledPullRequestThreadLinks({
   const parsed = parsedUrl?.link ?? null;
   const term = (parsedUrl?.definition ?? sourceControlClients.get(undefined)).changeRequest
     .singular;
-  const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
-  const currentThreadRef = thread === null ? null : threadRef;
   const linking = usePullRequestLinking(environmentId);
-  const linkedHere = linking.isLinked(thread, url);
+  const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
+  const linkState = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing" as const;
+    return linking.isLinked(shell, url) ? ("linked" as const) : ("unlinked" as const);
+  });
+  const currentThreadRef = linkState === "missing" ? null : sameEnvThreadRef;
+  const linkedHere = linkState === "linked";
   const relations = useEnvironmentQuery(
     linking.mode === "multiple" && display !== "menu-item"
       ? pullRequestEnvironment.linkedThreads({
