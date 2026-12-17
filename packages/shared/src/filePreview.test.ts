@@ -304,6 +304,8 @@ describe("attachment preview classification", () => {
     [".bash_aliases", "", "text"],
     [".login", "application/octet-stream", "text"],
     [".logout", "", "text"],
+    ["Deploy.psm1", "", "text"],
+    ["Deploy.psd1", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
