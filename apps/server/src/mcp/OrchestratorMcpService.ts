@@ -1314,6 +1314,28 @@ function timelineItem(input: {
 
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
+/**
+ * How many leading rows of a thread list page fit THREAD_READ_RESULT_MAX_BYTES. Never zero for a
+ * non-empty page, so paging always moves on.
+ */
+function threadListRowsWithinBudget(
+  envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
+  rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
+): number {
+  // The page ends with `null` or a cursor below `total`: count the wider of the two.
+  let bytes = Math.max(
+    jsonBytes({ ...envelope, threads: [], nextCursor: null }),
+    jsonBytes({ ...envelope, threads: [], nextCursor: envelope.total }),
+  );
+  let count = 0;
+  for (const row of rows) {
+    bytes += jsonBytes(row) + (count === 0 ? 0 : 1);
+    if (count > 0 && bytes > THREAD_READ_RESULT_MAX_BYTES) break;
+    count += 1;
+  }
+  return count;
+}
+
 function longestFittingPrefix(max: number, fits: (length: number) => boolean): number {
   let low = 0;
   let high = max;
@@ -3441,13 +3463,18 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const page = filtered.slice(cursor, cursor + limit);
-      const nextCursor = cursor + page.length < filtered.length ? cursor + page.length : null;
+      const currentThreadId = parent?.thread.id ?? null;
+      const total = filtered.length;
+      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
+      // A page cut short for size resumes at the first thread left out.
+      const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
+      const nextCursor = cursor + kept < total ? cursor + kept : null;
       return {
         projectId,
-        currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        currentThreadId,
+        threads: rows.slice(0, kept),
         nextCursor,
-        total: filtered.length,
+        total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
