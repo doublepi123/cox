@@ -519,8 +519,7 @@ it("relocates a patch comment onto CRLF working-tree lines", () => {
       "+LINE 5",
       " line 6",
     ].join("\n");
-  const partial = parsePatchFiles(patchAt(5), { cacheKeyPrefix: "review-crlf-partial" })[0]!
-    .files[0]!;
+  const partial = parsePatchFiles(patchAt(5), "review-crlf-partial")[0]!.files[0]!;
   const comment = buildDiffReviewComment({
     id: "comment-crlf",
     sectionId: "diff",
@@ -530,8 +529,7 @@ it("relocates a patch comment onto CRLF working-tree lines", () => {
     range: { start: 5, side: "additions", end: 5 },
     text: "fix",
   })!;
-  const refreshed = parsePatchFiles(patchAt(7), { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
-    .files[0]!;
+  const refreshed = parsePatchFiles(patchAt(7), "review-crlf-hydrated")[0]!.files[0]!;
   const file = (line5: string) =>
     ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
   hydratePartialDiff("merge", refreshed, {
