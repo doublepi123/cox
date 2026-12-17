@@ -214,6 +214,8 @@ describe("attachment preview classification", () => {
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
     ["t3code.desktop", "application/x-desktop", "text"],
     ["api.raml", "application/raml+yaml", "text"],
+    ["config.nu", "application/x-nuscript", "text"],
+    ["schema.cue", "application/x-cue", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
