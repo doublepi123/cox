@@ -226,17 +226,20 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     subagents: [],
     updatedAt: now,
   } as unknown as OrchestrationV2ThreadProjection;
+  const commandInput = "echo /api/hooks/task/token\nprintf '😀'";
+  const commandOutput = "😀a".repeat(30_000);
   const rows = Array.from({ length: 60 }, (_, position) => ({
     position,
     visibility: "visible",
     sourceThreadId: parentThreadId,
     sourceItemId: TurnItemId.make(`turn-item-mcp-reasoning-${position}`),
     item: {
-      type: "reasoning",
+      ...(position === 0
+        ? { type: "command_execution", input: commandInput, output: commandOutput }
+        : { type: "reasoning", text: `${position} ${"標".repeat(1_500)}` }),
       runId: activeRunId,
       status: "completed",
       title: position === 1 ? "標".repeat(60_000) : null,
-      text: position === 0 ? "😀a".repeat(30_000) : `${position} ${"標".repeat(1_500)}`,
       updatedAt: now,
     },
   }));
@@ -326,8 +329,10 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     });
     expect(earlier.items.at(-1)?.position).toBe(latest.earlierPosition! - 1);
 
-    const longText = rows[0]!.item.text;
+    const redacted = commandInput.replace("token", "[withheld]");
     const pages: Array<string> = [];
+    const inputs: Array<string> = [];
+    const outputs: Array<string> = [];
     let textOffset: number | null = 0;
     while (textOffset !== null) {
       const result: import("@t3tools/contracts").OrchestratorMcpThreadReadResult =
@@ -342,10 +347,14 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       const [item] = result.items;
       expect(item?.text?.isWellFormed()).toBe(true);
       pages.push(item!.text!);
+      inputs.push(item!.commandInput!);
+      outputs.push(item!.commandOutput ?? "");
       textOffset = item!.nextTextOffset ?? null;
     }
     expect(pages.length).toBeGreaterThan(1);
-    expect(pages.join("")).toBe(longText);
+    expect(pages.join("")).toBe(`$ ${redacted}\n${commandOutput}`);
+    expect(inputs.join("")).toBe(redacted);
+    expect(outputs.join("")).toBe(commandOutput);
 
     (projection.thread as { title: string }).title = "標".repeat(30_000);
     const underHugeTitle = yield* service.readThread(makeScope(), {
