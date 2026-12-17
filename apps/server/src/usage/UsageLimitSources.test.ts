@@ -535,3 +535,55 @@ it.effect(
     );
   },
 );
+
+it.effect("reads CLIProxyAPI hubs at most every 5 minutes on automatic refreshes", () => {
+  let polls = 0;
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      if (new URL(request.url).pathname.endsWith("/auth-files")) {
+        polls += 1;
+        return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+      }
+      return HttpClientResponse.fromWeb(request, Response.json({ status_code: 200, body: "{}" }));
+    }),
+  );
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.streamChanges.pipe(
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runHead,
+    );
+    expect(polls).toBe(1);
+    for (let minute = 0; minute < 3; minute += 1) yield* TestClock.adjust("61 seconds");
+    expect(polls).toBe(1);
+    yield* sources.refresh;
+    expect(polls).toBe(2);
+    for (let minute = 0; minute < 6; minute += 1) yield* TestClock.adjust("61 seconds");
+    expect(polls).toBeGreaterThan(2);
+  }).pipe(
+    Effect.provide([
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      ServerSettings.layerTest({
+        backgroundActivity: { profile: "performance", schemaVersion: 1, overrides: {} },
+        usageLimitSources: {
+          [UsageLimitSourceId.make("hub")]: {
+            kind: "cliproxy",
+            url: "http://hub.test:8317",
+            managementKey: "management-secret",
+            enabled: true,
+          },
+        },
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(true),
+      }),
+      Layer.succeed(HttpClient.HttpClient, client),
+      NodeCrypto.layer,
+    ]),
+  );
+});
