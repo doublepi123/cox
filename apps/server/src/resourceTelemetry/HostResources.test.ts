@@ -468,13 +468,23 @@ describe("pressure levels", () => {
     expect(HostResources.roundCoarsely(0)).toBe(0);
   });
 
-  it("keeps a listed agent's small CPU use above zero cores", () => {
+  it("keeps a listed agent's small CPU use above zero cores and drops idle agents", () => {
     const agents = [
       { threadId: null, agent: "codex", memoryBytes: 900 * MiB, cpuCores: 3.2 },
-      { threadId: null, agent: "preview-browser", memoryBytes: 400 * MiB, cpuCores: 0.2 },
+      { threadId: null, agent: "preview-browser", memoryBytes: 400 * MiB, cpuCores: 0.3 },
+      { threadId: null, agent: "claude", memoryBytes: 300 * MiB, cpuCores: 0.2 },
     ];
+    expect(HostResources.heaviestAgents(agents, "cpu").map((agent) => agent.agent)).toEqual([
+      "codex",
+      "preview-browser",
+    ]);
     expect(HostResources.heaviestAgents(agents, "cpu").map((agent) => agent.cpuCores)).toEqual([
       3, 0.5,
+    ]);
+    expect(HostResources.heaviestAgents(agents, "memory").map((agent) => agent.agent)).toEqual([
+      "codex",
+      "preview-browser",
+      "claude",
     ]);
   });
 
