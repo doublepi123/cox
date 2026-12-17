@@ -1385,3 +1385,32 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
 });
+
+it("keeps a control tabbed to from outside the page focused when the window regains focus", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("window-focus-tab-in", 1);
+  using _environment = installFakeEnvironment([thread]);
+  returningUserSettings();
+  await using _app = await mountThread(thread.id);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  const nextFrames = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+    );
+
+  window.dispatchEvent(new Event("blur"));
+  await userEvent.tab();
+  const tabbedTo = document.activeElement;
+  expect(tabbedTo).not.toBe(editor.element());
+  expect(tabbedTo?.matches(":focus-visible")).toBe(true);
+  window.dispatchEvent(new Event("focus"));
+  await nextFrames();
+  expect(document.activeElement).toBe(tabbedTo);
+
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(editor).toHaveFocus();
+});
