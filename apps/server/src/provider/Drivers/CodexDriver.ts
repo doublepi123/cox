@@ -21,11 +21,11 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import type { CodexAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   codexViewedIdlePolicy,
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+  makeLazyCodexAdapterV2,
+} from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -344,7 +344,7 @@ export const CodexDriver: ProviderDriver<
         ),
       );
 
-    const orchestrationAdapter = yield* createCodexAdapterV2(
+    const orchestrationAdapter = yield* makeLazyCodexAdapterV2(
       {
         instanceId,
         displayName,

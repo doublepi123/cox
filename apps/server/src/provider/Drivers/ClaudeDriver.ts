@@ -22,11 +22,8 @@ import { makeClaudeInstallation } from "../ClaudeInstallation.ts";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import {
-  createClaudeAdapterV2,
-  resolveClaudeModeAvailability,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import type { ClaudeAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { makeLazyClaudeAdapterV2 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { withClaudeNativeRelease } from "./ClaudeMaintenance.ts";
@@ -255,7 +252,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
+    const orchestrationAdapter = yield* makeLazyClaudeAdapterV2(
       {
         instanceId,
         displayName,
@@ -586,14 +583,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>
-        resolveClaudeModeAvailability({
-          settings: effectiveConfig,
-          homePath: configDir,
-          customHome,
-          cwd,
-          fileSystem,
-          path,
-        }).pipe(
+        Effect.tryPromise(() => import("../../orchestration-v2/Adapters/ClaudeAdapterV2.ts")).pipe(
+          Effect.flatMap(({ resolveClaudeModeAvailability }) =>
+            resolveClaudeModeAvailability({
+              settings: effectiveConfig,
+              homePath: configDir,
+              customHome,
+              cwd,
+              fileSystem,
+              path,
+            }),
+          ),
           Effect.map((availability) =>
             availability.autoDisabledBy === undefined
               ? []

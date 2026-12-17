@@ -15,7 +15,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { makeLazyCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -243,7 +243,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
-  const orchestrationAdapter = yield* createCodexAdapterV2(input, {
+  const orchestrationAdapter = yield* makeLazyCodexAdapterV2(input, {
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     models: snapshot.getSnapshot.pipe(Effect.map((provider) => provider.models)),
     resolveRuntime: runtime.resolve,

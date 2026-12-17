@@ -944,6 +944,8 @@ export class ProviderAdapterV2 extends Context.Service<
     /** Completes when the configured provider instance owning this adapter is torn down. */
     readonly retired?: Effect.Effect<void>;
     readonly requiresInstallationWhileRunning?: boolean;
+    /** Start importing code in the background without constructing a session or running the CLI. */
+    readonly preload?: Effect.Effect<void>;
     readonly configuredModelContextWindow?: (model: string) => number | undefined;
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
