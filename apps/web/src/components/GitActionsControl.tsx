@@ -1,6 +1,7 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale, useTranslation } from "../i18n";
+import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -999,6 +1000,7 @@ function CheckoutGitActionsControl({
 }: GitActionsControlProps) {
   const { t } = useTranslation();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatDiffTotal = useDiffTotalFormat();
   const gitCwd = target?.cwd ?? null;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
   const activeEnvironmentId = activeThreadRef?.environmentId ?? null;
@@ -1698,7 +1700,7 @@ function CheckoutGitActionsControl({
                     : "text-muted-foreground"
                 }
               >
-                +{formatDiffCount(changesTotals.insertions)}
+                +{formatDiffTotal(changesTotals.insertions)}
               </span>
               <span
                 className={
@@ -1707,7 +1709,7 @@ function CheckoutGitActionsControl({
                     : "text-muted-foreground"
                 }
               >
-                -{formatDiffCount(changesTotals.deletions)}
+                -{formatDiffTotal(changesTotals.deletions)}
               </span>
             </span>
           </span>
