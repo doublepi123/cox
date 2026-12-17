@@ -5759,6 +5759,74 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "restart-continuation-without-goal";
+        const nativeThreadId = `native-${scenario}`;
+        const prompt =
+          "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running.";
+        const starts: Array<unknown> = [];
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: `${scenario}-turn`,
+          prompt,
+        });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 5),
+              {
+                type: "expect_outbound",
+                frame: { id: 3, method: "thread/goal/get", params: { threadId: nativeThreadId } },
+              },
+              { type: "emit_inbound", frame: { id: 3, result: { goal: null } } },
+              ...preamble.slice(5).map((entry) => withReplayRequestId(entry, 4)),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: `${scenario}-turn`, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "turn/start") starts.push(params);
+            }),
+        );
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(scenario),
+            text: prompt,
+          }),
+          restartContinuationOfRunId: RunId.make("run-before-restart"),
+        });
+        yield* harness.awaitTerminal(1);
+        const input = (starts[0] as { readonly input?: ReadonlyArray<{ readonly text?: string }> })
+          ?.input;
+        assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     "recover",
     "completion-only",
@@ -14475,7 +14543,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ? "What is the status?"
           : active
             ? `${restartText}\n\nThis thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${objective}`
-            : undefined;
+            : restartText;
         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId,
           codexInput: text === undefined ? [] : [{ type: "text", text }],
@@ -14697,9 +14765,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const text =
           pauseFails === "turn" || reloads
             ? "What is the status?"
-            : ends || unsupported || pauseFails !== undefined
-              ? undefined
-              : goalMessage;
+            : ends || unsupported
+              ? restartText
+              : pauseFails !== undefined
+                ? undefined
+                : goalMessage;
         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId,
           codexInput: text === undefined ? [] : [{ type: "text", text }],
