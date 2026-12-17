@@ -5325,4 +5325,9 @@ export const zh = {
   Lint: "代码检查",
   Debug: "调试",
   "Choose model": "选择模型",
+  "Sort pull requests": "对拉取请求排序",
+  "Merge readiness": "合并就绪度",
+  "Blocked on me": "等我处理",
+  "Recently updated": "最近更新",
+  Number: "编号",
 } as const;

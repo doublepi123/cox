@@ -14,15 +14,22 @@ import {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  LINKED_PULL_REQUEST_SORTS,
+  type LinkedPullRequestSort,
   type PullRequestListLine,
+  type PullRequestRankStatus,
   pullRequestListLines,
   resolveThreadPullRequestChains,
+  sortPullRequestListLines,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import * as Schema from "effect/Schema";
 import {
+  ArrowDownUpIcon,
   ArrowUpRightIcon,
   EyeIcon,
   EyeOffIcon,
+  HashIcon,
   LinkIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -35,6 +42,7 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -54,6 +62,9 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
+import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
+import type { PullRequestFilterOption } from "./PullRequestListFilters";
+import { SORT_OPTIONS } from "./pullRequestListOptions";
 import {
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
@@ -78,6 +89,16 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
   stack: "Found in the stack",
   "stack-dismissed": "Dismissed",
 };
+
+const SORT_STORAGE_KEY = "cox.linkedPullRequestsSort";
+const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
+const [readySort, blockedSort, updatedSort] = SORT_OPTIONS;
+const LINKED_SORT_OPTIONS = [
+  readySort,
+  blockedSort,
+  updatedSort,
+  { value: "number", label: "Number", Icon: HashIcon },
+] as const satisfies ReadonlyArray<PullRequestFilterOption<LinkedPullRequestSort>>;
 
 function ChecksGlyph({
   state,
@@ -378,8 +399,9 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
   return latest;
 }
 
-const lineKey = (line: PullRequestListLine) =>
-  `${line.link.host}/${line.link.repository}#${line.link.number}`;
+const linkKey = ({ host, repository, number }: PullRequestRef | ThreadPullRequestLink) =>
+  `${host}/${repository}#${number}`;
+const lineKey = (line: PullRequestListLine) => linkKey(line.link);
 
 const linkedOpenCountAtom = Atom.family((key: string) => {
   const [environmentId, entries] = JSON.parse(key) as [
@@ -393,6 +415,36 @@ const linkedOpenCountAtom = Atom.family((key: string) => {
           (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
           "open",
       ).length,
+  );
+});
+
+const linkedLiveStatusesAtom = Atom.family((key: string) => {
+  const [environmentId, references] = JSON.parse(key) as [
+    EnvironmentId,
+    ReadonlyArray<PullRequestRef>,
+  ];
+  return Atom.make((get) =>
+    JSON.stringify(
+      Object.fromEntries(
+        references.flatMap((reference) => {
+          const live = get(sharedPullRequestSummaryAtom(environmentId, reference, true));
+          return live === null
+            ? []
+            : [
+                [
+                  linkKey(reference),
+                  {
+                    state: live.state,
+                    mergeability: live.mergeability,
+                    reviewDecision: live.reviewDecision,
+                    checksState: live.checksState,
+                    isDraft: live.isDraft,
+                  },
+                ],
+              ];
+        }),
+      ),
+    ),
   );
 });
 
@@ -413,10 +465,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const { t } = useTranslation();
   const thread = useQuietThreadShell(threadRef);
   const projects = useProjects();
-  // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
+  const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(rawLinks));
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const modifiers = useShortcutModifierState(true);
@@ -440,6 +491,26 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           ),
     ]),
   );
+  const liveStatusesJson = useAtomValue(
+    linkedLiveStatusesAtom(
+      JSON.stringify([
+        threadRef.environmentId,
+        sort === "blocked" || sort === "ready"
+          ? links.flatMap((link) => references.get(link) ?? [])
+          : [],
+      ]),
+    ),
+  );
+  const liveStatuses = JSON.parse(liveStatusesJson) as Record<
+    string,
+    PullRequestRankStatus | undefined
+  >;
+  // Derive lines with no hook in between to preserve compiler caching and avoid LegendList renders.
+  const chains = resolveThreadPullRequestChains(rawLinks);
+  const lines = sortPullRequestListLines(pullRequestListLines(chains), sort, (link) => {
+    const live = liveStatuses[linkKey(link)];
+    return live ? { ...link.snapshot, ...live } : link.snapshot;
+  });
   const openCount = useAtomValue(
     linkedOpenCountAtom(
       JSON.stringify([
@@ -475,6 +546,21 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = { speedMode, references, supportsWatch, thread };
 
+  const sortMenu =
+    chains.length > 1 ? (
+      <PullRequestCompactFilterMenu
+        label={t("Sort pull requests")}
+        triggerIcon={<ArrowDownUpIcon aria-hidden className="size-3.5" />}
+        triggerLabel={t("Sort")}
+        outlined
+        small
+        value={sort}
+        options={LINKED_SORT_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
+        onChange={setSort}
+        className="shrink-0"
+      />
+    ) : null;
+
   if (linkCount === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -495,6 +581,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   return (
     <PullRequestSpeedModeContext value={speedMode}>
       <div className="flex h-full min-h-0 flex-col">
+        {sortMenu === null ? null : (
+          <div className="flex min-w-0 items-center justify-end px-1.5 pt-1.5">{sortMenu}</div>
+        )}
         {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
         <LegendList<PullRequestListLine>

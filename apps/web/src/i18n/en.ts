@@ -5530,4 +5530,9 @@ export const en = {
   Lint: "Lint",
   Debug: "Debug",
   "Choose model": "Choose model",
+  "Sort pull requests": "Sort pull requests",
+  "Merge readiness": "Merge readiness",
+  "Blocked on me": "Blocked on me",
+  "Recently updated": "Recently updated",
+  Number: "Number",
 } as const;

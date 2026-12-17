@@ -8,13 +8,17 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
+  LINKED_PULL_REQUEST_SORTS,
+  type LinkedPullRequestSort,
   applyThreadPullRequestLinkUpdate,
   legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
   pullRequestListLines,
+  pullRequestMergeReadinessTier,
   selectInlineLinkedPullRequests,
+  sortPullRequestListLines,
   truncateEnd,
   resolveThreadCurrentPullRequest,
   threadPullRequestSearchTerms,
@@ -863,5 +867,56 @@ describe("linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, and truncateEnd
     expect(truncateEnd("abc👩‍👩‍👧‍👦xyz", 7)).toBe("abc…");
     expect(truncateEnd("abc🇺🇸def", 6)).toBe("abc…");
     expect(truncateEnd("cafe\u0301 test", 5)).toBe("caf…");
+  });
+});
+
+describe("sortPullRequestListLines", () => {
+  const lines = () =>
+    pullRequestListLines(
+      resolveThreadPullRequestChains([
+        link(3, { snapshot: snapshot({ mergeability: "conflicting" }) }),
+        link(1, {
+          snapshot: snapshot({ checksState: "passing", reviewDecision: "approved" }),
+        }),
+        link(2, { snapshot: snapshot({ checksState: "failing" }) }),
+      ]),
+    );
+
+  it("keeps the updated order and sorts by readiness, blockers or number", () => {
+    const numbers = (sort: LinkedPullRequestSort) =>
+      sortPullRequestListLines(lines(), sort).map((line) => line.link.number);
+    const updated = numbers("updated");
+    expect(updated).toEqual(lines().map((line) => line.link.number));
+    expect(numbers("ready")).toEqual([1, 2, 3]);
+    expect(numbers("blocked")).toEqual([3, 2, 1]);
+    expect(numbers("number")).toEqual([1, 2, 3]);
+  });
+
+  it("ranks by live status when one is supplied", () => {
+    const sorted = sortPullRequestListLines(lines(), "ready", (entry) =>
+      entry.number === 3
+        ? {
+            state: "open",
+            mergeability: "mergeable",
+            reviewDecision: "approved",
+            checksState: "passing",
+            isDraft: false,
+          }
+        : entry.snapshot,
+    );
+    expect(
+      sorted
+        .map((line) => line.link.number)
+        .slice(0, 2)
+        .sort(),
+    ).toEqual([1, 3]);
+    expect(sorted.at(-1)?.link.number).toBe(2);
+  });
+
+  it("exposes the merge readiness tier", () => {
+    expect(
+      pullRequestMergeReadinessTier({ state: "open", mergeability: "conflicting", isDraft: false }),
+    ).toBe(4);
+    expect(LINKED_PULL_REQUEST_SORTS).toEqual(["ready", "blocked", "updated", "number"]);
   });
 });
