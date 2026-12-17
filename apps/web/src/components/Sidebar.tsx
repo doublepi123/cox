@@ -250,6 +250,7 @@ import {
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -1733,6 +1734,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     navigateToThread(threadRef);
+    if (routeThreadKey !== threadKey) return;
+    const doc = event.currentTarget.ownerDocument;
+    restoreFocusOnThreadReenter(threadRef, doc);
+    if (renamingThreadKey === threadKey) return;
+    // Focus left the row, so its own F2 rename cannot see the key; honour F2 as the next key.
+    const disarm = () => {
+      doc.removeEventListener("keydown", onNextKey, true);
+      doc.removeEventListener("pointerdown", disarm, true);
+    };
+    const onNextKey = (keyEvent: KeyboardEvent) => {
+      disarm();
+      const thread = threadByKeyRef.current.get(threadKey);
+      if (keyEvent.key !== "F2" || keyEvent.defaultPrevented || !thread) return;
+      // Focus may be back in a terminal, which must not also send F2 to its program.
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      startThreadRename(threadRef, thread.title);
+    };
+    doc.addEventListener("keydown", onNextKey, true);
+    doc.addEventListener("pointerdown", disarm, true);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
   // Snapshot navigation before partition mutation; background parks use a null plan.

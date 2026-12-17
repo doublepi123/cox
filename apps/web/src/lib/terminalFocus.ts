@@ -45,6 +45,11 @@ let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | 
 // layout phase, before ChatView's thread-enter effect runs.
 let enteredThreadKey: string | null = null;
 let navigationRequestThreadKey: string | null = null;
+const reentryTargets = new Set<{
+  readonly threadKey: string;
+  readonly doc: Document;
+  readonly restore: () => void;
+}>();
 
 function isPending(threadKey: string, terminalId: string): boolean {
   return pendingFocus?.threadKey === threadKey && pendingFocus.terminalId === terminalId;
@@ -127,22 +132,53 @@ export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId
  * navigating handler already asked for a terminal there. Returns the leave
  * cleanup for ChatView's effect.
  */
-export function focusTerminalOnThreadEnter(threadRef: ScopedThreadRef): () => void {
+export function focusTerminalOnThreadEnter(
+  threadRef: ScopedThreadRef,
+  reentry?: { readonly doc: Document; readonly focusComposer: () => void },
+): () => void {
   const threadKey = scopedThreadKey(threadRef);
   const requestedByHandler = navigationRequestThreadKey === threadKey;
   navigationRequestThreadKey = null;
   enteredThreadKey = threadKey;
-  if (!requestedByHandler) {
+  const drawerTerminal = () => {
     const { terminalOpen, activeTerminalId } = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
-    if (terminalOpen && activeTerminalId) focusTerminal(threadRef, activeTerminalId);
+    return terminalOpen && activeTerminalId ? activeTerminalId : null;
+  };
+  if (!requestedByHandler) {
+    const terminalId = drawerTerminal();
+    if (terminalId) focusTerminal(threadRef, terminalId);
   }
+  const target = reentry && {
+    threadKey,
+    doc: reentry.doc,
+    restore: () => {
+      const terminalId = drawerTerminal();
+      if (terminalId) focusTerminal(threadRef, terminalId);
+      else reentry.focusComposer();
+    },
+  };
+  if (target) reentryTargets.add(target);
   return () => {
+    if (target) reentryTargets.delete(target);
     // A handler navigating elsewhere marks its target before this cleanup runs.
     if (enteredThreadKey === threadKey) enteredThreadKey = null;
   };
+}
+
+/**
+ * Navigating to the thread a window already shows changes no route state, so
+ * thread entry never reruns; this restores its focus as entry would have.
+ */
+export function restoreFocusOnThreadReenter(threadRef: ScopedThreadRef, doc: Document): void {
+  const threadKey = scopedThreadKey(threadRef);
+  for (const target of reentryTargets) {
+    if (target.threadKey !== threadKey || target.doc !== doc) continue;
+    cancelTerminalFocus(threadRef);
+    target.restore();
+  }
 }
 
 function cancelTerminalFocus(threadRef: ScopedThreadRef): void {
