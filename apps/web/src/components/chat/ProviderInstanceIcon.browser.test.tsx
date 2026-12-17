@@ -161,3 +161,26 @@ it.each([
   const tab = screen.getByText("WA", { exact: true }).element();
   expect(Number.parseFloat(getComputedStyle(tab).fontSize)).toBe(fontSize);
 });
+
+it("sets a compact account tab beside the logo instead of over it", async () => {
+  await using screen = await render(
+    <span className="inline-flex">
+      <ProviderInstanceIcon
+        driverKind={ProviderDriverKind.make("codex")}
+        displayName="Work Account"
+        accentColor="#2563eb"
+        showBadge
+        size="compact"
+        className="h-4"
+        iconClassName="size-4"
+      />
+    </span>,
+    { router: false },
+  );
+  const tab = screen.getByText("WA", { exact: true }).element();
+  const host = tab.parentElement!;
+  const logo = host.querySelector("svg")!.getBoundingClientRect();
+  const tabBounds = tab.getBoundingClientRect();
+  expect(logo.right - tabBounds.left).toBeLessThanOrEqual(4.5);
+  expect(host.getBoundingClientRect().right).toBeGreaterThanOrEqual(tabBounds.right - 0.5);
+});

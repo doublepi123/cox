@@ -122,7 +122,7 @@ export function ModelPickerProviderChips(props: {
               acpRegistryIconUrl={entry.acpRegistryIconUrl}
               showBadge={shouldShowInstanceBadge(entry, props.instanceEntries)}
               badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
-              className="size-4"
+              className="h-4"
               size="compact"
               iconClassName="size-4"
               indicatorBackground="var(--popover)"
