@@ -387,10 +387,11 @@ export function ProviderModelsSection({
           </span>
         </div>
         {driverKind !== "antigravity" && !isAdding ? (
-          <span className="inline-flex min-w-0 -me-2 ml-auto">
+          <span className="inline-flex min-w-0 max-w-full -me-2 ml-auto">
             <Button
               type="button"
-              size="xs"
+              size="xs-multiline"
+              shrink
               variant="ghost-muted"
               // The ghost padding would inset the label from the column edge the toggles align to.
               onClick={() => setIsAdding(true)}
