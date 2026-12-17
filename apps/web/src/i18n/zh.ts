@@ -5330,4 +5330,5 @@ export const zh = {
   "Blocked on me": "等我处理",
   "Recently updated": "最近更新",
   Number: "编号",
+  "Include {path}": "包含 {path}",
 } as const;

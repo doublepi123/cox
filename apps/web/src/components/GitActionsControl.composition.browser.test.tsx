@@ -200,9 +200,34 @@ it("opens the exact filename from the commit dialog", async () => {
   await using screen = await render(ui());
   await screen.getByRole("button", { name: "Git action options" }).click();
   await screen.getByRole("menuitem", { name: "Commit", exact: true }).click();
-  await screen.getByRole("button", { name: "Edit", exact: true }).click();
   await screen.getByRole("button", { name: "Open report.txt:12 in editor" }).click();
   expect(commit.open).toHaveBeenCalledExactlyOnceWith("/repo/report.txt:12", { exactPath: true });
+});
+
+it("toggles a file's checkbox from its filename while editing the commit files", async () => {
+  const ui = publishHarness();
+  commit.open.mockClear();
+  commit.status = {
+    ...commit.status!,
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      rootPath: "/repo",
+      files: [{ path: "notes.md", insertions: 2, deletions: 1 }],
+      insertions: 2,
+      deletions: 1,
+    },
+  };
+  await using screen = await render(ui());
+  await screen.getByRole("button", { name: "Git action options" }).click();
+  await screen.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await screen.getByRole("button", { name: "Edit", exact: true }).click();
+  const checkbox = screen.getByRole("checkbox", { name: "Include notes.md" });
+  await expect.element(checkbox).toBeChecked();
+  await screen.getByRole("button", { name: "Include notes.md" }).click();
+  await expect.element(checkbox).not.toBeChecked();
+  await screen.getByRole("button", { name: "Include notes.md" }).click();
+  await expect.element(checkbox).toBeChecked();
+  expect(commit.open).not.toHaveBeenCalled();
 });
 
 it("binds a confirmed push to the branch shown in the dialog", async () => {

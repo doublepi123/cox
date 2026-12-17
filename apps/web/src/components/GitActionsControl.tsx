@@ -1832,6 +1832,17 @@ function CheckoutGitActionsControl({
                         <div className="space-y-1 p-1">
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
+                            const toggleExcluded = () => {
+                              setExcludedFiles((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(file.path)) {
+                                  next.delete(file.path);
+                                } else {
+                                  next.add(file.path);
+                                }
+                                return next;
+                              });
+                            };
                             return (
                               <div
                                 key={file.path}
@@ -1839,25 +1850,23 @@ function CheckoutGitActionsControl({
                               >
                                 {isEditingFiles && (
                                   <Checkbox
-                                    checked={!excludedFiles.has(file.path)}
-                                    onCheckedChange={() => {
-                                      setExcludedFiles((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(file.path)) {
-                                          next.delete(file.path);
-                                        } else {
-                                          next.add(file.path);
-                                        }
-                                        return next;
-                                      });
-                                    }}
+                                    aria-label={t("Include {path}", { path: file.path })}
+                                    checked={!isExcluded}
+                                    onCheckedChange={toggleExcluded}
                                   />
                                 )}
                                 <button
                                   type="button"
                                   className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
-                                  disabled={!canOperateThread || workingTreeRoot === null}
-                                  aria-label={t("Open {path} in editor", { path: file.path })}
+                                  disabled={
+                                    !isEditingFiles &&
+                                    (!canOperateThread || workingTreeRoot === null)
+                                  }
+                                  aria-label={
+                                    isEditingFiles
+                                      ? t("Include {path}", { path: file.path })
+                                      : t("Open {path} in editor", { path: file.path })
+                                  }
                                   aria-description={
                                     isExcluded
                                       ? undefined
@@ -1866,7 +1875,11 @@ function CheckoutGitActionsControl({
                                           deletions: file.deletions,
                                         })
                                   }
-                                  onClick={() => openChangedFileInEditor(file.path)}
+                                  onClick={() =>
+                                    isEditingFiles
+                                      ? toggleExcluded()
+                                      : openChangedFileInEditor(file.path)
+                                  }
                                 >
                                   <StartTruncatedPath
                                     path={file.path}
