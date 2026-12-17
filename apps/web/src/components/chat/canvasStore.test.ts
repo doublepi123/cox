@@ -213,6 +213,19 @@ describe("chat canvas model", () => {
     expect(store.getState().measurements.narrowestWidth).toBe(900);
     expect(store.getState()).not.toBe(measured);
   });
+  it("updates only the composer height when the composer alone resizes", () => {
+    const store = createChatCanvasStore();
+    store.getState().setMeasurements(measurements(1400), false);
+    const before = store.getState();
+    store.getState().setComposerHeight(before.measurements.composerHeight, false);
+    expect(store.getState()).toBe(before);
+    store.getState().setComposerHeight(before.measurements.composerHeight + 40, false);
+    expect(store.getState().measurements).toEqual({
+      ...before.measurements,
+      composerHeight: before.measurements.composerHeight + 40,
+    });
+    expect(selectCanvasMeasurements(store.getState(), false)).toBe(store.getState().measurements);
+  });
   it("lays out with the width last measured for the right panel's state", () => {
     const store = createChatCanvasStore();
     store.getState().setMeasurements(measurements(1400), false);

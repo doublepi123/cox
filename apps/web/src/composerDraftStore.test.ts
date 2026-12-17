@@ -96,6 +96,9 @@ import {
   type ComposerImageAttachment,
   composerFileNeedsReattach,
   partializeComposerDraftStoreState,
+  composerDraftHasUserContent,
+  resolveComposerDraftKey,
+  unsentDraftThreadKeys,
   queuedRunEditDraftId,
   useComposerDraftStore,
   DraftId,
@@ -404,6 +407,32 @@ describe("composerDraftStore unsent draft marker", () => {
 
   beforeEach(() => {
     resetComposerDraftStore();
+  });
+
+  it("marks threads whose draft, or first matching draft session, has content", () => {
+    const store = useComposerDraftStore.getState();
+    const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-unsent"));
+    const directRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const sessionThreadId = ThreadId.make("thread-unsent-session");
+    const sessionRef = scopeThreadRef(TEST_ENVIRONMENT_ID, sessionThreadId);
+    const emptyRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-unsent-empty"));
+    store.setPrompt(directRef, "typed");
+    store.setProjectDraftThreadId(projectRef, DraftId.make("draft-unsent"), {
+      threadId: sessionThreadId,
+    });
+    store.setPrompt(DraftId.make("draft-unsent"), "  queued words ");
+    store.setPrompt(emptyRef, " \n\t");
+    const state = useComposerDraftStore.getState();
+    const keys = unsentDraftThreadKeys(state);
+    for (const ref of [directRef, sessionRef, emptyRef]) {
+      const key = resolveComposerDraftKey(state, ref);
+      expect(keys.has(threadKeyFor(ref.threadId, TEST_ENVIRONMENT_ID))).toBe(
+        composerDraftHasUserContent(key === null ? null : state.draftsByThreadKey[key]),
+      );
+    }
+    expect(keys.has(threadKeyFor(threadId, TEST_ENVIRONMENT_ID))).toBe(true);
+    expect(keys.has(threadKeyFor(sessionThreadId, TEST_ENVIRONMENT_ID))).toBe(true);
+    expect(keys.has(threadKeyFor(emptyRef.threadId, TEST_ENVIRONMENT_ID))).toBe(false);
   });
 
   // regression: #11338 rewind locks are session-only and must not survive a reload

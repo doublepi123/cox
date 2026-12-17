@@ -547,14 +547,13 @@ export interface ComposerThreadDraftState {
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
-export function composerDraftHasUserContent(
+export function composerDraftHasNonPromptContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -564,6 +563,15 @@ export function composerDraftHasUserContent(
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0
   );
+}
+
+export function composerDraftHasUserContent(
+  draft: ComposerThreadDraftState | null | undefined,
+): boolean {
+  if (!draft) {
+    return false;
+  }
+  return /\S/.test(draft.prompt) || composerDraftHasNonPromptContent(draft);
 }
 export interface DraftSessionState {
   threadId: ThreadId;
@@ -4804,12 +4812,61 @@ export function useComposerThreadDraft(threadRef: ComposerThreadTarget): Compose
     return getComposerDraftState(state, threadRef) ?? EMPTY_THREAD_DRAFT;
   });
 }
+export function unsentDraftThreadKeys(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+): ReadonlySet<string> {
+  let keys: Set<string> | undefined;
+  const drafts = state.draftsByThreadKey;
+  for (const key in drafts) {
+    if (!Object.hasOwn(drafts, key) || !composerDraftHasUserContent(drafts[key])) continue;
+    keys ??= new Set();
+    keys.add(key);
+  }
+  const resolvedTargets = new Set<string>();
+  for (const [draftId, session] of Object.entries(state.draftThreadsByThreadKey)) {
+    const targetKey = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
+    if (drafts[targetKey] || resolvedTargets.has(targetKey)) continue;
+    resolvedTargets.add(targetKey);
+    if (!composerDraftHasUserContent(drafts[draftId])) continue;
+    keys ??= new Set();
+    keys.add(targetKey);
+  }
+  return keys ?? EMPTY_UNSENT_DRAFT_KEYS;
+}
+
+const EMPTY_UNSENT_DRAFT_KEYS: ReadonlySet<string> = new Set();
+
+function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+// Sidebar thread rows only wake when a draft flips between empty and non-empty,
+// not on every keystroke in a composer that already has content.
+const useUnsentDraftKeysStore = create<{ readonly keys: ReadonlySet<string> }>(() => ({
+  keys: unsentDraftThreadKeys(useComposerDraftStore.getState()),
+}));
+
+useComposerDraftStore.subscribe((next, previous) => {
+  if (
+    next.draftsByThreadKey === previous.draftsByThreadKey &&
+    next.draftThreadsByThreadKey === previous.draftThreadsByThreadKey
+  ) {
+    return;
+  }
+  const nextKeys = unsentDraftThreadKeys(next);
+  if (!sameStringSet(useUnsentDraftKeysStore.getState().keys, nextKeys)) {
+    useUnsentDraftKeysStore.setState({ keys: nextKeys });
+  }
+});
+
 export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): boolean {
-  return useComposerDraftStore((state) =>
-    threadRef === null
-      ? false
-      : composerDraftHasUserContent(getComposerDraftState(state, threadRef)),
-  );
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  return useUnsentDraftKeysStore((state) => (key === null ? false : state.keys.has(key)));
 }
 export function useComposerDraftModelState(
   threadRef: ComposerThreadTarget,

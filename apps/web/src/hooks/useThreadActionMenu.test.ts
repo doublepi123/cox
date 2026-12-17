@@ -65,7 +65,7 @@ vi.mock("../state/entities", () => ({
     latestRun: state.latestRun,
   }),
   readThreadStructure: () => state.structure,
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  readProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../components/ThreadProjectMoveDialog", () => ({
