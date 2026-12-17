@@ -6457,6 +6457,58 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect.each([
+    {
+      name: "keeps stderr beside stdout for a command",
+      toolCallId: "codex-shell-streams",
+      fields: {
+        title: "Run npm test",
+        kind: "execute",
+        rawInput: { command: "npm test" },
+        rawOutput: {
+          stdout: "compiled 3 files\n",
+          stderr: "error TS2304: Cannot find name 'x'\n",
+          aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+          exit_code: 2,
+        },
+      },
+      expected: {
+        type: "command_execution",
+        input: "npm test",
+        output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+      },
+    },
+  ] as const)("$name", ({ toolCallId, fields, expected }) =>
+    Effect.gen(function* () {
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
+        watchdog: false,
+      });
+      yield* harness.startTurn(1);
+      const item = yield* harness.runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.endsWith(toolCallId) === true &&
+            event.turnItem.status !== "running",
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* harness.emitUpdate({
+        sessionId: "mock-session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "completed",
+          ...fields,
+        } as EffectAcpSchema.SessionNotification["update"],
+      });
+      const event = Option.getOrThrow(yield* Fiber.join(item));
+      assert.deepInclude(event.type === "turn_item.updated" ? event.turnItem : {}, expected);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect("does not time out ACP providers that did not opt in", () =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
