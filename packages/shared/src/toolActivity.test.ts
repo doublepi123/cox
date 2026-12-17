@@ -1,8 +1,35 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyToolActivity, dynamicToolSurface, mergeToolActivityData } from "./toolActivity.ts";
+import {
+  classifyToolActivity,
+  commandNotificationLabel,
+  dynamicToolSurface,
+  mergeToolActivityData,
+  truncatedCommandNotificationPrefix,
+} from "./toolActivity.ts";
 
 describe("toolActivity", () => {
+  it("splits a command notification into its command label and status suffix", () => {
+    const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
+    expect(commandNotificationLabel(command('Command "pnpm test" failed (exit 1)'))).toEqual({
+      label: 'Command "pnpm test',
+      command: "pnpm test",
+      suffix: '" failed (exit 1)',
+    });
+    expect(commandNotificationLabel(command("Task finished"))).toBeUndefined();
+    expect(
+      commandNotificationLabel({
+        source: { kind: "task" } as never,
+        summary: 'Command "a" finished',
+      }),
+    ).toBeUndefined();
+    expect(truncatedCommandNotificationPrefix(command('Command "pnpm te…" finished'))).toBe(
+      "pnpm te",
+    );
+    expect(
+      truncatedCommandNotificationPrefix(command('Command "pnpm test" finished')),
+    ).toBeUndefined();
+  });
   it("classifies from kind and toolName without sniffing titles", () => {
     expect(classifyToolActivity({ data: { kind: "read" } })).toBe("read");
     expect(classifyToolActivity({ data: { toolName: "Grep" } })).toBe("search");

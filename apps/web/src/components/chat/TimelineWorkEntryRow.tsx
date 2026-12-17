@@ -31,7 +31,7 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
+import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -487,6 +487,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : t("Thought")
       : (taskListLabel ??
         (questionHeading || displayLabel || workEntryDisplayLabel(workEntry, workspaceRoot)));
+  const commandNotice =
+    failureItem?.type === "notification" && failureItem.summary === previewText
+      ? commandNotificationLabel(failureItem)
+      : undefined;
   const payload = workEntry.structuredPayload;
   const questions = userInputRequestQuestions(workEntry.structuredPayload);
   const answerPreview = workEntry.questionAnswer
@@ -645,7 +649,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
-              className={cn(answerPreview ? "min-w-0" : "min-w-0 flex-1", "truncate", headingClass)}
+              className={cn(
+                answerPreview ? "min-w-0" : "min-w-0 flex-1",
+                commandNotice ? "flex" : "truncate",
+                headingClass,
+              )}
             >
               {isReasoning && !expanded ? (
                 <ChatMarkdown
@@ -659,6 +667,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                       : THOUGHT_PREVIEW_MARKDOWN
                   }
                 />
+              ) : commandNotice ? (
+                <>
+                  <span className="truncate">{commandNotice.label}</span>
+                  <span className="shrink-0">{commandNotice.suffix}</span>
+                </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked />
               ) : (

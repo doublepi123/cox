@@ -600,6 +600,31 @@ describe("MessagesTimeline work rows", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it("keeps a long command notification's status visible past its truncated command", async () => {
+    setup();
+    const summary = `Command "${"pnpm --filter @t3tools/web exec vp test run ".repeat(6)}" failed (exit 1)`;
+    await using screen = await renderTimeline([
+      work("command-notice", {
+        label: summary,
+        tone: "info",
+        itemType: "notification",
+        projectedItem: v2Item("notification", {
+          id: "command-notice",
+          source: { kind: "command" },
+          outcome: "failed",
+          summary,
+        }),
+      }),
+    ]);
+    await vi.waitFor(() => {
+      const suffix = Array.from(screen.container.querySelectorAll("span")).find(
+        (span) => span.textContent === '" failed (exit 1)',
+      );
+      expect(suffix).toBeDefined();
+      expect(suffix!.className).toContain("shrink-0");
+    });
+  });
+
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {

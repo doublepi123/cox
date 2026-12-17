@@ -3244,6 +3244,76 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
   });
+  it("groups a command completion reported during the active turn with its tool calls", () => {
+    const runId = RunId.make("turn-notice");
+    const at = (second: number) => `2026-01-01T00:01:${String(second).padStart(2, "0")}Z`;
+    const user: TimelineEntry = {
+      id: "user",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user"),
+        role: "user",
+        text: "Run the checks",
+        runId: null,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+      },
+    };
+    const command = (
+      id: string,
+      second: number,
+      status: "completed" | "inProgress",
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: status,
+      },
+    });
+    const notice = (outcome: "completed" | "failed"): TimelineEntry => ({
+      id: `notice-${outcome}`,
+      kind: "work",
+      createdAt: at(3),
+      entry: {
+        id: `notice-${outcome}`,
+        createdAt: at(3),
+        runId,
+        label: 'Command "pnpm test" finished',
+        tone: "info",
+        itemType: "notification",
+        structuredPayload: {
+          id: `notice-${outcome}`,
+          type: "notification",
+          runId,
+          source: { kind: "command" },
+          outcome,
+          summary: 'Command "pnpm test" finished',
+        } as never,
+      },
+    });
+    const rows = (entries: ReadonlyArray<TimelineEntry>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        expandedRunIds: new Set([runId]),
+        isWorking: true,
+        latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => row.id);
+    const before = command("before", 2, "completed");
+    const after = command("after", 4, "inProgress");
+    expect(rows([user, before, notice("completed"), after])).not.toContain("notice-completed");
+    expect(rows([user, before, notice("failed"), after])).toContain("notice-failed");
+  });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;
