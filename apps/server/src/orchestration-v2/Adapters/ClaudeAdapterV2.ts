@@ -10,6 +10,7 @@ import { repeatsAttachmentPrompt } from "@t3tools/provider-core/server/promptSug
 import { isReasoningPlaceholder } from "@t3tools/shared/orchestrationV2Timeline";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
+  commandDescription,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -7368,6 +7369,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...itemBase,
                   type: "command_execution",
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput),
+                  ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
                 }
               : itemType === "file_change"

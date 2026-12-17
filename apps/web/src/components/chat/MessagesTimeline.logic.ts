@@ -27,12 +27,14 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
+import { translateCurrent } from "../../i18n";
 import {
   commandDisplayText,
   commandProgramName,
 } from "@t3tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  workEntryCommandDescription,
   genericCommandStatusLabel,
   isCommandCompletion,
   liveActivityToolStatus,
@@ -154,6 +156,17 @@ function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefin
   );
 }
 
+function commandDescriptionLabel(entry: WorkLogEntry) {
+  const description = workEntryCommandDescription(entry);
+  if (!description) return undefined;
+  const { label, status } = description;
+  if (status === "declined") return translateCurrent("Declined · {label}", { label });
+  if (status === "stopped") return translateCurrent("Stopped · {label}", { label });
+  if (status === "running") return translateCurrent("Running · {label}", { label });
+  if (status === "failed") return translateCurrent("Failed · {label}", { label });
+  return label;
+}
+
 export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string | undefined) {
   if (entry.itemType === "system_notice") return entry.label;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
@@ -162,6 +175,10 @@ export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined);
   if (toolPresentation) return toolPresentation.displayName;
+  if (entry.itemType === "command_execution") {
+    const label = commandDescriptionLabel(entry);
+    if (label) return label;
+  }
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -264,6 +281,8 @@ export function liveWorkEntryLabel(
     toolLifecycleStatus: status,
   });
   if (toolPresentation) return toolPresentation.displayName;
+  const description = commandDescriptionLabel({ ...entry, toolLifecycleStatus: status });
+  if (description) return description;
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);

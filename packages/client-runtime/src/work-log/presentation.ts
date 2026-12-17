@@ -234,6 +234,25 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
   return "completed";
 }
 
+export interface WorkEntryCommandDescription {
+  readonly label: string;
+  readonly status: "declined" | "stopped" | "running" | "failed" | null;
+}
+
+export function workEntryCommandDescription(
+  entry: WorkLogPresentationEntry,
+): WorkEntryCommandDescription | undefined {
+  const item = entry.structuredPayload;
+  if (item?.type !== "command_execution") return undefined;
+  const label = item.description?.trim();
+  if (!label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined" || status === "stopped") return { label, status };
+  if (status === "inProgress") return { label, status: "running" };
+  if (workEntryDisplayIndicatesToolFailure(entry)) return { label, status: "failed" };
+  return { label, status: null };
+}
+
 export function genericCommandStatusLabel(status: ReturnType<typeof liveActivityToolStatus>) {
   return status === "inProgress"
     ? "Running command"

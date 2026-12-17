@@ -35,6 +35,7 @@ import {
   resolveAssistantMessageCopyState,
   resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
+  liveWorkEntryLabel,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
@@ -277,6 +278,50 @@ describe("deriveMessagesTimelineRows", () => {
       expect(live[0]).toMatchObject({ entry: { id: entries.at(-1)!.id } });
     }
     expect(first.kind === "work" && first.entry.toolLifecycleStatus).toBe("inProgress");
+  });
+
+  it("labels a command with the provider's description", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
+    const commandEntry = (
+      status: OrchestrationV2TurnItem["status"] | "declined",
+      description?: string,
+    ) => {
+      const item = {
+        ...source.item,
+        type: "command_execution",
+        status: status === "declined" ? "cancelled" : status,
+        ...(status === "declined" ? { toolNonExecutionKind: "declined" } : {}),
+        title: null,
+        input: "git status --short",
+        ...(description === undefined ? {} : { description }),
+      } as OrchestrationV2TurnItem;
+      const entry = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [{ ...source, item }],
+        optimisticMessages: [],
+      }).find((row) => row.kind === "work");
+      if (entry?.kind !== "work") throw new Error("Expected work entry");
+      return entry.entry;
+    };
+    expect(workEntryDisplayLabel(commandEntry("completed", "Show changed files"), undefined)).toBe(
+      "Show changed files",
+    );
+    expect(workEntryDisplayLabel(commandEntry("failed", "Show changed files"), undefined)).toBe(
+      "Failed · Show changed files",
+    );
+    expect(workEntryDisplayLabel(commandEntry("declined", "Show changed files"), undefined)).toBe(
+      "Declined · Show changed files",
+    );
+    expect(liveWorkEntryLabel(commandEntry("running", "Show changed files"), undefined, true)).toBe(
+      "Running · Show changed files",
+    );
+    expect(workEntryDisplayLabel(commandEntry("cancelled", "Show changed files"), undefined)).toBe(
+      "Stopped · Show changed files",
+    );
+    expect(workEntryDisplayLabel(commandEntry("completed", "  "), undefined)).toBe(
+      "git status --short",
+    );
+    expect(liveWorkEntryLabel(commandEntry("running"), undefined, true)).toBe("Running git");
   });
 
   it("recovers the failed Sky call stored as a generic js integration", () => {

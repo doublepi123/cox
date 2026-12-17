@@ -5510,4 +5510,8 @@ export const en = {
   "Send again once its chip resolves.": "Send again once its chip resolves.",
   "Couldn't insert skill instructions. Choose a complete, readable local skill file.":
     "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "Declined · {label}": "Declined · {label}",
+  "Stopped · {label}": "Stopped · {label}",
+  "Running · {label}": "Running · {label}",
+  "Failed · {label}": "Failed · {label}",
 } as const;

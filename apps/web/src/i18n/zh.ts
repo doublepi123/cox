@@ -5305,4 +5305,8 @@ export const zh = {
   "Send again once its chip resolves.": "等其标签加载完成后再发送。",
   "Couldn't insert skill instructions. Choose a complete, readable local skill file.":
     "无法插入技能说明。请选择完整且可读取的本地技能文件。",
+  "Declined · {label}": "已拒绝 · {label}",
+  "Stopped · {label}": "已停止 · {label}",
+  "Running · {label}": "正在运行 · {label}",
+  "Failed · {label}": "失败 · {label}",
 } as const;
