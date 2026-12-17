@@ -242,7 +242,10 @@ vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
   useDestinationThreadShells: (enabled) => (enabled ? destinationThreads : []),
-  useQuietThreadShell: (ref) => (ref?.threadId === destinationId ? destinationThreads[0]! : null),
+  useQuietThreadShellSelector: ((
+    ref: { readonly threadId: string } | null,
+    select: (shell: unknown) => unknown,
+  ) => select(ref?.threadId === destinationId ? destinationThreads[0]! : null)) as never,
 }));
 vi.mock(import("../../state/queries"), async (original) => ({
   ...(await original()),

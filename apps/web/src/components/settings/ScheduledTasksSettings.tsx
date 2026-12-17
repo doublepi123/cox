@@ -75,7 +75,12 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
+import {
+  useDestinationThreadShells,
+  useProjects,
+  useQuietThreadShellSelector,
+} from "../../state/entities";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -1043,6 +1048,9 @@ function ScheduledTaskRow({
   );
 }
 
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title.trim();
+
 function ScheduledTaskThreadLink({
   environmentId,
   threadId,
@@ -1052,7 +1060,7 @@ function ScheduledTaskThreadLink({
 }) {
   const { t } = useTranslation();
   const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShell(ref)?.title.trim();
+  const title = useQuietThreadShellSelector(ref, selectShellTitle);
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -1381,14 +1389,17 @@ function ScheduledTaskDestination({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shell = useQuietThreadShell(ref);
+  const shellTitle = useQuietThreadShellSelector(ref, selectShellTitle);
   const family = useEnvironmentQuery(
-    ref !== null && shell === null ? threadFamilies.familyAtom(environmentId, ref.threadId) : null,
+    ref !== null && shellTitle === null
+      ? threadFamilies.familyAtom(environmentId, ref.threadId)
+      : null,
   );
-  const thread = shell ?? family.data?.threads.find((row) => row.id === threadId);
+  const threadTitle =
+    shellTitle ?? family.data?.threads.find((row) => row.id === threadId)?.title.trim();
   const currentLabel =
     ref !== null
-      ? thread?.title.trim() || t("Thread {id}", { id: ref.threadId })
+      ? threadTitle || t("Thread {id}", { id: ref.threadId })
       : threadMode === "new_thread"
         ? t("New thread each run")
         : t("Started by the first run");
