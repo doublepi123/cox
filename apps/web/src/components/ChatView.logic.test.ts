@@ -28,6 +28,8 @@ import {
   deriveWorkspaceMutationId,
   resolveProactiveTurnDiffAction,
   resolveProactiveSubagentsOfferRevision,
+  collectUserMessageBlobPreviewUrls,
+  optimisticMessageAttachments,
 } from "./ChatView.logic";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import {
@@ -2034,5 +2036,41 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("optimistic video attachments", () => {
+  it("gives a sent video a blob preview that the send path tracks and revokes", () => {
+    const file = (name: string, mimeType: string) => ({
+      type: "file" as const,
+      id: name,
+      name,
+      mimeType,
+      sizeBytes: 3,
+      file: new File(["abc"], name, { type: mimeType }),
+    });
+    const [video, document] = optimisticMessageAttachments([
+      file("clip.mp4", "video/mp4"),
+      file("notes.txt", "text/plain"),
+    ]);
+    expect(video).toMatchObject({ previewUrl: expect.stringMatching(/^blob:/) });
+    expect(document).not.toHaveProperty("previewUrl");
+    const previewUrl = (video as { previewUrl: string }).previewUrl;
+    try {
+      expect(
+        collectUserMessageBlobPreviewUrls({
+          id: "message" as never,
+          role: "user",
+          text: "",
+          runId: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          streaming: false,
+          attachments: [video!, document!],
+        }),
+      ).toEqual([previewUrl]);
+    } finally {
+      URL.revokeObjectURL(previewUrl);
+    }
   });
 });
