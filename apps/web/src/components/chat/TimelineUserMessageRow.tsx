@@ -1,3 +1,4 @@
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -7,7 +8,6 @@ import {
   type EnvironmentId,
   type MessageId,
   type ScheduledTaskId,
-  type ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -1269,7 +1269,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   text: string;
   quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
@@ -1341,7 +1341,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
 const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);

@@ -998,7 +998,6 @@ describe("ChatMarkdown skill chips", () => {
           displayName: "Review",
           description: "Reviews the current branch.",
           path: "/skills/review/SKILL.md",
-          enabled: true,
         },
       ],
     });

@@ -16,6 +16,7 @@ import {
   isSkillReloadCommand,
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
+  resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProviderModelsForCwd,
@@ -241,6 +242,29 @@ describe("workspace provider snapshots", () => {
     ]);
     expect(models[0]!.capabilities.optionDescriptors).toHaveLength(1);
     expect(resolveProviderModelsForCwd(scoped, "/workspace/project-b")).toBe(models);
+  });
+
+  it("links sent messages by retained name until the folder's own scan answers", () => {
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
+    const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
+
+    // The name alone: another folder's file and description may not be this folder's.
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-b", retained)).toEqual(
+      [{ name: "land" }],
+    );
+    expect(resolveProviderSkillsForCwd(perFolder, "/workspace/project-b")).toEqual([]);
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-a", retained)).toBe(
+      provider.workspaceSnapshots[0]?.skills,
+    );
+    expect(resolveProviderMentionSkillsForCwd(provider, "/workspace/project-b", retained)).toBe(
+      provider.skills,
+    );
   });
 
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {

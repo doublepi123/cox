@@ -1,4 +1,5 @@
-import type { ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { CopyIcon, DownloadIcon, Share2Icon } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -35,7 +36,7 @@ export interface AnswerImageSource {
   readonly timestamp: string;
   readonly cwd: string | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
-  readonly skills?: ReadonlyArray<ServerProviderSkill> | undefined;
+  readonly skills?: ReadonlyArray<ProviderMentionSkill> | undefined;
 }
 
 type ImageState =

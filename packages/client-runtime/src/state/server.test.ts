@@ -58,6 +58,7 @@ import {
   makeEnvironmentServerWelcomeState,
   makeEnvironmentServerConfigState,
   mergeIncrementalDiagnosticsBuckets,
+  recordSkillMentions,
   resolveServerConfigValue,
   resolveServerWelcomeState,
 } from "./server.ts";
@@ -2093,4 +2094,36 @@ describe("derived server query triggers", () => {
       }),
     ),
   );
+});
+
+describe("recordSkillMentions", () => {
+  const instanceId = ProviderInstanceId.make("claude");
+  const scan = (checkedAt: string) => ({
+    cwd: "/workspace/project",
+    checkedAt,
+    slashCommands: [],
+    skills: [
+      { name: "land", path: "/home/me/.claude/skills/land/SKILL.md", scope: "user", enabled: true },
+      {
+        name: "local",
+        path: "/workspace/project/.claude/skills/local/SKILL.md",
+        scope: "user",
+        enabled: true,
+      },
+      {
+        name: "repo",
+        path: "/workspace/project/skills/repo/SKILL.md",
+        scope: "project",
+        enabled: true,
+      },
+    ],
+  });
+
+  it("keeps personal skill names from outside the folder and ignores older scans", () => {
+    const first = recordSkillMentions([], instanceId, scan("2026-01-01T00:02:00.000Z"));
+    expect(first).toEqual([
+      { instanceId, checkedAt: "2026-01-01T00:02:00.000Z", skills: [{ name: "land" }] },
+    ]);
+    expect(recordSkillMentions(first, instanceId, scan("2026-01-01T00:01:00.000Z"))).toBe(first);
+  });
 });
