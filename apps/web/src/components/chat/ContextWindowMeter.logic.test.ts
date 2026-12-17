@@ -5,6 +5,8 @@ import {
   hasAvailableCompactionProvider,
   hasDismissedResumeCompaction,
   resolveContextWindowModelDisplayName,
+  resumeCompactionAvailableAtMs,
+  shouldOfferResumeCompaction,
   shouldReserveContextWindowMeter,
   formatContextWindowCompactionMessage,
 } from "./ContextWindowMeter.logic";
@@ -169,5 +171,27 @@ describe("shouldReserveContextWindowMeter", () => {
         providerReportsContextWindow: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("resumeCompactionAvailableAtMs", () => {
+  const input = {
+    provider: "claudeAgent",
+    usedTokens: 500_000,
+    updatedAt: "2026-10-19T12:00:00.000Z",
+    promptCacheTtlMs: 300_000,
+  };
+
+  it("returns when the prompt cache expires, matching the offer cutoff", () => {
+    const availableAt = resumeCompactionAvailableAtMs(input);
+    expect(availableAt).toBe(Date.parse("2026-10-19T12:05:00.000Z"));
+    expect(shouldOfferResumeCompaction({ ...input, now: "2026-10-19T12:04:59.999Z" })).toBe(false);
+    expect(shouldOfferResumeCompaction({ ...input, now: "2026-10-19T12:05:00.000Z" })).toBe(true);
+  });
+
+  it("has no deadline for other providers, small contexts or a missing update time", () => {
+    expect(resumeCompactionAvailableAtMs({ ...input, provider: "codex" })).toBeNull();
+    expect(resumeCompactionAvailableAtMs({ ...input, usedTokens: 1_000 })).toBeNull();
+    expect(resumeCompactionAvailableAtMs({ ...input, updatedAt: null })).toBeNull();
   });
 });

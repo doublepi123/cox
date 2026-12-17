@@ -662,6 +662,7 @@ function ChatDiffPanel({
       >
         <div className="min-w-0 flex-1">Chat</div>
         <ChatRightPanel
+          threadRef={context.threadRef}
           sheet={false}
           maximized={maximized}
           workspaceLayoutElement={workspaceLayoutElement}
@@ -676,7 +677,6 @@ function ChatDiffPanel({
           environmentId={context.threadRef.environmentId}
           activeSurfaceId="diff"
           pendingSurfaceIds={new Set()}
-          previewSessions={{}}
           terminalLabelsById={new Map()}
           onActivate={() => {}}
           onCloseSurface={() => {}}

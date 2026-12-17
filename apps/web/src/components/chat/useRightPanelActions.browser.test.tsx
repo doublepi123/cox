@@ -4,7 +4,6 @@ import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
-import { readThreadPreviewState } from "../../previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useRightPanelActions } from "./useRightPanelActions";
 
@@ -15,7 +14,6 @@ function TogglePanel() {
     activeThreadRef: thread,
     activeProject: null,
     activeRightPanelSurface: null,
-    activePreviewState: readThreadPreviewState(thread),
     pullRequestPanelTarget: null,
     threadPanelPresentation: "inline",
     isServerThread: true,

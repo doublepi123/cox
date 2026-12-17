@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
-import { useNowAfter } from "./useDeadline";
+import { useNowAfter, useNowAfterDeadlines } from "./useDeadline";
 
 function Probe(props: { deadlineMs: number }) {
   const nowMs = useNowAfter(props.deadlineMs);
@@ -21,5 +21,27 @@ describe("useNowAfter", () => {
 
     await act(() => vi.advanceTimersByTime(2_000));
     await expect.element(screen.getByText("passed")).toBeInTheDocument();
+  });
+});
+
+function DeadlinesProbe(props: { deadlines: ReadonlyArray<number> }) {
+  const nowMs = useNowAfterDeadlines(props.deadlines);
+  return <output>{`now:${nowMs}`}</output>;
+}
+
+describe("useNowAfterDeadlines", () => {
+  it("re-reads the clock only as each pending deadline passes", async () => {
+    using _timers = fakeTimers({ now: 0 });
+    await using screen = await render(<DeadlinesProbe deadlines={[3_000, 1_000, -5]} />, {
+      router: false,
+    });
+    await expect.element(screen.getByText("now:0")).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTime(500));
+    await expect.element(screen.getByText("now:0")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTime(500));
+    await expect.element(screen.getByText("now:1000")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTime(2_000));
+    await expect.element(screen.getByText("now:3000")).toBeInTheDocument();
   });
 });

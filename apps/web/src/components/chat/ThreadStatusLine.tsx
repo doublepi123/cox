@@ -1,5 +1,9 @@
+import { isIndefiniteSnooze, snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
+import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
 
 export function ThreadStatusLine(props: {
@@ -23,5 +27,51 @@ export function ThreadStatusLine(props: {
         {props.actionLabel}
       </InlineButton>
     </div>
+  );
+}
+
+export function SnoozedThreadStatusLine(props: {
+  readonly snoozedUntil: string | null;
+  readonly isUnsnoozing: boolean;
+  readonly actionDisabled: boolean;
+  readonly onAction: () => void;
+}) {
+  const nowMinute = useNowMinute();
+  // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
+  const snoozeWake =
+    props.snoozedUntil && !isIndefiniteSnooze(props.snoozedUntil)
+      ? snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` })
+      : null;
+  return (
+    <ThreadStatusLine
+      icon={<AlarmClockIcon />}
+      label={snoozeWake && snoozeWake !== "now" ? `Snoozed, ${snoozeWake} left` : "Snoozed"}
+      clockMinute={nowMinute}
+      actionLabel={props.isUnsnoozing ? "Waking..." : "Wake now"}
+      actionDisabled={props.actionDisabled}
+      onAction={props.onAction}
+    />
+  );
+}
+
+export function SettledThreadStatusLine(props: {
+  readonly settledAt: string | null;
+  readonly isUnsettling: boolean;
+  readonly actionDisabled: boolean;
+  readonly onAction: () => void;
+}) {
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  return (
+    <ThreadStatusLine
+      icon={<CheckCircle2Icon />}
+      label={
+        props.settledAt ? `Settled ${formatRelativeTimeLabel(props.settledAt, nowMs)}` : "Settled"
+      }
+      clockMinute={nowMinute}
+      actionLabel={props.isUnsettling ? "Un-settling..." : "Un-settle"}
+      actionDisabled={props.actionDisabled}
+      onAction={props.onAction}
+    />
   );
 }

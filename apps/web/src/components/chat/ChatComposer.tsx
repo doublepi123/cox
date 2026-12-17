@@ -123,6 +123,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   composerFileNeedsReattach,
+  composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
   useComposerDraftStore,
@@ -1276,7 +1277,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEnvironmentContexts.length === 0,
         usageLimits:
           props.onUsageLimitsCommand !== undefined &&
-          !composerDraftHasUserContent({ ...composerDraft, prompt: "" }),
+          !composerDraftHasNonPromptContent(composerDraft),
         codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
         freshSession: props.onFreshSession !== undefined,
       }));
@@ -2168,7 +2169,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "provider-slash-command") {
-      if (item.command.name === USAGE_LIMITS_COMMAND.name && onUsageLimitsCommand) {
+      if (
+        item.command.name === USAGE_LIMITS_COMMAND.name &&
+        onUsageLimitsCommand &&
+        !composerDraftHasNonPromptContent(getComposerDraft(composerDraftTarget))
+      ) {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
           focusEditorAfterReplace: false,
