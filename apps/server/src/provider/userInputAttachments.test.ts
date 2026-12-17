@@ -750,6 +750,11 @@ describe("question answer paths", () => {
     "</a:graphicData></a:graphic></wp:inline></w:drawing>";
   const decorative = (description: string) =>
     `<wp:docPr descr="${description}"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>`;
+  const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+  const fraction = (numerator: string, denominator: string, properties = "") =>
+    `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
+  const half = fraction(mathRun("1"), mathRun("2"));
+  const compound = fraction(mathRun("a+b"), mathRun("2c"));
   const officeArchiveCases = [
     {
       ext: "epub",
@@ -1108,7 +1113,7 @@ describe("question answer paths", () => {
     },
     {
       ext: "xlsx",
-      legacySidecar: "Stale text",
+      staleSidecars: { ".txt": "Stale text" },
       parts: {
         "xl/workbook.xml": '<workbook><sheet name="Dates" r:id="a"/></workbook>',
         "xl/_rels/workbook.xml.rels":
@@ -2878,7 +2883,7 @@ describe("question answer paths", () => {
     },
     {
       ext: "epub",
-      legacySidecar: 'payload = """A\n\nB"""',
+      staleSidecars: { ".txt": 'payload = """A\n\nB"""' },
       parts: epubChapter(
         '<p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>',
       ),
@@ -2886,7 +2891,7 @@ describe("question answer paths", () => {
     },
     {
       ext: "docx",
-      legacySidecar: "Openfirst.",
+      staleSidecars: { ".txt": "Openfirst." },
       parts: {
         "word/document.xml":
           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
@@ -2904,6 +2909,44 @@ describe("question answer paths", () => {
           "</w:body></w:document>",
       },
       expectedSidecar: "Open T3 & Co first.\n\nLogo",
+    },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { ".txt": "Yield 12", "-v2.txt": "Yield 12" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          "<w:p><w:r>" +
+          wordPicture('<wp:docPr descr="Yield 1/2; scale by (a+b)/(2c)"/>') +
+          "</w:r></w:p>" +
+          `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
+          `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
+          `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      },
+      expected: [
+        "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+      ],
+      absent: ["Yield 1/2; scale by (a+b)/(2c)\n\nYield"],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { ".txt": "Stale text" },
+      parts: {
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p>' +
+          `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+          `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      },
+      expected: ["## Slide 1\nTitle One\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦"],
     },
   ];
 
@@ -2950,7 +2993,9 @@ describe("question answer paths", () => {
         const path = NodePath.join(config.attachmentsDir, `structure.${item.ext}`);
         const sidecar = extractedTextPath(path);
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        if ("legacySidecar" in item) NodeFS.writeFileSync(`${path}.txt`, item.legacySidecar);
+        if ("staleSidecars" in item)
+          for (const [suffix, stale] of Object.entries(item.staleSidecars))
+            NodeFS.writeFileSync(`${path}${suffix}`, stale);
         if ("expectedSidecar" in item) {
           const documents = yield* DocumentText.DocumentText;
           expect(yield* documents.ensure(path)).toBe(sidecar);
