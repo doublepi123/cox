@@ -5525,4 +5525,5 @@ export const en = {
   "No artifacts for this revision": "No artifacts for this revision",
   Preview: "Preview",
   Artifacts: "Artifacts",
+  "Auto-merge": "Auto-merge",
 } as const;

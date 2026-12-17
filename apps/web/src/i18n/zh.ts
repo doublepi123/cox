@@ -5320,4 +5320,5 @@ export const zh = {
   "No artifacts for this revision": "此修订没有制品",
   Preview: "预览",
   Artifacts: "制品",
+  "Auto-merge": "自动合并",
 } as const;

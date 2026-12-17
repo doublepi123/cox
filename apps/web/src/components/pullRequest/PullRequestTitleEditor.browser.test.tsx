@@ -7,6 +7,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
@@ -132,4 +133,26 @@ it("returns focus to Edit title after blank, unchanged, and successful submissio
   }
   expect(update).toHaveBeenCalledOnce();
   expect(onSaved).toHaveBeenCalledOnce();
+});
+
+it("wraps a long title to two lines instead of cutting it to one", async () => {
+  const title = "Make the pull request header readable when the title is far too long for one line";
+  await using screen = await render(
+    <div style={{ width: 320 }}>
+      <PullRequestTitleEditor
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ projectId: detail.projectId, repository: "owner/repo", number: 1 }}
+        pullRequestKey="owner/repo#1"
+        detail={{ ...detail, title }}
+        canWriteSourceControl
+        onSaved={() => {}}
+      />
+    </div>,
+  );
+  const heading = screen.getByRole("heading", { level: 1, name: title });
+  await expect.element(heading).toBeVisible();
+  const element = heading.element() as HTMLElement;
+  const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+  expect(element.clientHeight).toBeGreaterThan(lineHeight * 1.5);
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
 });

@@ -112,3 +112,26 @@ it.each(["merge", "enable-auto-merge"] as const)(
     expect(perform).toHaveBeenCalledExactlyOnceWith(primaryAction, "squash");
   },
 );
+
+it("shows a short Auto-merge label and keeps the merge method in its name", async () => {
+  const { PullRequestPrimaryAction } = await import("./PullRequestDetailActions");
+  await using screen = await render(
+    <PullRequestPrimaryAction
+      pullRequestKey="owner/repo/8"
+      primaryAction="enable-auto-merge"
+      mergeBlockedReason={null}
+      autoMergeArmed={false}
+      armedAutoMergeLabel="Auto-merge enabled"
+      pendingAutoMergeLabel="Auto-merge (squash)"
+      selectedMergeMethod="squash"
+      selectedMergeMethodLabel="Squash and merge"
+      statePresentation={null}
+      pendingAction={null}
+      perform={async () => true}
+      resolveConflicts={null}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Auto-merge (squash)" });
+  await expect.element(button).toBeVisible();
+  expect(button.element().textContent).toBe("Auto-merge".repeat(2));
+});
