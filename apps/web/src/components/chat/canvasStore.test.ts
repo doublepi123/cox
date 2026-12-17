@@ -97,6 +97,31 @@ describe("chat canvas model", () => {
     expect(closed.layout).toEqual(resolve(false, 0).layout);
   });
 
+  it("keeps the chat left of where a card waiting for a panel transition will put it", () => {
+    const resolve = (canvas: ChatCanvasMeasurements) =>
+      resolveChatCanvasModel({
+        measurements: canvas,
+        detailsCardMeasurement: null,
+        threadRef,
+        preview: null,
+        detailsCardInlineOpen: true,
+      });
+    const settled = resolve({ ...measurements(1100), maxChatWidth: 736 });
+    const closing = resolve({
+      ...measurements(1000),
+      maxChatWidth: 736,
+      narrowestWidth: 1000,
+      widestWidth: 1100,
+    });
+    expect(settled.detailsCardMode).toBe("inline");
+    expect(closing.preferredDetailsCard).toBeNull();
+    expect(closing.layout.chat.left).toBeLessThan((1000 - 736) / 2);
+    expect(Math.abs(closing.layout.chat.left - settled.layout.chat.left)).toBeLessThanOrEqual(4);
+    expect(closing.chatLaneInsetEnd).toBe(
+      `max(0px, 100% - ${closing.layout.chat.left * 2 + closing.layout.chat.width}px)`,
+    );
+  });
+
   it("keeps state identity when a measurement repeats", () => {
     const store = createChatCanvasStore();
     store.getState().setMeasurements(measurements(1400), false);
