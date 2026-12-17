@@ -72,7 +72,7 @@ it.each([false, true])(
   },
 );
 
-it("only a plain click inside the cells follows a hyperlink", async () => {
+it("only a plain click or Enter inside the cells follows a hyperlink", async () => {
   const archive = new JSZip();
   archive.file(
     "xl/workbook.xml",
@@ -131,6 +131,12 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
   await click(rect.left + root.clientWidth + 3, rect.top + 30);
   await click(rect.left + 76, rect.top + root.clientHeight + 3);
   expect(open).toHaveBeenCalledTimes(1);
+
+  root.focus();
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(open).toHaveBeenCalledTimes(1);
+  await userEvent.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the selected cell in view after an earlier keyboard jump finishes", async () => {
