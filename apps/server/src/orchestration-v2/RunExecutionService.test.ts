@@ -1966,6 +1966,51 @@ it.effect("keeps ingesting until queued background work clears after the probe g
   }),
 );
 
+it.effect.each([
+  { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
+  { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
+])("background compaction holds unwatched usage ticks $name", ({ name, from, count, keeps }) =>
+  Effect.gen(function* () {
+    const last = from + count - 1;
+    const observed = yield* runBackgroundItemScenario(
+      `usage-ticks-${from}`,
+      (ids) => [
+        ...Array.from(
+          { length: count },
+          (_, index) =>
+            ({
+              type: "provider_turn.updated",
+              driver,
+              threadId: ids.threadId,
+              providerTurn: {
+                id: ids.rootProviderTurnId,
+                providerThreadId: ids.providerThreadId,
+                runAttemptId: ids.attemptId,
+                status: "running",
+                tokenUsage: {
+                  usedTokens: from + index,
+                  autoCompactThreshold: 100_000,
+                  updatedAt: "2026-12-17T00:00:00.000Z",
+                },
+              },
+            }) as ProviderAdapter.ProviderAdapterV2Event,
+        ),
+        rootTerminalEvent(ids, "completed"),
+      ],
+      {
+        settings: { backgroundCompactionEnabled: true },
+        session: { prepareCompaction: () => Effect.succeed(null) },
+        observeRunningUsage: true,
+      },
+    );
+    assert.deepEqual(
+      observed.filter((entry) => entry.startsWith("usage:")),
+      [...keeps, last].map((usedTokens) => `usage:${usedTokens}`),
+      name,
+    );
+  }),
+);
+
 it.effect("keeps ingesting a child thread's late background item completion", () =>
   Effect.gen(function* () {
     const observed = yield* runBackgroundItemScenario("bg-child-item", (ids) => [
@@ -3930,6 +3975,9 @@ function runBackgroundItemScenario(
     readonly onFinalized?: (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) => Effect.Effect<void>;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly session?: Partial<ProviderAdapter.ProviderAdapterV2SessionRuntime>;
+    readonly observeRunningUsage?: boolean;
   },
 ) {
   return Effect.gen(function* () {
@@ -4017,10 +4065,19 @@ function runBackgroundItemScenario(
                     `subagent:${event.subagent.status}`,
                   ]);
                 }
+                if (
+                  options?.observeRunningUsage === true &&
+                  event.type === "provider_turn.updated" &&
+                  event.providerTurn.status === "running" &&
+                  event.providerTurn.tokenUsage !== undefined
+                ) {
+                  const { usedTokens } = event.providerTurn.tokenUsage;
+                  yield* Ref.update(observed, (current) => [...current, `usage:${usedTokens}`]);
+                }
                 return [];
               }),
           }),
-          ServerSettings.layerTest(),
+          ServerSettings.layerTest(options?.settings),
         ),
       ),
     );
@@ -4059,6 +4116,7 @@ function runBackgroundItemScenario(
               };
             }),
           startTurn: () => Effect.void,
+          ...options?.session,
         } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
         run: {
           id: ids.runId,
