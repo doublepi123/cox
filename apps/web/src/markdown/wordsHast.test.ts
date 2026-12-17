@@ -262,6 +262,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<h3 id="x">Raw heading</h3>\n\n## Markdown heading',
     '<h3 id="user-content-x" dir="ltr">Raw heading</h3>\n<h2 id="user-content-markdown-heading" dir="ltr">Markdown heading</h2>',
   ],
+  [
+    'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
+    '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
