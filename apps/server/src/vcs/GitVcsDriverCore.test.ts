@@ -8222,6 +8222,62 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("indexes the fetched packs of a partial clone instead of repacking it", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+        yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const background = yield* Queue.unbounded<string>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
+            // Git before 2.53 cannot repack a partial clone safely.
+            if (command.args.length === 1 && command.args[0] === "version") {
+              return makeSuccessfulHandle("git version 2.52.0\n");
+            }
+            const handle = yield* delegate.spawn(command);
+            const kind = command.args.includes("--geometric=2")
+              ? "repack"
+              : command.args.includes("multi-pack-index")
+                ? "index"
+                : undefined;
+            if (kind === undefined) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap((code) => Queue.offer(background, `${kind}:${code}`)),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(background), "index:0");
+        assert.isTrue(
+          NodeFS.existsSync(NodePath.join(cwd, ".git", "objects", "pack", "multi-pack-index")),
+        );
+      }),
+    );
+
     it.effect("uses origin HEAD for default-branch detection with a non-origin upstream", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
