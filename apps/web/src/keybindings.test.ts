@@ -16,6 +16,7 @@ import {
   findStepFromShortcut,
   formatShortcutLabel,
   isRichTextBoldShortcut,
+  isRichTextFormattingShortcut,
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
@@ -1105,6 +1106,15 @@ describe("isRichTextBoldShortcut", () => {
     const modB = event({ key: "b", metaKey: true });
     assert.isFalse(isRichTextBoldShortcut(modB, { isCollapsed: true }));
     assert.isFalse(isRichTextBoldShortcut(modB, null));
+  });
+});
+
+describe("isRichTextFormattingShortcut", () => {
+  it("lets app commands claim Mod+Shift+S before composer strikethrough", () => {
+    assert.isTrue(isRichTextFormattingShortcut(event({ key: "S", metaKey: true, shiftKey: true })));
+    assert.isFalse(
+      isRichTextFormattingShortcut(event({ key: "E", ctrlKey: true, shiftKey: true })),
+    );
   });
 });
 
