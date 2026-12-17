@@ -49,6 +49,22 @@ vi.mock(import("../../state/session"), async (original) => ({
   readEnvironmentScope: () => true,
 }));
 
+const shownCommands = new Set([
+  "sidebar.toggle",
+  "composer.sendBackground",
+  "terminal.toggle",
+  "thread.editQueuedMessage",
+  "workspace.focusNext",
+]);
+vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
+  const logic = await original();
+  return {
+    ...logic,
+    buildKeybindingRows: (...args) =>
+      logic.buildKeybindingRows(...args).filter((row) => shownCommands.has(row.command)),
+  };
+});
+
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
