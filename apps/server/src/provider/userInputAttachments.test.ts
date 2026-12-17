@@ -3033,6 +3033,32 @@ describe("question answer paths", () => {
       ),
       expected: ["Length: 2 sqrt(x+1).", "Side: root[3](125)."],
     },
+    {
+      ext: "xlsx",
+      bounded: true,
+      staleSidecars: { ".txt": "Stale text", "-v2.txt": "## Sheet: Inventory\nWest\t9" },
+      parts: {
+        "xl/workbook.xml":
+          '<workbook><sheets><sheet name="Inventory_x000A_West&#x9;9" r:id="a"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels":
+          '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/></Relationships>',
+        "xl/worksheets/a.xml":
+          '<worksheet><row><c t="inlineStr"><is><t>Lantern</t></is></c><c><v>33</v></c></row></worksheet>',
+      },
+      expected: ["## Sheet: Inventory West 9\nLantern\t33"],
+    },
+    {
+      ext: "ods",
+      bounded: true,
+      staleSidecars: { ".txt": "Stale text" },
+      parts: {
+        "content.xml":
+          '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row></table:table>' +
+          "</office:document>",
+      },
+      expected: ["## Sheet: Cargo East\nViolet\t19"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
