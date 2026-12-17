@@ -3172,6 +3172,18 @@ describe("question answer paths", () => {
       },
       expected: ["10³ L\nlog₂16 = 4; H₂O"],
     },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { "-v5.txt": "Before ItemQ1", "-v6.txt": "Before ItemQ1" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps"><w:body>' +
+          "<w:p><w:r><w:t>Before </w:t><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "</w:body></w:document>",
+      },
+      expected: ["Before \nItem\tQ1"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
