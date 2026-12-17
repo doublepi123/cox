@@ -481,6 +481,19 @@ describe("wordsHast", () => {
     );
   });
 
+  it.each([
+    [
+      "<table><thead><tr><th>a<th>b<tbody><tr><td>1<td>2<tfoot><tr><td>3<td>4</table>",
+      '<table dir="ltr"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>3</td><td>4</td></tr></tfoot></table>',
+    ],
+    [
+      "<table><tr><th>a<th>b<tbody><tr><td>1<td>2</table>",
+      '<table dir="ltr"><tbody><tr><th>a</th><th>b</th></tr></tbody><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+    ],
+  ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
   it.each(["tfoot", "tbody"])(
     "keeps an explicit %s outside implicit table row groups",
     (section) => {
