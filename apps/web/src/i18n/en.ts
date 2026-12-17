@@ -5502,4 +5502,12 @@ export const en = {
   "None selected": "None selected",
   "The dropped image has not finished copying. Drop it again in a moment.":
     "The dropped image has not finished copying. Drop it again in a moment.",
+  "Still inserting skill instructions into this message.":
+    "Still inserting skill instructions into this message.",
+  "Send again once they appear in the draft.": "Send again once they appear in the draft.",
+  "Still bringing attached context into this message.":
+    "Still bringing attached context into this message.",
+  "Send again once its chip resolves.": "Send again once its chip resolves.",
+  "Couldn't insert skill instructions. Choose a complete, readable local skill file.":
+    "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
 } as const;

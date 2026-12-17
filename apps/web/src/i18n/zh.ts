@@ -5299,4 +5299,10 @@ export const zh = {
   "None selected": "未选择任何选项",
   "The dropped image has not finished copying. Drop it again in a moment.":
     "拖入的图片尚未复制完成，请稍后再拖入一次。",
+  "Still inserting skill instructions into this message.": "仍在将技能说明插入此消息。",
+  "Send again once they appear in the draft.": "说明出现在草稿中后再发送。",
+  "Still bringing attached context into this message.": "仍在将附加的上下文带入此消息。",
+  "Send again once its chip resolves.": "等其标签加载完成后再发送。",
+  "Couldn't insert skill instructions. Choose a complete, readable local skill file.":
+    "无法插入技能说明。请选择完整且可读取的本地技能文件。",
 } as const;

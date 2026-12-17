@@ -60,6 +60,7 @@ import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
 import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
+import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const usePendingUserInputAnswers = create<
@@ -574,6 +575,20 @@ export function usePendingThreadRequests(input: {
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
       !activePendingProgress
+    ) {
+      return;
+    }
+    if (
+      activeThreadId &&
+      activePendingProgress.activeQuestion &&
+      notifyIfDraftWorkPending(
+        questionAttachmentDraftId(
+          environmentId,
+          activeThreadId,
+          activePendingUserInput.requestId,
+          activePendingProgress.activeQuestion.id,
+        ),
+      )
     ) {
       return;
     }
