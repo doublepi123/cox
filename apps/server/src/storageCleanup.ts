@@ -1179,13 +1179,19 @@ const make = Effect.gen(function* () {
       taskFolder: TaskFolder,
       checkout: { readonly worktreePath: string; readonly repositoryPath: string },
       projectHead: string,
+      trackedHeads: ReadonlyMap<string, string> | null,
     ) {
       const checkoutHead = (yield* git.resolveCommit({
         cwd: checkout.worktreePath,
         revision: "HEAD",
       })).commitSha;
-      if (checkout.worktreePath === taskFolder.projectPath)
-        return checkoutHead === projectHead ? null : "commit changed since check";
+      // A merged pull request vouches for one commit only; a later one may be pushed but unmerged.
+      const checkedHead =
+        checkout.worktreePath === taskFolder.projectPath
+          ? projectHead
+          : trackedHeads?.get(checkout.worktreePath);
+      if (checkedHead !== undefined)
+        return checkoutHead === checkedHead ? null : "commit changed since check";
       const pushed = yield* git.execute({
         operation: "StorageCleanup.checkoutPushed",
         cwd: checkout.worktreePath,
@@ -1226,6 +1232,34 @@ const make = Effect.gen(function* () {
       .map((thread) => path.resolve(thread.worktreePath!));
     const refreshedDefaultRefs = new Map<string, Set<string>>();
     const defaultBranches = new Map<string, string | null>();
+    const resolveDefaultBranch = Effect.fnUntraced(function* (
+      repositoryCwd: string,
+      remote: string,
+    ) {
+      const defaultBranchKey = `${repositoryCwd}\0${remote}`;
+      let branch = defaultBranches.get(defaultBranchKey);
+      if (branch !== undefined) return branch;
+      branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
+      // Without a local HEAD ref, only the remote can identify its default;
+      // a conventional name may be a feature branch.
+      if (branch === null) {
+        branch = yield* git
+          .execute({
+            operation: "StorageCleanup.resolveDefaultBranch",
+            cwd: repositoryCwd,
+            args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+            timeoutMs: 20_000,
+          })
+          .pipe(
+            Effect.map(
+              (result) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+      }
+      defaultBranches.set(defaultBranchKey, branch);
+      return branch;
+    });
     const groups = Map.groupBy(
       snapshot.threads.filter((thread) => thread.worktreePath !== null),
       (thread) => path.resolve(thread.worktreePath!),
@@ -1469,6 +1503,7 @@ const make = Effect.gen(function* () {
           taskFolder: TaskFolder,
           projectHead: string | null,
           mergedHead?: string,
+          trackedHeads: ReadonlyMap<string, string> | null = null,
         ) {
           const blocked = yield* blockedSinceCheck();
           if (blocked !== null) return keep(blocked);
@@ -1514,7 +1549,12 @@ const make = Effect.gen(function* () {
                 );
                 if (keepReason !== null) return { keep: keepReason, force: false };
                 if (projectHead !== null) {
-                  const unshipped = yield* unshippedReason(taskFolder, checkout, projectHead);
+                  const unshipped = yield* unshippedReason(
+                    taskFolder,
+                    checkout,
+                    projectHead,
+                    trackedHeads,
+                  );
                   if (unshipped !== null) return { keep: unshipped, force: false };
                 }
                 yield* worktreeAdminDir(checkout.worktreePath).pipe(
@@ -1643,6 +1683,7 @@ const make = Effect.gen(function* () {
         const commonDir = path.resolve(worktreePath, owner.stdout.replace(/\r?\n$/, ""));
         const repositoryCwd =
           path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir;
+        let trackedHeads: ReadonlyMap<string, string> | null = null;
         if (!eligible) {
           const remotes = yield* git.execute({
             operation: "StorageCleanup.listRemotes",
@@ -1655,6 +1696,8 @@ const make = Effect.gen(function* () {
               : yield* git.resolvePrimaryRemoteName(repositoryCwd);
           let branch: string | null | undefined;
           let defaultRef: string;
+          // The project checkout has nothing of its own to ship and no pull request to wait for.
+          let trackedPullRequests = false;
           if (remote === null) {
             if (!unchangedApplies)
               return yield* keepNotDue(
@@ -1673,30 +1716,7 @@ const make = Effect.gen(function* () {
             defaultRef = trimAsciiWhitespace(projectHead.stdout);
             branch = defaultRef.slice("refs/heads/".length);
           } else {
-            const defaultBranchKey = `${repositoryCwd}\0${remote}`;
-            branch = defaultBranches.get(defaultBranchKey);
-            if (branch === undefined) {
-              branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
-              // Without a local HEAD ref, only the remote can identify its default;
-              // a conventional name may be a feature branch.
-              if (branch === null) {
-                branch = yield* git
-                  .execute({
-                    operation: "StorageCleanup.resolveDefaultBranch",
-                    cwd: repositoryCwd,
-                    args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-                    timeoutMs: 20_000,
-                  })
-                  .pipe(
-                    Effect.map(
-                      (result) =>
-                        /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
-                    ),
-                    Effect.orElseSucceed(() => null),
-                  );
-              }
-              defaultBranches.set(defaultBranchKey, branch);
-            }
+            branch = yield* resolveDefaultBranch(repositoryCwd, remote);
             if (branch === null) return yield* keepNotDue("default branch is unavailable");
             defaultRef = `refs/remotes/${remote}/${branch}`;
             const refreshed = refreshedDefaultRefs.get(repositoryCwd) ?? new Set<string>();
@@ -1799,6 +1819,56 @@ const make = Effect.gen(function* () {
               checkedOut,
             });
             if (eligible) removalReason = "pull request was merged";
+            trackedPullRequests = !eligible && pullRequest === null && integrated;
+          }
+          // A task's pull request can be in a tracked repository while the project checkout has
+          // no commits. Each tracked checkout with a pull request needs it merged at its HEAD.
+          if (trackedPullRequests && thread.branch !== null && taskFolder !== null) {
+            const merged = new Map<string, string>();
+            let unmerged = false;
+            for (const checkout of taskFolder.repositories) {
+              if (!(yield* fs.exists(checkout.worktreePath))) continue;
+              const checkoutRemotes = yield* git.execute({
+                operation: "StorageCleanup.listRemotes",
+                cwd: checkout.worktreePath,
+                args: ["remote"],
+              });
+              if (checkoutRemotes.stdout.trim() === "") continue;
+              unmerged = (yield* branchChanged(checkout.worktreePath, thread.branch)) !== false;
+              if (unmerged) break;
+              // Read before the lookup, so a commit made during it cannot pass as the merged one.
+              const checkoutHead = (yield* git.resolveCommit({
+                cwd: checkout.worktreePath,
+                revision: "HEAD",
+              })).commitSha;
+              const pullRequest = yield* gitManager.branchPullRequest(
+                { cwd: checkout.worktreePath, branch: thread.branch },
+                { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
+              );
+              if (pullRequest === null) continue;
+              const checkoutDefault =
+                pullRequest.state === "merged"
+                  ? yield* resolveDefaultBranch(
+                      checkout.repositoryPath,
+                      yield* git.resolvePrimaryRemoteName(checkout.repositoryPath),
+                    )
+                  : null;
+              unmerged =
+                checkoutDefault === null ||
+                !storageCleanupPullRequestMerged(pullRequest, {
+                  branch: thread.branch,
+                  defaultBranch: checkoutDefault,
+                  headSha: checkoutHead,
+                  integrated: false,
+                });
+              if (unmerged) break;
+              merged.set(checkout.worktreePath, checkoutHead);
+            }
+            if (!unmerged && merged.size > 0) {
+              eligible = true;
+              removalReason = "pull request was merged";
+              trackedHeads = merged;
+            }
           }
           // Squash and rebase merges leave a subagent's commits off the default branch, so
           // its work counts as shipped when a parent's merged pull request head contains it.
@@ -1837,7 +1907,7 @@ const make = Effect.gen(function* () {
         if (!eligible) return yield* keepNotDue(notDueReason);
         const mergedHead = detached ? head.commitSha : undefined;
         if (taskFolder !== null)
-          return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead);
+          return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
         if (changes !== null) return keep(changes);
