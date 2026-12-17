@@ -675,6 +675,11 @@ it.live(
         path.join(cwd, "whole.ts"),
         `${"wordcap\n".repeat(100)}${"wordcapExtra\n".repeat(20)}`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "fields.ts"),
+        `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
 
@@ -689,13 +694,13 @@ it.live(
       );
       const gitGrep = vi.spyOn(vcsProcess, "run");
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-      const search = (query: string, wholeWordRegex = false) =>
+      const search = (query: string, { wholeWord = false, useRegex = false } = {}) =>
         searchIndex.searchContents({
           query,
           limit: 500,
           caseSensitive: true,
-          wholeWord: wholeWordRegex,
-          useRegex: wholeWordRegex,
+          wholeWord,
+          useRegex,
         });
       const runChecks = Effect.fn(function* () {
         const over = yield* search("overcap");
@@ -707,9 +712,18 @@ it.live(
         expect(exact.matches).toHaveLength(101);
         expect(exact.truncated).toBe(false);
 
-        const whole = yield* search("wordcap", true);
+        const whole = yield* search("wordcap", { wholeWord: true, useRegex: true });
         expect(whole.matches).toHaveLength(100);
         expect(whole.truncated).toBe(false);
+
+        expect(yield* search("user.id", { wholeWord: true })).toMatchObject({
+          matches: [{ lineNumber: 111, matchRanges: [{ start: 9, end: 16 }] }],
+          truncated: false,
+        });
+
+        expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
+          matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
+        });
 
         const ignored = yield* search("igncap");
         expect(ignored.matches.map((match) => match.path)).toEqual(["other.ts"]);
@@ -730,6 +744,10 @@ it.live(
       gitGrep.mockClear();
       yield* runChecks();
       expect(gitGrep).not.toHaveBeenCalled();
+      expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
+        truncated: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
