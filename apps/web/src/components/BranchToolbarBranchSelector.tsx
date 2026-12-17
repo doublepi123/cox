@@ -32,7 +32,11 @@ import {
   type Ref,
 } from "react";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../composerDraftStore";
 import { beginDraftBranchPick, stopDraftBranchPick } from "./draftBranchPick";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
@@ -99,6 +103,7 @@ interface BranchToolbarBranchSelectorProps {
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
+  composerTarget?: ComposerThreadTarget | undefined;
 }
 
 export function BranchToolbarBranchSelector({
@@ -117,6 +122,7 @@ export function BranchToolbarBranchSelector({
   onStartFromOriginChange,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
+  composerTarget,
 }: BranchToolbarBranchSelectorProps) {
   const { t } = useTranslation();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -843,6 +849,7 @@ export function BranchToolbarBranchSelector({
             openAriaLabel={prUrl ?? `Open ${sourceControlPresentation.terminology.singular}`}
             onOpen={(event) => openPrLink(event, prUrl)}
             onActed={() => branchStatusQuery.refresh()}
+            composerTarget={composerTarget}
           />
         ) : null}
       </div>

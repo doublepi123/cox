@@ -4486,6 +4486,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  composerDraftTarget={composerDraftTarget}
                   offersWorkspaceModes={workspaceModesOffered}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
