@@ -32,7 +32,11 @@ export function PreviewEmptyState({
     environmentId,
     configuredUrls,
   });
-  const recents = recentEntries.filter((entry) => URL.canParse(entry.url)).slice(0, 8);
+  const recents: BrowserHistoryEntry[] = [];
+  for (const entry of recentEntries) {
+    if (URL.canParse(entry.url)) recents.push(entry);
+    if (recents.length === 8) break;
+  }
 
   if (servers.length === 0 && recents.length === 0) {
     return (
