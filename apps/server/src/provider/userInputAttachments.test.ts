@@ -602,6 +602,14 @@ describe("question answer paths", () => {
                 metadata: {},
               },
               {
+                output_type: "display_data",
+                data: {
+                  "text/plain": ["<IPython.core.display.Math object>"],
+                  "text/latex": ["$x=42$"],
+                },
+                metadata: {},
+              },
+              {
                 output_type: "execute_result",
                 execution_count: 2,
                 data: { "text/markdown": "*Markdown summary*", "text/plain": "Plain summary" },
@@ -630,6 +638,7 @@ describe("question answer paths", () => {
       const notebookWithBom = `\uFEFF${notebook}`;
       NodeFS.writeFileSync(path, notebookWithBom);
       NodeFS.writeFileSync(path + ".txt", placeholder);
+      NodeFS.writeFileSync(`${path}-v2.txt`, `**Total: 120**\n${placeholder}\n`);
       const sidecar = extractedTextPath(path);
       const answers = yield* appendUserInputAttachmentPaths({
         answers: { q: "Read this" },
@@ -652,7 +661,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
       expect(extracted).toContain("**No missing readings**");
       expect(extracted).toContain("**Complete**");
-      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n$x=42$\n`);
       expect(extracted).toContain("Plain summary\n");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
