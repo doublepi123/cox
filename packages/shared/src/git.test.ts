@@ -99,6 +99,9 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git#section")).toBe(
       "github.com/t3tools/t3code",
     );
+    for (const remote of ["git@gitlab.bücher.de:grp/proj.git", "ssh://gitlab.bücher.de/grp/proj"]) {
+      expect(normalizeGitRemoteUrl(remote)).toBe("gitlab.xn--bcher-kva.de/grp/proj");
+    }
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
     );
