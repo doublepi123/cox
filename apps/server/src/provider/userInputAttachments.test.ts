@@ -766,6 +766,13 @@ describe("question answer paths", () => {
     `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
   const half = fraction(mathRun("1"), mathRun("2"));
   const compound = fraction(mathRun("a+b"), mathRun("2c"));
+  const pptxSlide = (namespaces: string, body: string) => ({
+    "ppt/presentation.xml":
+      '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+    "ppt/_rels/presentation.xml.rels":
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+    "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"${namespaces}><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+  });
   const officeArchiveCases = [
     {
       ext: "epub",
@@ -3000,6 +3007,17 @@ describe("question answer paths", () => {
           '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>',
       ),
       expected: ["Capacity: 2^10 values.", "Scale: 2^(1/2) x.", "Slope: f′(x+1)^2."],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { ".txt": "106 vs 106 requests", "-v2.txt": "10−3 vs 10−3" },
+      parts: pptxSlide(
+        "",
+        '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>',
+      ),
+      expected: ["## Slide 1\n10⁶ vs 106 requests\n10⁻³ vs 10−3"],
     },
   ];
 
