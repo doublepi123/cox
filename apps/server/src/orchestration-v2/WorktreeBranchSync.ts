@@ -1,5 +1,6 @@
 import { CommandId } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -16,6 +17,7 @@ export const makeReconcile = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
+  const opts = { concurrency: 16 };
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
     readonly cwd: string;
     readonly refName: string | null;
@@ -23,23 +25,34 @@ export const makeReconcile = Effect.gen(function* () {
     if (input.refName === null) return;
     const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
     const matchingPaths = new Set<string>();
-    for (const worktreePath of new Set(paths.map((thread) => thread.worktreePath))) {
-      const realPath =
-        worktreePath === input.cwd
-          ? worktreePath
-          : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
-      if (realPath === input.cwd) matchingPaths.add(worktreePath);
-    }
+    yield* Effect.forEach(
+      new Set(paths.map((thread) => thread.worktreePath)),
+      Effect.fnUntraced(function* (worktreePath) {
+        const realPath =
+          worktreePath === input.cwd
+            ? worktreePath
+            : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
+        if (realPath === input.cwd) matchingPaths.add(worktreePath);
+      }),
+      opts,
+    );
     const matchingThreads = new Map(
       paths
         .filter((thread) => matchingPaths.has(thread.worktreePath))
         .map((thread) => [thread.threadId, thread.worktreePath]),
     );
     if (matchingThreads.size === 0) return;
-    const snapshot = yield* threads.getShellSnapshot({ threadIds: [...matchingThreads.keys()] });
-    const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
+    const rows = yield* Effect.forEach(matchingThreads.keys(), projections.findThread, opts);
+    const live = rows.flatMap((t) => (t !== null && t.deletedAt === null ? [t] : []));
+    const sharing = live.filter(
       (thread) =>
         thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
+    );
+    sharing.sort(
+      (a, b) =>
+        Number(a.archivedAt !== null) - Number(b.archivedAt !== null) ||
+        DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
     if (sharing.length === 0) return;
     if ((yield* git.currentBranch(input.cwd)) !== input.refName) return;
