@@ -16,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
@@ -64,6 +65,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly startGate?: {
+      readonly entered: Deferred.Deferred<void>;
+      readonly open: Deferred.Deferred<void>;
+    };
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -143,6 +148,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
         start: () =>
           Effect.gen(function* () {
             if (options.startError) return yield* options.startError;
+            if (options.startGate) {
+              yield* Deferred.succeed(options.startGate.entered, undefined);
+              yield* Deferred.await(options.startGate.open);
+            }
             if (options.startupSkills) {
               for (const directory of [".agents", ".gemini"]) {
                 yield* fs
@@ -383,6 +392,46 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         ]);
         yield* fixture.assertCleaned;
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("times only the branch-name answer, not the runtime startup", () =>
+    Effect.gen(function* () {
+      const startGate = {
+        entered: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const slowStart = yield* makeFixture({
+        startGate,
+        outputs: ['{"branch":"Repair Login"}'],
+      });
+      const branch = yield* slowStart.textGeneration
+        .generateBranchName({
+          cwd: slowStart.projectDirectory,
+          modelSelection,
+          message: "Repair Google login",
+          responseTimeout: "100 millis",
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(startGate.entered);
+      yield* TestClock.adjust("300 millis");
+      yield* Deferred.succeed(startGate.open, undefined);
+      expect(yield* Fiber.join(branch)).toEqual({ branch: "repair-login" });
+
+      const silent = yield* makeFixture({ prompt: () => Effect.never });
+      const timedOut = yield* silent.textGeneration
+        .generateBranchName({
+          cwd: silent.projectDirectory,
+          modelSelection,
+          message: "Repair Google login",
+          responseTimeout: "100 millis",
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(silent.enteredPrompt);
+      yield* TestClock.adjust("100 millis");
+      expect((yield* Fiber.join(timedOut)).detail).toBe("Timed out after 100 millis.");
+      expect(silent.state.cancellations).toBe(1);
+      yield* silent.assertCleaned;
+    }).pipe(Effect.scoped),
   );
 
   it.effect.each(["tool_call", "tool_call_update"] as const)(
