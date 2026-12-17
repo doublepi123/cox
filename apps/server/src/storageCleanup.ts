@@ -392,6 +392,43 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  const BARE_REPOSITORY_MARKERS = ["head", "objects", "refs"];
+  // A bare-repository layout committed by the checkout (a test fixture) is its tracked content.
+  // Asked from the parent: Git run inside the folder would open it as the repository.
+  const isTrackedBareFixture = Effect.fn("StorageCleanup.isTrackedBareFixture")(
+    function* (directory: string, names: ReadonlyArray<string>) {
+      const markers = names.filter((name) => BARE_REPOSITORY_MARKERS.includes(name.toLowerCase()));
+      const folder = path.basename(directory);
+      const tracked = yield* git.execute({
+        operation: "StorageCleanup.trackedBareFixture",
+        cwd: path.dirname(directory),
+        args: [
+          "--literal-pathspecs",
+          "ls-files",
+          "-z",
+          "--",
+          ...markers.map((marker) => `${folder}/${marker}`),
+        ],
+        maxOutputBytes: 64 * 1024,
+      });
+      const files = tracked.stdout.split("\0").filter(Boolean);
+      // Without exclude rules this lists ignored files too: a local ref or object Git status hides.
+      const untracked = yield* git.execute({
+        operation: "StorageCleanup.trackedBareFixture",
+        cwd: path.dirname(directory),
+        args: ["--literal-pathspecs", "ls-files", "-z", "--others", "--", folder],
+        maxOutputBytes: 1024,
+      });
+      if (untracked.stdout.length > 0) return false;
+      return markers.every((marker) =>
+        files.some(
+          (file) => file === `${folder}/${marker}` || file.startsWith(`${folder}/${marker}/`),
+        ),
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const nestedRepositoryReason = Effect.fn("StorageCleanup.nestedRepositoryReason")(
     function* (root: string) {
       const pending = [root];
@@ -401,6 +438,15 @@ const make = Effect.gen(function* () {
         if (++directories > WORKTREE_BYTES_ENTRY_LIMIT)
           return "nested repository inspection exceeded its limit";
         const entries = yield* Effect.tryPromise(() => readWorkspaceDirents(current));
+        if (current !== root) {
+          const names = entries.map((entry) => entry.name);
+          const markers = new Set(names.map((name) => name.toLowerCase()));
+          if (
+            BARE_REPOSITORY_MARKERS.every((marker) => markers.has(marker)) &&
+            !(yield* isTrackedBareFixture(current, names))
+          )
+            return "contains a nested Git repository";
+        }
         for (const entry of entries) {
           if (entry.name === ".git") {
             if (current !== root && entry.isDirectory()) return "contains a nested Git repository";
