@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type EnvironmentId,
-  type HostPressureLevel,
-  worstHostPressureLevel,
-} from "@t3tools/contracts";
+import type { EnvironmentId, HostPressureLevel } from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
 import { useState } from "react";
 
@@ -41,10 +37,9 @@ export function ThreadDetailsMachineLoad({
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const storage = summarizeHostStorage(snapshot);
-  const cpuTone =
-    pressure === undefined
-      ? null
-      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const cpuTone = toneOf(pressure?.cpu);
+  const ioTone = toneOf(pressure?.io);
+  const ioDetail = t("Some tasks are waiting for disk reads or writes.");
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -69,7 +64,7 @@ export function ThreadDetailsMachineLoad({
                 ? t(snapshot.cpuCount === 1 ? "{count} CPU" : "{count} CPUs", {
                     count: snapshot.cpuCount,
                   })
-                : t("Work waits for a free CPU or for the disk, so agents run slowly.")}
+                : t("Some tasks are waiting for a free CPU.")}
             </span>
           }
         />
@@ -101,6 +96,17 @@ export function ThreadDetailsMachineLoad({
             tooltip={
               <span className="text-foreground">{t("Where Cox keeps its data and worktrees")}</span>
             }
+          />
+        ) : null}
+        {ioTone !== null ? (
+          <UsageRow
+            label={t("Disk I/O")}
+            fill={null}
+            tone={ioTone}
+            muted
+            value={ioTone === "error" ? t("High wait time") : t("Elevated wait time")}
+            description={[ioDetail]}
+            tooltip={<span className="text-foreground">{ioDetail}</span>}
           />
         ) : null}
       </div>

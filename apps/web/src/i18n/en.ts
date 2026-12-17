@@ -257,8 +257,12 @@ export const en = {
   "Toggle source control account visibility: {account}":
     "Toggle source control account visibility: {account}",
   "Where Cox keeps its data and worktrees": "Where Cox keeps its data and worktrees",
-  "Work waits for a free CPU or for the disk, so agents run slowly.":
-    "Work waits for a free CPU or for the disk, so agents run slowly.",
+  "Some tasks are waiting for a free CPU.": "Some tasks are waiting for a free CPU.",
+  "Some tasks are waiting for disk reads or writes.":
+    "Some tasks are waiting for disk reads or writes.",
+  "Disk I/O": "Disk I/O",
+  "High wait time": "High wait time",
+  "Elevated wait time": "Elevated wait time",
   "{available} available": "{available} available",
   "{count} CPU": "{count} CPU",
   "{count} CPUs": "{count} CPUs",
@@ -273,12 +277,11 @@ export const en = {
   "{agent} (shared)": "{agent} (shared)",
   "Memory is slowing agents on {name}": "Memory is slowing agents on {name}",
   "Memory is slowing agents down": "Memory is slowing agents down",
-  "Work waits on disk reads and writes most of the time, so agents run slowly.":
-    "Work waits on disk reads and writes most of the time, so agents run slowly.",
+  "Disk I/O waits": "Disk I/O waits",
+  "Disk I/O waits on {name}": "Disk I/O waits on {name}",
   "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.":
     "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
-  "Work waits for a free CPU most of the time, so agents and builds run slowly.":
-    "Work waits for a free CPU most of the time, so agents and builds run slowly.",
+  "{count} machines have disk I/O waits": "{count} machines have disk I/O waits",
   "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.":
     "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
   "Agents fail once the disk is full. Remove worktrees you no longer need.":

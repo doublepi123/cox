@@ -88,9 +88,22 @@ describe("ThreadDetailsMachineLoad", () => {
       disk: "severe",
     };
     await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.querySelector('[aria-label^="CPU:"] .bg-error')).not.toBeNull();
+    expect(screen.container.querySelector('[aria-label^="CPU:"] .bg-warning')).not.toBeNull();
     expect(screen.container.querySelector('[aria-label^="Memory:"] .bg-warning')).not.toBeNull();
     expect(screen.container.querySelector('[aria-label^="Disk:"] .bg-error')).not.toBeNull();
+    expect(
+      screen.container.querySelector(
+        '[aria-label="Disk I/O: High wait time. Some tasks are waiting for disk reads or writes."]',
+      ),
+    ).not.toBeNull();
+  });
+  it("leaves out the disk I/O row while nothing waits on the disk", async () => {
+    state.phase = "connected";
+    state.sample = sample(0.42);
+    state.pressure = { ...CALM_HOST_PRESSURE, cpu: "severe" };
+    await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
+    expect(screen.container.querySelector('[aria-label^="CPU:"] .bg-error')).not.toBeNull();
+    expect(screen.container.querySelector('[aria-label^="Disk I/O:"]')).toBeNull();
   });
   it("hides the sample held across a reconnect until a fresh one arrives", async () => {
     state.phase = "connected";

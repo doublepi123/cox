@@ -148,7 +148,7 @@ describe("SidebarHostPressureWarning", () => {
       .toBeVisible();
   });
 
-  it("names overload once when a machine is short on both CPU and I/O", async () => {
+  it("names CPU and disk I/O waits apart when a machine is short on both", async () => {
     setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
     await using screen = await render(<Warning />);
     await act(() =>
@@ -156,14 +156,26 @@ describe("SidebarHostPressureWarning", () => {
     );
     const popup = await vi.waitFor(() => {
       const element = document.querySelector('[data-slot="popover-popup"]');
-      expect(element?.textContent).toContain("Work waits on disk reads and writes");
+      expect(element?.textContent).toContain("Some tasks are waiting for disk reads or writes.");
       return element!;
     });
+    expect(popup.textContent).toContain("Some tasks are waiting for a free CPU.");
     const machineA = [...popup.querySelectorAll("section")].find(
       (section) => section.querySelector("p")?.textContent === "A",
     );
-    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe("Machine overloaded");
+    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe(
+      "Machine overloaded · Disk I/O waits",
+    );
     expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
+    expect(popup.textContent?.match(/Disk I\/O waits/g)).toHaveLength(2);
+  });
+
+  it("titles a machine short only on disk I/O by its disk waits", async () => {
+    setup({ nucbox: { io: "severe" } });
+    await using screen = await render(<Warning />);
+    await expect
+      .element(screen.getByRole("button", { name: "Disk I/O waits on nucbox" }))
+      .toBeVisible();
   });
 
   it("shows local agent usage when macOS reports memory pressure", async () => {

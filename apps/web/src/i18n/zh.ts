@@ -226,8 +226,11 @@ export const zh = {
   "{available} available": "可用 {available}",
   "{free} free": "剩余 {free}",
   "Where Cox keeps its data and worktrees": "Cox 存放数据和工作树的位置",
-  "Work waits for a free CPU or for the disk, so agents run slowly.":
-    "任务正在等待空闲的 CPU 或磁盘，导致智能体运行缓慢。",
+  "Some tasks are waiting for a free CPU.": "部分任务正在等待空闲的 CPU。",
+  "Some tasks are waiting for disk reads or writes.": "部分任务正在等待磁盘读写。",
+  "Disk I/O": "磁盘 I/O",
+  "High wait time": "等待时间很长",
+  "Elevated wait time": "等待时间偏长",
   "Agents keep waiting while the system frees up memory.": "智能体正在等待系统释放内存。",
   "Almost out of disk space": "磁盘空间即将用尽",
   "Machine overloaded": "机器负载过高",
@@ -239,12 +242,11 @@ export const zh = {
   "{agent} (shared)": "{agent}（共享）",
   "Memory is slowing agents on {name}": "内存正在拖慢 {name} 上的智能体",
   "Memory is slowing agents down": "内存正在拖慢智能体",
-  "Work waits on disk reads and writes most of the time, so agents run slowly.":
-    "大部分时间工作都在等待磁盘读写，因此智能体运行缓慢。",
+  "Disk I/O waits": "磁盘 I/O 等待",
+  "Disk I/O waits on {name}": "{name} 上存在磁盘 I/O 等待",
   "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.":
     "系统释放内存时智能体会反复等待，因此可能停止响应。停止占用最多的智能体可以帮助其余智能体。",
-  "Work waits for a free CPU most of the time, so agents and builds run slowly.":
-    "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
+  "{count} machines have disk I/O waits": "{count} 台机器存在磁盘 I/O 等待",
   "{free} left where Cox keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.":
     "Cox 存放数据和工作树的位置还剩 {free}。空间用尽后智能体会失败。请删除不再需要的工作树。",
   "Agents fail once the disk is full. Remove worktrees you no longer need.":
