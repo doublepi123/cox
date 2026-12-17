@@ -16,6 +16,8 @@ export function isAutomaticCompletionRun(
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
+  const queued = projection.runs.filter((run) => run.status === "queued");
+  if (queued.length < 2) return queued;
   const automaticCompletionMessageIds = new Set(
     projection.messages
       .filter(
@@ -25,16 +27,14 @@ export function queuedRunsInDeliveryOrder(
       )
       .map((message) => message.id),
   );
-  return projection.runs
-    .filter((run) => run.status === "queued")
-    .toSorted((left, right) => {
-      const deliveryPriority =
-        Number(automaticCompletionMessageIds.has(right.userMessageId)) -
-        Number(automaticCompletionMessageIds.has(left.userMessageId));
-      return (
-        deliveryPriority ||
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal
-      );
-    });
+  return queued.sort((left, right) => {
+    const deliveryPriority =
+      Number(automaticCompletionMessageIds.has(right.userMessageId)) -
+      Number(automaticCompletionMessageIds.has(left.userMessageId));
+    return (
+      deliveryPriority ||
+      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      left.ordinal - right.ordinal
+    );
+  });
 }
