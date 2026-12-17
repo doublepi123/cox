@@ -157,6 +157,26 @@ describe("resolveOnboardingProviderLoginCommand", () => {
     ).toBe("& 'C:\\Program Files\\Codex & Tools\\codex.exe' login");
   });
 
+  it("doubles typographic apostrophes in a PowerShell path", () => {
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                binaryPath: "C:\\Users\\O\u2019Brien\\it's\\codex.exe",
+              },
+            },
+          },
+        },
+        "windows",
+      ),
+    ).toBe("& 'C:\\Users\\O\u2019\u2019Brien\\it''s\\codex.exe' login");
+  });
+
   it("quotes a Claude path with shell metacharacters on POSIX", () => {
     const provider: ServerProvider = {
       ...readyCodex,
