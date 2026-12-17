@@ -326,6 +326,8 @@ describe("attachment preview classification", () => {
     ["App.slnx", "", "text"],
     ["Engine.vcxproj", "application/octet-stream", "text"],
     ["Package.nuspec", "", "text"],
+    ["PrivacyInfo.xcprivacy", "", "text"],
+    ["Localizable.xcstrings", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
