@@ -6865,6 +6865,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return [...tasks.values()];
         });
 
+        // A background subagent's notice reaches the agent only through the continuation it
+        // requested, so the thread still has work until that continuation starts.
+        const requestedSubagentWakeTasks = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const tasks = new Map<string, OrchestrationV2PendingBackgroundTask>();
+          if (!(yield* Ref.get(requestedContinuations)).has(nativeThreadId)) return tasks;
+          const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+          for (const entry of (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? []) {
+            if (entry.type !== "system" || entry.subtype !== "task_notification") continue;
+            const registered = subagents.get(entry.task_id);
+            if (registered === undefined) continue;
+            // Not "subagent": the Agent has ended, so it must not count as running.
+            tasks.set(entry.task_id, {
+              taskId: entry.task_id,
+              kind: "background_task",
+              ...(registered.task.title ? { description: registered.task.title } : {}),
+            });
+          }
+          return tasks;
+        });
+
         const emitProviderThreadRoster = Effect.fnUntraced(function* (input: {
           readonly nativeThreadId: string;
           readonly providerThread: OrchestrationV2ProviderThread;
@@ -6889,6 +6909,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const owedWakeTasks = yield* owedWakeTasksForNativeThread(input.nativeThreadId);
           if (owedWakeTasks.length === 0) pendingWakeTaskSnapshots.delete(input.nativeThreadId);
           else pendingWakeTaskSnapshots.set(input.nativeThreadId, owedWakeTasks);
+          const subagentWakeTasks = yield* requestedSubagentWakeTasks(input.nativeThreadId);
+          const shownWakeTasks = active === null ? [] : owedWakeTasks;
           const now = yield* DateTime.now;
           const providerThread: OrchestrationV2ProviderThread = {
             ...input.providerThread,
@@ -6904,7 +6926,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : { previousTasks: previous.pendingBackgroundTasks }),
                 ...(active === null ? {} : { runId: active.input.runId }),
               }),
-              ...(active === null ? [] : owedWakeTasks),
+              ...shownWakeTasks,
+              ...[...subagentWakeTasks.values()].filter(
+                (task) =>
+                  !roster.has(task.taskId) &&
+                  !shownWakeTasks.some((owed) => owed.taskId === task.taskId),
+              ),
             ],
             ...(goalsByNativeThread.has(input.nativeThreadId)
               ? { goal: goalsByNativeThread.get(input.nativeThreadId) ?? null }
@@ -10239,37 +10266,40 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             updated.set(nativeThreadId, latch);
             return [true, updated] as const;
           });
-          if (!shouldOffer) {
-            return;
+          if (shouldOffer) {
+            const detail =
+              (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId)?.detail ?? null;
+            const reports = yield* takeWakeReports(wakeInput.nativeThreadId);
+            const notification = backgroundWorkNotification(
+              [...(reports?.values() ?? [])].map((entry) => entry.report),
+            );
+            yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
+              providerSessionId: input.providerSessionId,
+              threadId: route.threadId,
+              providerThreadId: route.providerThreadId,
+            });
+            yield* continuationRequests.offer({
+              threadId: route.threadId,
+              providerThreadId: route.providerThreadId,
+              driver: CLAUDE_PROVIDER,
+              detail,
+              ...(notification === null ? {} : { notification }),
+              // A process reset can clear and re-latch this thread; a stale failure must not release the newer wake.
+              clearIfCurrent: () =>
+                Ref.update(requestedContinuations, (current) => {
+                  if (current.get(nativeThreadId) !== latch) {
+                    return current;
+                  }
+                  const updated = new Map(current);
+                  updated.delete(nativeThreadId);
+                  return updated;
+                }),
+            });
           }
-          const detail =
-            (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId)?.detail ?? null;
-          const reports = yield* takeWakeReports(wakeInput.nativeThreadId);
-          const notification = backgroundWorkNotification(
-            [...(reports?.values() ?? [])].map((entry) => entry.report),
-          );
-          yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
-            providerSessionId: input.providerSessionId,
-            threadId: route.threadId,
-            providerThreadId: route.providerThreadId,
-          });
-          yield* continuationRequests.offer({
-            threadId: route.threadId,
-            providerThreadId: route.providerThreadId,
-            driver: CLAUDE_PROVIDER,
-            detail,
-            ...(notification === null ? {} : { notification }),
-            // A process reset can clear and re-latch this thread; a stale failure must not release the newer wake.
-            clearIfCurrent: () =>
-              Ref.update(requestedContinuations, (current) => {
-                if (current.get(nativeThreadId) !== latch) {
-                  return current;
-                }
-                const updated = new Map(current);
-                updated.delete(nativeThreadId);
-                return updated;
-              }),
-          });
+          // Before the subagent's outcome, so a delegated task waits for the continuation's run.
+          if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
+            yield* emitRosterUpdate(nativeThreadId, null);
+          }
         });
 
         // Untraced like the roster message handling: it runs for every streamed roster change.
@@ -13743,6 +13773,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   updated.delete(nativeThreadId);
                   return updated;
                 });
+                // The subagent wakes this continuation owed are now its run's work.
+                const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+                if (
+                  (yield* Ref.get(lastProviderThreadByNativeThread))
+                    .get(nativeThreadId)
+                    ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
+                ) {
+                  yield* emitRosterUpdate(nativeThreadId, context);
+                }
                 const wakeAbsorbed = (yield* Ref.get(absorbedWakes)).has(nativeThreadId);
                 yield* forgetAbsorbedWake(nativeThreadId);
                 if (drained.length === 0) {

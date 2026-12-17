@@ -18702,6 +18702,34 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* Queue.offer(harness.sdkMessages, frame);
         }
         yield* harness.awaitContinuation(1);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+          ),
+        );
+        // A delegated task must not settle between the subagent's end and its wake's run.
+        const completedAt = harness.events.findIndex(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+        );
+        const owedAt = harness.events.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.pendingBackgroundTasks?.some(
+              (task) => task.taskId === TASK_ID && task.kind === "background_task",
+            ) === true,
+        );
+        assert.isAtLeast(owedAt, 0);
+        assert.isBelow(owedAt, completedAt);
+        // The ended Agent's owed wake must not read as a running subagent.
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "provider_thread.updated" &&
+              event.providerThread.pendingBackgroundTasks?.some(
+                (task) => task.kind === "subagent",
+              ) === true,
+          ),
+        );
         yield* Queue.offer(
           harness.sdkMessages,
           makeResultFrame({
@@ -18723,6 +18751,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* harness.awaitTerminal(2);
+        const lastRoster = harness.events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.isFalse(
+          lastRoster?.type === "provider_thread.updated" &&
+            (lastRoster.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === TASK_ID,
+            ),
+        );
 
         const finalRouting = subagentRouting(harness.events, [STRADDLING_BASH, IDLE_BASH]);
         assert.deepEqual(finalRouting.assistantTexts(finalRouting.childThreadId), [
