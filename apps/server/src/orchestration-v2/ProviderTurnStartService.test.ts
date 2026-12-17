@@ -1629,6 +1629,7 @@ function makeLocalCommandHarness(input: {
           getInheritedBackgroundTurnItems,
           getThread,
           getRuntimeRecoveryProjection,
+          getNodeErrorItems: () => Effect.succeed([]),
           getTurnStartHistory: () =>
             input.sideChat !== undefined || input.previousTurn !== undefined
               ? Effect.succeed([])
