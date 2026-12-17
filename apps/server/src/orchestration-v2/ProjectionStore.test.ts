@@ -5100,6 +5100,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         assert.deepEqual(yield* read, page);
       }
+      // Exercise both the recent-suffix calculation and, once ordinals skip far ahead, its prefix fallback.
+      const positionOf = (ordinal: number) =>
+        projectionStore
+          .getTimelinePage(threadId, {
+            view: "activity",
+            itemId: TurnItemId.make(`turn-item:bounded-sql-history:${ordinal}`),
+            limit: 1,
+          })
+          .pipe(Effect.map((page) => page.items[0]?.position));
+      for (const ordinal of [1, 2, 999, 1000]) {
+        assert.equal(yield* positionOf(ordinal), ordinal - 1);
+      }
+      const setLastOrdinal = (ordinal: number) => sql`
+        UPDATE orchestration_v2_projection_turn_items SET ordinal = ${ordinal}
+        WHERE thread_id = ${threadId} AND turn_item_id = 'turn-item:bounded-sql-history:1000'`;
+      yield* setLastOrdinal(10_000);
+      for (const ordinal of [1, 2, 999]) {
+        assert.equal(yield* positionOf(ordinal), ordinal - 1);
+      }
+      yield* setLastOrdinal(1000);
       {
         const pagePath = "file:/history-page-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(pagePath);
