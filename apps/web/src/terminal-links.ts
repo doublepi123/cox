@@ -69,6 +69,10 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
+const PHP_ERROR_PATTERN = new RegExp(
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  "du",
+);
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
@@ -473,6 +477,10 @@ export function extractTerminalLinks(
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
+  const phpFile = phpError?.indices?.[1]
+    ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
+    : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
@@ -484,6 +492,7 @@ export function extractTerminalLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
