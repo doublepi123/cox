@@ -42,7 +42,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
 import { ComposerBanner } from "./ComposerBanner";
-import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
+import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 
@@ -442,12 +442,11 @@ function backgroundWorkNowItem(
         {startedAtMs === null ? null : (
           <span ref={tickLiveDuration(startedAtMs)} className="tabular-nums" />
         )}
-        <BackgroundWorkDetails
+        <BackgroundWorkDetailsTrigger
           environmentId={input.environmentId}
           threadId={input.threadId}
           tasks={input.tasks}
           turnItems={input.turnItems}
-          onOpenThread={onOpenThread}
           lineLabel={forUser ? undefined : only?.task.label}
         />
         {onlyThreadId === undefined ? null : (
@@ -470,6 +469,16 @@ function backgroundWorkNowItem(
           </InlineButton>
         ) : null}
       </>
+    ),
+    details: (
+      <BackgroundWorkDetailsPanel
+        environmentId={input.environmentId}
+        threadId={input.threadId}
+        tasks={input.tasks}
+        turnItems={input.turnItems}
+        onOpenThread={onOpenThread}
+        lineLabel={forUser ? undefined : only?.task.label}
+      />
     ),
   };
 }
