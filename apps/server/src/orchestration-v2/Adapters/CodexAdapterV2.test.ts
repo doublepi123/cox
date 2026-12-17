@@ -34,6 +34,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -2673,6 +2674,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             params: {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
+              turnTrigger: "automation",
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             },
@@ -2783,6 +2785,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 params: {
                   threadId: nativeThreadId,
                   expectedTurnId: nativeTurnId,
+                  turnTrigger: "automation",
                   prompt: PROMPT_SUGGESTION_INSTRUCTION,
                   effort: "low",
                 },
@@ -5759,6 +5762,102 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    { name: "composer", message: { creationSource: "web" }, expected: "user" },
+    {
+      name: "a task created by the user",
+      message: { scheduledTaskId: ScheduledTaskId.make("scheduled-test") },
+      expected: "automation",
+    },
+    {
+      name: "a task created through MCP",
+      message: {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-mcp-test"),
+      },
+      expected: "automation",
+    },
+    {
+      name: "a message from an MCP tool",
+      message: { createdBy: "agent", creationSource: "mcp" },
+      expected: "agent",
+    },
+    {
+      name: "a message from another thread",
+      message: {
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId: ThreadId.make("sender"),
+      },
+      expected: "agent",
+    },
+    {
+      name: "provider continuation",
+      message: { createdBy: "agent", creationSource: "provider" },
+      expected: undefined,
+    },
+  ] as const)("reports the Codex turn trigger for $name", ({ message, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "turn-trigger";
+        const nativeThreadId = `native-${scenario}`;
+        const starts: Array<unknown> = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: `${scenario}-turn`,
+                prompt: "Hello",
+              }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: `${scenario}-turn`, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "turn/start") starts.push(params);
+            }),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(scenario),
+          text: "Hello",
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          message: { ...turnInput.message, ...message },
+        });
+        yield* harness.awaitTerminal(1);
+        const params = starts[0] as { readonly turnTrigger?: string };
+        assert.isDefined(params);
+        if (expected === undefined) assert.notProperty(params, "turnTrigger");
+        else assert.equal(params.turnTrigger, expected);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -5815,6 +5914,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const input = (starts[0] as { readonly input?: ReadonlyArray<{ readonly text?: string }> })
           ?.input;
         assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
+        assert.notProperty(starts[0], "turnTrigger");
       }),
     ).pipe(
       Effect.provide(
