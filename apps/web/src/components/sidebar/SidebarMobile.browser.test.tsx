@@ -41,6 +41,7 @@ function MobileSidebar() {
                 searchInputRef={createRef<HTMLInputElement>()}
                 searchQuery=""
                 onSearchQueryChange={() => {}}
+                onSearchFocus={() => {}}
                 onSearchKeyDown={() => {}}
                 isSearching={false}
                 searchResultCount={0}

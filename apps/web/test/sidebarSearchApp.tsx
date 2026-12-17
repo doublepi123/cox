@@ -48,7 +48,8 @@ export async function openSearchApp(history: ReadonlyArray<string> = []) {
     router,
     search: screen.getByRole("combobox", { name: "Search threads" }),
     results: screen.getByRole("listbox", { name: "Thread search results" }),
-    recent: screen.getByRole("button", { name: "Recent searches" }),
+    recent: screen.getByRole("listbox", { name: "Recent searches" }),
+    clearHistory: screen.getByRole("button", { name: "Clear search history" }),
     clearSearch: screen.getByRole("button", { name: "Clear thread search" }),
   };
 }

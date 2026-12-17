@@ -5331,4 +5331,6 @@ export const zh = {
   "Recently updated": "最近更新",
   Number: "编号",
   "Include {path}": "包含 {path}",
+  "Recent searches": "最近搜索",
+  "Clear search history": "清除搜索历史",
 } as const;

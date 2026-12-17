@@ -5536,4 +5536,6 @@ export const en = {
   "Recently updated": "Recently updated",
   Number: "Number",
   "Include {path}": "Include {path}",
+  "Recent searches": "Recent searches",
+  "Clear search history": "Clear search history",
 } as const;
