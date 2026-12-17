@@ -5913,6 +5913,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expected: "agent",
     },
     {
+      name: "a Cox notification wake",
+      message: { createdBy: "agent", creationSource: "server" },
+      expected: "automation",
+    },
+    {
       name: "provider continuation",
       message: { createdBy: "agent", creationSource: "provider" },
       expected: undefined,
