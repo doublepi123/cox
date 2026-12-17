@@ -54,6 +54,7 @@ import {
 } from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2MessageRow, v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import {
   EMPTY_THREAD_HISTORY_META,
@@ -3294,6 +3295,61 @@ describe("EnvironmentThreads", () => {
       yield* Queue.offer(harness.inputs, titleUpdated("Live title", CACHED_SNAPSHOT_SEQUENCE + 21));
       const next = yield* Queue.take(harness.observed);
       expect(Option.getOrThrow(next.data).thread.title).toBe("Live title");
+    }),
+  );
+
+  it.effect("applies a burst of streamed text as one replacement of the streaming row", () =>
+    Effect.gen(function* () {
+      const reply = {
+        ...v2MessageRow("reply", 1_000_002).item,
+        type: "assistant_message",
+        messageId: MessageId.make("reply"),
+        text: "Start",
+        streaming: true,
+        status: "running",
+      } as const satisfies OrchestrationV2TurnItem;
+      const cached: OrchestrationV2ThreadProjection = {
+        ...BASE_PROJECTION,
+        turnItems: [reply],
+        visibleTurnItems: [{ ...v2MessageRow("reply", 1_000_002), item: reply }],
+      };
+      const harness = yield* makeHarness({ cached, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      const initial = yield* awaitThreadState(harness.observed, (state) =>
+        Option.isSome(state.data),
+      );
+      const initialProjection = Option.getOrThrow(initial.data);
+      yield* Queue.clear(harness.observed);
+      let text = reply.text;
+      for (let index = 1; index <= 20; index += 1) {
+        const chunk = ` ${index}`;
+        yield* Queue.offer(harness.inputs, {
+          kind: "text-delta",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + index,
+          target: "turn-item",
+          id: reply.id,
+          offset: text.length,
+          chunk,
+          occurredAt: v2Now,
+        });
+        text += chunk;
+        yield* Effect.yieldNow;
+      }
+      yield* Queue.offer(harness.inputs, synchronized());
+      const live = yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+      const projection = Option.getOrThrow(live.data);
+      expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 20);
+      expect(projection.turnItems[0]).toMatchObject({ text, streaming: true });
+      expect(projection.visibleTurnItems[0]?.item).toBe(projection.turnItems[0]);
+      expect(
+        getProjectionArrayReplacementIndex(initialProjection.turnItems, projection.turnItems),
+      ).toBe(0);
+      expect(
+        getProjectionArrayReplacementIndex(
+          initialProjection.visibleTurnItems,
+          projection.visibleTurnItems,
+        ),
+      ).toBe(0);
     }),
   );
 

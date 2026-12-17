@@ -215,6 +215,15 @@ function sameApartFromStripped<T extends object>(
   );
 }
 
+function isBlankText(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 32 || (code >= 9 && code <= 13)) continue;
+    if (code < 128 || !/\s/.test(text[index]!)) return false;
+  }
+  return true;
+}
+
 function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous === next) return true;
   const structure = toThreadStructureTurnItem(previous);
@@ -233,7 +242,10 @@ function sameProjectionArray<T>(
   if (previous.length !== next.length) return false;
   const replacedIndex = getProjectionArrayReplacementIndex(previous, next);
   if (replacedIndex !== undefined) return same(previous[replacedIndex]!, next[replacedIndex]!);
-  return previous.every((item, index) => same(item, next[index]!));
+  for (let index = 0; index < previous.length; index += 1) {
+    if (!same(previous[index]!, next[index]!)) return false;
+  }
+  return true;
 }
 
 function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTurnItem): boolean {
@@ -262,7 +274,7 @@ function sameApartFromStreamedAssistantText(
         after.item.type === "assistant_message" &&
         after.item.streaming &&
         // An empty message can be absent from the feed until its first visible text.
-        (before.item.text.trim().length === 0) === (after.item.text.trim().length === 0) &&
+        isBlankText(before.item.text) === isBlankText(after.item.text) &&
         sameVisibleTurnItemStructure(before, after)),
   );
 }
@@ -278,7 +290,7 @@ export function sameThreadStructure(
   next: OrchestrationV2ThreadProjection,
 ): boolean {
   if (previous === next) return true;
-  for (const key of Object.keys(next) as Array<keyof OrchestrationV2ThreadProjection>) {
+  for (const key in next) {
     if (
       key === "thread" ||
       key === "turnItems" ||
@@ -287,7 +299,12 @@ export function sameThreadStructure(
     ) {
       continue;
     }
-    if (previous[key] !== next[key]) return false;
+    if (
+      previous[key as keyof OrchestrationV2ThreadProjection] !==
+      next[key as keyof OrchestrationV2ThreadProjection]
+    ) {
+      return false;
+    }
   }
   if (
     previous.thread !== next.thread &&

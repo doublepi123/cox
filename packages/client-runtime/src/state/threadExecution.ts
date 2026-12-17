@@ -447,13 +447,16 @@ export function deriveThreadRuntime(
 export function deriveThreadStructureRuntime(
   projection: ThreadStructure,
 ): ThreadStructureRuntime | null {
-  const latestRun = deriveLatestThreadRun(projection);
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
-  const usageLimitedRun = presentedUsageLimitRun(projection);
-  const latestRunProjection = presentedLatestRun(projection);
-  const activityRun = deriveThreadActivityRun(projection);
+  const sessionError = providerSession?.lastError ?? null;
+  const usageLimitedRun = usageLimitRunPresentedAsLatest(
+    projection.runs,
+    projection.turnItems,
+    sessionError,
+  );
+  const latestRunProjection = usageLimitedRun ?? latestUnheldRun(projection.runs);
   const liveActivityRun = latestMatchingRun(projection, (run) =>
     ACTIVITY_RUN_STATUSES.has(run.status),
   );
@@ -469,7 +472,7 @@ export function deriveThreadStructureRuntime(
   );
   // A pull request watch can hold a thread that never ran.
   if (
-    latestRun === null &&
+    latestRunProjection === null &&
     projection.thread.activeProviderThreadId === null &&
     !backgroundWorkHoldsRun
   ) {
@@ -477,12 +480,13 @@ export function deriveThreadStructureRuntime(
   }
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
+  const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
       ? "failed"
       : backgroundWorkHoldsRun && latestRunProjection?.status !== "failed"
         ? "idle"
-        : (activityRun?.status ?? "idle"),
+        : activityStatus,
     activeRunId,
     activityStartedAt:
       liveActivityRun === null
@@ -492,7 +496,7 @@ export function deriveThreadStructureRuntime(
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(
       latestRootProviderFailure(latestRunProjection, projection.turnItems),
-      providerSession?.lastError ?? null,
+      sessionError,
     ),
   };
 }
@@ -510,10 +514,11 @@ export function deriveUsageLimitNoticeRows(
   projection: ThreadStructure,
 ): UsageLimitNoticeRows | null {
   const runtime = deriveThreadStructureRuntime(projection);
-  const run = presentedLatestRun(projection);
-  if (runtime?.status !== "failed" || runtime.lastErrorClass !== "usage_limit" || run === null) {
+  if (runtime?.status !== "failed" || runtime.lastErrorClass !== "usage_limit") {
     return null;
   }
+  const run = presentedLatestRun(projection);
+  if (run === null) return null;
   const failure = latestRootProviderFailure(run, projection.turnItems);
   const itemIds = new Set<ThreadStructureTurnItem["id"]>();
   let failedProviderTurnId: ThreadStructureTurnItem["providerTurnId"] = null;
