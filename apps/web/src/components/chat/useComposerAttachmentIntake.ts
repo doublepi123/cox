@@ -184,7 +184,7 @@ export function useComposerAttachmentIntake(input: {
               (marker) =>
                 !replacedReattachMarkerIds.has(marker.id) &&
                 composerFileMatchesReattachMarker(marker, {
-                  name: file.name || "file",
+                  name: file.name.trim() ? file.name : "file",
                   mimeType: fileMimeType,
                   sizeBytes: file.size,
                 }),
@@ -232,7 +232,7 @@ export function useComposerAttachmentIntake(input: {
         acceptedFiles.push({
           type: "file",
           id: randomUUID(),
-          name: attachmentFile.name || "file",
+          name: attachmentFile.name.trim() ? attachmentFile.name : "file",
           mimeType: fileMimeType,
           sizeBytes: attachmentFile.size,
           file: attachmentFile,
@@ -277,7 +277,7 @@ export function useComposerAttachmentIntake(input: {
     // as it is when the compressed file replaces it.
     const preparingImages = acceptedImages.map((file) => ({
       id: randomUUID(),
-      name: file.name || "image",
+      name: file.name.trim() ? file.name : "image",
       file,
     }));
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
@@ -327,7 +327,7 @@ export function useComposerAttachmentIntake(input: {
       .map(({ id, file }) => ({
         type: "image",
         id,
-        name: file.name || "image",
+        name: file.name.trim() ? file.name : "image",
         mimeType: file.type,
         sizeBytes: file.size,
         previewUrl: URL.createObjectURL(file),

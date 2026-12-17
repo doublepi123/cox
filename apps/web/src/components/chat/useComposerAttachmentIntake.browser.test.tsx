@@ -199,3 +199,49 @@ it("names folded pastes from the draft's current files", async () => {
   await act(async () => void editIntake.foldPastedText(largeText, false));
   expect(added).toEqual(["pasted-text-2.txt"]);
 });
+
+it('names a file whose name is only spaces "file"', async () => {
+  const target = DraftId.make("intake-blank-file-name");
+  const added: string[] = [];
+  const input = {
+    activeThreadId: ThreadId.make("thread"),
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    attachmentDraftTarget: target,
+    fileStagingLimit: 1024 * 1024,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError: () => {},
+    countReservedAttachments: () => 0,
+    addComposerImage: (image) => [image.id],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft: (files) => {
+      added.push(...files.map((file) => file.name));
+      return { addedIds: [], committedIds: [] };
+    },
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+  } satisfies IntakeInput;
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  await act(async () => {
+    await intake.addComposerAttachments([new File(["notes"], "   ", { type: "text/plain" })]);
+  });
+  expect(added).toEqual(["file"]);
+});
