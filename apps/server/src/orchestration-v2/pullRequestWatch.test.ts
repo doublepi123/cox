@@ -1,9 +1,12 @@
 import {
+  MessageId,
   type PullRequestCheck,
   PullRequestComment,
+  ThreadId,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -898,5 +901,42 @@ Review triggered.
   it("never reports missing checks on a host where an empty list says nothing", () => {
     const silent = detail({ capabilities: capabilities(false), checks: [] });
     assert.isTrue(anHourLater(watch(), silent).every((kinds) => kinds.length === 0));
+  });
+});
+
+describe("pullRequestWatchMessage", () => {
+  it("is never offered back as a Tab suggestion", () => {
+    const { text } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [{ kind: "checks-passed", count: 8, required: true }],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    const turn = {
+      message: {
+        messageId: MessageId.make("message:watch"),
+        text: "watch this pr",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+      },
+      appThread: {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("t"),
+        },
+      },
+    } as const;
+    assert.isNull(offerablePromptSuggestion(turn, text));
+    assert.equal(
+      offerablePromptSuggestion(turn, "Update the PR description too"),
+      "Update the PR description too",
+    );
   });
 });
