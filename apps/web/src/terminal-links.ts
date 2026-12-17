@@ -53,6 +53,10 @@ const INCLUDE_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
+const GDB_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
+  "u",
+);
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
@@ -457,6 +461,7 @@ export function extractTerminalLinks(
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
+  const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -464,6 +469,7 @@ export function extractTerminalLinks(
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(includeFile ? [includeFile] : []),
+      ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
