@@ -46,6 +46,7 @@ import { serverEnvironment } from "../../state/server";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { setLanguagePreference } from "../../i18n";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { TimelineMinimap } from "./TimelineMinimap";
 import { observeResize } from "~/lib/observeResize";
 import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
@@ -4369,4 +4370,40 @@ it("offers Edit reply only on replies that carry an OMO session entry id", async
   await vi.waitFor(() => expect(screen.buttons("Edit reply")).toHaveLength(1));
   await click(screen.button("Edit reply"));
   expect(onEditOmoReply).toHaveBeenCalledExactlyOnceWith("entry-new");
+});
+
+it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
+  const onSelect = vi.fn();
+  const items = Array.from({ length: 4 }, (_, index) => ({
+    id: `turn-${index}`,
+    rowIndex: index,
+    userText: `Prompt ${index + 1}`,
+    assistantText: null,
+  }));
+  const ref = createRef<{
+    setCurrentIndex(index: number | null): void;
+    step(direction: "previous" | "next"): boolean;
+  }>();
+  await using screen = await render(
+    <div style={{ position: "relative", height: "240px", width: "200px" }}>
+      <TimelineMinimap
+        ref={ref}
+        gutter={24}
+        items={items}
+        stripMap={new Map()}
+        onWheel={() => {}}
+        onSelect={onSelect}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = screen.container.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Jump to message"]',
+  )!;
+  await act(() => ref.current?.setCurrentIndex(2));
+  await act(() => button.focus());
+  // The accessibility API dispatches activation with no pointer coordinates.
+  await act(() => button.click());
+  expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  expect(document.activeElement).toBe(button);
 });
