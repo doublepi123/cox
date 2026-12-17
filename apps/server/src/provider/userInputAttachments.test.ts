@@ -768,6 +768,9 @@ describe("question answer paths", () => {
     `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
   const half = fraction(mathRun("1"), mathRun("2"));
   const compound = fraction(mathRun("a+b"), mathRun("2c"));
+  const matrix = (first: string, second: string) =>
+    `<eq:m><eq:mr><eq:e>${first && mathRun(first)}</eq:e><eq:e>${mathRun(second)}</eq:e></eq:mr>` +
+    `<eq:mr><eq:e>${mathRun("4")}</eq:e><eq:e>${mathRun("5")}</eq:e></eq:mr></eq:m>`;
   const pptxSlide = (namespaces: string, body: string) => ({
     "ppt/presentation.xml":
       '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
@@ -3225,6 +3228,28 @@ describe("question answer paths", () => {
         `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>`,
       ),
       expected: ["## Slide 1\nx_i^2"],
+    },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { "-v7.txt": "12345", "-v8.txt": "12345" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      },
+      expected: ["[[1, 23], [4, 5]]"],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { "-v7.txt": "12345", "-v8.txt": "12345" },
+      parts: pptxSlide(
+        ' xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"',
+        `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>`,
+      ),
+      expected: ["## Slide 1\n[[, 123], [4, 5]]"],
     },
   ];
 
