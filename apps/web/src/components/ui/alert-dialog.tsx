@@ -43,8 +43,9 @@ function AlertDialogViewport({
 }: AlertDialogPrimitive.Viewport.Props & { bottomStickOnMobile?: boolean }) {
   return (
     <AlertDialogPrimitive.Viewport
+      // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
       className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4",
+        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
         bottomStickOnMobile &&
           "max-sm:grid-rows-[1fr_auto] max-sm:px-0 max-sm:pt-[max(3rem,var(--workspace-safe-top))]! max-sm:pb-safe!",
         className,
