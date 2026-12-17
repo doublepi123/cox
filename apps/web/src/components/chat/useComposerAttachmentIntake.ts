@@ -257,7 +257,7 @@ export function useComposerAttachmentIntake(input: {
       const repeatedFiles = acceptedFiles.filter((file) => !storedIds.has(file.id));
       if (repeatedFiles.length > 0 && !questionAttachmentTarget) {
         pendingDraftWork.begin(attachmentTargetKey);
-        try {
+        const keepDistinctRepeatedFiles = async () => {
           for (const file of repeatedFiles) {
             const compared = new Set<string>();
             const nextHeld = () =>
@@ -287,9 +287,8 @@ export function useComposerAttachmentIntake(input: {
               storedIds.add(file.id);
             }
           }
-        } finally {
-          pendingDraftWork.end(attachmentTargetKey);
-        }
+        };
+        await keepDistinctRepeatedFiles().finally(() => pendingDraftWork.end(attachmentTargetKey));
       }
       staged += storedIds.size;
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
