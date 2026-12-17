@@ -111,6 +111,17 @@ function patchChanges(metadata: unknown) {
 }
 
 // OpenCode 2 reports each file's unified patch and line counts under metadata.files.
+function openCodeFileOperation(status: string | undefined) {
+  switch (status) {
+    case "added":
+      return "create" as const;
+    case "modified":
+      return "edit" as const;
+    case "deleted":
+      return "delete" as const;
+  }
+}
+
 function openCodeFilePatches(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   const patches: Array<string> = [];
@@ -129,7 +140,14 @@ function openCodeFilePatches(metadata: unknown) {
     additions = count(additions, file, "additions");
     deletions = count(deletions, file, "deletions");
   }
-  return { diffStr: patches.length === 0 ? undefined : patches.join(""), additions, deletions };
+  const single = Array.isArray(files) && files.length === 1 ? files[0] : undefined;
+  return {
+    diffStr: patches.length === 0 ? undefined : patches.join(""),
+    additions,
+    deletions,
+    path: recordString(single, "file"),
+    operation: openCodeFileOperation(recordString(single, "status")),
+  };
 }
 
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
@@ -211,12 +229,20 @@ export function openCodeToolTurnItem(
       const loneOperation = files.length === 1 ? files[0]?.operation : undefined;
       const changes = loneOperation === "add" || loneOperation === "delete" ? [] : files;
       const operation =
-        loneOperation === "add" ? "create" : loneOperation === "delete" ? "delete" : undefined;
+        loneOperation === "add"
+          ? "create"
+          : loneOperation === "delete"
+            ? "delete"
+            : filePatches.operation;
       return {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
-        ...(operation === undefined ? {} : { operation }),
+        fileName:
+          recordString(input, "filePath", "path", "file") ??
+          files[0]?.path ??
+          filePatches.path ??
+          tool.name,
+        ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
