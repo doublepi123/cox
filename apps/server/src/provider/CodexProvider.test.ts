@@ -1,3 +1,4 @@
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
 import {
@@ -5,6 +6,7 @@ import {
   codexSupportedRuntimeModes,
   mapCodexModelCapabilities,
   parseCodexModelListResponse,
+  shouldRefreshCodexProviderOnInterval,
 } from "./CodexProvider.ts";
 
 it.each(["gpt-test", "qwen-model", "vendor/exact"])(
@@ -222,4 +224,39 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
+});
+
+it("rechecks Codex on the interval only while it is unhealthy or its usage probe failed", () => {
+  const provider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    status: "ready",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    version: "0.177.3",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  } as const satisfies ServerProvider;
+  assert.isFalse(shouldRefreshCodexProviderOnInterval(provider));
+  assert.isFalse(
+    shouldRefreshCodexProviderOnInterval({
+      ...provider,
+      status: "error",
+      auth: { status: "unauthenticated" },
+    }),
+  );
+  assert.isTrue(shouldRefreshCodexProviderOnInterval({ ...provider, status: "warning" }));
+  assert.isTrue(
+    shouldRefreshCodexProviderOnInterval({
+      ...provider,
+      usageLimits: {
+        checkedAt: provider.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      },
+    }),
+  );
 });
