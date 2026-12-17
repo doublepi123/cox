@@ -304,3 +304,12 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   await userEvent.click(page.getByRole("menuitem", { name: "Close selected tabs" }));
   expect(onCloseSelectedSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE, files]);
 });
+
+it("names the Open a surface list and its unavailable rows for screen readers", async () => {
+  await using screen = await render(tabs(false, { filesAvailable: true }));
+  const launcher = screen.getByRole("group", { name: "Open a surface" });
+  await expect.element(launcher).toBeVisible();
+  await expect
+    .element(launcher.getByRole("button", { name: /Terminal/ }))
+    .toHaveAttribute("aria-disabled", "true");
+});
