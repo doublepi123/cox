@@ -321,6 +321,8 @@ describe("attachment preview classification", () => {
     ["contents.xcworkspacedata", "", "text"],
     ["sequence.puml", "", "text"],
     ["classes.plantuml", "application/octet-stream", "text"],
+    ["user.rbi", "", "text"],
+    ["rack@3.1.8.rbi", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
