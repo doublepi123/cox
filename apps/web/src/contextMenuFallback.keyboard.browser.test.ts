@@ -359,3 +359,21 @@ it("keeps a root menu with a long action inside a narrow window", async () => {
   expect(rect.left).toBeGreaterThanOrEqual(4);
   expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 4);
 });
+
+it("tells screen readers when the menu of a menu button is open and names the menu after it", async () => {
+  const menuButton = document.createElement("button");
+  menuButton.setAttribute("aria-haspopup", "menu");
+  menuButton.setAttribute("aria-expanded", "false");
+  menuButton.setAttribute("aria-label", "Thread actions for Fix login");
+  document.body.append(menuButton);
+  using _button = { [Symbol.dispose]: () => menuButton.remove() };
+  menuButton.focus();
+  const result = showContextMenuFallback([{ id: "rename", label: "Rename" }]);
+  expect(menuButton.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe(
+    "Thread actions for Fix login",
+  );
+  dismissContextMenu();
+  await expect(result).resolves.toBeNull();
+  expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+});
