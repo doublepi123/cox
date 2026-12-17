@@ -172,6 +172,7 @@ describe("runMigrations", () => {
         [135, "WorkflowRunningStepIndex"],
         [136, "FreshContextRunIndex"],
         [137, "WorkflowRunsParentWaitIndex"],
+        [138, "LiveRunForkIndex"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
@@ -363,6 +364,29 @@ describe("runMigrations", () => {
       assert.isTrue(
         details.some((detail) =>
           detail.includes("orchestration_v2_projection_runs_fresh_context_idx"),
+        ),
+        details.join("\n"),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeds fork-chain walks from live run forks through an index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
+      `;
+      const details = rows.map((row) => row.detail);
+      assert.isTrue(
+        details.some((detail) =>
+          detail.includes("orchestration_v2_projection_threads_live_run_fork_idx"),
         ),
         details.join("\n"),
       );
