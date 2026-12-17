@@ -32,6 +32,13 @@ describe("resolveEffortGlyph", () => {
     expect(resolveEffortGlyph(reported, "low")).toMatchObject({ count: 4, filled: 1 });
   });
 
+  it("keeps OpenCode's Default variant off the bar scale", () => {
+    const opencode = descriptor(["t3:default", "low", "medium", "high"]);
+    expect(resolveEffortGlyph(opencode, "low")).toMatchObject({ count: 3, filled: 1 });
+    expect(resolveEffortGlyph(opencode, "t3:default")).toMatchObject({ count: 3, filled: 3 });
+    expect(resolveEffortGlyph(opencode, "t3:default")?.special).not.toBeNull();
+  });
+
   it("keeps Ultra named when ordinary effort levels use bars", () => {
     const service = descriptor(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(resolveEffortGlyph(service, "xhigh")).toMatchObject({ count: 4, filled: 4 });

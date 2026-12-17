@@ -1,4 +1,5 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 import { ZapIcon } from "lucide-react";
 
 import type { ComposerControlSize } from "./ComposerControl";
@@ -12,7 +13,14 @@ type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 // Ultracode changes the workflow, not only intensity, so it keeps its name like Ultrathink.
 // Max and Ultra sit above the bar scale. Default leaves the level to the agent.
-const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra", "persistent"]);
+const NAMED_LEVELS = new Set([
+  "ultracode",
+  "max",
+  "default",
+  DEFAULT_VARIANT_CHOICE_ID,
+  "ultra",
+  "persistent",
+]);
 const OFF_LEVELS = new Set(["off", "none"]);
 
 /**
