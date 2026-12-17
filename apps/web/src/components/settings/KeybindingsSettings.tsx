@@ -1521,6 +1521,8 @@ export function KeybindingsSettingsPanel() {
           <Button
             type="button"
             variant="outline"
+            size="multiline"
+            shrink
             disabled={isAddingBinding || !canWriteSettings}
             onClick={() => setIsAddingBinding(true)}
           >

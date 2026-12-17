@@ -3,6 +3,7 @@ import { RegistryProvider } from "@effect/atom-react";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import appCss from "~/index.css?inline";
 import { act, render } from "../../../test/render";
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -376,3 +377,24 @@ it.each([
     }
   },
 );
+
+it("wraps Add keybinding inside a narrow Settings window", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  await using screen = await render(
+    <RegistryProvider>
+      <div style={{ width: 170 }}>
+        <KeybindingsSettingsPanel />
+      </div>
+    </RegistryProvider>,
+  );
+  const button = screen.getByRole("button", { name: "Add keybinding" });
+  await expect.element(button).toBeVisible();
+  const element = button.element() as HTMLElement;
+  const column = screen.container.querySelector("div[style]")!.getBoundingClientRect();
+  expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(column.right);
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+});
