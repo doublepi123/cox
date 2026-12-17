@@ -3,12 +3,35 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseAst, Visitor } from "vite-plus";
 import { format } from "vite-plus/fmt";
 import { Rolldown } from "vite-plus/pack";
 
 const directory = fileURLToPath(new URL("../packages/shared/src/htmlRender/", import.meta.url));
 const output = join(directory, "assets.generated.ts");
 const scripts = ["bootstrap", "escape", "filePreviewScroll", "nativeOpenImage"];
+
+function quotePlainTemplates(code: string): string {
+  const tagged = new Set<number>();
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  new Visitor({
+    TaggedTemplateExpression(node) {
+      tagged.add(node.quasi.start);
+    },
+    TemplateLiteral(node) {
+      const cooked = node.quasis[0]?.value.cooked;
+      if (tagged.has(node.start) || node.expressions.length > 0 || typeof cooked !== "string") {
+        return;
+      }
+      replacements.push({ start: node.start, end: node.end, text: JSON.stringify(cooked) });
+    },
+  }).visit(parseAst(code));
+  let quoted = code;
+  for (const { start, end, text } of replacements.toSorted((a, b) => b.start - a.start)) {
+    quoted = quoted.slice(0, start) + text + quoted.slice(end);
+  }
+  return quoted;
+}
 
 async function bundleScript(name: string): Promise<string> {
   const result = await Rolldown.build({
@@ -20,7 +43,7 @@ async function bundleScript(name: string): Promise<string> {
   });
   const chunk = result.output.find((item) => item.type === "chunk");
   if (!chunk) throw new Error(`HTML preview asset ${name} produced no script.`);
-  return chunk.code.trim();
+  return quotePlainTemplates(chunk.code.trim());
 }
 
 function minifyCss(css: string): string {
