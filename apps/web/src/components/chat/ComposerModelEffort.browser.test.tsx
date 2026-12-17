@@ -14,7 +14,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { ProviderModelPicker } from "./ProviderModelPicker";
+import { DockedPickerContext, ProviderModelPicker } from "./ProviderModelPicker";
 import { ComposerEffortColumn } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
@@ -91,6 +91,26 @@ function Column() {
     </>
   );
 }
+
+it("hides an unavailable model's name in the effort header", async () => {
+  const traits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: ProviderInstanceId.make("codex"),
+    models,
+    model: "retired-model",
+    planModeEnabled: false,
+    modelOptions: [{ id: "reasoningEffort", value: "high" }],
+    onModelOptionsChange: () => {},
+  };
+  await using screen = await render(
+    <DockedPickerContext value={{ modelLabel: "Retired Model Label", layout: "popover" }}>
+      <ComposerEffortColumn traits={traits} />
+    </DockedPickerContext>,
+    { router: false },
+  );
+  await expect.element(screen.getByText("Effort", { exact: false }).first()).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Retired Model Label");
+});
 
 it("focuses a reasoning level by its first letter without selecting it", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
