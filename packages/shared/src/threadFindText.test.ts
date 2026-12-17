@@ -184,6 +184,14 @@ it("keeps insight line breaks for backticked openers on their own line, not in p
   ).toEqual(["★ Insight ─────\u2028opens a callout. first line second line"]);
 });
 
+it("joins soft line breaks when an insight appears only inside a code block", () => {
+  const text = "```text\n`★ Insight ─────`\n```\n\nWrapped\nprose.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "`★ Insight ─────`\n",
+    "Wrapped prose.",
+  ]);
+});
+
 it("does not index the hidden marker of an alert written with CR-only line endings", () => {
   expect(assistantSegments("> [!NOTE]\r> hi")).toEqual(["hi"]);
 });
