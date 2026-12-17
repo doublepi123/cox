@@ -484,6 +484,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   readonly watchdog?: boolean;
   readonly extractSubagentUpdate?: AcpAdapterV2Flavor["extractSubagentUpdate"];
   readonly steerActiveTurn?: AcpAdapterV2Flavor["steerActiveTurn"];
+  readonly idleTimeoutMs?: number;
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
@@ -538,6 +539,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
         ? { extractSubagentUpdate: input.extractSubagentUpdate }
         : {}),
       ...(input.steerActiveTurn ? { steerActiveTurn: input.steerActiveTurn } : {}),
+      ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       makeRuntime: (runtimeInput) => {
         runtimeInputs.push(runtimeInput);
         return makeRuntime(runtimeInput);
@@ -6156,6 +6158,18 @@ describe("AcpAdapterV2", () => {
       });
       // The replacement agent is running, so the next send does not show it starting.
       assert.isUndefined(runtime.providerSession.startupPhase);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("passes the flavor's idle timeout to the session runtime", () =>
+    Effect.gen(function* () {
+      const defaults = yield* makePromptInactivityHarness({ environment: () => ({}) });
+      assert.isUndefined(defaults.runtime.idleTimeoutMs);
+      const configured = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        idleTimeoutMs: 30 * 60_000,
+      });
+      assert.equal(configured.runtime.idleTimeoutMs, 30 * 60_000);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

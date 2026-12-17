@@ -86,6 +86,10 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(flavor.promptInactivityTimeout, "15 minutes");
   });
 
+  it("keeps an opened session open for 30 minutes of idle", () => {
+    assert.equal(flavor.idleTimeoutMs, 30 * 60_000);
+  });
+
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",
