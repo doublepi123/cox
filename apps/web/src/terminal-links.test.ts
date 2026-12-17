@@ -124,6 +124,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["boot.asm:12: error: parser: instruction expected", "boot.asm:12"],
+    ["start.s:7: Error: no such instruction: `movx %eax,%ebx'", "start.s:7"],
+    ["entry.S:3: Warning: end of file not at end of a line", "entry.S:3"],
+  ])("opens the assembler file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("leaves a Python file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see app.py:12 for details")).toEqual([]);
   });
