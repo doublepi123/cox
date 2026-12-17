@@ -11,6 +11,7 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
   type SearchTermsMatch,
@@ -998,6 +999,14 @@ describe("rankSearchGroups", () => {
 
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
+
+  it("widens a highlight that ends inside a grapheme to the whole grapheme", () => {
+    const text = "किताबें पढ़ो 👍🏽";
+    const highlighted = (ranges: ReadonlyArray<{ start: number; end: number }>) =>
+      splitSearchText(text, ranges).flatMap((part) => (part.highlighted ? [part.text] : []));
+    expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
+    expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
 });
 
