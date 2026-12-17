@@ -317,6 +317,8 @@ describe("attachment preview classification", () => {
     ["configure.ac", "application/octet-stream", "text"],
     ["binding.gyp", "", "text"],
     ["common.gypi", "application/octet-stream", "text"],
+    ["App.xcscheme", "application/octet-stream", "text"],
+    ["contents.xcworkspacedata", "", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
