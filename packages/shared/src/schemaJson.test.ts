@@ -4,6 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { extractJsonObject, fromJsonStringPretty, fromLenientJson } from "./schemaJson.ts";
 
 const decodeLenientJson = Schema.decodeUnknownSync(fromLenientJson(Schema.Unknown));
+const prettyJson = fromJsonStringPretty(
+  Schema.Struct({ name: Schema.String, tags: Schema.Array(Schema.String) }),
+);
+const encodePrettyJson = Schema.encodeSync(prettyJson);
+const decodePrettyJson = Schema.decodeSync(prettyJson);
 
 describe("schemaJson helpers", () => {
   it("extracts a balanced JSON object from surrounding text", () => {
@@ -96,12 +101,8 @@ Done.`),
   });
 
   it("encodes pretty JSON with two-space indentation and decodes it back", () => {
-    const schema = fromJsonStringPretty(
-      Schema.Struct({ name: Schema.String, tags: Schema.Array(Schema.String) }),
-    );
     const value = { name: "cox", tags: ["a"] };
-    const encoded = Schema.encodeSync(schema)(value);
-    expect(encoded).toBe('{\n  "name": "cox",\n  "tags": [\n    "a"\n  ]\n}');
-    expect(Schema.decodeUnknownSync(schema)('{"name":"cox","tags":["a"]}')).toEqual(value);
+    expect(encodePrettyJson(value)).toBe('{\n  "name": "cox",\n  "tags": [\n    "a"\n  ]\n}');
+    expect(decodePrettyJson('{"name":"cox","tags":["a"]}')).toEqual(value);
   });
 });
