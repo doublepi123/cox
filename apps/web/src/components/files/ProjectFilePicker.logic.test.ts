@@ -51,6 +51,17 @@ describe("getProjectFilePickerMatches", () => {
     );
   });
 
+  it("highlights a whole skin-tone emoji or Hindi syllable", () => {
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "👍🏽.png" }], "👍")[0]?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "किताबें.md" }], "क")[0]?.nameMatchIndices,
+      [0, 1],
+    );
+  });
+
   it("maps highlights back to original characters when lowercasing expands them", () => {
     const entries = [{ kind: "file", path: "icons/İ-logo.svg" }] as const;
     const indices = (query: string) => {
