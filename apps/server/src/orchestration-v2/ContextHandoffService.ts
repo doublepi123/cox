@@ -430,29 +430,45 @@ const isReplySource = Schema.is(
   }),
 );
 
-function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+function escapeHandoffJson(value: Record<string, string>): string {
+  return JSON.stringify(value)
+    .replaceAll("&", "\\u0026")
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e");
+}
+
+function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (
     item.type !== "user_message" ||
-    !item.context?.records.some((record) => record.kind === "response")
+    !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
   )
     return item;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
-      .filter((ref) => ref.kind === "response")
-      .map((ref) => ref.contextId),
+      .filter((ref) => ref.kind === "response" || ref.kind === "thread")
+      .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
+  if (referenced.size === 0) return item;
+
+  const emitted = new Set<string>();
   let text = item.text;
   for (const record of item.context.records) {
-    if (record.kind !== "response" || !referenced.has(record.contextId)) continue;
-    const reply = "payload" in record ? record.payload : record;
-    if (!isReplySource(reply)) continue;
-    const { threadId, environmentId } = reply.citation;
-    const source = JSON.stringify({ threadId, environmentId, itemId: reply.itemId })
-      .replaceAll("&", "\\u0026")
-      .replaceAll("<", "\\u003c")
-      .replaceAll(">", "\\u003e");
-    text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+    const key = `${record.kind}:${record.contextId}`;
+    if (!referenced.has(key) || emitted.has(key)) continue;
+    if (record.kind === "response") {
+      const reply = "payload" in record ? record.payload : record;
+      if (!isReplySource(reply)) continue;
+      const { threadId, environmentId } = reply.citation;
+      const source = escapeHandoffJson({ threadId, environmentId, itemId: reply.itemId });
+      text += `\n[Reply ${record.contextId}: cox_thread_read(${source})]`;
+      emitted.add(key);
+    } else if (record.kind === "thread" && "threadId" in record) {
+      const { threadId, environmentId } = record;
+      const source = escapeHandoffJson({ threadId, environmentId });
+      text += `\n[Thread ${record.contextId}: cox_thread_read(${source})]`;
+      emitted.add(key);
+    }
   }
   return text === item.text ? item : { ...item, text };
 }
@@ -566,7 +582,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(withReplySources(item)));
+            const message = historicalMessage(limitCommandOutput(withContextSources(item)));
             return message === null ? [] : [message];
           }),
           coverage,
@@ -644,7 +660,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-          const message = historicalMessage(limitCommandOutput(withReplySources(item)));
+          const message = historicalMessage(limitCommandOutput(withContextSources(item)));
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
