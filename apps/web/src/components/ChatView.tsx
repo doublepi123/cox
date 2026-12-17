@@ -302,6 +302,7 @@ import {
   useThreadHistory,
   useDescendantSubagentShells,
   useQuietThreadShell,
+  useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
@@ -425,7 +426,7 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -540,6 +541,8 @@ function createPromptHistoryReader(input: {
     };
   };
 }
+
+const selectShellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
 
 export default function ChatView(props: ChatViewProps) {
   const { t } = useTranslation();
@@ -1024,7 +1027,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     return scopeThreadRef(parentSubagentEnvironmentId, parentSubagentThreadId);
   })();
-  const parentSubagentThread = useQuietThreadShell(parentSubagentThreadRef);
+  const parentSubagentTitle = useQuietThreadShellSelector(
+    parentSubagentThreadRef,
+    selectShellTitle,
+  );
   // Workflow threads open with a script; their replacement plan lives on the parent's coordinator row.
   const workflowOpeningParentId =
     serverProjection === null
@@ -1054,16 +1060,16 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
+  const delegatedFromTitle = useQuietThreadShellSelector(delegatedFromRef, selectShellTitle);
   const sideChatParentRef =
     activeThread?.lineage.sideChat === true && activeThread.lineage.parentThreadId !== null
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
-  const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const sideChatParentTitle = useQuietThreadShellSelector(sideChatParentRef, selectShellTitle);
   const parentThreadLink = (() => {
     if (sideChatParentRef !== null) {
       return {
-        title: sideChatParent?.title ?? "Parent thread",
+        title: sideChatParentTitle ?? "Parent thread",
         sideChat: true,
         // Embedded, the parent is the view around it.
         ...(embedded
@@ -1080,7 +1086,7 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (parentSubagentThreadRef !== null) {
       return {
-        title: parentSubagentThread?.title ?? "Parent thread",
+        title: parentSubagentTitle ?? "Parent thread",
         open: (): void => {
           void navigate({
             to: "/$environmentId/$threadId",
@@ -1106,7 +1112,7 @@ export default function ChatView(props: ChatViewProps) {
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
     return {
-      title: delegatedFromThread?.title ?? delegatedFrom.title,
+      title: delegatedFromTitle ?? delegatedFrom.title,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
       // Only an environment this client is connected to can open the parent.
       ...(delegatedFromEnvironment === null
@@ -1127,7 +1133,7 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : {
           threadId: parentSubagentThreadRef.threadId,
-          title: parentSubagentThread?.title ?? "Parent thread",
+          title: parentSubagentTitle ?? "Parent thread",
         };
   const { error: threadError, runtimeError: sessionError } = resolveThreadErrorBanner({
     isServerThread,
