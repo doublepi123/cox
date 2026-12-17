@@ -149,6 +149,15 @@ describe("VcsProcess.run", () => {
       }),
   );
 
+  it("stops Git discovery at the Cox home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.cox", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.cox",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\cox", "win32"),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\cox;D:\\work" });
+  });
+
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
       let attempts = 0;
