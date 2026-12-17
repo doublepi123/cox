@@ -3193,6 +3193,17 @@ describe("question answer paths", () => {
       ),
       expected: ["Sequence: a_(i+1)=a_i+1.", "Terms: x_i^2+x_(i^2)."],
     },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { "-v5.txt": "102 vs 102", "-v6.txt": "102 vs 102" },
+      parts: pptxSlide(
+        "",
+        '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>',
+      ),
+      expected: ["## Slide 1\n10⁶ vs 106 requests\n10₂ vs 102"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
