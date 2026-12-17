@@ -438,10 +438,12 @@ const make = Effect.gen(function* () {
               ),
             );
             if (isLink) return { target, bytes: 0, names: [] };
-            if ((yield* fs.realPath(target)) !== target) return null;
             const stat = yield* fs.stat(target);
-            if (stat.type === "Directory")
+            if (stat.type === "Directory") {
+              // Only directories are walked further, so only they need the symlinked-parent check.
+              if ((yield* fs.realPath(target)) !== target) return null;
               return { target, bytes: 0, names: yield* fs.readDirectory(target) };
+            }
             if (stat.type !== "File") return { target, bytes: 0, names: [] };
             return { target, bytes: reclaimableFileBytes(stat), names: [] };
           }),
