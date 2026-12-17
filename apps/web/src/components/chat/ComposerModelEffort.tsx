@@ -5,6 +5,7 @@ import {
   getDescriptorStringValue,
   REASONING_SELECT_DESCRIPTOR_IDS,
   selectableProviderOptionChoices,
+  serviceTierSpeed,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
@@ -132,9 +133,7 @@ export function describeComposerEffort(
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
-        {glyph && (display.speedLabel === "Fast" || display.speedLabel === "Ultrafast") ? (
-          <FastBolt ultra={display.speedLabel === "Ultrafast"} />
-        ) : null}
+        {glyph && display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? <WorkflowIcon aria-hidden="true" className="size-3" /> : null}
         {glyph && display.otherLabels.length > 0 ? (
           <span
@@ -605,6 +604,7 @@ const FOOTER_SEGMENT =
 function SpeedSegment(props: {
   checked: boolean;
   label: string;
+  speed: "fast" | "ultrafast" | null;
   description?: string | undefined;
   onPick: () => void;
 }) {
@@ -619,9 +619,7 @@ function SpeedSegment(props: {
   } as const;
   const content = (
     <>
-      {props.label === "Fast" || props.label === "Ultrafast" ? (
-        <FastBolt ultra={props.label === "Ultrafast"} />
-      ) : null}
+      {props.speed ? <FastBolt ultra={props.speed === "ultrafast"} /> : null}
       {props.label}
     </>
   );
@@ -653,6 +651,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
             <SpeedSegment
               key={option.id}
               checked={option.id === traits.selectValue(speedSelect)}
+              speed={serviceTierSpeed(option)}
               label={option.label}
               description={option.description}
               onPick={() => traits.changeSelect(speedSelect, option.id)}
@@ -663,6 +662,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               <SpeedSegment
                 key={String(value)}
                 checked={(fastToggle.currentValue === true) === value}
+                speed={value ? "fast" : null}
                 label={value ? "Fast" : t("Standard")}
                 onPick={() => traits.changeBoolean(fastToggle.id, value)}
               />

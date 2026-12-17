@@ -1,3 +1,4 @@
+import { serviceTierSpeed } from "@t3tools/client-runtime/model-traits";
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { ZapIcon } from "lucide-react";
@@ -19,22 +20,10 @@ export function getTraitsSpeedDisplay(
     return null;
   }
   const currentValue = getProviderOptionCurrentValue(descriptor);
-  const fastTier = descriptor.options.find(({ label }) => label === "Fast");
-  const ultrafastTier = descriptor.options.find(({ label }) => label === "Ultrafast");
-  if (
-    ((fastTier || ultrafastTier) && currentValue === "default") ||
-    (fastTier && currentValue === fastTier.id) ||
-    (ultrafastTier && currentValue === ultrafastTier.id)
-  ) {
-    return {
-      label: descriptor.options.find(({ id }) => id === currentValue)?.label ?? "Normal",
-      speedIcon:
-        ultrafastTier && currentValue === ultrafastTier.id
-          ? "ultrafast"
-          : fastTier && currentValue === fastTier.id
-            ? "fast"
-            : null,
-    };
+  const choice = descriptor.options.find(({ id }) => id === currentValue);
+  const speed = serviceTierSpeed(choice);
+  if (speed || (currentValue === "default" && descriptor.options.some(serviceTierSpeed))) {
+    return { label: choice?.label ?? "Normal", speedIcon: speed };
   }
   return null;
 }

@@ -68,6 +68,7 @@ describe("model traits speed controls", () => {
     expect(buildTraitsTriggerDisplay({ ...input, descriptors: [reasoning, speed] })).toEqual({
       label: "Ultra Fast",
       speedLabel: "Fast",
+      speedIcon: "fast",
       otherLabels: [],
       ultracode: false,
     });
@@ -76,7 +77,13 @@ describe("model traits speed controls", () => {
         ...input,
         descriptors: [reasoning, { ...speed, currentValue: "default" }],
       }),
-    ).toEqual({ label: "Ultra", speedLabel: null, otherLabels: [], ultracode: false });
+    ).toEqual({
+      label: "Ultra",
+      speedLabel: null,
+      speedIcon: null,
+      otherLabels: [],
+      ultracode: false,
+    });
     expect(
       buildTraitsTriggerDisplay({
         ...input,
@@ -85,9 +92,32 @@ describe("model traits speed controls", () => {
     ).toEqual({
       label: "Ultra Ultrafast",
       speedLabel: "Ultrafast",
+      speedIcon: "ultrafast",
       otherLabels: [],
       ultracode: false,
     });
+  });
+
+  it("keeps the Fast indicator when a custom preset's tier labels are translated", () => {
+    const display = buildTraitsTriggerDisplay({
+      provider: ProviderDriverKind.make("codex"),
+      descriptors: [
+        {
+          id: "serviceTier",
+          label: "Velocidad",
+          type: "select",
+          options: [
+            { id: "default", label: "Estándar", isDefault: true },
+            { id: "fast", label: "Rápido" },
+          ],
+          currentValue: "fast",
+        },
+      ],
+      primarySelectDescriptorId: null,
+      ultrathinkPromptControlled: false,
+    });
+
+    expect(display).toMatchObject({ label: "Rápido", speedIcon: "fast" });
   });
 
   it("keeps effort when changing the service tier", () => {
