@@ -369,7 +369,7 @@ it("announces why a custom model edit was not saved", async () => {
     <CustomModelEditor
       instanceId="gateway"
       driverKind={ProviderDriverKind.make("codex")}
-      entry={{ slug: "gateway-model", name: "gateway-model" }}
+      entry={{ slug: "gateway-model", name: "gateway-model", capabilities: null }}
       builtInModels={[]}
       onSave={save}
       onCancel={vi.fn()}
