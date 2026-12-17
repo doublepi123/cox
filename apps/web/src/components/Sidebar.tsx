@@ -3079,6 +3079,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               getLanguage(),
             ),
             position,
+            undefined,
+            { minWidth: 176 },
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;

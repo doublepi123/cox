@@ -385,3 +385,11 @@ it("keeps the in-app menu clickable over a desktop window drag region", async ()
   const menu = document.querySelector<HTMLElement>("body > .dropdown-glass")!;
   expect(menu.className).toContain("[-webkit-app-region:no-drag]");
 });
+
+it("gives the top-level menu the requested minimum width", async () => {
+  using _ = setup();
+  void showContextMenuFallback(items, { x: 20, y: 20 }, undefined, 176);
+  await vi.waitFor(() => expect(isContextMenuOpen()).toBe(true));
+  const menu = document.querySelector<HTMLElement>("body > .dropdown-glass")!;
+  expect(menu.getBoundingClientRect().width).toBeGreaterThanOrEqual(176);
+});
