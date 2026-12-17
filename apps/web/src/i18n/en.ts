@@ -5166,6 +5166,7 @@ export const en = {
   White: "White",
   Black: "Black",
   "Cancel drawing": "Cancel drawing",
+  "Open in new tab": "Open in new tab",
   "Open preview": "Open preview",
   "Open preview in panel": "Open preview in panel",
   "Open in panel": "Open in panel",

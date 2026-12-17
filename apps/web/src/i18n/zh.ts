@@ -4984,6 +4984,7 @@ export const zh = {
   White: "白色",
   Black: "黑色",
   "Cancel drawing": "取消绘制",
+  "Open in new tab": "在新标签页中打开",
   "Open preview": "打开预览",
   "Open preview in panel": "在面板中打开预览",
   "Open in panel": "在面板中打开",
