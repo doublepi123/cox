@@ -1363,6 +1363,24 @@ const program = Effect.gen(function* () {
           { sessionUpdate: "state_update", state: "running" },
           {
             sessionUpdate: "tool_call_update",
+            toolCallId: "ambiguous-diff",
+            kind: "edit",
+            status: "completed",
+            locations: [{ path: "/workspace/existing.ts" }, { path: "/workspace/added.ts" }],
+            content: [{ type: "diff", path: "/workspace/added.ts", oldText: null, newText: "new" }],
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "created-diff",
+            kind: "edit",
+            status: "completed",
+            locations: [{ path: "/workspace/created.ts" }],
+            content: [
+              { type: "diff", path: "/workspace/created.ts", oldText: null, newText: "new" },
+            ],
+          },
+          {
+            sessionUpdate: "tool_call_update",
             toolCallId: "structured-diff",
             title: "Edit files",
             kind: "edit",

@@ -324,6 +324,49 @@ describe("deriveMessagesTimelineRows", () => {
     expect(liveWorkEntryLabel(commandEntry("running"), undefined, true)).toBe("Running git");
   });
 
+  it("tells file creation from edits", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
+    const fileEntry = (
+      operation: "create" | "edit" | undefined,
+      status: OrchestrationV2TurnItem["status"] = "completed",
+    ) => {
+      const item = {
+        ...source.item,
+        type: "file_change",
+        status,
+        title: null,
+        fileName: "/repo/notes.md",
+        ...(operation === undefined ? {} : { operation }),
+      } as OrchestrationV2TurnItem;
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [{ ...source, item }],
+        optimisticMessages: [],
+      });
+      const entry = entries.find((row) => row.kind === "work");
+      if (entry?.kind !== "work") throw new Error("Expected work entry");
+      return { entries, entry: entry.entry };
+    };
+    expect(workEntryDisplayLabel(fileEntry("create").entry, "/repo")).toBe("Created repo/notes.md");
+    expect(workEntryDisplayLabel(fileEntry("edit").entry, "/repo")).toBe("Edited repo/notes.md");
+    expect(workEntryDisplayLabel(fileEntry("create", "failed").entry, "/repo")).toBe(
+      "Failed to create repo/notes.md",
+    );
+    expect(liveWorkEntryLabel(fileEntry("edit", "running").entry, "/repo", true)).toBe(
+      "Editing repo/notes.md",
+    );
+    expect(workEntryDisplayLabel(fileEntry(undefined).entry, "/repo")).toBe("repo/notes.md");
+    const single = deriveMessagesTimelineRows({
+      timelineEntries: fileEntry("create").entries,
+      runningRunId: null,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    }).find((row) => row.kind === "work");
+    expect(single?.kind === "work" && single.displayLabel).toBeFalsy();
+  });
+
   it("recovers the failed Sky call stored as a generic js integration", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;

@@ -16052,6 +16052,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   it.effect.each([
     {
       case: "an Edit",
+      operation: "edit" as const,
       toolName: "Edit",
       toolInput: {
         file_path: "/workspace/src/math.ts",
@@ -16085,6 +16086,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     },
     {
       case: "a Write that creates a file",
+      operation: "create" as const,
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\n\nShip it.\n" },
       toolUseResult: {
@@ -16099,6 +16101,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     },
     {
       case: "a Write to a filename containing a tab",
+      operation: "create" as const,
       toolName: "Write",
       toolInput: { file_path: "/w/name\tpart.txt", content: "hello\n" },
       toolUseResult: {
@@ -16113,6 +16116,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     },
     {
       case: "a Write that creates an empty file",
+      operation: "create" as const,
       toolName: "Write",
       toolInput: { file_path: "/workspace/.keep", content: "" },
       toolUseResult: {
@@ -16197,9 +16201,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         assert.deepEqual(
           fileChange?.type === "turn_item.updated" && fileChange.turnItem.type === "file_change"
-            ? { diffStr: fileChange.turnItem.diffStr }
+            ? { diffStr: fileChange.turnItem.diffStr, operation: fileChange.turnItem.operation }
             : undefined,
-          { diffStr: testCase.diffStr },
+          { diffStr: testCase.diffStr, operation: testCase.operation },
         );
       }).pipe(
         Effect.provide(

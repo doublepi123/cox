@@ -24,6 +24,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
@@ -420,6 +421,13 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
     (entry.itemType === "web_search" &&
       /\bgrep\b/i.test(normalizeCompactToolLabel(entry.toolTitle ?? entry.label)))
   );
+}
+
+export function workEntryFileAction(entry: WorkLogPresentationEntry) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "file_change") return undefined;
+  const action = fileChangeOperation(item);
+  return action === "create" || action === "edit" ? action : undefined;
 }
 
 export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {

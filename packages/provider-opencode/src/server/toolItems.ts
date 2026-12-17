@@ -179,10 +179,13 @@ export function openCodeToolTurnItem(
       const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
       const loneOperation = files.length === 1 ? files[0]?.operation : undefined;
       const changes = loneOperation === "add" || loneOperation === "delete" ? [] : files;
+      const operation =
+        loneOperation === "add" ? "create" : loneOperation === "delete" ? "delete" : undefined;
       return {
         ...base,
         type: "file_change",
         fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
+        ...(operation === undefined ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),

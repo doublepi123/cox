@@ -5354,6 +5354,16 @@ describe("AcpAdapterV2", () => {
             item.changes[0]?.oldPath === "/workspace/old.ts",
         ),
       );
+      const ambiguous = items.find(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/existing.ts",
+      );
+      assert.ok(ambiguous?.type === "file_change");
+      assert.isUndefined(ambiguous.operation);
+      const created = items.findLast(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/created.ts",
+      );
+      assert.ok(created?.type === "file_change");
+      assert.equal(created.operation, "create");
       const readItem = (nativeId: string) => {
         const item = items.findLast(
           (candidate) =>

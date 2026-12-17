@@ -4,6 +4,7 @@ import {
   classifyToolActivity,
   commandNotificationLabel,
   dynamicToolSurface,
+  fileChangeOperation,
   mergeToolActivityData,
   truncatedCommandNotificationPrefix,
 } from "./toolActivity.ts";
@@ -76,5 +77,33 @@ describe("toolActivity", () => {
       expect(dynamicToolSurface(name, { code: "await fs.readFile(path);" })).toBeUndefined();
     }
     expect(dynamicToolSurface("github.js", { code: "await sky.click(app);" })).toBeUndefined();
+  });
+});
+
+describe("fileChangeOperation", () => {
+  const item = (fields: object) =>
+    ({ type: "file_change", fileName: "a.ts", ...fields }) as Parameters<
+      typeof fileChangeOperation
+    >[0];
+
+  it.each([
+    [{ operation: "create" }, "create"],
+    [{}, undefined],
+    [{ changes: [{ operation: "add", path: "a.ts" }] }, "create"],
+    [{ changes: [{ operation: "modify", path: "a.ts" }] }, "edit"],
+    [{ changes: [{ operation: "update", path: "b.ts", oldPath: "a.ts" }] }, "move"],
+    [{ changes: [{ operation: "delete", path: "a.ts" }] }, "delete"],
+    [
+      {
+        operation: "edit",
+        changes: [
+          { operation: "add", path: "a.ts" },
+          { operation: "modify", path: "b.ts" },
+        ],
+      },
+      undefined,
+    ],
+  ])("reads %j as %s", (fields, expected) => {
+    expect(fileChangeOperation(item(fields))).toBe(expected);
   });
 });

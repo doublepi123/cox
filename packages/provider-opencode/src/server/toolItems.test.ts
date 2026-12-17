@@ -130,6 +130,7 @@ describe("openCodeToolTurnItem", () => {
     const changes = names.map((name) => ({ operation: "add", path: `/workspace/${name}.txt` }));
     expect(item).toMatchObject({ fileName: "/workspace/first.txt", diffStr: diff });
     expect(item.type === "file_change" && item.changes).toEqual(listed ? changes : undefined);
+    expect(item.type === "file_change" && item.operation).toBe(listed ? undefined : "create");
   });
 
   it("splits grep output into one result per matched line", () => {

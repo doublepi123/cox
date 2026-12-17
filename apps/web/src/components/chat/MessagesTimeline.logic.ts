@@ -42,6 +42,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
+  workEntryFileAction,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
@@ -156,6 +157,27 @@ function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefin
   );
 }
 
+function workEntryFileLabel(entry: WorkLogEntry, label: string | undefined) {
+  const action = workEntryFileAction(entry);
+  if (!action || !label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return translateCurrent("Declined · {label}", { label });
+  if (status === "stopped") return translateCurrent("Stopped · {label}", { label });
+  if (status === "failed")
+    return action === "create"
+      ? translateCurrent("Failed to create {label}", { label })
+      : translateCurrent("Failed to edit {label}", { label });
+  if (status === "inProgress")
+    return action === "create"
+      ? translateCurrent("Creating {label}", { label })
+      : translateCurrent("Editing {label}", { label });
+  if (status === "completed")
+    return action === "create"
+      ? translateCurrent("Created {label}", { label })
+      : translateCurrent("Edited {label}", { label });
+  return undefined;
+}
+
 function commandDescriptionLabel(entry: WorkLogEntry) {
   const description = workEntryCommandDescription(entry);
   if (!description) return undefined;
@@ -213,7 +235,7 @@ export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string
   if (firstPath) {
     const path = formatWorkspaceRelativePath(firstPath, workspaceRoot);
     return entry.changedFiles!.length === 1
-      ? path
+      ? (workEntryFileLabel(entry, path) ?? path)
       : `${path} +${entry.changedFiles!.length - 1} more`;
   }
   if (action === "read" && !entry.viewedImagePath) {
@@ -276,6 +298,12 @@ export function liveWorkEntryLabel(
       (status === "inProgress" ? "Thinking" : "Thought")
     );
   }
+  const [changedPath] = entry.changedFiles ?? [];
+  const fileLabel = workEntryFileLabel(
+    { ...entry, toolLifecycleStatus: status },
+    changedPath === undefined ? undefined : formatWorkspaceRelativePath(changedPath, workspaceRoot),
+  );
+  if (fileLabel) return fileLabel;
   const toolPresentation = resolveWorkEntryToolPresentation({
     ...entry,
     toolLifecycleStatus: status,
@@ -2588,7 +2616,7 @@ export function deriveMessagesTimelineRows(input: {
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
-            toolGroupAction(singleEntry) === "edit"
+            toolGroupAction(singleEntry) === "edit" && !workEntryFileAction(singleEntry)
               ? summarizeToolGroup(visibleGroupedEntries).summary
               : singleToolCallLabel(singleEntry);
           nextRows.push({

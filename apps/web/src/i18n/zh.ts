@@ -5309,4 +5309,10 @@ export const zh = {
   "Stopped · {label}": "已停止 · {label}",
   "Running · {label}": "正在运行 · {label}",
   "Failed · {label}": "失败 · {label}",
+  "Failed to create {label}": "创建 {label} 失败",
+  "Failed to edit {label}": "编辑 {label} 失败",
+  "Creating {label}": "正在创建 {label}",
+  "Editing {label}": "正在编辑 {label}",
+  "Created {label}": "已创建 {label}",
+  "Edited {label}": "已编辑 {label}",
 } as const;

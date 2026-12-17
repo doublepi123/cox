@@ -5514,4 +5514,10 @@ export const en = {
   "Stopped · {label}": "Stopped · {label}",
   "Running · {label}": "Running · {label}",
   "Failed · {label}": "Failed · {label}",
+  "Failed to create {label}": "Failed to create {label}",
+  "Failed to edit {label}": "Failed to edit {label}",
+  "Creating {label}": "Creating {label}",
+  "Editing {label}": "Editing {label}",
+  "Created {label}": "Created {label}",
+  "Edited {label}": "Edited {label}",
 } as const;
