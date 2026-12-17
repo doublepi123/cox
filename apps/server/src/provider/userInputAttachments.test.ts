@@ -3059,6 +3059,28 @@ describe("question answer paths", () => {
       },
       expected: ["## Sheet: Cargo East\nViolet\t19"],
     },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { ".txt": "23 1/2", "-v2.txt": "23 1/2", "-v3.txt": "23 1/2" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      },
+      expected: ["2 sqrt(1/2)"],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { ".txt": "3125", "-v2.txt": "3125", "-v3.txt": "3125" },
+      parts: pptxSlide(
+        ' xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"',
+        `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>`,
+      ),
+      expected: ["## Slide 1\nroot[3](125)"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
