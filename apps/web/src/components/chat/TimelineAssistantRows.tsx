@@ -2,7 +2,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { use, useState } from "react";
 import { MessageId } from "@t3tools/contracts";
 import { type ChatMessage } from "../../types";
@@ -12,7 +15,11 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readThreadTurnItems, useAssistantMessageText } from "../../state/entities";
+import {
+  readEnvironmentThreadsWithFamily,
+  readThreadTurnItems,
+  useAssistantMessageText,
+} from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AnswerImageButton } from "./AnswerImageButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -54,15 +61,26 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               text={messageText}
               previewMarkdownFences
               cwd={ctx.markdownCwd}
-              agentDirectories={() =>
-                ctx.threadRef && row.projectedItem && ctx.markdownCwd
-                  ? agentWorkingDirectories(
-                      readThreadTurnItems(ctx.threadRef),
-                      row.projectedItem,
-                      ctx.markdownCwd,
-                    )
-                  : []
-              }
+              agentDirectories={() => {
+                const { threadRef, markdownCwd } = ctx;
+                const reply = row.projectedItem;
+                if (!threadRef || !reply || !markdownCwd) return [];
+                const items = readThreadTurnItems(threadRef);
+                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                return [
+                  () => visited,
+                  async () =>
+                    agentDelegateWorktrees(
+                      items,
+                      reply,
+                      [markdownCwd, ...visited],
+                      await readEnvironmentThreadsWithFamily(
+                        threadRef.environmentId,
+                        reply.sourceThreadId,
+                      ),
+                    ),
+                ];
+              }}
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}
               streamingId={row.message.id}
