@@ -695,6 +695,12 @@ class Terminal {
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
+      case "M": {
+        const deleted = this.lines.splice(this.row, count).length;
+        this.lines.push(...Array.from({ length: deleted }, () => []));
+        this.col = 0;
+        return;
+      }
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
