@@ -2146,7 +2146,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         styles
           ? [...all(styles, "numFmt", ["dxfs", "dxf"])].map((node) => [
               normalizeNumberFormatId(node.attrs.numFmtId),
-              node.attrs.formatCode,
+              // Wrapped formats must not introduce row or column separators.
+              node.attrs.formatCode?.replaceAll(/[\t\r\n]+/g, " "),
             ])
           : [],
       );

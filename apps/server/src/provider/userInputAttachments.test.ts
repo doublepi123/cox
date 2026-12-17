@@ -1085,6 +1085,21 @@ describe("question answer paths", () => {
     },
     {
       ext: "xlsx",
+      legacySidecar: "Stale text",
+      parts: {
+        "xl/workbook.xml": '<workbook><sheet name="Dates" r:id="a"/></workbook>',
+        "xl/_rels/workbook.xml.rels":
+          '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/></Relationships>',
+        "xl/styles.xml":
+          '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
+        "xl/worksheets/a.xml":
+          '<worksheet><row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
+      },
+      expectedSidecar:
+        "## Sheet: Dates\n46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+    },
+    {
+      ext: "xlsx",
       bounded: true,
       parts: {
         "xl/workbook.xml": '<workbook><sheet name="Flags" r:id="a"/></workbook>',
@@ -2883,6 +2898,7 @@ describe("question answer paths", () => {
         const path = NodePath.join(config.attachmentsDir, `structure.${item.ext}`);
         const sidecar = extractedTextPath(path);
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        if ("legacySidecar" in item) NodeFS.writeFileSync(`${path}.txt`, item.legacySidecar);
         if ("expectedSidecar" in item) {
           const documents = yield* DocumentText.DocumentText;
           expect(yield* documents.ensure(path)).toBe(sidecar);
