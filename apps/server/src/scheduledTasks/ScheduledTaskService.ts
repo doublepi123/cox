@@ -337,6 +337,7 @@ function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
   afterRun = false,
+  intervalDueAt?: string | null,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
@@ -354,7 +355,13 @@ function nextRunAt(
             );
             return DateTime.addDuration(firstRun, periods * intervalMs);
           })()
-        : nextScheduledRunAt(schedule, from);
+        : nextScheduledRunAt(
+            schedule,
+            from,
+            schedule.type === "interval" && intervalDueAt != null
+              ? Option.getOrUndefined(DateTime.make(intervalDueAt))
+              : undefined,
+          );
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -370,15 +377,17 @@ function nextRunAt(
 function nextRunAfterRun(
   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
   now: DateTime.Zoned,
+  intervalDueAt?: string | null,
 ): string | null {
   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-  if (Option.isNone(startedAt)) return nextRunAt(task, now);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now, false, intervalDueAt);
   return nextRunAt(
     task,
     task.schedule.type === "once"
       ? startedAt.value
       : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
     task.schedule.type === "interval" && task.schedule.firstRunAt !== undefined,
+    intervalDueAt,
   );
 }
 function errorMessage(error: unknown): string {
@@ -893,7 +902,12 @@ export const layer = Layer.effect(
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
     const releaseStuckRun = Effect.fn("ScheduledTaskService.releaseStuckRun")(
-      function* (task: ScheduledTask, message: string, pendingDeliveryId?: string) {
+      function* (
+        task: ScheduledTask,
+        message: string,
+        keepCadence: boolean,
+        pendingDeliveryId?: string,
+      ) {
         const now = yield* localNow;
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
@@ -902,7 +916,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
-              next_run_at = ${nextRunAt(source, now)},
+              next_run_at = ${nextRunAt(source, now, false, keepCadence ? source.nextRunAt : null)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -912,7 +926,7 @@ export const layer = Layer.effect(
         `;
         yield* notifyChanged;
       },
-      (effect, task, _message, _pendingDeliveryId) =>
+      (effect, task, _message, _keepCadence, _pendingDeliveryId) =>
         effect.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
@@ -1026,7 +1040,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       held: boolean,
     ) {
-      const next = nextRunAt(task, now);
+      const next = nextRunAt(task, now, false, task.nextRunAt);
       const updated = yield* sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET next_run_at = ${next}, updated_at = ${iso(now)}
@@ -1641,7 +1655,11 @@ export const layer = Layer.effect(
             ...scheduleSource,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+            nextRunAt: nextRunAfterRun(
+              { ...scheduleSource, lastRunAt: startedAtIso },
+              completedAt,
+              trigger === "scheduled" ? scheduleSource.nextRunAt : null,
+            ),
             lastRunStatus,
             lastRunError,
             lastRunQueued,
@@ -1700,7 +1718,12 @@ export const layer = Layer.effect(
       }).pipe(
         Effect.onError((cause) =>
           markedRunning
-            ? releaseStuckRun(task, errorMessage(cause), webhook?.deliveryId)
+            ? releaseStuckRun(
+                task,
+                errorMessage(cause),
+                trigger === "scheduled",
+                webhook?.deliveryId,
+              )
             : Effect.void,
         ),
       );
@@ -1735,7 +1758,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       runError?: string,
     ) {
-      const next = nextRunAt(task, now, true);
+      const next = nextRunAt(task, now, true, task.nextRunAt);
       yield* Effect.logInfo("Skipping missed schedule task run", {
         taskId: task.id,
         missedRunAt: task.nextRunAt,
