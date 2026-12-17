@@ -95,6 +95,7 @@ export function pdfPageText(
 function foldPdfFindCharacters(text: string) {
   return text
     .toLowerCase()
+    .replace(/[\uff10-\uff19\uff41-\uff5a\ufb00-\ufb06]/g, (char) => char.normalize("NFKC"))
     .normalize("NFC")
     .replace(/i\u0307/g, "i")
     .normalize("NFC")
