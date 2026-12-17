@@ -2007,7 +2007,7 @@ function ComposerPromptEditorTiptapInner(
     };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = rootElement.ownerDocument.activeElement === rootElement;
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     const restoreSavedDraftState = (localSetAside: { key: string; state: EditorState } | null) => {
