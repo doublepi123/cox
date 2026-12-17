@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 
 import {
   applyPreferredCodexDefaultModel,
+  codexSupportedRuntimeModes,
   mapCodexModelCapabilities,
   parseCodexModelListResponse,
 } from "./CodexProvider.ts";
@@ -205,4 +206,20 @@ it("ignores custom models that shadow a preferred slug", () => {
   ]);
 
   assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-5.4");
+});
+
+it("offers only the modes whose sandbox Codex's managed requirements allow", () => {
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({
+      requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
+    }),
+    ["approval-required", "auto-accept-edits", "auto"],
+  );
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["workspace-write"] } }),
+    ["auto-accept-edits", "auto"],
+  );
+  assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
+  assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
+  assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });
