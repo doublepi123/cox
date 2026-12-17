@@ -1123,6 +1123,126 @@ describe("CodexAdapterV2 stdio MCP reload", () => {
   );
 });
 
+describe("CodexAdapterV2 background compaction", () => {
+  it.effect.each([
+    { name: "a release", userAgent: "Cox/0.163.0", config: {}, late: true },
+    { name: "a 0.163 prerelease", userAgent: "Cox/0.163.0-alpha.1", config: {}, late: false },
+    {
+      name: "a custom compact limit",
+      userAgent: "Cox/0.172.0",
+      config: { model_auto_compact_token_limit: 200_000 },
+      late: false,
+    },
+    { name: "an unread config", userAgent: "Cox/0.172.0", config: undefined, late: false },
+  ] as const)("starts background compaction at 85% only when safe: $name", (scenario) =>
+    Effect.gen(function* () {
+      const nativeThreadId = "native-background-compaction";
+      const threadId = ThreadId.make("thread-background-compaction");
+      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const emit = (frame: unknown) =>
+        Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      const threadPayload =
+        preamble[4]?.type === "emit_inbound" &&
+        Predicate.isObject(preamble[4].frame) &&
+        Predicate.isObject(preamble[4].frame["result"])
+          ? preamble[4].frame["result"]
+          : {};
+      let startConfig: Record<string, unknown> | undefined;
+      const client = yield* CodexClient.make(
+        Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(input),
+          stdout: () =>
+            Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.gen(function* () {
+                const frame = JSON.parse(
+                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                ) as {
+                  readonly id?: number;
+                  readonly method: string;
+                  readonly params?: Record<string, unknown>;
+                };
+                if (frame.id === undefined) return;
+                switch (frame.method) {
+                  case "initialize":
+                    return yield* emit({
+                      id: frame.id,
+                      result: {
+                        userAgent: scenario.userAgent,
+                        codexHome: "/tmp/codex-home",
+                        platformFamily: "unix",
+                        platformOs: "linux",
+                      },
+                    });
+                  case "config/read":
+                    return yield* emit(
+                      scenario.config === undefined
+                        ? { id: frame.id, error: { code: -32001, message: "Server overloaded" } }
+                        : { id: frame.id, result: { config: scenario.config, origins: {} } },
+                    );
+                  case "thread/start":
+                    startConfig = Predicate.isObject(frame.params?.["config"])
+                      ? { ...frame.params["config"] }
+                      : {};
+                    return yield* emit({ id: frame.id, result: threadPayload });
+                  default:
+                    return yield* emit({ id: frame.id, result: {} });
+                }
+              }),
+            ),
+          stderr: () => Sink.drain,
+        }),
+        {},
+        Effect.never,
+      );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "background-compaction",
+        ).pipe(Effect.orDie),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-background-compaction"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        backgroundCompaction: Effect.succeed(true),
+      });
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.deepEqual(
+        startConfig?.["features.async_compaction"],
+        scenario.late ? { enabled: true, model_async_compact_threshold_percent: 85 } : true,
+      );
+      assert.equal(startConfig?.["suppress_unstable_features_warning"], true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
 describe("CodexAdapterV2 process exit", () => {
   it.effect.each([
     { exit: "numeric", active: false },
