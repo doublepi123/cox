@@ -12,6 +12,7 @@ import {
   derivePendingThreadRequests,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
+  questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -328,10 +329,16 @@ export function usePendingThreadRequests(input: {
     if (userInputResponsesInFlight.current.has(responseKey)) return;
     const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
     const providerAnswers = { ...answers };
-    const previewAnnotations = (
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.previewAnnotations ??
-      []
-    ).map((annotation) => previewAnnotationContextRecord(annotation));
+    const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const pick =
+      typeof composerDraftTarget !== "string" &&
+      threadDraft?.modelSelectionExplicit &&
+      threadDraft.activeProvider
+        ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
+        : undefined;
+    const previewAnnotations = (threadDraft?.previewAnnotations ?? []).map((annotation) =>
+      previewAnnotationContextRecord(annotation),
+    );
     for (const question of pendingInput.questions) {
       const target = questionAttachmentDraftId(
         environmentId,
@@ -371,6 +378,7 @@ export function usePendingThreadRequests(input: {
         threadId: activeThreadId,
         requestId,
         answers: providerAnswers,
+        ...questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),
