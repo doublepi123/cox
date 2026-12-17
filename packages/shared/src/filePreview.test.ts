@@ -153,7 +153,7 @@ describe("workspace file previews", () => {
     expect(isWorkspacePreviewEntryPath(path)).toBe(false);
   });
 
-  it.each(["picture.bmp", "photo.heic", "photo.heif", "scan.tif", "scan.TIFF"])(
+  it.each(["picture.bmp", "photo.heic", "photo.heif", "scan.tif", "scan.TIFF", "spinner.apng"])(
     "recognizes image preview path %s",
     (path) => {
       expect(isWorkspaceImagePreviewPath(path)).toBe(true);
