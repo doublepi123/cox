@@ -70,7 +70,7 @@ describe("transcript JSON projection", () => {
       let used = 0;
       const reader = createTranscriptJsonReader((bytes) => {
         used += bytes;
-        if (used > limit) throw new TranscriptJsonLimitError({ message: "budget" });
+        if (used > limit) throw new TranscriptJsonLimitError("budget");
       }, select);
       reader.write(text);
       return reader.finish();
