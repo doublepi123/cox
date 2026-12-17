@@ -38,6 +38,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 import { draftSendState } from "./chat/chatViewSend";
+import { toastManager } from "./ui/toast";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { threadContextReference } from "~/lib/composerContextRecords";
@@ -640,6 +641,55 @@ it("a send finishing after navigation leaves the open thread's composer alone", 
     useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, destination))
       ?.prompt,
   ).toBe("destination draft");
+});
+
+it("Enter on an empty composer while a send is in flight shows no toast", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const origin = ThreadId.make("thread-send-empty-enter");
+  const draftId = DraftId.make("draft-send-empty-enter");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: origin,
+    });
+  let finishTransition = () => {};
+  sendGate.started = false;
+  sendGate.completion = new Promise<void>((resolve) => {
+    finishTransition = resolve;
+  });
+  using _sendGate = {
+    [Symbol.dispose]() {
+      finishTransition();
+      sendGate.started = false;
+      sendGate.completion = null;
+      sendGate.runTransitionUpdate = null;
+      sendGate.promptRef = null;
+    },
+  };
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "first message");
+  await userEvent.click(page.getByRole("button", { name: "Submit message", exact: true }));
+  const originRouteKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, origin));
+  await vi.waitFor(() => {
+    expect(draftSendState(originRouteKey).sendInFlight.current).toBe(true);
+    expect(sendGate.started).toBe(true);
+  });
+  using toasts = vi.spyOn(toastManager, "add");
+  const stillSending = () =>
+    toasts.mock.calls.filter(([toast]) => toast.title === "Still sending your previous message.");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(sendGate.promptRef?.current).toBe(""));
+  await userEvent.keyboard("{Enter}");
+  expect(stillSending()).toHaveLength(0);
+  await userEvent.keyboard("second{Enter}");
+  await vi.waitFor(() => expect(stillSending()).toHaveLength(1));
 });
 
 it.each([1, 2])(
