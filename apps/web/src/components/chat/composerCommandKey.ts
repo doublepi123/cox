@@ -46,6 +46,7 @@ export function composerCommandKeyHandler(input: {
   readonly isCompacting: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
+  readonly hasSoftwareKeyboard: boolean;
   readonly planModeUiEnabled: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
@@ -104,6 +105,7 @@ export function composerCommandKeyHandler(input: {
     isCompacting,
     followUpBehavior,
     isSoftwareKeyboardOpen,
+    hasSoftwareKeyboard,
     planModeUiEnabled,
     isLiteralPendingAnswer,
     readPromptHistory,
@@ -239,6 +241,7 @@ export function composerCommandKeyHandler(input: {
       keybindings,
       context: composerKeyShortcutContexts.get(event),
       isSoftwareKeyboardOpen,
+      hasSoftwareKeyboard,
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running",
       sendShortcut,

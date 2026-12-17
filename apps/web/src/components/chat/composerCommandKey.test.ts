@@ -18,6 +18,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     toggleInteractionMode: vi.fn(),
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
+    hasSoftwareKeyboard: false,
     isLiteralPendingAnswer: false,
     readPromptHistory: () => ({ entries: [], earlier: null }),
     canRecallPromptHistory: () => false,
