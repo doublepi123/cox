@@ -319,6 +319,8 @@ describe("attachment preview classification", () => {
     ["common.gypi", "application/octet-stream", "text"],
     ["App.xcscheme", "application/octet-stream", "text"],
     ["contents.xcworkspacedata", "", "text"],
+    ["sequence.puml", "", "text"],
+    ["classes.plantuml", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
