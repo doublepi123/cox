@@ -764,6 +764,8 @@ describe("question answer paths", () => {
   const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
   const fraction = (numerator: string, denominator: string, properties = "") =>
     `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
+  const power = (base: string, exponent: string) =>
+    `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
   const half = fraction(mathRun("1"), mathRun("2"));
   const compound = fraction(mathRun("a+b"), mathRun("2c"));
   const pptxSlide = (namespaces: string, body: string) => ({
@@ -3101,6 +3103,28 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\nDeliveries\nWeekly deliveries rose from 22 to 31"],
       absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
+    },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { "-v3.txt": "103 vs 103", "-v4.txt": "103 vs 103" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      },
+      expected: ["10^3 vs 103"],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { "-v4.txt": "2 1/2 x", "-v5.txt": "2 1/2 x" },
+      parts: pptxSlide(
+        ' xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"',
+        `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>`,
+      ),
+      expected: ["## Slide 1\n2^(1/2) x"],
     },
   ];
 
