@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
-import { splitTransferredFiles } from "./workspaceFileDrop";
+import { describe, expect, it, vi } from "@effect/vitest";
+import { makeWorkspaceFileDropHandlers, splitTransferredFiles } from "./workspaceFileDrop";
 
 describe("splitTransferredFiles", () => {
   it("separates copied folders from files before attachment validation", () => {
@@ -55,5 +55,38 @@ describe("splitTransferredFiles", () => {
         ],
       }),
     ).toEqual({ files: [], folders: [], unreadyImages: 1 });
+  });
+});
+
+describe("makeWorkspaceFileDropHandlers", () => {
+  it("reports dropped images whose file is not ready yet", () => {
+    const onUnreadyImages = vi.fn();
+    const addFiles = vi.fn();
+    const handlers = makeWorkspaceFileDropHandlers({
+      setDragActive: () => {},
+      addFiles,
+      addFolders: () => {},
+      onUnreadyImages,
+    });
+    handlers.onDrop({
+      dataTransfer: {
+        types: ["Files"],
+        files: [],
+        items: [
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => null,
+            webkitGetAsEntry: () => null,
+          },
+        ],
+        dropEffect: "none",
+      },
+      relatedTarget: null,
+      currentTarget: { contains: () => false },
+      preventDefault: () => {},
+    });
+    expect(onUnreadyImages).toHaveBeenCalledWith(1);
+    expect(addFiles).not.toHaveBeenCalled();
   });
 });

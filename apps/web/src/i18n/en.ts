@@ -5495,4 +5495,6 @@ export const en = {
   "Input: {tokens}": "Input: {tokens}",
   "Output: {tokens}": "Output: {tokens}",
   "None selected": "None selected",
+  "The dropped image has not finished copying. Drop it again in a moment.":
+    "The dropped image has not finished copying. Drop it again in a moment.",
 } as const;

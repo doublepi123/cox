@@ -5293,4 +5293,6 @@ export const zh = {
   "Input: {tokens}": "输入：{tokens}",
   "Output: {tokens}": "输出：{tokens}",
   "None selected": "未选择任何选项",
+  "The dropped image has not finished copying. Drop it again in a moment.":
+    "拖入的图片尚未复制完成，请稍后再拖入一次。",
 } as const;

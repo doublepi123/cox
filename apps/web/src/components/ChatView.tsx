@@ -3742,6 +3742,15 @@ export default function ChatView(props: ChatViewProps) {
     (folders: Parameters<ChatComposerHandle["addDroppedFolders"]>[0]) =>
       composerRef.current?.addDroppedFolders(folders),
   );
+  const handleUnreadyDroppedImages = () => {
+    if (activeThreadId) {
+      setThreadError(
+        activeThreadId,
+        t("The dropped image has not finished copying. Drop it again in a moment."),
+      );
+    }
+  };
+  const handleUnreadyDroppedImagesStable = useStableCallback(handleUnreadyDroppedImages);
 
   const sideChatParentPanel = useMemo(
     () => ({ openToolDiff: onOpenToolDiffStable, runShellCommand: runSideChatShellCommandStable }),
@@ -3848,6 +3857,7 @@ export default function ChatView(props: ChatViewProps) {
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
+    onUnreadyImages: handleUnreadyDroppedImagesStable,
   });
   // The details fragment's compiler cache depends on these values instead of the whole thread.
   const {
