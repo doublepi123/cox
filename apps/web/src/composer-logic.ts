@@ -146,8 +146,17 @@ function isWhitespace(char: string): boolean {
   return /\s/.test(char);
 }
 
+const WHITESPACE_SCAN_CHUNK = 1024;
+
 function tokenStartForCursor(text: string, cursor: number): number {
   let index = cursor - 1;
+  // Pasted blobs can be one huge word; skip whole whitespace-free chunks before the per-character scan.
+  while (
+    index >= WHITESPACE_SCAN_CHUNK - 1 &&
+    !/\s/.test(text.slice(index - WHITESPACE_SCAN_CHUNK + 1, index + 1))
+  ) {
+    index -= WHITESPACE_SCAN_CHUNK;
+  }
   while (index >= 0 && !isWhitespace(text[index] ?? "")) {
     index -= 1;
   }

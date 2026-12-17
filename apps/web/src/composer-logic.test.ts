@@ -573,6 +573,17 @@ describe("composerStateAtPromptEnd", () => {
     });
   });
 
+  it("finds the last space before a mention in long unbroken text", () => {
+    const lengths = [1, 1022, 1023, 1024, 1025, 2047, 2048, 2049];
+    for (const before of lengths) {
+      for (const after of lengths) {
+        const prefix = `${"b".repeat(before)} `;
+        const text = `${prefix}@${"a".repeat(after)}`;
+        expect(detectComposerTrigger(text, text.length)?.rangeStart).toBe(prefix.length);
+      }
+    }
+  });
+
   it("detects a trigger at the end of the draft after a mention chip", () => {
     const prompt = "see @AGENTS.md @src/comp";
 
