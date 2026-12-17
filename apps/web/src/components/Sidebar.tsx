@@ -1603,33 +1603,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       params: buildThreadRouteParams(threadRef),
     });
   };
-  const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
-    const dropId = queuePendingFileDrop({ threadRef, files });
-    const landedBefore =
-      router.buildLocation({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      }).pathname === router.state.location.pathname;
-    if (landedBefore) return;
-
-    try {
-      await navigateToThread(threadRef);
-      const landed =
-        router.buildLocation({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(threadRef),
-        }).pathname === router.state.location.pathname;
-      if (!landed) clearPendingFileDrop(dropId);
-    } catch {
-      clearPendingFileDrop(dropId);
-    }
-  };
   const navigateToDraft = (draftId: DraftId) => {
     clearSelection();
     if (isMobile) {
       setOpenMobile(false);
     }
-    void router.navigate({ to: "/draft/$draftId", params: { draftId } });
+    return router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  };
+  const handleFileDrop = async (target: ScopedThreadRef | DraftId, files: File[]) => {
+    const dropId = queuePendingFileDrop({ target, files });
+    const location =
+      typeof target === "string"
+        ? ({ to: "/draft/$draftId", params: { draftId: target } } as const)
+        : ({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) } as const);
+    const isLanded = () =>
+      router.buildLocation(location).pathname === router.state.location.pathname;
+    if (isLanded()) return;
+
+    try {
+      await (typeof target === "string" ? navigateToDraft(target) : navigateToThread(target));
+      if (!isLanded()) clearPendingFileDrop(dropId);
+    } catch {
+      clearPendingFileDrop(dropId);
+    }
   };
   const clearThreadSearch = () => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
@@ -3298,7 +3294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
-        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
+        if (targetDraftId !== undefined) void navigateToDraft(targetDraftId);
         else if (targetThread)
           navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
         return true;
@@ -3737,7 +3733,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             setActiveSearchResultIndex(index);
                           }}
                           onSelect={() => selectThreadSearchResult(thread)}
-                          onFileDropThreads={handleThreadFileDrop}
+                          onFileDropThreads={handleFileDrop}
                         />
                       );
                     })}
@@ -3914,7 +3910,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnsnooze={attemptUnsnooze}
                             onUnpin={attemptUnpin}
                             onAcknowledgeWoke={acknowledgeWoke}
-                            onFileDropThreads={handleThreadFileDrop}
+                            onFileDropThreads={handleFileDrop}
                           />
                         );
                       };
@@ -3932,6 +3928,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           layout={rowLayout}
                           onNavigateToDraft={navigateToDraft}
                           onDraftContextMenu={handleDraftContextMenu}
+                          onFileDropDraft={handleFileDrop}
                         />
                       );
                       const items: ReactNode[] = sidebarListItems.length === 0 ? [draftBlock] : [];
