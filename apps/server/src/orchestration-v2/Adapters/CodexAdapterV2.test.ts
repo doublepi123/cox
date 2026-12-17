@@ -15483,6 +15483,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(diffStrs, [
           [
             'diff --git "a//w/c.ts" "b//w/d.ts"',
+            "similarity index 0%",
+            "rename from /w/c.ts",
+            "rename to /w/d.ts",
             '--- "a//w/c.ts"',
             '+++ "b//w/d.ts"',
             "@@",
@@ -15542,6 +15545,45 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             '+++ "b//w/z-normal.txt"',
             "@@ -0,0 +1,1 @@",
             "+hello",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("keeps the old name of a file Codex moves", () =>
+      Effect.gen(function* () {
+        const { harness } = yield* startApprovalTurn("file-change-single-move", [
+          fileChange("started", nativeTurnId, "patch-a", [renameC]),
+          fileChange("completed", nativeTurnId, "patch-a", [renameC]),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/c.ts" "b//w/d.ts"',
+            "similarity index 0%",
+            "rename from /w/c.ts",
+            "rename to /w/d.ts",
+            '--- "a//w/c.ts"',
+            '+++ "b//w/d.ts"',
+            "@@",
             "",
           ].join("\n"),
         ]);
@@ -15628,6 +15670,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           fileChanges[0]?.diffStr,
           [
             'diff --git "a//w/c.ts" "b//w/d.ts"',
+            "similarity index 0%",
+            "rename from /w/c.ts",
+            "rename to /w/d.ts",
             '--- "a//w/c.ts"',
             '+++ "b//w/d.ts"',
             "@@",
