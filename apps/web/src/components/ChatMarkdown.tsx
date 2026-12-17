@@ -811,13 +811,14 @@ function useChatMarkdownState({
     ) {
       return null;
     }
-    const query = workspaceLinkLookupQuery(workspaceRelativePath, cwd);
-    if (query === null) return null;
+    // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
+    const exactPath = workspaceRelativePath.replace(/^(?:\.[\\/]+)+/, "");
+    if (workspaceLinkLookupQuery(exactPath, cwd) === null) return null;
     const basenameLookup = needsWorkspaceBasenameLookup(workspaceRelativePath);
     if (!basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
-        input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
+        input: { paths: [resolveWorkspaceFilePath(exactPath, cwd)] },
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
@@ -872,7 +873,7 @@ function useChatMarkdownState({
           ),
     );
     const literalFile = async (roots: ReadonlyArray<string>) => {
-      const paths = roots.map((root) => resolveWorkspaceFilePath(workspaceRelativePath, root));
+      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
