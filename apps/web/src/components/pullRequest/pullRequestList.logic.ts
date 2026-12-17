@@ -13,6 +13,7 @@ import type {
   PullRequestDiffStat,
   PullRequestInvolvement,
   PullRequestLabel,
+  PullRequestLabelCandidate,
   PullRequestListCursors,
   PullRequestListInput,
   PullRequestListFilters,
@@ -80,6 +81,19 @@ function filterQueryMatcher(query: string): (value: string) => boolean {
   const folded = foldPullRequestCompletionSearch(query.trim());
   return (value) =>
     value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
+}
+
+export function pullRequestLabelCandidateMatches(
+  candidate: Pick<PullRequestLabelCandidate, "name" | "description">,
+  query: string,
+): boolean {
+  const foldedQuery = foldPullRequestCompletionSearch(query.trim());
+  return (
+    foldedQuery.length === 0 ||
+    foldPullRequestCompletionSearch(`${candidate.name} ${candidate.description ?? ""}`).includes(
+      foldedQuery,
+    )
+  );
 }
 
 export function pullRequestLabelColor(color: string | null): string | null {

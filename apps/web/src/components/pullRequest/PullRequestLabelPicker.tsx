@@ -6,20 +6,11 @@ import { useState } from "react";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { foldSearchText } from "@t3tools/shared/path";
 
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { readableFailure } from "./pullRequestDetail.logic";
-import { pullRequestLabelColor } from "./pullRequestList.logic";
-
-function matches(candidate: PullRequestLabelCandidate, query: string): boolean {
-  const foldedQuery = foldSearchText(query.trim());
-  return (
-    foldedQuery.length === 0 ||
-    foldSearchText(candidate.name + " " + (candidate.description ?? "")).includes(foldedQuery)
-  );
-}
+import { pullRequestLabelCandidateMatches, pullRequestLabelColor } from "./pullRequestList.logic";
 
 export function PullRequestLabelPicker({
   environmentId,
@@ -42,7 +33,7 @@ export function PullRequestLabelPicker({
   });
 
   const candidates = (candidatesQuery.data?.candidates ?? []).filter((candidate) =>
-    matches(candidate, query),
+    pullRequestLabelCandidateMatches(candidate, query),
   );
 
   const toggle = async (candidate: PullRequestLabelCandidate) => {

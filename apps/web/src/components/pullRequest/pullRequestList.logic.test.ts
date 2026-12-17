@@ -35,6 +35,7 @@ import {
   pullRequestAuthorChoices,
   selectedPullRequestAuthor,
   selectedPullRequestLabels,
+  pullRequestLabelCandidateMatches,
   pullRequestLabelChoices,
   rememberPullRequestAuthors,
   rememberPullRequestLabels,
@@ -1208,5 +1209,20 @@ describe("filter picker choices", () => {
     const seen = rememberPullRequestLabels([], [{ name: "bug", color: "d93f0b" }]);
     expect(rememberPullRequestLabels(seen, [])).toBe(seen);
     expect(seen).toEqual([{ name: "bug", color: "d93f0b" }]);
+  });
+});
+
+describe("pullRequestLabelCandidateMatches", () => {
+  it("matches Greek final sigma inside labels and descriptions like the PR filters", () => {
+    const labels = [
+      { name: "ΚΟΣΜΟΣ", description: null },
+      { name: "help", description: "κόσμος" },
+      { name: "other", description: null },
+    ];
+    const matching = (query: string) =>
+      labels.filter((label) => pullRequestLabelCandidateMatches(label, query));
+    expect(matching("ΚΟΣ")).toEqual([labels[0]]);
+    expect(matching("κός")).toEqual([labels[1]]);
+    expect(matching("")).toEqual(labels);
   });
 });
