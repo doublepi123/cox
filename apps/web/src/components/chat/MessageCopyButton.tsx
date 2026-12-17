@@ -1,5 +1,6 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { memo, useRef } from "react";
+import { useTranslation } from "../../i18n";
 import { Check, Copy } from "lucide";
 import { Button } from "../ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -13,7 +14,7 @@ import {
 
 export const MessageCopyButton = memo(function MessageCopyButton({
   text,
-  label = "Copy message",
+  label: labelProp,
   icon = Copy,
   extraFlavors,
   size = "xs",
@@ -28,6 +29,8 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   variant?: "outline" | "ghost";
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const idleLabel = labelProp ?? t("Copy message");
   const ref = useRef<HTMLButtonElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     onCopy: () => showAnchoredCopySuccessToast(ref),
@@ -35,13 +38,13 @@ export const MessageCopyButton = memo(function MessageCopyButton({
     timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
     ...(extraFlavors ? { extraFlavors } : {}),
   });
+  const label = isCopied ? t("Copied") : idleLabel;
 
   return (
     <SharedTooltipTrigger
       render={
         <Button
           aria-label={label}
-          disabled={isCopied}
           onClick={() => copyToClipboard(text)}
           ref={ref}
           type="button"
