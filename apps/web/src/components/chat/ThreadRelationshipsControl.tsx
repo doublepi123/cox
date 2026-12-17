@@ -72,7 +72,7 @@ import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   useProjects,
-  useQuietThreadShell,
+  useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadProjection,
   useThreadRelationshipShells,
@@ -302,6 +302,9 @@ function LineageSubagentTooltip({
   );
 }
 
+const selectShellTitle = (shell: { readonly title: string } | null) =>
+  shell === null ? null : shell.title;
+
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   readonly provider: ServerProvider | undefined;
@@ -311,9 +314,9 @@ function RemoteSubagentRow(props: {
   const environment = useEnvironment(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
-  const child = useQuietThreadShell(childRef);
+  const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const titles = useEnvironmentQuery(
-    environment?.connection.phase === "connected" && child === null
+    environment?.connection.phase === "connected" && childTitle === null
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId: childRef.environmentId,
           input: { threadIds: [childRef.threadId] },
@@ -337,8 +340,7 @@ function RemoteSubagentRow(props: {
   };
   const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
-    title:
-      child?.title ?? titles.data?.[childRef.threadId]?.title ?? props.agent.title ?? "Subagent",
+    title: childTitle ?? titles.data?.[childRef.threadId]?.title ?? props.agent.title ?? "Subagent",
     isSubagent: true,
   });
   return (
@@ -412,9 +414,9 @@ function DelegatedFromRow(props: {
   const environment = useEnvironment(delegatedFrom.environmentId);
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const parent = useQuietThreadShell(parentRef);
+  const parentTitle = useQuietThreadShellSelector(parentRef, selectShellTitle);
   const label = environment?.label ?? props.fallbackLabel;
-  const title = parent?.title ?? delegatedFrom.title;
+  const title = parentTitle ?? delegatedFrom.title;
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
       <Tooltip>

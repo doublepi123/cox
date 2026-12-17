@@ -36,7 +36,8 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 
 vi.mock(import("../../state/entities"), () => ({
-  useQuietThreadShell: (() => null) as never,
+  useQuietThreadShellSelector: ((_ref: unknown, select: (shell: null) => unknown) =>
+    select(null)) as never,
   useThreadProjection: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
