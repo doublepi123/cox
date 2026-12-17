@@ -4325,6 +4325,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Layer.mergeAll(
               Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
               Layer.mock(PullRequestService.PullRequestService)({
+                withSharedProjectReads: (effect) => effect,
                 detail: () =>
                   reason === "unreachable"
                     ? Effect.die("host unreachable")
@@ -4404,6 +4405,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const host = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -4509,6 +4511,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const host = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             detail: () =>
               Effect.sync(() => ({
                 ...watchedPullRequestDetail({
@@ -4658,6 +4661,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const host = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({ projectId, number: 13, at: commentAt }),
@@ -4756,6 +4760,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const host = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -4859,6 +4864,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const host = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -4973,6 +4979,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const host = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             // The host reports the same fingerprint throughout, so only the deadline can prompt a read.
             watchFingerprint: () =>
               Effect.succeed(fingerprinted ? { status: "quiet", remarks: "none" } : null),
@@ -5196,6 +5203,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           Layer.mergeAll(
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(PullRequestService.PullRequestService)({
+              withSharedProjectReads: (effect) => effect,
               detail: () => Effect.succeed(detail),
               invalidate: () => Effect.void,
               activity: () =>
@@ -5345,6 +5353,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const host = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           watchFingerprint: (input) =>
             input.number === 21
               ? Deferred.await(read22).pipe(Effect.as(null))

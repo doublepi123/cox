@@ -949,7 +949,11 @@ export const make = Effect.gen(function* () {
       const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
-      return Effect.cached(readWorkspaceProjects(filter)).pipe(
+      return Effect.cached(
+        readWorkspaceProjects(filter).pipe(
+          Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
+        ),
+      ).pipe(
         Effect.tap((read) => Effect.sync(() => shared.reads.set(key, read))),
         Effect.flatten,
       );

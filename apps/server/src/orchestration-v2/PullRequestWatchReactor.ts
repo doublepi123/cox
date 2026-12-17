@@ -742,6 +742,7 @@ export const make = Effect.gen(function* () {
   }).pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
+    pullRequests.withSharedProjectReads,
   );
 
   const start: PullRequestWatchReactor["Service"]["start"] = () =>
