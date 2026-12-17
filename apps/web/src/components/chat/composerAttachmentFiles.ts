@@ -65,11 +65,19 @@ export function normalizeComposerImageFileMimeType(file: File): File {
 export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
   if (left === right) return true;
   if (left.size !== right.size) return false;
+  const chunkBytes = 4 * 1024 * 1024;
   try {
-    const [leftBuffer, rightBuffer] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]);
-    const leftBytes = new Uint8Array(leftBuffer);
-    const rightBytes = new Uint8Array(rightBuffer);
-    return leftBytes.every((byte, index) => byte === rightBytes[index]);
+    for (let start = 0; start < left.size; start += chunkBytes) {
+      const [leftBuffer, rightBuffer] = await Promise.all(
+        [left, right].map((file) => file.slice(start, start + chunkBytes).arrayBuffer()),
+      );
+      const leftBytes = new Uint8Array(leftBuffer!);
+      const rightBytes = new Uint8Array(rightBuffer!);
+      for (let index = 0; index < leftBytes.length; index++) {
+        if (leftBytes[index] !== rightBytes[index]) return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }

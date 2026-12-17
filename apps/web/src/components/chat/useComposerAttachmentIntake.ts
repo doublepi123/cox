@@ -15,6 +15,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -27,6 +28,7 @@ import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   normalizeComposerImageFileMimeType,
 } from "./composerAttachmentFiles";
 import {
@@ -50,6 +52,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   addPreparingComposerImages,
   joinPreparedImagesToDraft,
@@ -85,7 +88,10 @@ export function useComposerAttachmentIntake(input: {
   readonly countReservedAttachments: () => number;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
   readonly removeComposerImageFromDraft: (imageId: string) => void;
@@ -248,6 +254,43 @@ export function useComposerAttachmentIntake(input: {
     let staged = 0;
     if (acceptedFiles.length > 0) {
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles).committedIds);
+      const repeatedFiles = acceptedFiles.filter((file) => !storedIds.has(file.id));
+      if (repeatedFiles.length > 0 && !questionAttachmentTarget) {
+        pendingDraftWork.begin(attachmentTargetKey);
+        try {
+          for (const file of repeatedFiles) {
+            const compared = new Set<string>();
+            const nextHeld = () =>
+              getComposerDraft(attachmentDraftTarget)?.files.find(
+                (held) =>
+                  !compared.has(held.id) &&
+                  composerFileDedupKey(held) === composerFileDedupKey(file),
+              );
+            let held = nextHeld();
+            let drop = held === undefined;
+            while (held && !drop) {
+              compared.add(held.id);
+              drop =
+                !held.file ||
+                !file.file ||
+                (await composerFilesHaveSameBytes(held.file, file.file));
+              held = nextHeld();
+            }
+            if (drop) continue;
+            const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
+            if (committedIds.length === 0) {
+              setThreadError(
+                threadId,
+                `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+              );
+            } else {
+              storedIds.add(file.id);
+            }
+          }
+        } finally {
+          pendingDraftWork.end(attachmentTargetKey);
+        }
+      }
       staged += storedIds.size;
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       if (storedFiles.length > 0) {
