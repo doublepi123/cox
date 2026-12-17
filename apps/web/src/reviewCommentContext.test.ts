@@ -18,6 +18,7 @@ import {
   buildReviewCommentRenderablePatch,
   formatReviewCommentFence,
   localizeReviewCommentRange,
+  relocateDiffReviewComment,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -504,6 +505,49 @@ it.each([
   expect(localizeReviewCommentRange(range, (key, values) => translate("zh", key, values))).toBe(
     expected,
   );
+});
+
+it("relocates a patch comment onto CRLF working-tree lines", () => {
+  const patchAt = (start: number) =>
+    [
+      "diff --git a/src/app.ts b/src/app.ts",
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      `@@ -${start - 1},3 +${start - 1},3 @@`,
+      " line 4",
+      "-line 5",
+      "+LINE 5",
+      " line 6",
+    ].join("\n");
+  const partial = parsePatchFiles(patchAt(5), { cacheKeyPrefix: "review-crlf-partial" })[0]!
+    .files[0]!;
+  const comment = buildDiffReviewComment({
+    id: "comment-crlf",
+    sectionId: "diff",
+    sectionTitle: "Diff",
+    filePath: "src/app.ts",
+    fileDiff: partial,
+    range: { start: 5, side: "additions", end: 5 },
+    text: "fix",
+  })!;
+  const refreshed = parsePatchFiles(patchAt(7), { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
+    .files[0]!;
+  const file = (line5: string) =>
+    ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
+  hydratePartialDiff("merge", refreshed, {
+    oldFile: { name: "src/app.ts", contents: file("line 5") },
+    newFile: { name: "src/app.ts", contents: file("LINE 5") },
+  });
+
+  const relocated = relocateDiffReviewComment(refreshed, comment);
+
+  expect(relocated?.selection).toEqual({
+    start: 7,
+    side: "additions",
+    end: 7,
+    endSide: "additions",
+  });
+  expect(relocated?.diff).not.toContain("\r");
 });
 
 it("restores a queued diff comment on the lines it quotes after the diff refreshes", () => {
