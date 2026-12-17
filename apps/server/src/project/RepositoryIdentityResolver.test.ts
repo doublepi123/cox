@@ -330,6 +330,46 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  it.effect("runs at most four Git processes at once across concurrent resolves", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const repositories = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+        fileSystem.makeTempDirectoryScoped({ prefix: "t3-repository-identity-burst-" }),
+      );
+      yield* Effect.forEach(repositories, (cwd) =>
+        git(cwd, ["init"]).pipe(
+          Effect.andThen(git(cwd, ["remote", "add", "origin", "https://github.com/cox/burst.git"])),
+        ),
+      );
+      const runner = yield* ProcessRunner.ProcessRunner;
+      let running = 0;
+      let peak = 0;
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                running += 1;
+                peak = Math.max(peak, running);
+              }),
+              () => runner.run(input),
+              () =>
+                Effect.sync(() => {
+                  running -= 1;
+                }),
+            ),
+        }),
+      );
+
+      const identities = yield* Effect.forEach(repositories, (cwd) => resolver.resolve(cwd), {
+        concurrency: "unbounded",
+      });
+      expect(identities.every((identity) => identity !== null)).toBe(true);
+      expect(peak).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(4);
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("ignores local-path remotes such as GitButler's gb-local", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

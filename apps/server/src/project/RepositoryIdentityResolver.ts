@@ -8,10 +8,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
@@ -24,6 +26,9 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
 const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
+// Pull request reads resolve every project and tracked folder at once, and entries filled
+// together expire together; uncapped, that started hundreds of Git processes in one burst.
+const GIT_PROCESS_CONCURRENCY = 4;
 
 // Git did not answer (a stalled disk or FUSE mount), so the repository is unknown, not missing.
 export class RepositoryIdentityUnavailableError extends Schema.TaggedError<RepositoryIdentityUnavailableError>()(
@@ -331,7 +336,11 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   options: RepositoryIdentityResolverOptions = {},
 ) {
-  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const unboundedRunner = yield* ProcessRunner.ProcessRunner;
+  const gitProcesses = yield* Semaphore.make(GIT_PROCESS_CONCURRENCY);
+  const processRunner = ProcessRunner.ProcessRunner.of({
+    run: flow(unboundedRunner.run, gitProcesses.withPermits(1)),
+  });
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
