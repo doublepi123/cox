@@ -158,3 +158,21 @@ it.effect("lists a server several agents share once, with each file", () =>
     Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 );
+
+it("reads an explicit enabled over disabled, as a pasted settings entry does", () => {
+  const servers = parseClaudeJson(
+    JSON.stringify({
+      mcpServers: {
+        both: { command: "both-mcp", enabled: true, disabled: true },
+        off: { command: "off-mcp", disabled: true },
+      },
+    }),
+  );
+  assert.deepStrictEqual(
+    servers.map(({ name, disabled }) => ({ name, disabled })),
+    [
+      { name: "both", disabled: false },
+      { name: "off", disabled: true },
+    ],
+  );
+});

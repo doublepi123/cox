@@ -5172,6 +5172,8 @@ export const zh = {
   "No MCP servers": "没有 MCP 服务器",
   "This project's servers": "此项目的服务器",
   "Only agents working in this project get these.": "只有在此项目中工作的智能体会获得这些服务器。",
+  "Turn {server} back on for agents in Cox": "为 Cox 中的智能体重新开启 {server}",
+  "Turn on": "开启",
   "No MCP servers found": "未找到 MCP 服务器",
   "Open Labs": "打开 Labs",
   "Other servers": "其他服务器",

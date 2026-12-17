@@ -5368,6 +5368,8 @@ export const en = {
   "This project's servers": "This project's servers",
   "Only agents working in this project get these.":
     "Only agents working in this project get these.",
+  "Turn {server} back on for agents in Cox": "Turn {server} back on for agents in Cox",
+  "Turn on": "Turn on",
   "No MCP servers found": "No MCP servers found",
   "Open Labs": "Open Labs",
   "Other servers": "Other servers",
