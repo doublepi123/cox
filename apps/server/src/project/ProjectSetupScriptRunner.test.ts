@@ -305,6 +305,18 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect("keeps output lines that only end like an echoed script line", () =>
+    Effect.gen(function* () {
+      const { writes, outputLines, emit } = yield* setup({
+        shell: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        command: "}",
+      });
+      yield* Queue.take(writes);
+      yield* emit({ ...event, type: "output", data: "PS C:\\> }\r\n  }\r\nresult:}\r\n" });
+      expect(yield* Queue.takeAll(outputLines)).toEqual(["result:}"]);
+    }),
+  );
+
   it.effect("drops whole escape sequences from output lines", () =>
     Effect.gen(function* () {
       const { outputLines, emit } = yield* setup();
