@@ -835,6 +835,7 @@ function legacyPullRequestLink(
 }
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
+const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -7660,10 +7661,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
       const queued = queuedRunsInDeliveryOrder(projection).filter(
         (run) => run.explicitQueue !== true,
       );
-      if (queued.length > 0) {
+      // A turn queued too long stops every agent's auto send from steering, so steady steers
+      // cannot keep the active run alive.
+      if (
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" &&
+            run.queueHeld !== true &&
+            run.steerWhenReadyRunId === undefined &&
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+        )
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      } else if (queued.length > 0) {
         const messages = yield* projectionStore
           .getMessagesById(
             command.threadId,

@@ -1224,6 +1224,154 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("stops agent auto sends from steering past a turn queued for five minutes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("runtime-queued-turn-window");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-queued-turn-window-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-queued-turn-window-project"),
+        title: "Queued turn window",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-queued-turn-window-first"),
+        threadId,
+        messageId: MessageId.make("runtime-queued-turn-window-first"),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const run = initial.runs[0]!;
+      const providerThread = initial.providerThreads[0]!;
+      const now = yield* DateTime.now;
+      const providerSession = {
+        id: providerThread.providerSessionId!,
+        driver,
+        providerInstanceId: modelSelection.instanceId,
+        status: "running" as const,
+        cwd: process.cwd(),
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      const providerTurn = {
+        id: ProviderTurnId.make("runtime-queued-turn-window-turn"),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: run.activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+      };
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-queued-turn-window-running"),
+        events: [
+          {
+            id: EventId.make("runtime-queued-turn-window-run-event"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make("runtime-queued-turn-window-session-event"),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: providerSession,
+          },
+          {
+            id: EventId.make("runtime-queued-turn-window-turn-event"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: providerTurn,
+          },
+        ],
+      });
+      const sessionSpy = vi.spyOn(sessions, "get").mockReturnValue(
+        Effect.succeedSome({
+          providerSession,
+        } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+      const agentSend = (id: string, sender: string, extra: Record<string, unknown> = {}) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make(sender),
+          commandId: CommandId.make(`runtime-queued-turn-window-${id}`),
+          threadId,
+          messageId: MessageId.make(`runtime-queued-turn-window-${id}`),
+          text: id,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          ...extra,
+        });
+      const runOf = (id: string) =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map(
+              (projection) =>
+                projection.messages.find(
+                  (message) => message.id === MessageId.make(`runtime-queued-turn-window-${id}`),
+                )?.runId,
+            ),
+          );
+      yield* agentSend("next-task", "lead", {
+        dispatchMode: { type: "queue_after_active" },
+        deliveryIntent: undefined,
+        explicitQueue: true,
+      });
+      yield* agentSend("lead-fix", "lead");
+      yield* agentSend("worker-ping", "worker");
+      assert.equal(yield* runOf("lead-fix"), run.id);
+      assert.equal(yield* runOf("worker-ping"), run.id);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map(
+          (candidate) => candidate.status,
+        ),
+        ["running", "queued"],
+      );
+
+      yield* TestClock.adjust("5 minutes");
+      yield* agentSend("late-ping", "worker");
+      assert.notEqual(yield* runOf("late-ping"), run.id);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map(
+          (candidate) => candidate.status,
+        ),
+        ["running", "queued", "queued"],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("resolves delivery intent against the active run and starts after it completes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
