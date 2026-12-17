@@ -72,6 +72,18 @@ function ImagePreviewOpener({ onStop }: { onStop?: () => void }) {
 import { ZoomableImage } from "./ZoomableImage";
 
 describe("ExpandedImageDialog", () => {
+  it("draws its actions as borderless icon buttons at full icon size", async () => {
+    await using screen = await render(<ImagePreviewOpener />, { router: false });
+    await userEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    const close = page.getByRole("button", { name: "Close image preview" }).element();
+    const contents = page.getByRole("button", { name: "No accessibility data" }).element();
+    for (const button of [close, contents]) {
+      expect(getComputedStyle(button).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(button.getBoundingClientRect().width).toBe(close.getBoundingClientRect().width);
+      expect(button.querySelector("svg")!.getBoundingClientRect().width).toBeGreaterThan(12);
+    }
+  });
+
   it("closes the preview before Escape can stop the thread", async () => {
     const onStop = vi.fn();
     await using screen = await render(<ImagePreviewOpener onStop={onStop} />, { router: false });

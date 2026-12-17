@@ -76,10 +76,12 @@ function snapShotIncludesAccessibility(source: SnapShotSource): boolean {
 export function SnapShotContentsButton({
   source,
   className,
+  expanded = false,
   side = "top",
 }: {
   source: SnapShotSource;
   className?: string;
+  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
 }) {
   const { t: translateUi } = useTranslation();
@@ -100,8 +102,8 @@ export function SnapShotContentsButton({
                 }
                 className={className}
                 onClick={(event) => event.stopPropagation()}
-                size="icon-micro"
-                variant="overlay"
+                size={expanded ? "icon" : "icon-micro"}
+                variant={expanded ? "media-action" : "overlay"}
               />
             }
           />
@@ -109,7 +111,7 @@ export function SnapShotContentsButton({
         side={side}
         label={tooltip}
       >
-        <ContentsIcon className="size-3" aria-hidden="true" />
+        <ContentsIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
       </SharedTooltipTrigger>
       <PopoverPopup side={side} align="center" width="md">
         <div className="max-h-[min(28rem,70vh)] space-y-2 overflow-y-auto">
