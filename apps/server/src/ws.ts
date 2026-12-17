@@ -143,6 +143,7 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -1709,6 +1710,8 @@ export const layerWsRpc = (
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const checkpointStore = yield* CheckpointStore.CheckpointStore;
+      const connectionScope = yield* Effect.scope;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
@@ -3192,6 +3195,22 @@ export const layerWsRpc = (
             }
             if (input.reloadSecrets === true && input.instanceId === undefined) {
               yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
+            }
+            // Composers refresh the workspace on open and while typing. Never block skill
+            // discovery or accept a read-only session as intent to start a turn.
+            if (
+              input.workspaceSnapshotsOnDemand &&
+              input.cwd &&
+              input.instanceId &&
+              !input.fresh &&
+              currentSession.scopes.includes(AuthOrchestrationOperateScope)
+            ) {
+              yield* Effect.forkIn(
+                checkpointStore
+                  .prepareProjectCheckpoint(input.cwd)
+                  .pipe(Effect.provideService(ProjectStore.ProjectStoreV2, projectStore)),
+                connectionScope,
+              );
             }
             let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
               ? providerRegistry.refreshWorkspaceSnapshot({
