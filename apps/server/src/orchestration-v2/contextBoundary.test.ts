@@ -2,17 +2,21 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
   contextBoundaryOrdinal,
+  providerThreadsRetiredByCompaction,
   scheduledRunTaskId,
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
@@ -103,6 +107,68 @@ describe("scheduledRunTaskId", () => {
     assert.strictEqual(
       scheduledRunTaskId(run(2, "running"), [prompt(1, null, "message-2", "task-by-message")]),
       "task-by-message",
+    );
+  });
+});
+
+describe("providerThreadsRetiredByCompaction", () => {
+  const appThreadId = ThreadId.make("thread-1");
+  const root = (id: string, lastRunOrdinal: number) =>
+    ({
+      id: ProviderThreadId.make(id),
+      appThreadId,
+      ownerNodeId: null,
+      providerInstanceId: ProviderInstanceId.make(id),
+      lastRunOrdinal,
+    }) as unknown as OrchestrationV2ProviderThread;
+  const compaction = (providerThreadId: string, runOrdinal: number): OrchestrationV2TurnItem => ({
+    id: TurnItemId.make(`compaction-${providerThreadId}-${runOrdinal}`),
+    threadId: appThreadId,
+    runId: RunId.make(`run-${runOrdinal}`),
+    nodeId: null,
+    providerThreadId: ProviderThreadId.make(providerThreadId),
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: runOrdinal,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "compaction",
+    driver: null,
+  });
+  const projection = (
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ): Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  > => ({
+    thread: { id: appThreadId } as OrchestrationV2ThreadProjection["thread"],
+    providerThreads: [root("claude", 1), root("codex", 3)],
+    runs,
+    turnItems: [],
+  });
+
+  it("retires a session another provider compacted past, not one that ran after it", () => {
+    const runs = [run(1, "completed"), run(2, "completed"), run(3, "completed")];
+    assert.deepEqual(
+      [...providerThreadsRetiredByCompaction(projection(runs), [compaction("codex", 3)])],
+      ["claude"],
+    );
+    assert.deepEqual(
+      [...providerThreadsRetiredByCompaction(projection(runs), [compaction("codex", 1)])],
+      [],
+    );
+    assert.deepEqual(
+      [...providerThreadsRetiredByCompaction(projection(runs), [compaction("claude", 1)])],
+      [],
+    );
+    const rolledBack = [run(1, "completed"), run(2, "completed"), run(3, "rolled_back")];
+    assert.deepEqual(
+      [...providerThreadsRetiredByCompaction(projection(rolledBack), [compaction("codex", 3)])],
+      [],
     );
   });
 });
