@@ -80,6 +80,7 @@ function Chat(props: {
   finds?: string[];
   scriptKeybindings?: ResolvedKeybindingsConfig;
   scriptsRan?: string[];
+  previewFocus?: boolean;
 }) {
   useChatShortcuts({
     enabled: true,
@@ -87,7 +88,10 @@ function Chat(props: {
     scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: () => {
       props.readContext?.();
-      return shortcutContext;
+      return {
+        ...shortcutContext,
+        previewFocus: props.previewFocus ?? shortcutContext.previewFocus,
+      };
     },
     threadFindActive: false,
     // Type-to-focus only calls insertTextAtEnd, so the stand-in composer implements just that.
@@ -133,6 +137,15 @@ it("still types other letters into the composer while the launcher is open", asy
 
   expect(composerKeys).toEqual(["a"]);
   expect(received).toEqual([]);
+});
+
+it("does not hijack typing into the composer while the preview panel has focus", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} previewFocus />, options);
+
+  await userEvent.keyboard("a");
+
+  expect(composerKeys).toEqual([]);
 });
 
 it("leaves a non-Latin launcher letter to the launcher by its physical key", async () => {
