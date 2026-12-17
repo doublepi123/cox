@@ -7,6 +7,7 @@ import {
   ChatImageAttachment,
   CommandId,
   EnvironmentId,
+  MessageId,
   NodeId,
   OrchestratorMcpThreadReadResult,
   ProviderDriverKind,
@@ -1282,6 +1283,104 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     ),
   ),
 );
+
+it.effect("replays an attachment send after the client loses the reply", () => {
+  const shell = McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null });
+  const stored = {
+    type: "image" as const,
+    id: "mcp-core-thread-stored-image",
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+  const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
+  const accepted = new Set<string>();
+  const runFor = (messageId: string) =>
+    ({ id: `run:${messageId}`, status: "running", userMessageId: messageId }) as never;
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const send = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "cox_thread_send_attachments", arguments: args })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const input = {
+      threadId,
+      clientRequestId: "lost-reply",
+      message: "Check this",
+      attachments: [stored],
+    };
+    const [original, concurrent] = yield* Effect.all([send(input), send(input)], {
+      concurrency: 2,
+    });
+    expect(original.isError).toBe(false);
+    expect(concurrent.structuredContent).toEqual(original.structuredContent);
+    const retry = yield* send(input);
+    expect(retry.structuredContent).toEqual(original.structuredContent);
+    expect(declaredFailure(yield* send({ ...input, message: "Different" }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(sends).toHaveLength(1);
+
+    const { clientRequestId: _key, ...fresh } = input;
+    expect((yield* send({ ...fresh, clientRequestId: "next" })).isError).toBe(false);
+    expect((yield* send(fresh)).isError).toBe(false);
+    expect((yield* send(fresh)).isError).toBe(false);
+    expect(sends).toHaveLength(4);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: (_target, _fields, filter) =>
+              Effect.succeed({
+                ...projection,
+                messages: [
+                  {
+                    id: MessageId.make("stored-message"),
+                    attachments: [stored],
+                  } as never,
+                ],
+                runs:
+                  filter?.runForMessageId !== undefined && accepted.has(filter.runForMessageId)
+                    ? [runFor(filter.runForMessageId)]
+                    : [],
+              }),
+            hasReceipt: (commandId) =>
+              Effect.succeed(sends.some((sent) => sent.commandId === commandId)),
+            sendToThread: (sent) =>
+              Effect.sync((): ThreadManagement.ThreadManagementSendResult => {
+                sends.push(sent);
+                accepted.add(sent.messageId);
+                return {
+                  dispatch: {} as never,
+                  message: { id: sent.messageId, attachments: sent.attachments } as never,
+                  run: runFor(sent.messageId),
+                  turnItem: null as never,
+                  delivery: null as never,
+                };
+              }),
+          }),
+        ),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect(
   "cox_thread_list settled:false with an empty statuses list lists the unsettled threads",
