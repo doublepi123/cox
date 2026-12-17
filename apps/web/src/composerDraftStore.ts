@@ -166,10 +166,12 @@ interface ComposerDraftWrite {
   readonly merged: PersistedComposerDraftStoreState;
   readonly addedImages: ReadonlyMap<string, string>;
   readonly removedImages: readonly string[];
+  readonly cleared: ReadonlySet<string>;
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+const composerDraftClearedKeys = new Set<string>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -189,7 +191,7 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V, stored: V | undefined) => V,
+  mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
@@ -197,7 +199,7 @@ function mergeDraftRecord<V>(
     const value = local[key];
     if (value === undefined) delete merged[key];
     else if (mergeChanged && baseline[key] !== undefined)
-      merged[key] = mergeChanged(value, baseline[key], stored?.[key]);
+      merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
     else merged[key] = value;
   }
   return merged;
@@ -207,6 +209,7 @@ function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
   local: PersistedComposerDraftStoreState,
   baseline: PersistedComposerDraftStoreState,
+  cleared: ReadonlySet<string>,
 ): PersistedComposerDraftStoreState {
   const pick = <K extends keyof PersistedComposerDraftStoreState>(key: K) => {
     const value = Equal.equals(local[key], baseline[key]) ? stored[key] : local[key];
@@ -217,8 +220,11 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      (draft, previous, saved) =>
-        draft.attachments.length > 0 && Equal.equals(draft.attachments, previous.attachments)
+      (draft, previous, saved, key) =>
+        (draft.attachments.length > 0 || !cleared.has(key)) &&
+        persistedComposerDraftHasUserContent(previous) &&
+        persistedComposerDraftHasUserContent(draft) &&
+        Equal.equals(draft.attachments, previous.attachments)
           ? { ...draft, attachments: saved?.attachments ?? [] }
           : draft,
     ),
@@ -250,7 +256,16 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     return null;
   }
   const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
-  const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  const { draftsByThreadKey: capturedDrafts, sendingDraftsByThreadKey } = value.state.capturedState;
+  const cleared = new Set(
+    [...composerDraftClearedKeys].filter(
+      (key) =>
+        sendingDraftsByThreadKey[key] === undefined ||
+        composerDraftHasUserContent(capturedDrafts[key]),
+    ),
+  );
+  const merged =
+    stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
   const previousImages = draftImagePayloads(stored);
   const currentImages = draftImagePayloads(merged);
   const addedImages = new Map<string, string>();
@@ -274,7 +289,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   const removedImages = [...previousImages.keys()]
     .filter((id) => !currentImages.has(id))
     .map(composerDraftImageKey);
-  composerDraftPendingWrite = { text, local, merged, addedImages, removedImages };
+  composerDraftPendingWrite = { text, local, merged, addedImages, removedImages, cleared };
   return text;
 }
 
@@ -299,6 +314,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
         throw error;
       }
       composerDraftLastWrite = pending;
+      for (const key of pending.cleared) composerDraftClearedKeys.delete(key);
       confirmWrittenAttachments(pending.merged);
       if (pending.removedImages.length > 0 && composerDraftBaseStorage.getItem(name) === text) {
         for (const key of pending.removedImages) composerDraftBaseStorage.removeItem(key);
@@ -311,6 +327,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
         composerDraftBaseStorage.removeItem(composerDraftImageKey(id));
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      composerDraftClearedKeys.clear();
     },
   },
   serializeComposerDraftState,
@@ -3088,6 +3105,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
               return state;
             }
+            if (hasComposerDraft) composerDraftClearedKeys.add(threadKey);
             return removeDraftThreadReferences(state, threadKey);
           });
         },
@@ -4389,6 +4407,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!current) {
             return;
           }
+          composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             prompt: "",
@@ -4437,6 +4456,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!current) {
               return state;
             }
+            composerDraftClearedKeys.add(threadKey);
             for (const image of current.images) {
               revokeObjectPreviewUrl(image.previewUrl);
             }
