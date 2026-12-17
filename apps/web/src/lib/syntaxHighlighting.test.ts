@@ -46,6 +46,23 @@ describe("dialect file types", () => {
     ["deps.edn", "clojure"],
     ["templates/page.mustache", "handlebars"],
     ["scripts/build.csx", "csharp"],
+    ["icons/logo.svg", "xml"],
+    ["App/App.csproj", "xml"],
+    ["Lib/Lib.fsproj", "xml"],
+    ["Lib/Lib.vbproj", "xml"],
+    ["Directory.Build.props", "xml"],
+    ["Directory.Build.targets", "xml"],
+    ["Pkg.nuspec", "xml"],
+    ["Strings.resx", "xml"],
+    ["MainWindow.xaml", "xml"],
+    ["Info.plist", "xml"],
+    ["Main.storyboard", "xml"],
+    ["LaunchScreen.xib", "xml"],
+    ["schema.xsd", "xml"],
+    ["service.wsdl", "xml"],
+    ["places.kml", "xml"],
+    ["track.gpx", "xml"],
+    ["ICONS/LOGO.SVG", "xml"],
   ])("%s highlights as %s", (path, language) => {
     expect(getFiletypeFromFileName(path)).toBe(language);
   });
@@ -96,6 +113,11 @@ const SAMPLES = [
     name: "cpp",
     code: "template <typename T> inline T twice(T x) { return x * 2; }",
     hints: ["include/widget.hxx", "include/vector.tpp"],
+  },
+  {
+    name: "xml",
+    code: '<svg xmlns="http://www.w3.org/2000/svg"><!-- logo --><path d="M0 0" /></svg>',
+    hints: ["icons/logo.svg", "App/App.csproj", "Info.plist"],
   },
 ].flatMap(({ name, code, hints }) => hints.map((hint) => ({ name, code, hint })));
 
