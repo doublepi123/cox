@@ -87,7 +87,9 @@ can still use it.
 
 ## Per project
 
-`projectSettingsOverrides`, keyed by project id, changes these for one project:
+Select the project in **Settings → Tools** to see the servers it adds, sign in to or out of one,
+or remove it. In the file, `projectSettingsOverrides`, keyed by project id, changes these for one
+project:
 
 ```json
 {

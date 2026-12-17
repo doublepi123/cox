@@ -1,11 +1,12 @@
 import {
+  ProjectId,
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { isAgentMcpServerInT3, projectMcpServerConfigs } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -32,5 +33,22 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("projectMcpServerConfigs", () => {
+  it("lists a project's own servers, not its switches on the environment's", () => {
+    const projectId = ProjectId.make("project-a");
+    expect(
+      projectMcpServerConfigs(
+        {
+          projectSettingsOverrides: {
+            [projectId]: { mcpServers: { own: saved, inherited: { enabled: false } } },
+          },
+        },
+        projectId,
+      ),
+    ).toEqual({ own: saved });
+    expect(projectMcpServerConfigs(null, projectId)).toEqual({});
   });
 });

@@ -2,6 +2,7 @@ import {
   applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -917,6 +918,16 @@ export function createServerEnvironmentAtoms<R, E>(
       };
     }).pipe(Atom.withEquality(sameData)),
   );
+  /** A project's own servers on top: an agent can add or remove one while Settings shows them. */
+  const projectMcpGatewayInputs = Atom.family((key: string) => {
+    const [environmentId, projectId] = JSON.parse(key) as [EnvironmentId, ProjectId];
+    return Atom.make((get) => ({
+      environment: get(mcpGatewayInputs(environmentId)),
+      mcpServers:
+        get(settingsValueAtom(environmentId))?.projectSettingsOverrides[projectId]?.mcpServers ??
+        null,
+    })).pipe(Atom.withEquality(sameData));
+  });
   const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const servers = get(settingsValueAtom(environmentId))?.mcpServers ?? {};
@@ -1099,7 +1110,10 @@ export function createServerEnvironmentAtoms<R, E>(
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
-      refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
+      refreshTrigger: ({ environmentId, input }) =>
+        input.projectId === undefined
+          ? mcpGatewayInputs(environmentId)
+          : projectMcpGatewayInputs(JSON.stringify([environmentId, input.projectId])),
     }),
     mcpServerIcons: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-server-icons",

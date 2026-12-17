@@ -5365,6 +5365,9 @@ export const en = {
   "More for {server}": "More for {server}",
   "Needs sign-in": "Needs sign-in",
   "No MCP servers": "No MCP servers",
+  "This project's servers": "This project's servers",
+  "Only agents working in this project get these.":
+    "Only agents working in this project get these.",
   "No MCP servers found": "No MCP servers found",
   "Open Labs": "Open Labs",
   "Other servers": "Other servers",

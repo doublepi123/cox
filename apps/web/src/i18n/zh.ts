@@ -5170,6 +5170,8 @@ export const zh = {
   "More for {server}": "{server} 的更多操作",
   "Needs sign-in": "需要登录",
   "No MCP servers": "没有 MCP 服务器",
+  "This project's servers": "此项目的服务器",
+  "Only agents working in this project get these.": "只有在此项目中工作的智能体会获得这些服务器。",
   "No MCP servers found": "未找到 MCP 服务器",
   "Open Labs": "打开 Labs",
   "Other servers": "其他服务器",
