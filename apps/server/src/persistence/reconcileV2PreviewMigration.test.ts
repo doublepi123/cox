@@ -116,6 +116,7 @@ describe("V2 preview upgrade", () => {
         [134, "WorkflowExpiryIndexes"],
         [135, "WorkflowRunningStepIndex"],
         [136, "FreshContextRunIndex"],
+        [137, "WorkflowRunsParentWaitIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -275,6 +276,7 @@ describe("V2 preview upgrade", () => {
         [134, "WorkflowExpiryIndexes"],
         [135, "WorkflowRunningStepIndex"],
         [136, "FreshContextRunIndex"],
+        [137, "WorkflowRunsParentWaitIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
