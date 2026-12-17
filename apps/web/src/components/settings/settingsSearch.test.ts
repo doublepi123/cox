@@ -212,6 +212,7 @@ describe("searchSettings", () => {
     expect(searchSettings("copy link")[0]).toMatchObject({
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
+      keybindingCommand: "thread.copyReference",
     });
   });
 

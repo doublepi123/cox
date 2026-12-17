@@ -26,6 +26,7 @@ export function useCommandPaletteSettingsItems(
     title: t(item.title),
     description: t(SETTINGS_SECTION_LABELS[item.to]),
     ...(item.secondary ? { secondary: true } : {}),
+    ...(item.keybindingCommand ? { shortcutCommand: item.keybindingCommand } : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({
