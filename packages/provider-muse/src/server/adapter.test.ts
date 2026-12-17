@@ -758,6 +758,11 @@ describe("MuseAdapterV2", () => {
         providerId: "meta",
       });
       yield* fake.takeCall("turn/start");
+      const running = yield* harness.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "running",
+      );
+      assert.strictEqual(running.providerTurn.model, "account-default");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
