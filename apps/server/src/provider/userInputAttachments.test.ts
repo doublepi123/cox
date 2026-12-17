@@ -3184,6 +3184,15 @@ describe("question answer paths", () => {
       },
       expected: ["Before \nItem\tQ1"],
     },
+    {
+      ext: "epub",
+      staleSidecars: { "-v4.txt": "Sequence: ai+1=ai+1.", "-v5.txt": "Sequence: ai+1=ai+1." },
+      parts: epubChapter(
+        '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+          '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>',
+      ),
+      expected: ["Sequence: a_(i+1)=a_i+1.", "Terms: x_i^2+x_(i^2)."],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
