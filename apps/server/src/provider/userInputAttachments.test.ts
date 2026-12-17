@@ -2987,6 +2987,20 @@ describe("question answer paths", () => {
       },
       expected: ["10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m"],
     },
+    {
+      ext: "epub",
+      staleSidecars: {
+        ".txt": "Capacity: 210 values.",
+        "-v2.txt": "Capacity: 210 values.",
+        "-v3.txt": "Capacity: 210 values.",
+      },
+      parts: epubChapter(
+        '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
+          '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
+          '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>',
+      ),
+      expected: ["Capacity: 2^10 values.", "Scale: 2^(1/2) x.", "Slope: f′(x+1)^2."],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
