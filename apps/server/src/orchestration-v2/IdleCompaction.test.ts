@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -31,6 +32,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -347,6 +349,7 @@ describe("IdleCompactionService", () => {
             },
           });
           const dependencies = Layer.mergeAll(
+            BackgroundCompactionService.layer,
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamDomainEvents: Stream.make({
                 id: EventId.make("idle-completed"),
@@ -408,6 +411,87 @@ describe("IdleCompactionService", () => {
     },
   );
 
+  it.effect("waits for a background copy still being prepared for the same provider thread", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const dispatched: Array<string> = [];
+      const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("preparing-completed"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: data.runs[0]!,
+          }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.commandId);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        noScheduledTasks,
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            providerInstances: {
+              [instanceId]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
+                config: {},
+              },
+            },
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+        const start = { appThreadId: threadId, providerThreadId };
+        expect(yield* compactions.reserve(start)).toBe(true);
+        expect(
+          yield* compactions.begin(start, {
+            ...start,
+            providerSessionId: ProviderSessionId.make("provider-session"),
+            providerInstanceId: instanceId,
+            sourceNativeThreadId: "native-thread",
+            modelSelection,
+            requiresUnpinnedHead: true,
+            usedTokensAtCut: 250_000,
+          }),
+        ).toBe(true);
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+        expect(dispatched).toEqual([]);
+        yield* compactions.dropWhere(() => true);
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+      }).pipe(Effect.provide(dependencies));
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
+    }),
+  );
+
   it.effect.each([
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
@@ -467,6 +551,7 @@ describe("IdleCompactionService", () => {
         },
       });
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.make({
             id: EventId.make("scheduled-completed"),
