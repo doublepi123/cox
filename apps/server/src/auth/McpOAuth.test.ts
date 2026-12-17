@@ -298,6 +298,10 @@ it.live("registers loopback and https clients and never redirects for an unverif
       );
       expect(forged.status).toBe(400);
       expect(forged.headers.get("location")).toBeNull();
+      // A local link opened on another computer reaches that computer's own server.
+      expect(yield* Effect.promise(() => forged.text())).toContain(
+        "If your agent runs on another computer, open this link on that computer.",
+      );
 
       const unregistered = yield* handler(
         at(
