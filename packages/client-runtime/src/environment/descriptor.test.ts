@@ -75,4 +75,34 @@ describe("connection descriptor requests", () => {
       expect(requests).toBe(2);
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect("sends a single request for an unhedged probe that stalls", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const dependencies = layerRemoteHttpClient((input, init) => {
+        requests++;
+        return new Promise<Response>((_resolve, reject) => {
+          new Request(input, init).signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      });
+      const probe = (hedge?: boolean) =>
+        fetchRemoteEnvironmentDescriptor({
+          httpBaseUrl: target.httpBaseUrl,
+          timeoutMs: 2500,
+          ...(hedge === undefined ? {} : { hedge }),
+        }).pipe(Effect.result, Effect.provide(dependencies), Effect.forkChild);
+      const unhedged = yield* probe(false);
+      yield* TestClock.adjust("2500 millis");
+      expect((yield* Fiber.join(unhedged))._tag).toBe("Failure");
+      expect(requests).toBe(1);
+      const hedged = yield* probe();
+      yield* TestClock.adjust("2500 millis");
+      expect((yield* Fiber.join(hedged))._tag).toBe("Failure");
+      expect(requests).toBe(3);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

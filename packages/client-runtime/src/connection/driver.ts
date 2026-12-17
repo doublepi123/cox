@@ -57,6 +57,7 @@ export const make = Effect.gen(function* () {
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      hedge: false,
     }).pipe(
       Effect.map((descriptor): RouteCheck =>
         descriptor.environmentId === environmentId ? "answered" : "silent",
