@@ -8,12 +8,10 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -711,12 +709,19 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   }
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title;
+
 // Static dots: a side chat tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const state = sideChatTabState(
-    useQuietThreadShell(
-      props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
-    ),
+  const state = useAtomValue(
+    props.environmentId === null
+      ? NO_THREAD_SHELL
+      : environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, props.threadId),
+        ),
+    sideChatTabState,
   );
   return (
     <>
@@ -955,13 +960,15 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
+  const sideChatShellAtom =
     surface.kind === "side-chat" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
-  const title = sideChatShell?.title ?? props.title;
-  const sideChatState = sideChatTabState(sideChatShell);
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, surface.threadId),
+        )
+      : NO_THREAD_SHELL;
+  const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
+  const title = sideChatTitle ?? props.title;
+  const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
     props.subagentsStatus === null ||
@@ -1028,13 +1035,13 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={sideChatShell === null ? undefined : textDirection(title)}
+                dir={sideChatTitle === null ? undefined : textDirection(title)}
               >
                 {title}
               </span>
             </button>
           }
-          label={sideChatShell === null ? title : <div dir={textDirection(title)}>{title}</div>}
+          label={sideChatTitle === null ? title : <div dir={textDirection(title)}>{title}</div>}
         />
       )}
     </>
