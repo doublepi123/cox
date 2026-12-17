@@ -78,6 +78,11 @@ describe("resolvePastedPath", () => {
     ["", '"\\\\host\\share\\My Code"', "\\\\host\\share\\My Code"],
     ["/workspace/", "/workspace/'/tmp/Other Folder'", "/tmp/Other Folder"],
     ["", "/tmp/my\\ folder", "/tmp/my folder"],
+    ["", "/work/Acme\\,\\ Inc", "/work/Acme, Inc"],
+    ["", "///work/Acme\\,Inc", "///work/Acme,Inc"],
+    ["", "/\\,work/repo", "/,work/repo"],
+    ["", "//host\\share\\team\\,notes", "//host\\share\\team\\,notes"],
+    ["", "/\\host/share/team\\,notes/repo", "/\\host/share/team\\,notes/repo"],
     ["/tmp", "/tmp/", "/tmp/"],
     ["", "repo '/tmp/a'", "repo '/tmp/a'"],
   ])("resolves the folder value %j to %j using the previous input", (previous, next, expected) => {
