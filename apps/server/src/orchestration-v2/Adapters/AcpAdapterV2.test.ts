@@ -6493,6 +6493,18 @@ describe("AcpAdapterV2", () => {
       },
       expected: { type: "web_search", title: "Fetch: https://t3.codes" },
     },
+    {
+      name: "shows the content text of a command whose raw output has only its exit code",
+      toolCallId: "content-shell",
+      fields: {
+        title: "Run false",
+        kind: "execute",
+        rawInput: { command: "false" },
+        rawOutput: { exit_code: 1 },
+        content: [{ type: "content", content: { type: "text", text: "boom: permission denied" } }],
+      },
+      expected: { type: "command_execution", input: "false", output: "boom: permission denied" },
+    },
   ] as const)("$name", ({ toolCallId, fields, expected }) =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
