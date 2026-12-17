@@ -91,20 +91,23 @@ function buildFileContextMenuItems(input: {
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
 
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const availableEditors = canOperateHost ? (serverConfig?.availableEditors ?? []) : [];
+  const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const availableEditors = canOperateHost ? (localEditors ?? []) : [];
+  // A Linux host can reveal in Windows Explorer; use server wording.
+  const revealLabel = useAtomValue(configAtom, (config) =>
+    canOperateHost &&
+    config?.shellRevealInFileManager === true &&
+    config.availableEditors.includes("file-manager")
+      ? config.shellRevealInFileManagerKind === undefined
+        ? revealInFileExplorerLabelForOs(config.environment.platform.os)
+        : revealInFileExplorerLabelForKind(config.shellRevealInFileManagerKind)
+      : undefined,
+  );
   const capabilities: FileContextMenuCapabilities = {
-    // A Linux host can reveal in Windows Explorer; use server wording.
-    revealLabel:
-      canOperateHost &&
-      serverConfig?.shellRevealInFileManager === true &&
-      serverConfig.availableEditors.includes("file-manager")
-        ? serverConfig.shellRevealInFileManagerKind === undefined
-          ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os)
-          : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind)
-        : undefined,
+    revealLabel,
     canOpenDefault: availableEditors.includes("file-manager"),
     editorIds: availableEditors,
   };

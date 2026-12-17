@@ -10,16 +10,18 @@ const BASE_TARGET = {
 };
 
 const menuState = vi.hoisted(() => ({
-  allowed: true,
-  open: vi.fn(async () => ({ _tag: "Success" })),
-}));
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
+  config: {
     availableEditors: ["cursor", "file-manager"],
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "xdg-open",
     environment: { platform: { os: "linux" } },
-  }),
+  },
+  allowed: true,
+  open: vi.fn(async () => ({ _tag: "Success" })),
+}));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (_atom: unknown, select: (config: typeof menuState.config) => unknown) =>
+    select(menuState.config),
 }));
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
