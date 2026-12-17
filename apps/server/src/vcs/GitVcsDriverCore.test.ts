@@ -2359,7 +2359,7 @@ it.effect(
             ChildProcessSpawner.make((command) =>
               failShowRef &&
               ChildProcess.isStandardCommand(command) &&
-              command.args.includes("show-ref")
+              (command.args.includes("show-ref") || command.args.includes("--include-root-refs"))
                 ? Effect.succeed(makeNonRepositoryHandle())
                 : delegate.spawn(command),
             ),
@@ -12654,6 +12654,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(switched, initial);
         yield* git(cwd, ["worktree", "remove", worktree]);
         assert.equal(yield* snapshot, initial);
+      }),
+    );
+
+    it.effect("a ref snapshot ignores private checkpoints and Git trace output", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const snapshot = driver.readRefSnapshot(cwd);
+        const initial = yield* snapshot;
+        assert.isNotNull(initial);
+        const traced = yield* snapshot.pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            GIT_TRACE: "1",
+            GIT_TRACE_SETUP: "1",
+            GIT_TRACE_PERFORMANCE: "1",
+            GIT_TRACE_REFS: "1",
+            GIT_TRACE_BARE: "1",
+            GIT_TRACE2: "1",
+            GIT_TRACE2_BRIEF: "1",
+            GIT_TRACE2_PERF: "1",
+            GIT_TRACE2_PERF_BRIEF: "1",
+            GIT_TRACE2_EVENT: "1",
+          }),
+        );
+        assert.equal(traced, initial);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", "HEAD"]);
+        assert.equal(yield* snapshot, initial);
+        yield* git(cwd, ["branch", "same-commit"]);
+        assert.notEqual(yield* snapshot, initial);
       }),
     );
 
