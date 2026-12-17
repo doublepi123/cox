@@ -214,6 +214,7 @@ export { CodexAppServerClientFactory, CodexProviderCapabilitiesV2, codexViewedId
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
+const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
@@ -1415,6 +1416,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
@@ -2921,6 +2923,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           context: ActiveCodexTurnContext,
           updatedAt: DateTime.Utc,
         ) {
+          // A native goal follow-up can make progress after its retry row has closed.
+          context.modelOutputSinceLateInterrupt ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
             if (retry === undefined) {
@@ -2989,6 +2993,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId);
           if (continuation !== undefined) {
             context.turnRetryAttempts = continuation.context.turnRetryAttempts ?? {};
+            if (continuation.retry.nativeCode === "serverOverloaded") {
+              if (continuation.context.promptPending === false) context.promptPending = false;
+              if (continuation.context.modelOutputSinceLateInterrupt)
+                context.modelOutputSinceLateInterrupt = true;
+            }
             yield* Ref.update(providerRetries, (current) =>
               new Map(current).set(providerTurnId, continuation.retry),
             );
@@ -2998,9 +3007,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turns.push(context);
             continuedRuns.set(continuation.context.providerTurnId, turns);
             continuedRuns.set(providerTurnId, turns);
-            if (continuation.context.turnRetryPending !== undefined) {
-              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
-            }
           }
           yield* Ref.update(limitedTurnItems, (current) => {
             const next = new Map(current);
@@ -3024,6 +3030,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
           if (continuation !== undefined && nativeThreadId != null) {
             turnContinuations.delete(nativeThreadId);
+            if (continuation.context.turnRetryPending !== undefined) {
+              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
+            }
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -5541,6 +5550,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
           Effect.gen(function* () {
+            if (payload.delta.length === 0) return;
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
               yield* completeProviderRetry(context, yield* DateTime.now);
@@ -5582,6 +5592,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("item/plan/delta", (payload) =>
           Effect.gen(function* () {
+            if (payload.delta.length === 0) return;
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
@@ -5601,13 +5612,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            const explanation = trimText(payload.explanation);
+            if (payload.plan.length > 0 || explanation !== undefined) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
             const steps = payload.plan.map((step, index) => ({
               id: `step-${index + 1}`,
               text: nonEmptyText(step.step, `Step ${index + 1}`),
               status: codexPlanStepStatus(step.status),
             }));
-            const explanation = trimText(payload.explanation);
             const artifacts = yield* buildTodoListArtifacts({
               context,
               nativeItemId: `turn-plan:${payload.turnId}`,
@@ -5843,6 +5856,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeTurnId: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
               });
+              const lateInterrupt = goalHold.context.turnRetryAttempts?.lateInterrupt;
+              if (lateInterrupt !== undefined) next.turnRetryAttempts = { lateInterrupt };
+              if (goalHold.context.modelOutputSinceLateInterrupt) {
+                next.modelOutputSinceLateInterrupt = true;
+              }
               const goalRun = continuedRuns.get(goalHold.context.providerTurnId) ?? [
                 goalHold.context,
               ];
@@ -6171,7 +6189,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            // Codex opens text streams with an empty item before the first delta.
+            const { item } = payload;
+            if (
+              item.type === "commandExecution" ||
+              item.type === "fileChange" ||
+              item.type === "mcpToolCall" ||
+              item.type === "dynamicToolCall" ||
+              item.type === "collabAgentToolCall" ||
+              item.type === "webSearch" ||
+              item.type === "imageView" ||
+              item.type === "imageGeneration" ||
+              item.type === "sleep" ||
+              ((item.type === "agentMessage" || item.type === "plan") && item.text.length > 0) ||
+              (item.type === "reasoning" &&
+                (item.summary?.some(Boolean) || item.content?.some(Boolean)))
+            ) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
             if (payload.item.type !== "reasoning") {
               yield* resolveItemPosition(
                 context,
@@ -6319,6 +6354,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const { context, settled } = resolved;
+
+            // A non-streaming reply may carry its first text only on completion.
+            if (
+              !settled &&
+              (((payload.item.type === "agentMessage" || payload.item.type === "plan") &&
+                payload.item.text.length > 0) ||
+                (payload.item.type === "reasoning" &&
+                  (payload.item.summary?.some(Boolean) || payload.item.content?.some(Boolean))))
+            ) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
 
             if (payload.item.type === "reasoning") {
               yield* completeReasoning(payload.turnId, payload.item);
@@ -8094,7 +8140,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const message = terminal.failureMessage ?? context.latestProviderFailure?.nativeMessage;
           const lateInterrupt =
             code === "other" &&
-            context.promptPending === false &&
+            // Empty continuations have no prompt to acknowledge. Only the first
+            // retry can rely on a recorded prompt alone.
+            context.promptPending !== true &&
+            (context.modelOutputSinceLateInterrupt === true ||
+              (context.turnRetryAttempts?.lateInterrupt === undefined &&
+                context.promptPending === false)) &&
             Option.isSome(decodeLateInterrupt(message));
           if (
             Boolean(adapterOptions.environment.COX_MODEL_SERVICE_KEY) ||
@@ -8102,7 +8153,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           )
             return false;
           const reason = lateInterrupt ? "lateInterrupt" : "capacity";
-          const maxAttempts = lateInterrupt ? 1 : CODEX_CAPACITY_MAX_RETRIES;
+          const maxAttempts = lateInterrupt
+            ? CODEX_LATE_INTERRUPT_MAX_RETRIES
+            : CODEX_CAPACITY_MAX_RETRIES;
 
           return yield* turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {

@@ -6191,6 +6191,195 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    { progress: "after new model output", text: "Progress", retries: 2, status: "completed" },
+    { progress: "without new model output", text: "", retries: 1, status: "failed" },
+  ] as const)(
+    "retries a second Codex websocket interruption only $progress",
+    ({ text, retries, status }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scenario = `late-interrupt-${status}`;
+          const nativeThreadId = `native-${scenario}`;
+          const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
+          const prompt = "Continue the task.";
+          const lateInterruptError = {
+            message:
+              '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
+            codexErrorInfo: "other",
+          };
+          const failureEntries = (
+            attempt: number,
+          ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "error",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId(attempt),
+                  willRetry: false,
+                  error: lateInterruptError,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: {
+                    ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "failed" }),
+                    error: lateInterruptError,
+                  },
+                },
+              },
+            },
+          ];
+          const entries = codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: nativeTurnId(0),
+            prompt,
+          });
+          entries.push(
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "item/started",
+                params: {
+                  item: {
+                    type: "userMessage",
+                    id: "late-interrupt-prompt",
+                    content: [{ type: "text", text: prompt, text_elements: [] }],
+                  },
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId(0),
+                  startedAtMs: 1782622440500,
+                },
+              },
+            },
+            ...failureEntries(0),
+          );
+          for (let attempt = 1; attempt <= retries; attempt++) {
+            for (const entry of codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId: nativeTurnId(attempt),
+              prompt,
+            }).slice(-3)) {
+              if (entry.type === "expect_outbound") {
+                entries.push({
+                  ...entry,
+                  frame: {
+                    id: 3 + attempt,
+                    method: "turn/start",
+                    params: {
+                      threadId: nativeThreadId,
+                      input: [],
+                      cwd: "/workspace",
+                      model: "gpt-5.4",
+                      approvalPolicy: "never",
+                      approvalsReviewer: "user",
+                      sandboxPolicy: { type: "dangerFullAccess" },
+                      summary: "detailed",
+                      collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
+                    },
+                  },
+                });
+              } else if (entry.type === "emit_inbound" && entry.label === "turn/start") {
+                entries.push(withReplayRequestId(entry, 3 + attempt));
+              } else {
+                entries.push(entry);
+              }
+            }
+            if (attempt === 1) {
+              entries.push({
+                type: "emit_inbound",
+                frame: {
+                  method: "item/agentMessage/delta",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId(attempt),
+                    itemId: "late-interrupt-progress",
+                    delta: text,
+                  },
+                },
+              });
+            }
+            entries.push(
+              ...(attempt < retries || status === "failed"
+                ? failureEntries(attempt)
+                : [
+                    {
+                      type: "emit_inbound" as const,
+                      frame: {
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({
+                            id: nativeTurnId(attempt),
+                            status: "completed",
+                          }),
+                        },
+                      },
+                    },
+                  ]),
+            );
+          }
+          const milestones = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const starts: Array<unknown> = [];
+          const harness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({ scenario, entries }),
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.status === "running"
+                ? Queue.offer(milestones, event)
+                : Effect.void,
+            (method, params) =>
+              Effect.sync(() => {
+                if (method === "turn/start") starts.push(params);
+              }),
+          );
+          yield* harness.runtime.startTurn(
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(scenario),
+              text: prompt,
+            }),
+          );
+          for (let attempt = 1; attempt <= retries; attempt++) {
+            const milestone = yield* Queue.take(milestones).pipe(
+              Effect.raceFirst(harness.awaitTerminal(1).pipe(Effect.as(undefined))),
+            );
+            assert.isDefined(milestone, `retry ${attempt} must start before the turn ends`);
+            if (milestone?.type !== "turn_item.updated" || milestone.turnItem.type !== "error")
+              return;
+            assert.deepEqual(milestone.turnItem.retry, {
+              attempt,
+              maxAttempts: 2,
+              retryDelayMs: Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+            });
+            yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+          }
+          yield* harness.awaitTerminal(1);
+          assert.equal(harness.terminalEvents()[0]?.status, status);
+          assert.lengthOf(harness.terminalEvents(), 1);
+          assert.lengthOf(starts, 1 + retries);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          ),
+        ),
+      ),
+  );
+
   it.effect.each(["retry", "failure"] as const)(
     "orders a later provider %s after progress from the same turn",
     (tail) =>
