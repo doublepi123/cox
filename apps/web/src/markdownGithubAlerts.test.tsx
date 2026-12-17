@@ -30,6 +30,14 @@ describe("remarkGithubAlerts", () => {
     expect(html).toContain("Changes live transcript routing.");
   });
 
+  it("tags an alert whose marker line ends with a hard break", () => {
+    const html = renderMarkdown("> [!NOTE]  \n> Trailing spaces.");
+
+    expect(html).toContain('data-alert="note"');
+    expect(html).not.toContain("[!NOTE]");
+    expect(html).not.toContain("<br>");
+  });
+
   it("recognizes an alert whose marker line ends in a lone CR", () => {
     const html = renderMarkdown("> [!NOTE]\r> **Bold** body.");
 
