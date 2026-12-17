@@ -2610,6 +2610,49 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
+  it.effect("applies an agent's model fallback only while the thread holds that model", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const rootEvent = yield* threadCreatedEvent(now);
+      if (rootEvent.type !== "thread.created") throw new Error("Expected thread fixture");
+      const saved = { ...modelSelection, model: "gpt-6.1-sol" };
+      yield* eventSink.write({
+        events: [{ ...rootEvent, payload: { ...rootEvent.payload, modelSelection: saved } }],
+      });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: rootEvent.threadId,
+      });
+      const ingest = (from: string) =>
+        ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: modelSelection.instanceId,
+          threadId: rootEvent.threadId,
+          event: {
+            type: "thread_model_selection.updated",
+            driver: CODEX_DRIVER,
+            threadId: rootEvent.threadId,
+            instanceId: modelSelection.instanceId,
+            modelChange: { from, to: "gpt-6.1-fallback" },
+            changes: [],
+          },
+        });
+      assert.deepEqual(yield* ingest("gpt-6.1-other"), []);
+      assert.deepEqual(
+        (yield* ingest("gpt-6.1-sol")).map((stored) => stored.event.type),
+        ["thread.model-selection-updated"],
+      );
+      assert.deepEqual((yield* projectionStore.getThread(rootEvent.threadId)).modelSelection, {
+        ...saved,
+        model: "gpt-6.1-fallback",
+      });
+    }),
+  );
+
   it.effect("applies an agent's mode change without undoing newer thread settings", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

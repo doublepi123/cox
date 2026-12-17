@@ -7746,6 +7746,65 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #24115 the thread and live query follow a session refusal fallback
+  it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const fallback = (scope: "session" | "local", index: number) =>
+        claudeSdkFrame({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope,
+          original_model: "claude-sonnet-4-6",
+          fallback_model: "claude-opus-4-6",
+          request_id: null,
+          content: "Switched to Claude Opus 4.6",
+          uuid: `00000000-0000-4000-8000-00000000099${index}`,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const modelChanges = () =>
+        harness.events.flatMap((event) =>
+          event.type === "thread_model_selection.updated" ? [event.modelChange] : [],
+        );
+      for (const [ordinal, scope] of [
+        [1, "local"],
+        [2, "session"],
+      ] as const) {
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`refusal-fallback-${scope}`),
+            text: "Hello.",
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+          }),
+        );
+        yield* harness.offerAndWait(fallback(scope, ordinal));
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: `00000000-0000-4000-8000-00000000098${ordinal}`, result: "Ok" }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        if (scope === "local") assert.deepEqual(modelChanges(), []);
+      }
+      assert.deepEqual(modelChanges(), [{ from: "claude-sonnet-4-6", to: "claude-opus-4-6" }]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #15475 MCP title arriving after the tool starts must survive to completion
   it.effect.each([
     { isError: false, title: "Check weather" },
