@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { resolveConfirmDialogCopy } from "./components/ConfirmDialogHost";
+
 import {
   completeConfirmDialogClose,
   readConfirmDialogState,
@@ -80,5 +82,27 @@ describe("confirm dialog coordinator", () => {
     expect(readConfirmDialogState()).toEqual({ status: "idle" });
     unregister();
     return expect(confirmation).resolves.toBe(true);
+  });
+});
+
+describe("resolveConfirmDialogCopy", () => {
+  it("does not split mid-URL on query-string question marks", () => {
+    expect(resolveConfirmDialogCopy("Open https://example.com?foo=bar", "en")).toEqual({
+      title: "Confirm action",
+      description: "Open https://example.com?foo=bar",
+    });
+    expect(
+      resolveConfirmDialogCopy(
+        "Open https://example.com?foo=bar? This opens in your browser.",
+        "en",
+      ),
+    ).toEqual({
+      title: "Open https://example.com?foo=bar?",
+      description: "This opens in your browser.",
+    });
+    expect(resolveConfirmDialogCopy("删除这个会话？此操作无法撤销。", "zh")).toEqual({
+      title: "删除这个会话？",
+      description: "此操作无法撤销。",
+    });
   });
 });

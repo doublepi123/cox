@@ -23,7 +23,7 @@ type ConfirmationCopy = {
   readonly description: string | null;
 };
 
-function resolveConfirmDialogCopy(message: string, language: Language): ConfirmationCopy {
+export function resolveConfirmDialogCopy(message: string, language: Language): ConfirmationCopy {
   const normalizedMessage = message.trim();
   const lines = normalizedMessage.split("\n");
   const questionLineIndex = lines.findIndex((line) => /[?？]$/.test(line.trim()));
@@ -37,7 +37,7 @@ function resolveConfirmDialogCopy(message: string, language: Language): Confirma
     return { title, description: description || null };
   }
 
-  const questionMarkIndex = normalizedMessage.search(/[?？]/);
+  const questionMarkIndex = normalizedMessage.search(/？|\?(?=\s|$)/);
   if (questionMarkIndex >= 0) {
     return {
       title: normalizedMessage.slice(0, questionMarkIndex + 1).trim(),
