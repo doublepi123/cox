@@ -279,7 +279,11 @@ import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useEnvironmentScope } from "~/state/session";
-import { primaryServerAvailableEditorsAtom, primaryServerKeybindingsAtom } from "../state/server";
+import {
+  primaryServerAvailableEditorsAtom,
+  primaryServerKeybindingsAtom,
+  providersIgnoringCheckedAtAtom,
+} from "../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
@@ -977,14 +981,13 @@ export default function ChatView(props: ChatViewProps) {
       : localDraftThread;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
+  const activityProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const serverActivityRun =
     serverProjection === null
       ? null
       : deriveThreadActivityRun(
           serverProjection,
-          serverThread === null
-            ? undefined
-            : providersByEnvironment.get(serverThread.environmentId),
+          serverThread === null ? undefined : activityProviders,
         );
   const serverRuntime =
     serverProjection === null ? null : deriveThreadStructureRuntime(serverProjection);
@@ -2850,10 +2853,11 @@ export default function ChatView(props: ChatViewProps) {
       entry.enabled &&
       entry.isAvailable,
   );
-  const pendingHandoff = resolvePendingHandoff(
+  const pendingHandoff = usePendingHandoffRow(
+    environmentId,
+    providerEnvironmentId,
     serverProjection,
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
-    providerStatuses,
     freshSessionPending,
   );
   const compactThreadUnavailable =
@@ -3683,21 +3687,11 @@ export default function ChatView(props: ChatViewProps) {
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
-    pendingHandoff === null &&
-    !hasThreadNow &&
-    threadStatusLine === null &&
-    !hasQueuedTurns ? null : (
+    !hasThreadNow && threadStatusLine === null && !hasQueuedTurns ? (
+      pendingHandoff
+    ) : (
       <>
-        {pendingHandoff === null ? null : (
-          <div className="chat-content-lane">
-            <HandoffRow
-              environmentId={environmentId}
-              endpoints={pendingHandoff}
-              providers={providerStatuses}
-              pending
-            />
-          </div>
-        )}
+        {pendingHandoff}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {hasQueuedTurns ? queuedRunsControl : null}
@@ -4664,6 +4658,32 @@ export default function ChatView(props: ChatViewProps) {
     </FileMetadataThreadProvider>
   );
 }
+// Keep a standalone handoff footer stable when provider checks only change timestamps.
+function usePendingHandoffRow(
+  environmentId: EnvironmentId,
+  providerEnvironmentId: EnvironmentId | undefined,
+  projection: ThreadStructure | null,
+  selection: ModelSelection | null | undefined,
+  freshSession: boolean,
+) {
+  const providers = useAtomValue(
+    providersIgnoringCheckedAtAtom(providerEnvironmentId ?? environmentId),
+  );
+  const available = providerEnvironmentId === undefined ? EMPTY_PROVIDERS : providers;
+  const endpoints = resolvePendingHandoff(projection, selection, available, freshSession);
+  if (endpoints === null) return null;
+  return (
+    <div className="chat-content-lane">
+      <HandoffRow
+        environmentId={environmentId}
+        endpoints={endpoints}
+        providers={available}
+        pending
+      />
+    </div>
+  );
+}
+
 function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
   usePreviewSession(props.threadRef);
   return null;

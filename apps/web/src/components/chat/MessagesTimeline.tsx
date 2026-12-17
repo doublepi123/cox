@@ -469,9 +469,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const { t: translateUi } = useTranslation();
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
-      .os === "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const contentInsetEndAdjustment = composerInsetEnd;
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
