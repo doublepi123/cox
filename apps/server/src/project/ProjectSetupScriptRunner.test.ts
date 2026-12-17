@@ -169,6 +169,14 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect("writes the PowerShell wrapper for pwsh-preview", () =>
+    Effect.gen(function* () {
+      const { writes } = yield* setup({ shell: "/usr/local/bin/pwsh-preview" });
+      const submitted = yield* Queue.take(writes);
+      expect(submitted).toContain("$global:LASTEXITCODE");
+    }),
+  );
+
   it.effect("types an escaped Nushell wrapper once its line editor starts", () =>
     Effect.gen(function* () {
       const command =
