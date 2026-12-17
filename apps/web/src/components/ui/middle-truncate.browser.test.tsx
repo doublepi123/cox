@@ -23,6 +23,19 @@ describe("MiddleTruncate", () => {
     expect(label()).not.toHaveAttribute("data-overflow");
     expect(label()).toHaveStyle({ clipPath: "none" });
   });
+  it("copies a selected value as one line", async () => {
+    const value = "t3/investigate-release-build-times";
+    await using screen = await render(narrow(value));
+    const root = screen.container.querySelector<HTMLElement>("[title]")!;
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(root);
+    const clipboardData = new DataTransfer();
+    root.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe(value);
+    selection.removeAllRanges();
+  });
   it("fits every head mounted in the same commit", async () => {
     const values = ["t3/investigate-release-build-times", "t3/remove-stale-worktree-branches"];
     await using screen = await render(
