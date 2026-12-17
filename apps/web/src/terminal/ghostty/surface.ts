@@ -695,6 +695,7 @@ export class GhosttyTerminalSurface {
   private copyShortcutToken = 0;
   private clearSelectionAfterCopy = false;
   private primedCopySelection = "";
+  private middleClickHandled = false;
   private wheelRemainder = 0;
   private touchScroll: {
     pointerId: number;
@@ -1101,10 +1102,11 @@ export class GhosttyTerminalSurface {
   }
 
   // The terminal selection is the only browser-readable PRIMARY-like buffer.
-  private pasteTerminalSelection(): void {
+  private pasteTerminalSelection(): boolean {
     const selection = this.getSelection();
-    if (selection.length === 0) return;
+    if (selection.length === 0) return false;
     void this.pasteFromClipboard(() => Promise.resolve(selection));
+    return true;
   }
 
   hasSelection(): boolean {
@@ -1662,12 +1664,13 @@ export class GhosttyTerminalSurface {
       this.mouseReportingPointerId = event.pointerId;
       this.mouseReportingButton = button;
       this.sendMouse("press", button, event);
+      this.middleClickHandled = event.button === 1;
       this.canvas.setPointerCapture(event.pointerId);
       return;
     }
     if (event.button === 1 && isMiddleClickPastePlatform()) {
       // Keep pointerdown uncancelled so compatibility mousedown activates the split pane.
-      this.pasteTerminalSelection();
+      this.middleClickHandled = this.pasteTerminalSelection();
       return;
     }
     if (!isTerminalPrimaryPress(event)) return;
@@ -2066,6 +2069,12 @@ export class GhosttyTerminalSurface {
     if (event.button === 1 && isMiddleClickPastePlatform()) event.preventDefault();
   };
 
+  private readonly onAuxClick = (event: MouseEvent) => {
+    if (event.button !== 1) return;
+    if (this.middleClickHandled) event.preventDefault();
+    this.middleClickHandled = false;
+  };
+
   private readonly onContextMenu = (event: MouseEvent) => {
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       event.preventDefault();
@@ -2159,6 +2168,7 @@ export class GhosttyTerminalSurface {
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.canvas.addEventListener("mousedown", this.onMouseDown);
     this.canvas.addEventListener("mouseup", this.onMouseUp);
+    this.canvas.addEventListener("auxclick", this.onAuxClick);
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
     this.scrollbar.addEventListener("wheel", this.onWheel, { passive: false });
     this.scrollbar.addEventListener("pointerdown", this.onScrollbarPointerDown);
@@ -2190,6 +2200,7 @@ export class GhosttyTerminalSurface {
     this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     this.canvas.removeEventListener("mouseup", this.onMouseUp);
+    this.canvas.removeEventListener("auxclick", this.onAuxClick);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
     this.scrollbar.removeEventListener("wheel", this.onWheel);
     this.scrollbar.removeEventListener("pointerdown", this.onScrollbarPointerDown);

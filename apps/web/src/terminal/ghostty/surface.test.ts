@@ -922,6 +922,32 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(selectionAtContextMenu).toBe(selected);
   });
 
+  it("cancels Firefox's PRIMARY paste after a middle click the terminal handled", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create();
+    const auxClick = () => {
+      const event = Object.assign(new Event("auxclick", { cancelable: true }), { button: 1 });
+      harness.canvas.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    surface.write("alpha");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 4, {}, 1);
+    expect(auxClick()).toBe(false);
+
+    surface.selectAll();
+    harness.pointer("pointerdown", 5, 4, {}, 1);
+    expect(auxClick()).toBe(true);
+    expect(auxClick()).toBe(false);
+
+    surface.write("\x1b[?1000h");
+    harness.pointer("pointerdown", 5, 4, {}, 1);
+    harness.pointer("pointerup", 5, 0, {}, 1);
+    expect(auxClick()).toBe(true);
+  });
+
   it("reports where a selection sits after output scrolls it", async () => {
     const harness = createHarness();
     const surface = await harness.create();
