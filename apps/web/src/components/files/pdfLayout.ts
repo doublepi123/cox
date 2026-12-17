@@ -87,7 +87,10 @@ function foldPdfFindCharacters(text: string) {
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
     .replace(/[\u2018-\u201b]/g, "'")
-    .replace(/[\u201c-\u201f]/g, '"');
+    .replace(/[\u201c-\u201f]/g, '"')
+    .replace(/¼/g, "1/4")
+    .replace(/½/g, "1/2")
+    .replace(/¾/g, "3/4");
 }
 
 // Chinese and Japanese text has no word spaces, so a line end between ideographs or kana joins
