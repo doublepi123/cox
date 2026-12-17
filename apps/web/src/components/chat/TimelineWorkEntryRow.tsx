@@ -55,7 +55,9 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useQuietThreadShell } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { environmentThreadShells } from "../../state/threads";
 import { useTurnItemDetail } from "../../state/queries";
 import {
   threadReadLabelPrefix,
@@ -92,10 +94,15 @@ import {
 import { inspectorHasDetail } from "./V2ItemInspector.logic";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
+const NO_THREAD_READ_SHELL = Atom.make(null);
+
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const target = threadReadTarget(entry.structuredPayload, environmentId);
-  const shell = useQuietThreadShell(target?.ref ?? null);
-  const title = threadReadTargetTitle(shell) ?? target?.title;
+  const shellTitle = useAtomValue(
+    target ? environmentThreadShells.quietThreadShellAtom(target.ref) : NO_THREAD_READ_SHELL,
+    threadReadTargetTitle,
+  );
+  const title = shellTitle ?? target?.title;
   return target && title ? { ...target.ref, title } : null;
 }
 
