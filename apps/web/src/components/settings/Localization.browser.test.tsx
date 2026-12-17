@@ -10,7 +10,7 @@ import { OmoSettings } from "@t3tools/provider-omo/settings";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import type { ComponentProps, ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { ContextWindowMeter } from "../chat/ContextWindowMeter";
@@ -239,6 +239,28 @@ it("localizes the saved gateway secret placeholder and clear action without expo
   await expect.element(screen.getByPlaceholder("已保存密钥，输入新值以替换")).toHaveValue("");
   await screen.getByRole("button", { name: "清除API 密钥" }).click();
   expect(onChange).toHaveBeenCalledWith(undefined);
+});
+
+it("announces a rejected provider setting in the interface language", async () => {
+  using _language = chineseLanguage();
+  const onChange = vi.fn();
+  await using screen = await render(
+    <ProviderSettingsForm
+      definition={{ driverKind: ProviderDriverKind.make("codex"), settingsSchema: CodexSettings }}
+      fieldKeys={["autoCompactTokenLimit"]}
+      idPrefix="rejected-setting"
+      value={{}}
+      variant="settings"
+      onChange={onChange}
+    />,
+    { router: false },
+  );
+  const input = screen.getByRole("textbox", { name: "自动压缩阈值" });
+  await userEvent.fill(input, "not a number");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("请输入有效值，未保存。");
+  await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 function ProviderRow({

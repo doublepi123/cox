@@ -667,6 +667,7 @@ function ProviderSettingsTextInput({
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
+  const { t } = useTranslation();
   const persisted = readProviderConfigString(value, field.key);
   const [rejectedState, setRejectedState] = useState<{
     readonly persisted: string;
@@ -700,7 +701,9 @@ function ProviderSettingsTextInput({
         spellCheck={false}
       />
       {rejected !== null ? (
-        <p className="text-2xs text-destructive">Enter a valid value. It was not saved.</p>
+        <p role="alert" className="text-2xs text-destructive">
+          {t("Enter a valid value. It was not saved.")}
+        </p>
       ) : null}
     </div>
   );

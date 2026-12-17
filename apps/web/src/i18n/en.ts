@@ -5526,4 +5526,5 @@ export const en = {
   Preview: "Preview",
   Artifacts: "Artifacts",
   "Auto-merge": "Auto-merge",
+  "Enter a valid value. It was not saved.": "Enter a valid value. It was not saved.",
 } as const;
