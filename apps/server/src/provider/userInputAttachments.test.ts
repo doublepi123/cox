@@ -3019,6 +3019,20 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\n10⁶ vs 106 requests\n10⁻³ vs 10−3"],
     },
+    {
+      ext: "epub",
+      staleSidecars: {
+        ".txt": "Side: 1253.",
+        "-v2.txt": "Side: 1253.",
+        "-v3.txt": "Side: 1253.",
+        "-v4.txt": "Side: 1253.",
+      },
+      parts: epubChapter(
+        '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
+          '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>',
+      ),
+      expected: ["Length: 2 sqrt(x+1).", "Side: root[3](125)."],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
