@@ -444,6 +444,30 @@ it.effect("looks up the first scheduled run for a prompt without reading run his
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("command prompt reads reject tool output on the fold index", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("command-prompts");
+    const { statements, tracer } = traceSqlStatements();
+    yield* store
+      .getThreadRecords(threadId, ["runs", "turnItems"], { recentCommandRuns: { keepRunIds: [] } })
+      .pipe(Effect.withTracer(tracer));
+    const statement = statements.find(
+      (query) =>
+        query.includes("SELECT payload_json") &&
+        query.includes("FROM orchestration_v2_projection_turn_items") &&
+        query.includes("type = 'user_message'"),
+    );
+    assert.isDefined(statement);
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`);
+    assert.include(
+      plan.map((row) => row.detail).join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
