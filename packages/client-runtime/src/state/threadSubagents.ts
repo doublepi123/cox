@@ -468,10 +468,16 @@ export function hasAnyThreadSubagents(input: {
       }
     }
     for (const subagent of projection.subagents) {
-      if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
-      return true;
+      if (
+        subagent.runId === null ||
+        rolledBackRunIds === null ||
+        !rolledBackRunIds.has(subagent.runId)
+      ) {
+        return true;
+      }
     }
   }
+  if (input.shells.length === 0) return false;
   const { rolledBackOnlyChildThreadIds } =
     rolledBackRunIds === null
       ? { rolledBackOnlyChildThreadIds: new Set<ThreadId>() }
@@ -551,20 +557,25 @@ export function deriveThreadSubagentsOverview(input: {
   const visibleByChildThread = [...latestByChildThread].filter(
     ([childThreadId]) => !isHidden(childThreadId),
   );
-  const renderedProjected: Subagent[] = [
-    ...visibleByChildThread.map(([, subagent]) => subagent),
-    ...latestByRemoteKey.values(),
-    ...threadlessNative,
-  ];
-  const workflowGroupsById = new Map<string, SubagentWorkflowGroup>();
-  if (renderedProjected.some((subagent) => subagent.workflow !== undefined)) {
-    const runtimeSubagents = projectedSubagentsToRuntime(renderedProjected).filter(
-      (agent) => agent.childThreadId === null || !isHidden(agent.childThreadId as ThreadId),
-    );
-    for (const group of deriveWorkflowGroups(runtimeSubagents)) {
-      workflowGroupsById.set(group.workflow.id, group);
-    }
+  const workflowCandidates: Subagent[] = [];
+  for (const [, subagent] of visibleByChildThread) {
+    if (subagent.workflow !== undefined) workflowCandidates.push(subagent);
   }
+  for (const subagent of latestByRemoteKey.values()) {
+    if (subagent.workflow !== undefined) workflowCandidates.push(subagent);
+  }
+  for (const subagent of threadlessNative) {
+    if (subagent.workflow !== undefined) workflowCandidates.push(subagent);
+  }
+  const workflowGroupsById = new Map<string, SubagentWorkflowGroup>(
+    workflowCandidates.length === 0
+      ? []
+      : deriveWorkflowGroups(
+          projectedSubagentsToRuntime(workflowCandidates).filter(
+            (agent) => agent.childThreadId === null || !isHidden(agent.childThreadId as ThreadId),
+          ),
+        ).map((group) => [group.workflow.id, group]),
+  );
 
   const workflowMemberThreadIds = new Set<ThreadId>();
   for (const group of workflowGroupsById.values()) {
