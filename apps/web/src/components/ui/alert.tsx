@@ -107,7 +107,7 @@ function Alert({
           </div>
         )}
         {content.length > 0 && (
-          <div className="flex min-w-0 grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
+          <div className="flex min-w-0 max-w-max grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
             {content}
           </div>
         )}
