@@ -396,6 +396,58 @@ describe("makeManagedServerProvider", () => {
       return { checkCalls, provider };
     });
 
+  it.effect.each([
+    { name: "rereads shown usage windows", windows: 1, expected: { checks: 1, refreshes: 1 } },
+    {
+      name: "keeps full checks without usage windows",
+      windows: 0,
+      expected: { checks: 2, refreshes: 0 },
+    },
+  ] as const)("on the interval, $name", ({ windows, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkCalls = yield* Ref.make(0);
+        const usageRefreshes = yield* Ref.make(0);
+        const usageLimits = {
+          checkedAt: refreshedSnapshot.checkedAt,
+          windows: Array.from({ length: windows }, () => ({
+            id: "five_hour",
+            kind: "session" as const,
+            label: "Session",
+            usedPercent: 20,
+          })),
+        };
+        const ready: ServerProvider = {
+          ...refreshedSnapshot,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          usageLimits,
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(Effect.as(ready)),
+          checkUsageLimits: Effect.succeed(usageLimits),
+          recoverUsageOnInterval: true,
+          refreshUsageOnInterval: Ref.update(usageRefreshes, (count) => count + 1).pipe(
+            Effect.as(usageLimits),
+          ),
+          refreshInterval: "1 second",
+        });
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(
+          { checks: yield* Ref.get(checkCalls), refreshes: yield* Ref.get(usageRefreshes) },
+          expected,
+        );
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
   it.effect("keeps full interval checks for a usage probe that has not opted into recovery", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -957,7 +957,9 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.strictEqual(modelReads, catalogReads);
       assert.strictEqual(serverStarts, starts);
       yield* TestClock.adjust("15 minutes");
-      assert.strictEqual(usageReads, expectedReads);
+      // Shown windows are reread on the interval while a server is up, without a restart.
+      if (shouldRecover) assert.isAtLeast(usageReads, expectedReads);
+      else assert.strictEqual(usageReads, expectedReads);
       assert.strictEqual(modelReads, catalogReads);
       assert.strictEqual(serverStarts, starts);
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),

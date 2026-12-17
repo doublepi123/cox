@@ -36,6 +36,8 @@ export class OpenCode2Server extends Context.Service<
     readonly forget: Effect.Effect<void>;
     /** Stops an owned server no one is borrowing; a configured server is not T3's to stop. */
     readonly closeIdle: Effect.Effect<void>;
+    /** Whether a borrow would reuse a server instead of starting one. */
+    readonly isRunning: Effect.Effect<boolean>;
   }
 >()("@t3tools/provider-opencode/server/v2/OpenCode2Server") {}
 
@@ -180,6 +182,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
         latest = undefined;
       }),
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
     });
   }
 
@@ -203,5 +206,6 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     }),
     forget: Effect.void,
     closeIdle: owner.closeIdle,
+    isRunning: owner.isRunning,
   });
 });
