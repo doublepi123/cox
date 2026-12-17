@@ -12,10 +12,9 @@ import {
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
-export const REASONING_SELECT_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
-  ...REASONING_EFFORT_OPTION_IDS,
-  "thinking",
-]);
+export const REASONING_SELECT_DESCRIPTOR_IDS: ReadonlySet<string> = new Set(
+  REASONING_EFFORT_OPTION_IDS,
+);
 
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return REASONING_SELECT_DESCRIPTOR_IDS.has(descriptor.id);
