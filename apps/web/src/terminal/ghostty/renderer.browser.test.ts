@@ -162,3 +162,40 @@ it.each([1.25, 2.2])("fills Powerline slants at %sx device scale", (scale) => {
     expect(darkAt(empty[0], empty[1])).toBe(false);
   }
 });
+
+it.each([1, 1.25, 2])(
+  "draws box-drawing lines from the cell edges at %sx device scale",
+  (scale) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(40 * scale);
+    canvas.height = Math.ceil(20 * scale);
+    const context = canvas.getContext("2d")!;
+    context.scale(scale, scale);
+    const fillText = vi.spyOn(context, "fillText");
+    const darkAt = (x: number, y: number) =>
+      context.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data[0]! < 128;
+    renderTestRow(
+      [
+        { ...blank, text: "\u2500" },
+        { ...blank, text: "\u2500" },
+        { ...blank, text: "\u253c" },
+        { ...blank, text: "\u2502" },
+      ],
+      context,
+    );
+    expect(fillText).not.toHaveBeenCalled();
+    expect([darkAt(0.2, 10), darkAt(19.8, 10), darkAt(25, 10), darkAt(39.8, 10)]).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect([darkAt(25, 0.2), darkAt(25, 19.8), darkAt(35, 0.2), darkAt(35, 19.8)]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect([darkAt(5, 2), darkAt(35, 10), darkAt(31, 10)]).toEqual([false, true, false]);
+  },
+);
