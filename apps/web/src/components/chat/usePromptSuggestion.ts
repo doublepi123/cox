@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { Thread } from "../../types";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { announcedRun } from "./threadActivityAnnouncement";
+import { offeredPromptSuggestion } from "./threadActivityAnnouncement";
 import { useEnvironmentQuery } from "../../state/query";
 
 let dismissedKeys: ReadonlySet<string> = new Set();
@@ -36,20 +36,7 @@ export function usePromptSuggestion(
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const latestRun = thread?.latestRun;
-  const announced = announcedRun(latestRun ?? null, runs);
-  const skippedUnseenRun =
-    latestRun != null &&
-    announced?.runId !== latestRun.runId &&
-    !runs.some(
-      (candidate) =>
-        candidate.id === latestRun.runId &&
-        candidate.status === "cancelled" &&
-        candidate.startedAt === null,
-    );
-  const offered =
-    data && !skippedUnseenRun && announced?.runId === data.runId && announced.status === "completed"
-      ? data
-      : null;
+  const offered = offeredPromptSuggestion(data, latestRun, runs);
   return {
     suggestion:
       offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,
