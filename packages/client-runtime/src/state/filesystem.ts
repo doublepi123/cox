@@ -80,33 +80,59 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   };
 }
 
+const BROWSE_BOUNDARY_MARKERS = [" ", "-", "_", "."];
+
 export function filterFilesystemBrowseEntries(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
   query: string,
 ) {
+  // macOS Finder stores names decomposed (NFD), while typed text is composed (NFC).
+  const normalizedQuery = query.normalize("NFC");
   const lowerQuery = query.toLowerCase();
+  const lowerNormalizedQuery = normalizedQuery.toLowerCase();
   const showHidden = query.startsWith(".");
   const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
-  const visibleEntries = lowerQuery
-    ? candidates
-        .flatMap((entry) => {
-          const score = scoreQueryMatch({
-            value: entry.name.toLowerCase(),
-            query: lowerQuery,
-            exactBase: 0,
-            prefixBase: 1_000,
-            boundaryBase: 2_000,
-            includesBase: 3_000,
-            fuzzyBase: 4_000,
-            boundaryMarkers: [" ", "-", "_", "."],
-          });
-          return score === null ? [] : [{ entry, score }];
-        })
-        .sort((left, right) => left.score - right.score)
-        .map(({ entry }) => entry)
-    : candidates;
+  const score = (value: string, scoreQuery: string) =>
+    scoreQueryMatch({
+      value,
+      query: scoreQuery,
+      exactBase: 0,
+      prefixBase: 1_000,
+      boundaryBase: 2_000,
+      includesBase: 3_000,
+      fuzzyBase: 4_000,
+      boundaryMarkers: BROWSE_BOUNDARY_MARKERS,
+    });
+  const matches: Array<{ entry: FilesystemBrowseEntry; score: number }> = [];
+  if (lowerQuery.length > 0) {
+    for (const entry of candidates) {
+      const rawScore = score(entry.name.toLowerCase(), lowerQuery);
+      const normalizedName = entry.name.normalize("NFC");
+      const normalizedScore =
+        normalizedName === entry.name && lowerNormalizedQuery === lowerQuery
+          ? rawScore
+          : score(normalizedName.toLowerCase(), lowerNormalizedQuery);
+      const best =
+        rawScore === null
+          ? normalizedScore
+          : normalizedScore === null
+            ? rawScore
+            : Math.min(rawScore, normalizedScore);
+      if (best !== null) matches.push({ entry, score: best });
+    }
+  }
+  const visibleEntries =
+    lowerQuery.length === 0
+      ? candidates
+      : matches.sort((left, right) => left.score - right.score).map((match) => match.entry);
+  const normalizedMatches = visibleEntries.filter(
+    (entry) => entry.name.normalize("NFC") === normalizedQuery,
+  );
   const exactEntry =
-    query.length > 0 ? (visibleEntries.find((entry) => entry.name === query) ?? null) : null;
+    query.length > 0
+      ? (visibleEntries.find((entry) => entry.name === query) ??
+        (normalizedMatches.length === 1 ? normalizedMatches[0]! : null))
+      : null;
 
   return { visibleEntries, exactEntry };
 }

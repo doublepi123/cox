@@ -174,6 +174,18 @@ describe("filesystem browse model", () => {
     ).toEqual([".cox"]);
   });
 
+  it("matches across NFD and NFC spellings of a name", () => {
+    const decomposed = [{ name: "Cafe\u0301", fullPath: "~/Cafe\u0301" }];
+    const composed = [{ name: "Caf\u00e9", fullPath: "~/Caf\u00e9" }];
+    expect(filterFilesystemBrowseEntries(decomposed, "caf\u00e9").visibleEntries).toEqual(
+      decomposed,
+    );
+    expect(filterFilesystemBrowseEntries(composed, "cafe\u0301").visibleEntries).toEqual(composed);
+    expect(filterFilesystemBrowseEntries(decomposed, "Caf\u00e9").exactEntry).toEqual(
+      decomposed[0],
+    );
+  });
+
   it("derives the browse target and navigation state", () => {
     expect(getFilesystemBrowsePath("~/projects/t3")).toEqual({
       isBrowsing: true,
