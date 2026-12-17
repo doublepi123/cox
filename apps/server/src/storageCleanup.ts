@@ -348,15 +348,11 @@ const make = Effect.gen(function* () {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
   };
-  const inside = (root: string, target: string) => {
-    const relative = path.relative(pathKey(root), pathKey(target));
-    return (
-      relative !== "" &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-    );
-  };
+  const insideKey = (rootKey: string, targetKey: string) =>
+    targetKey.length > rootKey.length &&
+    targetKey.startsWith(rootKey) &&
+    (rootKey.endsWith(path.sep) || targetKey[rootKey.length] === path.sep);
+  const inside = (root: string, target: string) => insideKey(pathKey(root), pathKey(target));
   const hasTerminal = (worktreePath: string) =>
     [...liveTerminals.values()]
       .flatMap((entries) => [...entries.values()])
