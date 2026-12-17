@@ -36,7 +36,10 @@ export interface ProjectionMaintenanceV2Shape {
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
   readonly verify: Effect.Effect<ProjectionVerificationV2, ProjectionMaintenanceError>;
   readonly rebuild: Effect.Effect<ProjectionVerificationV2, ProjectionMaintenanceError>;
-  readonly compactEventStore: (betweenPages?: Effect.Effect<void>) => Effect.Effect<
+  readonly compactEventStore: (
+    betweenPages?: Effect.Effect<void>,
+    options?: { readonly offline?: boolean },
+  ) => Effect.Effect<
     {
       readonly deletedEventCount: number;
       readonly deletedReceiptCount: number;
@@ -495,6 +498,104 @@ export const layer: Layer.Layer<
       return purged;
     });
 
+    const readChanges = Effect.fnUntraced(function* () {
+      const [row] = yield* sql<{ readonly count: number }>`SELECT changes() AS count`;
+      return row?.count ?? 0;
+    });
+
+    // Offline repair holds exclusive access, so set-based deletes in one transaction skip per-batch commits.
+    const purgeThreadsOffline = Effect.fnUntraced(function* () {
+      const threads = yield* purgeableThreads(undefined);
+      if (threads.length === 0) return 0;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          let purged = 0;
+          for (const { thread_id: threadId } of threads) {
+            const tombstone = sql`(
+              SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
+              FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+            )`;
+            yield* sql`
+              UPDATE orchestration_events
+              SET payload_json = json_remove(
+                json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
+                '$.guestShare'
+              )
+              WHERE application_event_version = 2
+                AND aggregate_kind = 'thread'
+                AND stream_id = ${threadId}
+                AND event_type IN ('thread.created', 'thread.deleted')
+            `;
+            yield* sql`
+              UPDATE orchestration_events
+              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
+              WHERE sequence = (
+                  SELECT MAX(sequence) FROM orchestration_events
+                  WHERE application_event_version = 2
+                    AND aggregate_kind = 'thread'
+                    AND stream_id = ${threadId}
+                )
+                AND event_type NOT IN ('thread.created', 'thread.deleted')
+                AND NOT (
+                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                )
+            `;
+            for (const table of DELETED_THREAD_CONTENT_TABLES) {
+              yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
+              purged += yield* readChanges();
+            }
+            yield* sql`
+              DELETE FROM orchestration_events
+              WHERE application_event_version = 2
+                AND aggregate_kind = 'thread'
+                AND stream_id = ${threadId}
+                AND event_type NOT IN ('thread.created', 'thread.deleted')
+                AND NOT (
+                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                )
+                AND sequence < (
+                  SELECT MAX(sequence) FROM orchestration_events
+                  WHERE application_event_version = 2
+                    AND aggregate_kind = 'thread'
+                    AND stream_id = ${threadId}
+                )
+            `;
+            purged += yield* readChanges();
+            yield* sql`
+              DELETE FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${threadId} AND status IN ('succeeded', 'cancelled')
+            `;
+            yield* sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET payload_json = CASE
+                WHEN json_type(payload_json, '$.title') = 'text'
+                  THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
+                ELSE json_remove(payload_json, '$.feedback', '$.answers')
+              END,
+                last_error = NULL
+              WHERE thread_id = ${threadId} AND status = 'failed'
+            `;
+            yield* sql`
+              UPDATE orchestration_v2_legacy_imports
+              SET transcript_imported_at = ${now}
+              WHERE thread_id = ${threadId} AND transcript_imported_at IS NULL
+            `;
+            yield* sql`
+              UPDATE projection_threads SET title = ${DELETED_THREAD_TITLE}
+              WHERE thread_id = ${threadId}
+            `;
+            yield* sql`
+              UPDATE orchestration_v2_projection_threads
+              SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
+              WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+            `;
+          }
+          return purged;
+        }),
+      );
+    });
+
     const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
       purgeThreads(threadId, Effect.void).pipe(
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
@@ -506,8 +607,12 @@ export const layer: Layer.Layer<
     // Keep first/latest keyed events for replay order; page every event to bound sparse scans.
     const compactEventStore = Effect.fn("ProjectionMaintenance.compactEventStore")(function* (
       betweenPages: Effect.Effect<void> = Effect.void,
+      options?: { readonly offline?: boolean },
     ) {
-      const purgedRowCount = yield* purgeThreads(undefined, betweenPages);
+      const purgedRowCount =
+        options?.offline === true
+          ? yield* purgeThreadsOffline()
+          : yield* purgeThreads(undefined, betweenPages);
       const bounds = yield* sql<{
         readonly event_sequence: number;
         readonly receipt_row_id: number;

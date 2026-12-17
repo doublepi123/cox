@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeOS from "node:os";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -120,6 +121,21 @@ const readStorage = Effect.gen(function* () {
   };
 });
 
+const OFFLINE_CACHE_MIN_KIB = 64 * 1024;
+const OFFLINE_CACHE_MAX_KIB = 512 * 1024;
+
+// Offline repair holds the only connection, so it can trade memory and per-commit syncs for speed.
+// temp_store stays on disk: VACUUM builds its whole temp copy there.
+const applyOfflinePragmas = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  const cacheKiB = Math.min(
+    OFFLINE_CACHE_MAX_KIB,
+    Math.max(OFFLINE_CACHE_MIN_KIB, Math.floor(NodeOS.totalmem() / 1024 / 8)),
+  );
+  yield* sql.unsafe(`PRAGMA cache_size = -${cacheKiB}`);
+  yield* sql.unsafe(`PRAGMA threads = ${Math.min(8, Math.max(1, NodeOS.availableParallelism()))}`);
+});
+
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
  * refused while any other connection has the file open, even an idle one,
@@ -184,7 +200,8 @@ const make = Effect.gen(function* () {
         if (!(yield* maintenance.verify).valid) {
           return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
         }
-        const summary = yield* maintenance.compactEventStore();
+        yield* applyOfflinePragmas(sql);
+        const summary = yield* maintenance.compactEventStore(Effect.void, { offline: true });
         if (!(yield* maintenance.verify).valid) {
           return yield* new DatabaseProjectionsInvalidError({ path: databasePath });
         }
@@ -192,6 +209,10 @@ const make = Effect.gen(function* () {
         yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
         yield* sql`VACUUM`;
         yield* rebuildMessageSearch(sql);
+        // Reclaim pages freed by the FTS5 rebuild. NodeSqliteClient drains only bounded batches.
+        while ((yield* sql`PRAGMA incremental_vacuum(4096)`).length > 0) {
+          yield* Effect.yieldNow;
+        }
         yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
         return summary;
       }).pipe(
