@@ -1613,6 +1613,20 @@ it.layer(
     expect(windows.update?.command).toBe("& 'C:\\Program Files\\Tool\\tool.exe' update");
   });
 
+  it("doubles every PowerShell single-quote character in Windows update commands", () => {
+    const windows = makeProviderMaintenanceCapabilities({
+      provider: driver("packageTool"),
+      packageName: null,
+      updateExecutable: "C:\\Users\\O\u201aBrien\u201b Tool\\tool.exe",
+      updateArgs: ["it's \u2018quoted\u2019"],
+      updateLockKey: "tool",
+      platform: "win32",
+    });
+    expect(windows.update?.command).toBe(
+      "& 'C:\\Users\\O\u201a\u201aBrien\u201b\u201b Tool\\tool.exe' 'it''s \u2018\u2018quoted\u2019\u2019'",
+    );
+  });
+
   it.effect.skipIf(windowsHost)("carries the native updater's environment into the action", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t3-native-env");
