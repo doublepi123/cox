@@ -7,7 +7,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },
   { id: "branch", label: "Branch and pull request", defaultVisible: true },
-  { id: "gitActions", label: "Git actions", defaultVisible: false },
+  { id: "gitActions", label: "Git actions", defaultVisible: true },
   { id: "repositories", label: "Repositories", defaultVisible: true },
   { id: "changes", label: "Changes", defaultVisible: true },
   { id: "tasks", label: "Tasks", defaultVisible: true },
