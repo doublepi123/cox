@@ -29,6 +29,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
@@ -126,6 +127,17 @@ export function useDestinationThreadShells(
   enabled: boolean,
 ): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
+// Only the command palette reads this, and it mounts only while open, so it reseeds from live
+// rows on each open. It ranks threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom, {
+  followOpens: true,
+});
+
+/** Thread shells held through streaming ticks while mounted, following recorded opens. */
+export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(paletteThreadShellsAtom);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
@@ -520,6 +532,26 @@ export function useDescendantSubagentShells(
     ref === null
       ? EMPTY_SUBAGENT_SHELLS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const NO_SUBAGENTS_ATOM = Atom.make(false);
+
+const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    hasAnyThreadSubagents({
+      currentThreadId: ref.threadId,
+      projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
+      shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
+    }),
+  ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
+});
+
+/** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
+export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NO_SUBAGENTS_ATOM : threadHasSubagentsAtomFamily(threadKey(ref)),
   );
 }
 

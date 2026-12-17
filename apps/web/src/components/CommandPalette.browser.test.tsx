@@ -44,7 +44,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useThreadShells: () => entities.threads,
+  usePaletteThreadShells: () => entities.threads,
+  readThreadShells: () => entities.threads,
 }));
 
 function setup(state: { projects?: ReadonlyArray<Project>; threads?: ReadonlyArray<Thread> } = {}) {
