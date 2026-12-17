@@ -279,21 +279,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/a.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" },
         { type: "diff", path: "/repo/same.ts", oldText: "x\n", newText: "x\n" },
       ]),
-      [
-        "--- /dev/null",
-        "+++ /repo/new.txt",
-        "@@ -0,0 +1,1 @@",
-        "+hello",
-        "",
-        "--- /repo/a.ts",
-        "+++ /repo/a.ts",
-        "@@ -1,3 +1,3 @@",
-        " a",
-        "-b",
-        "+B",
-        " c",
-        "",
-      ].join("\n"),
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n',
     );
     assert.equal(
       acpToolCallDiffPatch([
@@ -344,21 +330,7 @@ describe("acpToolCallDiffPatch", () => {
           patch: { format: "git_patch", text: "@@ -1 +1 @@\n-a\n+A\n" },
         },
       ]),
-      [
-        'diff --git "a//repo/new.txt" "b//repo/new.txt"',
-        "--- /dev/null",
-        "+++ /repo/new.txt",
-        "@@ -0,0 +1,1 @@",
-        "+hello",
-        "",
-        'diff --git "a//repo/a.ts" "b//repo/a.ts"',
-        '--- "a//repo/a.ts"',
-        '+++ "b//repo/a.ts"',
-        "@@ -1 +1 @@",
-        "-a",
-        "+A",
-        "",
-      ].join("\n"),
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
     );
   });
 });
