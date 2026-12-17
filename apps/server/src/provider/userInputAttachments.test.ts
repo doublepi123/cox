@@ -3126,6 +3126,19 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\n2^(1/2) x"],
     },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { "-v4.txt": "log216 = 4; 10-3", "-v5.txt": "log216 = 4; 10-3" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
+          '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
+          "</w:body></w:document>",
+      },
+      expected: ["log₂16 = 4; 10⁻³"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
