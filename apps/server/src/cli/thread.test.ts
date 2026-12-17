@@ -264,6 +264,22 @@ it.effect("selects the registered symlink alias and the deepest nested project",
   ),
 );
 
+it.effect("refuses a project id that matches no project instead of a path under the cwd", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "cox-project-unknown-id-" });
+    const root = path.join(dir, "root");
+    yield* fs.makeDirectory(root);
+    const projects = [{ id: ProjectId.make("root"), title: "Root", workspaceRoot: root }];
+    const error = yield* resolveProject(
+      scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] }).tools,
+      "00000000-0000-4000-8000-000000000000",
+    ).pipe(Effect.provideService(HostProcess.WorkingDirectory, root), Effect.flip);
+    assert.strictEqual(error._tag, "ThreadProjectNotFoundError");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("reports all equally deep projects for an unregistered worktree", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
