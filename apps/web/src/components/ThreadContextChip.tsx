@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { ThreadContextRecord, ProjectId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -6,16 +8,22 @@ import { MessagesSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
-import { useProject, useServerConfigs, useQuietThreadShell } from "~/state/entities";
+import { useProject, useServerConfigs } from "~/state/entities";
 import { useProjectIconFallbacks } from "~/state/projects";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
+import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
+
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title.trim();
+const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.projectId;
 
 export function ThreadContextChip(props: {
   record: Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
@@ -25,10 +33,13 @@ export function ThreadContextChip(props: {
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { environmentId, threadId } = props.record;
-  const shell = useQuietThreadShell({ environmentId, threadId });
+  const threadRef = { environmentId, threadId };
+  const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
+  const shellTitle = useAtomValue(shellAtom, selectShellTitle);
+  const shellProjectId = useAtomValue(shellAtom, selectShellProjectId);
   const supportsMetadata = useServerConfigs().get(environmentId)?.threadLinkMetadata === true;
   const lookup = useEnvironmentQuery(
-    shell === null && props.projectId === undefined && supportsMetadata
+    shellTitle === null && props.projectId === undefined && supportsMetadata
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId,
           input: { threadIds: [threadId] },
@@ -37,11 +48,11 @@ export function ThreadContextChip(props: {
   );
   const metadata =
     lookup.data && Object.hasOwn(lookup.data, threadId) ? lookup.data[threadId] : undefined;
-  const projectId = shell?.projectId ?? props.projectId ?? metadata?.projectId;
+  const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
-  const title = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
+  const title = shellTitle || metadata?.title.trim() || props.record.title;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -77,10 +88,10 @@ export function ThreadContextChip(props: {
       />
       <ThreadHoverCardPopup side="top">
         <ThreadChipHoverCard
+          threadRef={threadRef}
           title={title}
           project={project}
           iconFallbacks={iconFallbacks}
-          shell={shell}
           unreadable={props.unreadable === true}
         />
       </ThreadHoverCardPopup>

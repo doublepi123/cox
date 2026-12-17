@@ -16,6 +16,15 @@ const state = vi.hoisted(() => ({
   pending: false,
   error: null as string | null,
 }));
+function fixtureShell(ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) {
+  return ref && ref.threadId === state.shellId && (!state.error || ref.environmentId === "other")
+    ? makeThreadFixture({
+        id: ref.threadId,
+        environmentId: ref.environmentId,
+        title: "Decoded thread",
+      })
+    : null;
+}
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useServerConfigs: (() =>
@@ -24,15 +33,32 @@ vi.mock(import("../../state/entities"), async (original) => ({
     state.error
       ? [{ environmentId: EnvironmentId.make("other"), threadId: ThreadId.make("same-id") }]
       : [],
-  useQuietThreadShell: (ref) =>
-    ref && ref.threadId === state.shellId && (!state.error || ref.environmentId === "other")
-      ? makeThreadFixture({
-          id: ref.threadId,
-          environmentId: ref.environmentId,
-          title: "Decoded thread",
-        })
-      : null,
+  useQuietThreadShell: (ref) => fixtureShell(ref),
+  readThreadShell: (ref) => fixtureShell(ref),
 }));
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const atoms = new Map<
+    string,
+    ReturnType<typeof actual.environmentThreadShells.quietThreadShellAtom>
+  >();
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      quietThreadShellAtom: (ref) => {
+        const key = JSON.stringify([ref.environmentId, ref.threadId, state.shellId, state.error]);
+        let atom = atoms.get(key);
+        if (atom === undefined) {
+          atom = Atom.make(fixtureShell(ref));
+          atoms.set(key, atom);
+        }
+        return atom;
+      },
+    },
+  };
+});
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
