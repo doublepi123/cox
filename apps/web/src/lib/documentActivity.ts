@@ -7,13 +7,6 @@ const ALWAYS_ACTIVE: DocumentActivity = { visible: true, focused: true };
 
 const listeners = new Set<() => void>();
 let snapshot: DocumentActivity = ALWAYS_ACTIVE;
-const audibleSources = new Set<string | HTMLAudioElement>();
-
-export function setMediaAudible(source: string | HTMLAudioElement, audible: boolean) {
-  if (audible) audibleSources.add(source);
-  else audibleSources.delete(source);
-  document.documentElement.toggleAttribute("data-audible", audibleSources.size > 0);
-}
 
 function readActivity(): DocumentActivity {
   if (typeof document === "undefined") return ALWAYS_ACTIVE;

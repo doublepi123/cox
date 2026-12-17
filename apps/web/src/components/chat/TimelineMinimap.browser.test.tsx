@@ -18,7 +18,8 @@ it("steps to the previous or next turn like the minimap arrows", async () => {
   await using _screen = await render(
     <TimelineMinimap
       ref={ref}
-      gutter={256}
+      hasPersistentGutter
+      hitStrip={{ left: 32, width: 40 }}
       items={items}
       stripMap={new Map()}
       onWheel={() => {}}

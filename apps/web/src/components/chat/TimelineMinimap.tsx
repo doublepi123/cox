@@ -4,39 +4,17 @@ import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
-  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapMarkCount,
   resolveTimelineMinimapMarkIndex,
+  resolveTimelineMinimapNavigationInteractive,
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
 
 import { cn } from "~/lib/utils";
-import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-
-function observeMinimapWave(wave: HTMLSpanElement | null) {
-  const view = wave?.ownerDocument.defaultView;
-  if (!wave || !view) return;
-  const update = () => {
-    const { visible, focused } = getDocumentActivity();
-    wave.hidden = !visible || !focused;
-  };
-  update();
-  const unsubscribe = subscribeDocumentActivity(update);
-  const observer = new view.IntersectionObserver((entries) => {
-    wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
-  });
-  observer.observe(wave);
-  return () => {
-    unsubscribe();
-    observer.takeRecords();
-    observer.disconnect();
-  };
-}
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
@@ -58,13 +36,15 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 
 export function TimelineMinimap({
   ref,
-  gutter,
+  hasPersistentGutter,
+  hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
-  gutter: number;
+  hasPersistentGutter: boolean;
+  hitStrip: { left: number; width: number };
   ref: Ref<{
     setCurrentIndex(index: number | null): void;
     step(direction: "previous" | "next"): boolean;
@@ -99,9 +79,8 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
-  const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
-  const hasNavigationRoom = gutter >= 46;
-  const navigationInteractive = hasNavigationRoom && !passThrough;
+  const navigationInteractive =
+    resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
@@ -161,35 +140,20 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
+        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 w-18",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
       )}
       data-testid="timeline-minimap"
-      style={{ width: gutter }}
       data-persistent-gutter={hasPersistentGutter ? "true" : "false"}
       ref={wheelTargetRef}
     >
-      <div
-        className={cn(
-          "grid h-full w-full items-center select-none",
-          hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
-        )}
-      >
-        {hasNavigationRoom ? (
-          <span
-            className={cn(
-              "pl-(--workspace-gutter-start) [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          />
-        ) : null}
+      <div className="relative h-full w-full select-none">
         <div
           className={cn(
-            "relative w-full",
-            hasNavigationRoom ? "max-w-10" : "max-w-2",
-            gutter > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
+            "absolute top-1/2 -translate-y-1/2",
+            hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
           onMouseDown={(event) => {
@@ -204,7 +168,11 @@ export function TimelineMinimap({
             setPassThrough(true);
             onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
-          style={{ height: resolveTimelineMinimapHeightStyle(items.length) }}
+          style={{
+            height: resolveTimelineMinimapHeightStyle(items.length),
+            left: hitStripLeft,
+            width: hitStripWidth,
+          }}
         >
           <TimelineMinimapNavigationButton
             direction="previous"
@@ -261,14 +229,6 @@ export function TimelineMinimap({
             type="button"
           >
             <div className="absolute top-0 left-3 h-full w-px bg-border/15" />
-            {hasPersistentGutter && railHeight > 0 ? (
-              <span
-                aria-hidden="true"
-                ref={observeMinimapWave}
-                className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-[min(0.5rem,33.333%)] max-w-3 overflow-hidden"
-                style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
-              />
-            ) : null}
             {marks.map((markItems, index) => {
               const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
               const activeDistance =
@@ -282,7 +242,6 @@ export function TimelineMinimap({
                   aria-hidden="true"
                   className={cn(
                     "group/strip pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150",
-                    hasNavigationRoom && "max-w-full",
                     activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
                     activeDistance === 0
                       ? "scale-x-100"
