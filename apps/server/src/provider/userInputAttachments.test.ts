@@ -2948,6 +2948,17 @@ describe("question answer paths", () => {
       },
       expected: ["## Slide 1\nTitle One\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦"],
     },
+    {
+      ext: "epub",
+      staleSidecars: { ".txt": "Use 12 cup per batch.", "-v2.txt": "Use 12 cup per batch." },
+      parts: epubChapter(
+        '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
+          '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
+          '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>',
+      ),
+      expected: ["Use 1/2 cup per batch.", "Add 2 1/(x+4) kg.", "Choose (n, k) ways."],
+      absent: ["\\frac{1}{2}"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
