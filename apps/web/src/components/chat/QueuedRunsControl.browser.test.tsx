@@ -25,17 +25,19 @@ vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importO
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadProjection: (() => state.projection) as never,
-  useQuietThreadShell: ((target: unknown) =>
-    target === null
-      ? null
-      : {
-          title: "Release lead",
-          lineage: {
-            rootThreadId: ThreadId.make("thread:test"),
-            parentThreadId: null,
-            relationshipToParent: null,
+  useQuietThreadShellSelector: ((target: unknown, select: (shell: unknown) => unknown) =>
+    select(
+      target === null
+        ? null
+        : {
+            title: "Release lead",
+            lineage: {
+              rootThreadId: ThreadId.make("thread:test"),
+              parentThreadId: null,
+              relationshipToParent: null,
+            },
           },
-        }) as never,
+    )) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({

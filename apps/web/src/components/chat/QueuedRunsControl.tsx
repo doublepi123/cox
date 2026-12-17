@@ -47,7 +47,7 @@ import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref 
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
-import { useQuietThreadShell, useThreadProjection } from "../../state/entities";
+import { useQuietThreadShellSelector, useThreadProjection } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
@@ -57,6 +57,7 @@ import { formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -77,6 +78,8 @@ interface QueuedRowThumbnail {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title.trim();
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -626,10 +629,11 @@ function QueuedMessage(props: {
   const senderThreadId = props.message?.senderThreadId;
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
-  const senderShell = useQuietThreadShell(
+  const senderShellTitle = useQuietThreadShellSelector(
     attribution === "agent" && senderThreadId
       ? { environmentId: props.environmentId, threadId: senderThreadId }
       : null,
+    selectShellTitle,
   );
   const fold =
     attribution === "automation"
@@ -644,7 +648,7 @@ function QueuedMessage(props: {
       : attribution === "agent"
         ? {
             icon: MessagesSquareIcon,
-            label: senderShell?.title.trim() || "Agent",
+            label: senderShellTitle || "Agent",
             summary:
               assistantCitationsToPlainText(props.previewText)
                 .split(/\r?\n/)
