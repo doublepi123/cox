@@ -1097,6 +1097,16 @@ describe("findSearchTokenRanges", () => {
     ]);
   });
 
+  it("highlights matches in titles with decomposed kana", () => {
+    const title = "パッケージ".normalize("NFD");
+    expect(findSearchTokenRanges(title, "パッケージ")).toEqual([{ start: 0, end: title.length }]);
+    expect(findSearchTokenRanges(title, '"パッケージ"')).toEqual([{ start: 0, end: title.length }]);
+    const phrase = "ガイド を 読む".normalize("NFD");
+    expect(findSearchTokenRanges(phrase, '"ガイド を"')).toEqual([
+      { start: 0, end: "ガイド を".normalize("NFD").length },
+    ]);
+  });
+
   it("highlights a three-letter token only where it starts a word", () => {
     expect(findSearchTokenRanges("drafts, enableFTS", "fts")).toEqual([{ start: 14, end: 17 }]);
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
