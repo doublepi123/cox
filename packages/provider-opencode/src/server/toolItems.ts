@@ -51,6 +51,9 @@ function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
   if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  // OpenCode 2 registers the user's MCP servers as `coxu-<digest>-<server>`, so their tool names
+  // say nothing about what the tool does.
+  if (toolName.startsWith("coxu-")) return "dynamic_tool";
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";

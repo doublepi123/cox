@@ -221,6 +221,33 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({ type: "file_change", diffStr: patch, additions: 1, deletions: 1 });
   });
 
+  it.each([
+    "coxu-1a2b3c4d-github_search_issues",
+    "coxu-1a2b3c4d-docs_edit_page",
+    "coxu-1a2b3c4d-runner_shell",
+  ])("keeps the user MCP tool %s as a dynamic tool", (name) => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("user-mcp-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: name,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+      },
+      { name, input: { query: "bug" }, output: "[]", completedMetadata: undefined },
+    );
+    expect(item.type).toBe("dynamic_tool");
+  });
+
   it("splits grep output into one result per matched line", () => {
     const item = openCodeToolTurnItem(
       {
