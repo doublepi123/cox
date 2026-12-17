@@ -95,11 +95,12 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
-function applyPatchChanges(metadata: unknown) {
+// OpenCode 1's apply_patch and OpenCode 2's patch take only patch text, not paths.
+function patchChanges(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
-    const operation = recordString(file, "type")?.trim();
-    const path = recordString(file, "filePath");
+    const operation = recordString(file, "type", "status")?.trim();
+    const path = recordString(file, "filePath", "file");
     if (operation === undefined || path === undefined) return [];
     const movePath = recordString(file, "movePath");
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
@@ -200,7 +201,10 @@ export function openCodeToolTurnItem(
         recordString(tool.completedMetadata, "diff", "patch") ??
         filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      const files =
+        tool.name === "apply_patch" || tool.name === "patch"
+          ? patchChanges(tool.completedMetadata)
+          : [];
       const loneOperation = files.length === 1 ? files[0]?.operation : undefined;
       const changes = loneOperation === "add" || loneOperation === "delete" ? [] : files;
       const operation =
