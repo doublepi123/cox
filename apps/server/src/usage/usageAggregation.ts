@@ -205,6 +205,7 @@ export function preAggregateFileRecords(
     }
   >();
   const rawDays = new Set<string>();
+  let previous: ReturnType<typeof buckets.get>;
   for (const input of records) {
     const day = toDay(input.timestampMs);
     if (day === null) continue;
@@ -224,29 +225,39 @@ export function preAggregateFileRecords(
           ? input
           : { ...input, model: aliasedModel }
         : { ...input, model: aliasedModel ?? input.model, rateModel };
-    const key = `${day}\u0000${record.provider}\u0000${modelService?.name ?? record.model}`;
-    let entry = buckets.get(key);
-    if (entry === undefined) {
-      entry = {
-        day: day as UsageDay,
-        provider: record.provider,
-        model: modelService?.name ?? record.model,
-        bucket: {
-          totals: { ...EMPTY_TOTALS },
-          costUsd: 0,
-          cacheSavingsUsd: 0,
-          categoryCostUsd: null,
-          fastCostUsd: 0,
-          ultrafastCostUsd: 0,
-          speedPremiumUsd: 0,
-          records: 0,
-          unpricedRecords: 0,
-          unpricedTokens: 0,
-          providerReportedRecords: 0,
-          sessions: new Set<string>(),
-        },
-      };
-      buckets.set(key, entry);
+    const bucketModel = modelService?.name ?? record.model;
+    let entry = previous;
+    if (
+      entry === undefined ||
+      entry.day !== day ||
+      entry.provider !== record.provider ||
+      entry.model !== bucketModel
+    ) {
+      const key = `${day}\u0000${record.provider}\u0000${bucketModel}`;
+      entry = buckets.get(key);
+      if (entry === undefined) {
+        entry = {
+          day: day as UsageDay,
+          provider: record.provider,
+          model: bucketModel,
+          bucket: {
+            totals: { ...EMPTY_TOTALS },
+            costUsd: 0,
+            cacheSavingsUsd: 0,
+            categoryCostUsd: null,
+            fastCostUsd: 0,
+            ultrafastCostUsd: 0,
+            speedPremiumUsd: 0,
+            records: 0,
+            unpricedRecords: 0,
+            unpricedTokens: 0,
+            providerReportedRecords: 0,
+            sessions: new Set<string>(),
+          },
+        };
+        buckets.set(key, entry);
+      }
+      previous = entry;
     }
     if (entry === undefined) continue;
     accumulateRecord(

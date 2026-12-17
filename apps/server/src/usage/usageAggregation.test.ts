@@ -3,7 +3,12 @@ import { DEFAULT_SERVER_SETTINGS, ModelServiceConfig, ModelServiceId } from "@t3
 import { modelServiceQualifiedId } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 
-import { resolveModelAliases, UsageAggregator, usageTimestampFilter } from "./usageAggregation.ts";
+import {
+  preAggregateFileRecords,
+  resolveModelAliases,
+  UsageAggregator,
+  usageTimestampFilter,
+} from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import { createModelServiceUsagePricing } from "./modelServicePricing.ts";
@@ -74,6 +79,20 @@ function aggregate(
 }
 
 describe("UsageAggregator", () => {
+  it("keeps sessions when a file switches model and then returns", () => {
+    const rows = [
+      record(),
+      record({ sessionId: "s2" }),
+      record({ model: "other" }),
+      record({ sessionId: "s3" }),
+    ];
+    const { buckets } = preAggregateFileRecords(rows, { rates, timeZone: "UTC" });
+    expect(buckets.map((b) => [b.model, b.records, b.sessionIds])).toEqual([
+      ["claude-fable-5", 3, ["session-a", "s2", "s3"]],
+      ["other", 1, ["session-a"]],
+    ]);
+  });
+
   it("charges source-qualified models independently and preserves reported costs for catalog prices", () => {
     const primary = ModelServiceId.make("manual-provider");
     const secondary = ModelServiceId.make("catalog-provider");
