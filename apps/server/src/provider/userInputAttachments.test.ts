@@ -733,6 +733,14 @@ describe("question answer paths", () => {
       '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
     "chapter.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`,
   });
+  const wordPicture = (properties: string) =>
+    '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+    properties +
+    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+    "</a:graphicData></a:graphic></wp:inline></w:drawing>";
+  const decorative = (description: string) =>
+    `<wp:docPr descr="${description}"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>`;
   const officeArchiveCases = [
     {
       ext: "epub",
@@ -2866,6 +2874,27 @@ describe("question answer paths", () => {
         '<p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>',
       ),
       expectedSidecar: '## Chapter 1\nLast chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
+    },
+    {
+      ext: "docx",
+      legacySidecar: "Openfirst.",
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          "<w:p><w:r><w:t>Open</w:t>" +
+          wordPicture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
+          wordPicture('<wp:docPr descr="./icon.png"/>') +
+          wordPicture('<wp:docPr hidden="1" descr="Hidden"/>') +
+          wordPicture(decorative("Decoration")) +
+          "<w:t>first.</w:t></w:r></w:p>" +
+          "<w:p><w:r>" +
+          wordPicture(decorative("Divider")) +
+          wordPicture('<wp:docPr descr="Logo"/>') +
+          "</w:r></w:p>" +
+          '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
+          "</w:body></w:document>",
+      },
+      expectedSidecar: "Open T3 & Co first.\n\nLogo",
     },
   ];
 
