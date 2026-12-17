@@ -17,8 +17,7 @@ import { collectComposerPromptInlineTokens } from "../../composer-editor-mention
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
-const TRAILING_LEGACY_CONTEXT =
-  /\n*<(terminal_context|element_context|preview_annotation)>\n([\s\S]*?)\n<\/\1>\s*$/;
+const LEGACY_CONTEXT_TAGS = ["terminal_context", "element_context", "preview_annotation"] as const;
 
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
@@ -86,6 +85,30 @@ function stripTrailingReviewComments(prompt: string): string {
   return cut === prompt.length ? prompt : prompt.slice(0, cut).trimEnd();
 }
 
+/**
+ * The appended context block that ends `text`. It opens on the first opening line after any
+ * earlier closing line of the same tag, so a block the user wrote before it stays.
+ */
+function trailingLegacyContext(text: string) {
+  const end = text.trimEnd().length;
+  for (const tag of LEGACY_CONTEXT_TAGS) {
+    const close = `\n</${tag}>`;
+    if (!text.endsWith(close, end)) continue;
+    const open = `<${tag}>\n`;
+    const closeAt = end - close.length;
+    const previousClose = closeAt > 0 ? text.lastIndexOf(close, closeAt - 1) : -1;
+    let start = 0;
+    if (previousClose >= 0 || !text.startsWith(open)) {
+      const lineBreak = text.indexOf(`\n${open}`, Math.max(previousClose, 0));
+      if (lineBreak < 0) return null;
+      start = lineBreak + 1;
+    }
+    if (start + open.length > closeAt) return null;
+    return { tag, start, body: text.slice(start + open.length, closeAt) };
+  }
+  return null;
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -123,18 +146,18 @@ export function recallableComposerPrompt(
       prompt = withoutReviewComments;
       continue;
     }
-    const legacy = TRAILING_LEGACY_CONTEXT.exec(prompt);
+    const legacy = trailingLegacyContext(prompt);
     if (legacy) {
       if (
-        legacy[1] === "preview_annotation" &&
-        /^<preview_annotation>\s*$/m.test(legacy[2]!) &&
-        !/^(?:Id|Page|Comment|Targets): /m.test(legacy[2]!)
+        legacy.tag === "preview_annotation" &&
+        /^<preview_annotation>\s*$/m.test(legacy.body) &&
+        !/^(?:Id|Page|Comment|Targets): /m.test(legacy.body)
       )
         break;
-      const headers = Array.from(legacy[2]!.matchAll(/^- (.+):$/gm), (match) => match[1]!);
-      if (legacy[1] !== "preview_annotation" && headers.length === 0) break;
-      prompt = prompt.slice(0, legacy.index).trimEnd();
-      if (legacy[1] === "terminal_context") prompt = stripInlineTerminalLabels(prompt, headers);
+      const headers = Array.from(legacy.body.matchAll(/^- (.+):$/gm), (match) => match[1]!);
+      if (legacy.tag !== "preview_annotation" && headers.length === 0) break;
+      prompt = prompt.slice(0, legacy.start).trimEnd();
+      if (legacy.tag === "terminal_context") prompt = stripInlineTerminalLabels(prompt, headers);
       continue;
     }
     break;
