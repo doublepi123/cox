@@ -3204,6 +3204,28 @@ describe("question answer paths", () => {
       ),
       expected: ["## Slide 1\n10⁶ vs 106 requests\n10₂ vs 102"],
     },
+    {
+      ext: "docx",
+      bounded: true,
+      staleSidecars: { "-v6.txt": "yt+1=yt+1", "-v7.txt": "yt+1=yt+1" },
+      parts: {
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      },
+      expected: ["y_(t+1)=y_t+1"],
+    },
+    {
+      ext: "pptx",
+      bounded: true,
+      staleSidecars: { "-v6.txt": "xi2", "-v7.txt": "xi2" },
+      parts: pptxSlide(
+        ' xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"',
+        `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>`,
+      ),
+      expected: ["## Slide 1\nx_i^2"],
+    },
   ];
 
   it.effect.each(officeArchiveCases.map((item, index) => ({ item, index, ext: item.ext })))(
