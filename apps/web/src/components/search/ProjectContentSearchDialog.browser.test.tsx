@@ -91,3 +91,12 @@ it("keeps typing in the search after clicking an option toggle", async () => {
   await userEvent.keyboard(" ");
   await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
 });
+
+it("announces the result count to screen readers", async () => {
+  await using screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+  await page.getByRole("combobox").fill("計画");
+  const live = [...screen.container.ownerDocument.querySelectorAll('[aria-live="polite"]')];
+  expect(live.map((region) => region.textContent)).toContainEqual(
+    expect.stringMatching(/3\s*results in 3 files/),
+  );
+});
