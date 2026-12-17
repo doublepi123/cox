@@ -1,7 +1,6 @@
 import { useTranslation } from "../../i18n";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useQuietThreadShell } from "../../state/entities";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
@@ -24,6 +23,7 @@ import {
   assistantCitationHash,
   assistantCitationNavigation,
   assistantCitationRoute,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { cn } from "~/lib/utils";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -72,7 +72,7 @@ export function AssistantCitationChip({
 }) {
   const { t: translateUi } = useTranslation();
   const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
@@ -147,7 +147,7 @@ export function AssistantCitationChip({
     : undefined;
   const label = assistantCitationLabel(citation);
   const sourceLinkProps = {
-    ...assistantCitationRoute(citation, sourceThread),
+    ...assistantCitationRoute(citation, parentThreadId),
     hash: assistantCitationHash(citation),
     "data-markdown-copy": serializeAssistantCitation(citation),
     resetScroll: false,
@@ -156,7 +156,7 @@ export function AssistantCitationChip({
         return;
       }
       event.preventDefault();
-      void navigate(assistantCitationNavigation(citation, sourceThread));
+      void navigate(assistantCitationNavigation(citation, parentThreadId));
     },
   };
   const composerSourceLink = (
