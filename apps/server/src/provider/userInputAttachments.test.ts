@@ -543,6 +543,7 @@ describe("question answer paths", () => {
       };
       const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
       const record = "North\n\n\nSouth";
+      const placeholder = "<IPython.core.display.Markdown object>";
       const notebook = JSON.stringify({
         cells: [
           { cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] },
@@ -591,6 +592,16 @@ describe("question answer paths", () => {
                 metadata: {},
               },
               {
+                output_type: "display_data",
+                data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                metadata: {},
+              },
+              {
+                output_type: "display_data",
+                data: { "text/plain": placeholder, "text/markdown": " \0" },
+                metadata: {},
+              },
+              {
                 output_type: "execute_result",
                 execution_count: 2,
                 data: { "text/markdown": "*Markdown summary*", "text/plain": "Plain summary" },
@@ -618,16 +629,18 @@ describe("question answer paths", () => {
       });
       const notebookWithBom = `\uFEFF${notebook}`;
       NodeFS.writeFileSync(path, notebookWithBom);
+      NodeFS.writeFileSync(path + ".txt", placeholder);
+      const sidecar = extractedTextPath(path);
       const answers = yield* appendUserInputAttachmentPaths({
         answers: { q: "Read this" },
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("301");
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("42");
-      const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("301");
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("42");
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain(`record = \"\"\"${record}\"\"\"\nprint(43 * 7)`);
       expect(extracted).toContain(`Output:\n301\n${record}\nStatus: Done\n`);
       expect(extracted).not.toContain("Status: 10%");
@@ -639,6 +652,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
       expect(extracted).toContain("**No missing readings**");
       expect(extracted).toContain("**Complete**");
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
       expect(extracted).toContain("Plain summary\n");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
@@ -649,19 +663,20 @@ describe("question answer paths", () => {
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const documents = yield* DocumentText.DocumentText;
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
       yield* Effect.gen(function* () {
         const cleanup = yield* Cleanup.ResourceCleanupService;
         yield* cleanup.cleanupAttachments([file.id]);
         expect(NodeFS.existsSync(path)).toBe(false);
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
         expect(NodeFS.existsSync(path + ".txt")).toBe(false);
         NodeFS.writeFileSync(path + ".txt", "orphaned extraction");
         yield* cleanup.cleanupAttachments([file.id]);
@@ -702,7 +717,7 @@ describe("question answer paths", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),
@@ -2866,7 +2881,7 @@ describe("question answer paths", () => {
         end.writeUInt32LE(Buffer.concat(central).length, 12);
         end.writeUInt32LE(offset, 16);
         const path = NodePath.join(config.attachmentsDir, `structure.${item.ext}`);
-        const sidecar = item.ext === "odp" ? `${path}-v2.txt` : `${path}.txt`;
+        const sidecar = extractedTextPath(path);
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
         if ("expectedSidecar" in item) {
           const documents = yield* DocumentText.DocumentText;
@@ -2965,9 +2980,9 @@ describe("question answer paths", () => {
       expect(notebookLimited).not.toContain("## Cell 10001");
       expect(notebookLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(yield* (yield* DocumentText.DocumentText).ensure(notebookPath)).toBe(
-        notebookPath + ".txt",
+        extractedTextPath(notebookPath),
       );
-      expect(NodeFS.readFileSync(notebookPath + ".txt", "utf8")).toBe(notebookLimited);
+      expect(NodeFS.readFileSync(extractedTextPath(notebookPath), "utf8")).toBe(notebookLimited);
       const progressPath = NodePath.join(config.attachmentsDir, "progress.ipynb");
       NodeFS.writeFileSync(
         progressPath,
