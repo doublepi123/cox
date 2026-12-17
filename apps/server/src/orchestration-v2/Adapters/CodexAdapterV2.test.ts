@@ -1107,6 +1107,7 @@ describe("CodexAdapterV2 stdio MCP reload", () => {
       assert.equal(turnSeq, 2);
       assert.equal(loadedConfig["mcp_servers.alpha.env.COX_THREAD_ID"], threadId);
       assert.equal(loadedConfig["mcp_servers.alpha.env.T3CODE_THREAD_ID"], threadId);
+      assert.equal(loadedConfig["mcp_servers.alpha.env.T3CODE_MCP_SERVER"], "1");
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -3228,6 +3229,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.COX_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.envprobe.env.T3CODE_MCP_SERVER": "1",
             "mcp_servers.cox": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
@@ -5485,6 +5487,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           request?.config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"],
           expectedThreadId,
         );
+        assert.equal(request?.config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       }
     }).pipe(
       Effect.scoped,

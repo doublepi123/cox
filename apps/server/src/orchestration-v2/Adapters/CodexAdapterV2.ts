@@ -1767,6 +1767,8 @@ function codexThreadRuntimeParams(input: {
                 .flatMap((name) => [
                   [`mcp_servers.${name}.env.COX_THREAD_ID`, input.threadId],
                   [`mcp_servers.${name}.env.T3CODE_THREAD_ID`, input.threadId],
+                  // Codex gives each one a process group of its own; this tells its ports apart.
+                  [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
             ),
           }),
@@ -1819,7 +1821,13 @@ function codexUserMcpServers(
             args: [...server.transport.args],
             env: {
               ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null ? {} : { COX_THREAD_ID: threadId, T3CODE_THREAD_ID: threadId }),
+              ...(threadId === null
+                ? {}
+                : {
+                    COX_THREAD_ID: threadId,
+                    T3CODE_THREAD_ID: threadId,
+                    [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+                  }),
             },
           }
         : {
