@@ -3489,6 +3489,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )}
                   </ComboboxTrigger>
                   <ComboboxPopup
+                    aria-label={t("Projects")}
                     align="start"
                     anchor={headerSearchRef}
                     width="sidebar"
@@ -3550,6 +3551,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       )}
                       searchQuery={projectScopeMenuState.query}
                       aria-multiselectable
+                      aria-label={t("Projects")}
                       renderItem={(_key, index) => {
                         const item = filteredProjectScopeItems[index]!;
                         if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {

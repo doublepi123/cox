@@ -134,6 +134,7 @@ export interface VirtualizedComboboxListProps {
   /** Current search query; transitions reset scroll to top while filtering. */
   readonly searchQuery?: string;
   readonly "aria-multiselectable"?: boolean;
+  readonly "aria-label"?: string;
 }
 
 /**
@@ -156,6 +157,7 @@ function VirtualizedComboboxListInner({
   initialSelectedIndex,
   searchQuery,
   "aria-multiselectable": ariaMultiselectable,
+  "aria-label": ariaLabel,
 }: VirtualizedComboboxListProps) {
   const { listRef } = controller;
   const highlight = useSyncExternalStore(
@@ -235,7 +237,11 @@ function VirtualizedComboboxListInner({
       className="relative flex min-h-0 w-full flex-initial flex-col overflow-hidden"
       style={{ height: layoutState.height ?? estimatedHeight }}
     >
-      <ComboboxListVirtualized aria-multiselectable={ariaMultiselectable} column>
+      <ComboboxListVirtualized
+        aria-multiselectable={ariaMultiselectable}
+        aria-label={ariaLabel}
+        column
+      >
         <LegendList<string>
           ref={scrollRef}
           data={items}

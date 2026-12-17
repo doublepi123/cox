@@ -322,6 +322,7 @@ function ModelPickerList({
   /** In the phone sheet the list asks for its tallest tab and shrinks when the sheet is short. */
   sheetHeight?: number;
 }) {
+  const { t } = useTranslation();
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
   const updateScrollFades = () => {
@@ -371,7 +372,7 @@ function ModelPickerList({
       )}
       style={sheetHeight !== undefined && itemKeys.length > 0 ? { height: sheetHeight } : undefined}
     >
-      <ComboboxListVirtualized>
+      <ComboboxListVirtualized aria-label={t("Models")}>
         <LegendList<string>
           ref={listRef}
           data={itemKeys}

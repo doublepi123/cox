@@ -1228,6 +1228,20 @@ it("mounts a bounded number of options for 200 projects and searches the entire 
   await expect.element(page.getByRole("option", { name: /project-195/ })).toBeVisible();
 });
 
+it("names the project filter popup and its list for screen readers", async () => {
+  vi.mocked(useServerConfigs).mockReturnValue(new Map());
+  vi.mocked(useProjects).mockReturnValue([project("alpha"), project("beta")]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  await expect.element(page.getByRole("listbox", { name: "Projects", exact: true })).toBeVisible();
+  const popup = document.querySelector('[data-slot="combobox-popup"]');
+  expect(popup?.getAttribute("aria-label")).toBe("Projects");
+});
+
 describe("sidebar thread hover card", () => {
   it("lays a right-to-left machine name out right to left", async () => {
     using stack = new DisposableStack();

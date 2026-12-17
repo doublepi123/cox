@@ -5529,4 +5529,5 @@ export const en = {
   "Enter a valid value. It was not saved.": "Enter a valid value. It was not saved.",
   Lint: "Lint",
   Debug: "Debug",
+  "Choose model": "Choose model",
 } as const;

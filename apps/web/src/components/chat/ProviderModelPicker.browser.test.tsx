@@ -76,6 +76,8 @@ it("keeps the selected connection visible when two conversation models share a n
   await expect
     .element(page.getByRole("option", { name: /Shared model.*First connection/ }))
     .toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Choose model" })).toBeVisible();
+  await expect.element(page.getByRole("listbox", { name: "Models" })).toBeVisible();
   await page.getByRole("option", { name: /Shared model.*Second connection/ }).click();
   expect(select).toHaveBeenCalledWith(instanceId, "cox-ms-second");
   await expect.element(screen.getByRole("button", { name: "Shared model" })).toBeVisible();

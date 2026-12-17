@@ -5324,4 +5324,5 @@ export const zh = {
   "Enter a valid value. It was not saved.": "请输入有效值，未保存。",
   Lint: "代码检查",
   Debug: "调试",
+  "Choose model": "选择模型",
 } as const;
