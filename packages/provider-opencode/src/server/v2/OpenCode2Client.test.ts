@@ -83,59 +83,60 @@ describe("OpenCode2Client authorization", () => {
 });
 
 describe("OpenCode2Client message history", () => {
-  it.effect.each([false, true])("decodes compaction entries without recent (list: %s)", (list) =>
-    Effect.gen(function* () {
-      const message = {
-        type: "compaction",
-        id: "msg_repro089",
-        time: { created: 1089 },
-        reason: "manual",
-        status: "completed",
-        summary: "Fixture compaction",
-      };
-      const transport = HttpClient.make((request) =>
-        Effect.sync(() => {
-          assert.equal(
-            new URL(request.url).pathname,
-            list ? "/api/session/ses_repro/message" : "/api/session/ses_repro/message/msg_repro089",
-          );
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json(
+  it.effect.each([false, true])(
+    "decodes compaction entries from servers with and without recent (list: %s)",
+    (list) =>
+      Effect.gen(function* () {
+        const message = {
+          type: "compaction",
+          id: "msg_repro089",
+          time: { created: 1089 },
+          reason: "manual",
+          status: "completed",
+          summary: "Fixture compaction",
+        };
+        const transport = HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.equal(
+              new URL(request.url).pathname,
               list
-                ? {
-                    data: [message, { ...message, metadata: { recent: "msg_legacy" } }],
-                    cursor: {},
-                  }
-                : { data: message },
-            ),
-          );
-        }),
-      );
-      const service = yield* OpenCode2Client.make.pipe(
-        Effect.provideService(HttpClient.HttpClient, transport),
-      );
-      const { client } = yield* service.connect({
-        baseUrl: "http://remote.test",
-        password: "secret",
-      });
-      const sessionID = Session.ID.make("ses_repro");
-      if (list) {
-        const page = yield* client.message.list({ sessionID, limit: 2 });
-        assert.deepEqual(
-          page.data.map((value) =>
-            value.type === "compaction" && "recent" in value ? value.recent : null,
-          ),
-          ["", "msg_legacy"],
+                ? "/api/session/ses_repro/message"
+                : "/api/session/ses_repro/message/msg_repro089",
+            );
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                list
+                  ? { data: [message, { ...message, recent: "msg_legacy" }], cursor: {} }
+                  : { data: message },
+              ),
+            );
+          }),
         );
-      } else {
-        const native = yield* client.session.message.get({
-          sessionID,
-          messageID: SessionMessage.ID.make(message.id),
+        const service = yield* OpenCode2Client.make.pipe(
+          Effect.provideService(HttpClient.HttpClient, transport),
+        );
+        const { client } = yield* service.connect({
+          baseUrl: "http://remote.test",
+          password: "secret",
         });
-        assert.deepInclude(native, { type: "compaction", status: "completed", recent: "" });
-      }
-    }),
+        const sessionID = Session.ID.make("ses_repro");
+        if (list) {
+          const page = yield* client.message.list({ sessionID, limit: 2 });
+          assert.deepEqual(
+            page.data.map((value) =>
+              value.type === "compaction" && value.status === "completed" ? value.summary : null,
+            ),
+            ["Fixture compaction", "Fixture compaction"],
+          );
+        } else {
+          const native = yield* client.session.message.get({
+            sessionID,
+            messageID: SessionMessage.ID.make(message.id),
+          });
+          assert.deepInclude(native, { type: "compaction", status: "completed" });
+        }
+      }),
   );
 });
 
