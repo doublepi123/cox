@@ -13,11 +13,11 @@ import {
   type OmoRuntimeAssets,
 } from "./runtimeAssets.ts";
 
-const version = "5.1.69";
+const version = "5.1.108";
 const engineVersion = "2026.11.10-2";
 const manifestSha = "a".repeat(64);
 const pluginManifest = { name: "@code-yeongyu/omo-senpi", version };
-const standaloneRoot = "/isolated/.omo/binary-runtime/5.1.69";
+const standaloneRoot = "/isolated/.omo/binary-runtime/5.1.108";
 const npmRoot = "/isolated/npm/node_modules/omo-ai";
 const engineRoot = "/isolated/npm/node_modules/@code-yeongyu/senpi";
 const embeddedManifest = { omoAiVersion: version, enginePin: engineVersion, manifestSha };
@@ -102,7 +102,7 @@ describe("official OMO runtime asset selection", () => {
   });
 
   it("accepts a newer official npm runtime whose engine matches the package dependency", () => {
-    const newer = "5.1.75";
+    const newer = "5.1.141";
     const newerEngine = "2026.11.15-2";
     expect(
       resolve({
@@ -137,14 +137,14 @@ describe("official OMO runtime asset selection", () => {
             ...npmPackage(),
             manifest: {
               name: "omo-ai",
-              version: "5.1.68",
+              version: "5.1.107",
               dependencies: { "@code-yeongyu/senpi": engineVersion },
             },
-            pluginManifest: { name: "@code-yeongyu/omo-senpi", version: "5.1.68" },
+            pluginManifest: { name: "@code-yeongyu/omo-senpi", version: "5.1.107" },
           },
         ],
       }),
-    ).toThrow("5.1.69 or newer");
+    ).toThrow("5.1.108 or newer");
   });
 
   it("prefers the native standalone root over a stale configured npm root", () => {
@@ -224,8 +224,8 @@ describe("official OMO runtime asset selection", () => {
     { taskExists: false },
     { pluginManifest: undefined },
     { pluginManifest: { name: "omo-ai", version } },
-    { pluginManifest: { ...pluginManifest, version: "5.1.68" } },
-    { manifest: { name: "omo", version: "5.1.68" } },
+    { pluginManifest: { ...pluginManifest, version: "5.1.107" } },
+    { manifest: { name: "omo", version: "5.1.107" } },
   ])("rejects missing or mismatched standalone plugin assets: %j", (change) => {
     expect(() =>
       resolve({ ...standalone(), packages: [{ ...standalonePackage(), ...change }] }),
@@ -236,7 +236,7 @@ describe("official OMO runtime asset selection", () => {
     undefined,
     {},
     { ...embeddedManifest, enginePin: "" },
-    { ...embeddedManifest, omoAiVersion: "5.1.68" },
+    { ...embeddedManifest, omoAiVersion: "5.1.107" },
     { ...embeddedManifest, manifestSha: "b".repeat(64) },
     { ...embeddedManifest, manifestSha: "invalid" },
   ])("requires the current binary's matching provisioned manifest: %j", (manifest) => {
@@ -306,7 +306,7 @@ describe("official OMO runtime asset selection", () => {
   });
 
   it("supports Windows official standalone paths without POSIX assumptions", () => {
-    const root = "C:\\Users\\cox\\.omo\\binary-runtime\\5.1.69";
+    const root = "C:\\Users\\cox\\.omo\\binary-runtime\\5.1.108";
     const result = resolveOmoRuntimeAssets(
       {
         ...standalone(),

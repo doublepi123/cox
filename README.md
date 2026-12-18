@@ -276,7 +276,7 @@ it does not start an agent turn.
 ### OMO Native
 
 OMO Native is an independent, disabled-by-default provider. Enable it in **Settings →
-Providers** and use **Install** to install `omo-ai` 5.1.69 or newer into Cox's
+Providers** and use **Install** to install `omo-ai` 5.1.108 or newer into Cox's
 tools directory. An existing official `omo` binary can also be selected by absolute path.
 Independent instances keep credentials, native settings, sessions and tasks under Cox's
 state directory; an explicit OMO configuration directory can use existing credentials.
@@ -342,7 +342,7 @@ It is shared across that instance's projects, stored in Cox's own instance direc
 uses the user's global `~/.omo` memory. Remote synchronization is disabled. Background memory
 models use the bound Cox catalog and gateway; Cox waits for their tracked work before settling
 the turn. Without a Cox model-service binding, local memory remains available but background
-model work is disabled. Official OMO 5.1.69 or newer npm and standalone runtimes are supported.
+model work is disabled. Official OMO 5.1.108 or newer npm and standalone runtimes are supported.
 Memory integration uses structural feature detection rather than pinning minified source hashes,
 and reports a status warning when a safety patch cannot be applied instead of refusing to start.
 Native terminal onboarding, terminal side panels, telemetry, device services and remote thread
