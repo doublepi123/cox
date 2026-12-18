@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.2.94 — 2026-12-18
+
+- Chat and composer: type `:skill-name` to insert a local skill's instructions into the draft, jump between turns with bindable shortcuts, see recent searches inline in the sidebar, and keep Resolve and Fix on a thread's pull request row in that thread.
+- Thread activity: commands show the provider's description and file rows say Created or Edited. Stop tells the sending thread when it drops an unread steer, and queued turns no longer wait behind agent steers.
+- Pull requests and Git: view GitHub artifacts beside pull request changes, stop a push in progress, sort pull request lists and timelines by time, and keep Azure DevOps clone URLs valid when switching between SSH and HTTPS. Storage cleanup keeps worktrees that hold nested bare repositories.
+- Previews and terminal: more file types preview as text; Word, PowerPoint, EPUB and ODT attachments keep fractions, superscripts, subscripts and table columns; PDF Find matches more characters; and terminal links open errors from many more compilers and linters at their line.
+- Performance: Codex and Claude adapters, migrations and other server modules load on first use, which lowers server start-up time and memory. Long threads, the sidebar and streaming replies re-render less, and migrations 131–139 add database indexes.
+- Desktop 0.2.52: Ctrl+M no longer minimizes the window on Windows and Linux, and spellcheck keeps regional dictionaries for extended system locales.
+- [Upstream audit](https://github.com/doublepi123/cox/tree/v0.2.94/docs/upstream-audit-2026-12-17) covers 952 T3 commits through f79f8748a3.
+
 ## 0.2.93 — 2026-12-15
 
 - Switch between recent threads with Ctrl+Tab and Ctrl+Shift+Tab. Search shortcuts by modifier in any order and assign keys to commands that have no default.
