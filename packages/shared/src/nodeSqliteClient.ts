@@ -496,8 +496,9 @@ const makeReader = Effect.fnUntraced(function* (
   });
 });
 
-const CHECKPOINT_FRAMES = 1000;
-const CHECKPOINT_IDLE_MS = 100;
+const CHECKPOINT_FRAMES = 4_000;
+const CHECKPOINT_MAX_AGE_MS = 30_000;
+const CHECKPOINT_RETRY_MS = 100;
 const CHECKPOINT_BACKPRESSURE_FRAMES = 32_768;
 
 const readSafeSqliteInteger = (value: unknown) => {
@@ -505,8 +506,19 @@ const readSafeSqliteInteger = (value: unknown) => {
   return typeof number === "number" && Number.isSafeInteger(number) ? number : undefined;
 };
 
+export const readCheckpointFrames = (
+  state: unknown,
+): { readonly log: number; readonly checkpointed: number; readonly busy: boolean } | undefined => {
+  if (typeof state !== "object" || state === null) return undefined;
+  const row = state as Record<string, unknown>;
+  const log = readSafeSqliteInteger(row.log);
+  const checkpointed = readSafeSqliteInteger(row.checkpointed);
+  if (log === undefined || checkpointed === undefined) return undefined;
+  return { log, checkpointed, busy: readSafeSqliteInteger(row.busy) === 1 };
+};
+
 // Evaluated source also works in bundles and single-executable builds.
-const checkpointWorkerSource = `
+export const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const { statSync } = require("node:fs");
@@ -520,6 +532,8 @@ let nextTruncateId = 0;
 let pendingTruncate;
 let pendingBarriers = 0;
 let idle;
+let deadline;
+let lastAttempt = 0;
 const initialize = () => {
   if (db !== undefined) return;
   // The writer switches to WAL after constructing the client.
@@ -536,10 +550,27 @@ const initialize = () => {
 const atCeiling = (state) => state.log >= workerData.backpressureFrames;
 const exceedsSizeLimit = () =>
   journalSizeLimit >= 0 && statSync(workerData.filename + "-wal").size > journalSizeLimit;
+const clearDeadline = () => {
+  if (deadline === undefined) return;
+  clearTimeout(deadline);
+  deadline = undefined;
+};
+const armDeadline = () => {
+  if (deadline !== undefined) return;
+  deadline = setTimeout(() => {
+    deadline = undefined;
+    check(undefined, undefined, true);
+  }, workerData.maxAgeMs);
+};
+const trackDeadline = (state, reset) => {
+  const pending = Boolean(state.busy) || state.log > state.checkpointed;
+  if (reset || !pending) clearDeadline();
+  if (pending) armDeadline();
+};
 // Retry a WAL past its limits even with admission open, so it resets once a pinning reader closes.
 const schedule = (state, retry) => {
-  if (retry || state.log - state.checkpointed >= workerData.frames) {
-    idle = setTimeout(() => check(undefined, undefined, true), workerData.idleMs);
+  if (retry) {
+    idle = setTimeout(() => check(undefined, undefined, true), workerData.retryMs);
   }
 };
 const check = (id, nextJournalSizeLimit, force, nextGeneration = generation) => {
@@ -548,13 +579,19 @@ const check = (id, nextJournalSizeLimit, force, nextGeneration = generation) => 
   if (Number.isSafeInteger(nextJournalSizeLimit)) journalSizeLimit = nextJournalSizeLimit;
   let state = frames.get();
   const oversized = exceedsSizeLimit();
+  if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
+  const added = state.log - Math.max(state.checkpointed, lastAttempt);
   let pinned = false;
-  if (force || state.log - state.checkpointed >= workerData.frames || oversized) {
+  const attempted = force || added >= workerData.frames || oversized;
+  if (attempted) {
+    lastAttempt = state.log;
     const result = checkpoint.get();
     // A reader's snapshot stopped the backfill; holding writes cannot let it catch up.
     pinned = result.checkpointed < result.log;
     state = frames.get();
+    if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   }
+  trackDeadline(state, force || attempted);
   if (state.checkpointed === state.log && (atCeiling(state) || oversized)) {
     pendingTruncate = { truncateId: ++nextTruncateId, checkId: id, generation, state };
     parentPort.postMessage({
@@ -568,6 +605,7 @@ const check = (id, nextJournalSizeLimit, force, nextGeneration = generation) => 
   }
   const blocked = !pinned && (atCeiling(state) || oversized) && state.checkpointed < state.log;
   parentPort.postMessage({ type: "checkpoint", id, generation, ...state, blocked });
+  if (!attempted && force) lastAttempt = 0;
   schedule(state, atCeiling(state) || oversized);
 };
 const finishTruncate = (truncateId) => {
@@ -597,9 +635,14 @@ const finishTruncate = (truncateId) => {
     pendingBarriers--;
     parentPort.postMessage("barrier");
   }
+  trackDeadline(state, true);
   schedule(state, atCeiling(state) || exceedsSizeLimit());
 };
 parentPort.on("message", (request) => {
+  if (request && typeof request === "object" && request.type === "watch") {
+    armDeadline();
+    return;
+  }
   clearTimeout(idle);
   if (request && request.type === "truncate") {
     finishTruncate(request.truncateId);
@@ -661,7 +704,8 @@ const startCheckpointWorker = Effect.fnUntraced(function* (
           filename,
           frames: CHECKPOINT_FRAMES,
           backpressureFrames: CHECKPOINT_BACKPRESSURE_FRAMES,
-          idleMs: CHECKPOINT_IDLE_MS,
+          maxAgeMs: CHECKPOINT_MAX_AGE_MS,
+          retryMs: CHECKPOINT_RETRY_MS,
         },
       }),
   ).pipe(Effect.result);
@@ -676,7 +720,9 @@ const startCheckpointWorker = Effect.fnUntraced(function* (
   let nextId = 0;
   let inFlight: number | undefined;
   let checkAgain = false;
+  let checkAgainForce = false;
   let blocked = false;
+  let busy = false;
   let log = 0;
   let checkpointed = 0;
   let unknown = false;
@@ -725,16 +771,14 @@ const startCheckpointWorker = Effect.fnUntraced(function* (
   };
   const observe = () => {
     try {
-      const state = frames.get();
-      const nextLog = readSafeSqliteInteger(state?.log);
-      const nextCheckpointed = readSafeSqliteInteger(state?.checkpointed);
-      if (nextLog === undefined || nextCheckpointed === undefined)
-        throw new Error("Invalid WAL frame counts");
-      log = nextLog;
-      checkpointed = nextCheckpointed;
+      const next = readCheckpointFrames(frames.get());
+      if (next === undefined) throw new Error("Invalid WAL frame counts");
+      log = next.log;
+      checkpointed = next.checkpointed;
+      busy = next.busy;
       unknown = false;
       // Past the ceiling, hold writes until the worker judges this WAL; a reader can pin it there.
-      if (log >= CHECKPOINT_BACKPRESSURE_FRAMES) blocked = true;
+      if (!busy && log >= CHECKPOINT_BACKPRESSURE_FRAMES) blocked = true;
     } catch {
       unknown = true;
     }
@@ -745,11 +789,19 @@ const startCheckpointWorker = Effect.fnUntraced(function* (
       acknowledge();
       return;
     }
+    if (!force && !gated() && (busy || log > checkpointed)) {
+      send({ type: "watch" });
+    }
     if (inFlight !== undefined) {
-      checkAgain = true;
+      if (force || gated()) {
+        checkAgain = true;
+        checkAgainForce = true;
+      } else if (!busy && log - checkpointed >= CHECKPOINT_FRAMES) {
+        checkAgain = true;
+      }
       return;
     }
-    if (!force && !gated() && log - checkpointed < CHECKPOINT_FRAMES) return;
+    if (!force && !gated() && (busy || log - checkpointed < CHECKPOINT_FRAMES)) return;
     inFlight = ++nextId;
     try {
       send({
@@ -801,13 +853,16 @@ const startCheckpointWorker = Effect.fnUntraced(function* (
       log = message.log;
       checkpointed = message.checkpointed;
       blocked = message.blocked;
+      busy = ("busy" in message && readSafeSqliteInteger(message.busy) === 1) || false;
       unknown = false;
     }
     // Even a stale snapshot must retire its request so a newer check can run.
     if ("id" in message && message.id === inFlight) inFlight = undefined;
     if (checkAgain && inFlight === undefined) {
+      const nextForce = checkAgainForce;
       checkAgain = false;
-      request(true);
+      checkAgainForce = false;
+      request(nextForce);
     }
     wake();
   });

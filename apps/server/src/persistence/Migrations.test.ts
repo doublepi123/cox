@@ -174,6 +174,7 @@ describe("runMigrations", () => {
         [137, "WorkflowRunsParentWaitIndex"],
         [138, "LiveRunForkIndex"],
         [139, "ProjectSettledThreadsIndex"],
+        [140, "TimelineHistoryReadIndexes"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 
 import { definition } from "../shared/definition.ts";
 
+import * as GitHubAgentEnvironment from "./gitHubAgentEnvironment.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
@@ -79,6 +80,7 @@ const makeInstance = Effect.all({
   fetchMedia: GitHubMediaFetch.make,
   signIn: makeSignIn,
   isRepositoryStarred: makeIsRepositoryStarred,
+  agentEnvironment: GitHubAgentEnvironment.make,
 });
 
 export const driver = defineSourceControlDriver({

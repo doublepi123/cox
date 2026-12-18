@@ -50,7 +50,7 @@ vi.mock(import("../../state/entities"), () => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: (() => null) as never,
-  useEnvironmentProviders: () => state.providers,
+  useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
   useArchivedThreadSnapshots: (() => ({ snapshots: [] })) as never,

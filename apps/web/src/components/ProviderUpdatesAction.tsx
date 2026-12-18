@@ -13,7 +13,7 @@ import { Atom } from "effect/reactivity";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../i18n";
 
-import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt, useEnvironments } from "~/state/environments";
 import { environmentQueryDataAtom } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
@@ -32,7 +32,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });

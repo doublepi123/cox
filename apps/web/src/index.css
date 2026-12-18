@@ -366,6 +366,13 @@ html[data-cox-desktop] [data-sidebar-footer-drag] [inert] * {
   -webkit-app-region: initial;
 }
 
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+html[data-cox-desktop][data-desktop-fullscreen="true"]
+  :is([data-workspace-titlebar], [data-chat-header], [data-sidebar-footer-drag]) {
+  -webkit-app-region: initial;
+}
+
 html[data-cox-desktop] [data-drag-region-clipped-no-drag] {
   -webkit-app-region: no-drag;
 }

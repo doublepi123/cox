@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        omp-version: ["18.20.2", "19.8.1"]
+        omp-version: ["18.20.2", "19.8.2"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -89,7 +89,12 @@ jobs:
           test -e "$bun"
           echo "COX_OMP_NPM_TEST_LAUNCHER=$launcher" >> "$GITHUB_ENV"
           echo "COX_OMP_BUN_PATH=$bun" >> "$GITHUB_ENV"
-      - run: pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
+          echo "COX_OMP_NATIVE_EXPECTED_VERSION=${{ matrix.omp-version }}" >> "$GITHUB_ENV"
+      - run: |
+          version="$(PATH="$(dirname "$COX_OMP_BUN_PATH"):$PATH" "$COX_OMP_NPM_TEST_LAUNCHER" --version 2>&1)"
+          echo "$version"
+          printf '%s\n' "$version" | grep -F "$COX_OMP_NATIVE_EXPECTED_VERSION"
+          pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
   distribution:
     needs: [core, server, web]
     runs-on: ubuntu-24.04

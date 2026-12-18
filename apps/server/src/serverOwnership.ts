@@ -99,6 +99,16 @@ const legacyOwnerIsLive = Effect.fn("legacyOwnerIsLive")(function* (
   return !Number.isFinite(startedAt) || startedAt <= recordedAt + 1_000;
 });
 
+/** Whether a server other than the one on `stateDir` runs on `baseDir`; mirrors the state directories `deriveServerPaths` picks. */
+export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boolean =>
+  ["userdata", "dev"].some((name) => {
+    const candidate = NodePath.resolve(baseDir, name);
+    return (
+      candidate !== NodePath.resolve(stateDir) &&
+      isServerOwnershipHeld(NodePath.join(candidate, "server-runtime.json"))
+    );
+  });
+
 /**
  * Hold an exclusive lock on the state directory until the scope closes. The
  * lock is an exclusive transaction on `server-owner.sqlite`, which never holds

@@ -313,3 +313,39 @@ it("names the Open a surface list and its unavailable rows for screen readers", 
     .element(launcher.getByRole("button", { name: /Terminal/ }))
     .toHaveAttribute("aria-disabled", "true");
 });
+
+// regression: #19079
+it("closes the tab even when the pointer moves past the drag threshold", async () => {
+  const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
+  const FILES_SURFACE: RightPanelSurface = { id: "files", kind: "files" };
+  const onCloseSurface = vi.fn();
+  const onMoveSurfaces = vi.fn();
+  await using screen = await render(
+    tabs(false, {
+      surfaces: [DIFF_SURFACE, FILES_SURFACE],
+      activeSurfaceId: DIFF_SURFACE.id,
+      onCloseSurface,
+      onMoveSurfaces,
+    }),
+  );
+  const close = screen.getByRole("button", { name: "Close Diff" }).element();
+  const pointer = (type: string, clientX: number) =>
+    close.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerType: "mouse",
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+      }),
+    );
+  await act(() => {
+    pointer("pointerdown", 100);
+    pointer("pointermove", 20);
+    pointer("pointerup", 20);
+    close.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  expect(onMoveSurfaces).not.toHaveBeenCalled();
+  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
+});

@@ -13,6 +13,8 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { reuseProvidersIgnoringCheckedAt } from "../state/serverProviders.logic";
+
 export type ProviderUpdateCandidate = ServerProvider & {
   readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
     readonly status: "behind_latest";
@@ -176,6 +178,17 @@ export function canOneClickUpdateProviderCandidate(
   return (
     !isProviderUpdateActive(candidate) && hasOneClickUpdateProviderCandidate(candidate, providers)
   );
+}
+
+/** Picks targets from fresh check times, then keeps `previous` while only check times change. */
+export function reuseProviderUpdateCandidates(
+  previous: ReadonlyArray<ProviderUpdateCandidate> | null,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ProviderUpdateCandidate> {
+  const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
+    canOneClickUpdateProviderCandidate(candidate, providers),
+  );
+  return reuseProvidersIgnoringCheckedAt(previous, candidates);
 }
 
 export function isManagedInstallRunning(

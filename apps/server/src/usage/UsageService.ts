@@ -70,7 +70,7 @@ import {
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
-import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { piLaunchDirectoryArgs } from "@t3tools/provider-pi/server/usage";
 import {
   hashCacheDiscriminator,
   listTranscriptFiles,
@@ -1199,9 +1199,19 @@ export const make = Effect.gen(function* () {
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
-        const piSessionDir =
-          instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
-            ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
+        const piDirectories =
+          instance.driver === "pi"
+            ? [
+                typeof instanceConfig?.["agentDir"] === "string"
+                  ? instanceConfig["agentDir"]
+                  : null,
+                typeof instanceConfig?.["sessionDir"] === "string"
+                  ? instanceConfig["sessionDir"]
+                  : null,
+                typeof instanceConfig?.["launchArgs"] === "string"
+                  ? piLaunchDirectoryArgs(instanceConfig["launchArgs"])
+                  : null,
+              ]
             : null;
         const cursorKeyVar =
           instance.driver === "cursor"
@@ -1225,7 +1235,7 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
-          piSessionDir,
+          piDirectories,
           cursorAccountDiscriminator,
           safeEnv,
         ] as const;
@@ -1669,14 +1679,13 @@ export const make = Effect.gen(function* () {
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
-    const listings = yield* Effect.forEach(presentRoots, ({ root }) =>
-      Effect.promise(() =>
-        listTranscriptFiles(root, windowStartMs, fileName === undefined ? undefined : { fileName }),
+    const { files, walked, failedPaths } = yield* Effect.promise(() =>
+      listTranscriptFiles(
+        presentRoots.map(({ root }) => root),
+        windowStartMs,
+        fileName === undefined ? undefined : { fileName },
       ),
     );
-    const files = listings.flatMap((listing) => listing.files);
-    const walked = listings.flatMap((listing) => listing.walked);
-    const failedPaths = listings.reduce((sum, listing) => sum + listing.failedPaths, 0);
     const coldReadOwner = { token: {}, paths: [] as string[] };
     const releaseColdReads = () => {
       for (const filePath of coldReadOwner.paths) {

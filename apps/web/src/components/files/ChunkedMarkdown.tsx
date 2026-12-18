@@ -469,7 +469,12 @@ export function ChunkedMarkdown(props: {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const windowsDrivePaths = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
@@ -489,8 +494,8 @@ export function ChunkedMarkdown(props: {
 
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
   const linkBase: LinkBase = {
-    homeDirectory: config?.homeDirectory,
-    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    homeDirectory,
+    windowsDrivePaths,
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
   };

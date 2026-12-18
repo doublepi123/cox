@@ -60,12 +60,14 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  makeFindRemovedWorktree,
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { withMessageReferences } from "./NotificationMailbox.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
@@ -406,6 +408,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
     );
+    const findRemovedWorktree = yield* makeFindRemovedWorktree();
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -1145,13 +1148,10 @@ export const layer: Layer.Layer<
       // Compacting only rewrites the conversation. A worktree removed after its work landed stays
       // removed; the next message recreates it. Automatic compactions restore it as before, so
       // a finished thread never gets this error without anyone asking to compact.
-      const removedWorktree =
-        projection.thread.branch === null ? null : projection.thread.worktreePath;
       if (
         isCompactionCommandMessage(message) &&
         idleCompactionOf(message) === undefined &&
-        removedWorktree !== null &&
-        !(yield* fileSystem.exists(removedWorktree).pipe(Effect.orElseSucceed(() => true)))
+        Option.isSome(yield* findRemovedWorktree(projection.thread))
       ) {
         const now = yield* DateTime.now;
         yield* writeBeforeStart({
@@ -1612,11 +1612,26 @@ export const layer: Layer.Layer<
         message.createdBy === "agent" &&
         message.creationSource === "mcp" &&
         !/^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u.test(messageText);
+      const opensThread =
+        run.ordinal === 1 &&
+        !projection.attempts.some(
+          (candidate) => candidate.runId === run.id && candidate.reason === "steering_restart",
+        );
+      const promptMessage = withMessageReferences(message, session, opensThread);
+      // Keep the item ID in the handoff so the next turn knows the retry delivered it.
+      const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+        promptMessage.text === message.text
+          ? items
+          : items.map((item) =>
+              item.type === "user_message" && item.messageId === message.id
+                ? { ...item, text: promptMessage.text }
+                : item,
+            );
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
-        providerMessage: message,
-        supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
+        providerMessage: promptMessage,
+        session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       const providerMessageText = toolMessage
         ? `[Cox: this message came through Cox's tools, not from the user typing in this chat.]\n\n${promptText}`
@@ -1783,7 +1798,7 @@ export const layer: Layer.Layer<
         // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
         const nativeContextEstimate = Effect.gen(function* () {
           return sameNativeThread
-            ? (yield* projectionStore.getTurnStartHistory(input.threadId)).reduce((sum, item) => {
+            ? yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
                 const acceptedNatively =
                   item.providerThreadId === providerThread.id &&
                   item.runId !== null &&
@@ -1793,18 +1808,16 @@ export const layer: Layer.Layer<
                       !legacyRecoveredRunIds.has(item.runId) &&
                       !rolledBackRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-                  return sum;
+                  return 0;
                 const historical = historicalMessage(item);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
                     : 0;
                 return (
-                  sum +
-                  (historical === null ? 0 : Buffer.byteLength(historical.text)) +
-                  nativeAttachments
+                  (historical === null ? 0 : Buffer.byteLength(historical.text)) + nativeAttachments
                 );
-              }, 0)
+              })
             : 0;
         });
         const modelContextWindow =
@@ -1884,7 +1897,7 @@ export const layer: Layer.Layer<
                       to: missedRuns.at(-1)!.ordinal,
                     },
                     strategy: "delta_since_target_last_seen",
-                    items: missedItems,
+                    items: historyWithPromptReference(missedItems),
                     runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
@@ -1942,8 +1955,10 @@ export const layer: Layer.Layer<
             coveredRunOrdinals: { from: 1, to },
             strategy: "full_thread_summary",
             runs: projection.runs,
-            items: (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-              (item) => item.runId === null || includedRunIds.has(item.runId),
+            items: historyWithPromptReference(
+              (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
+                (item) => item.runId === null || includedRunIds.has(item.runId),
+              ),
             ),
             createdAt,
           });

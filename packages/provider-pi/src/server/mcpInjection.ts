@@ -36,6 +36,7 @@ const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
 ]);
 
 export const PI_ARGUMENTS_WITH_VALUES = new Set([
+  "--agent-dir",
   "--api-key",
   "--append-system-prompt",
   "--exclude-tools",
@@ -129,8 +130,20 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
     }
     if (PI_ARGUMENTS_WITH_VALUES.has(arg)) {
       const value = args[index + 1];
-      if (value === undefined) {
-        return { ok: false, message: `Pi launch argument '${arg}' requires a value.` };
+      if (value === undefined || (arg === "--agent-dir" && value.length === 0)) {
+        return {
+          ok: false,
+          message:
+            arg === "--agent-dir"
+              ? "Pi launch argument '--agent-dir' requires a directory."
+              : `Pi launch argument '${arg}' requires a value.`,
+        };
+      }
+      if (value === "--agent-dir") {
+        return {
+          ok: false,
+          message: "Pi launch argument '--agent-dir' cannot be used as another option's value.",
+        };
       }
       if (arg === "--provider") hasProvider = true;
       if (arg === "--model") hasModel = true;

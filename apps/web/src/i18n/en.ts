@@ -4150,6 +4150,7 @@ export const en = {
   "New conversation": "New conversation",
   Copy: "Copy",
   Copied: "Copied",
+  "Copy file path": "Copy file path",
   Approve: "Approve",
   Reject: "Reject",
   "Allow once": "Allow once",
@@ -4384,6 +4385,15 @@ export const en = {
   "Glass opacity": "Glass opacity",
   "Diff colors": "Diff colors",
   "Chat width": "Chat width",
+  "Broadcast mode": "Broadcast mode",
+  "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.":
+    "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
+  "Shared panel width": "Shared panel width",
+  "shared panel width": "shared panel width",
+  "Use one right panel width in every thread. When off, each thread keeps its own width.":
+    "Use one right panel width in every thread. When off, each thread keeps its own width.",
+  "Use the same right panel width in every thread":
+    "Use the same right panel width in every thread",
   "HTML preview width": "HTML preview width",
   "Let HTML previews in a chat grow wider than its messages, which stay centered.":
     "Let HTML previews in a chat grow wider than its messages, which stay centered.",
@@ -5540,4 +5550,26 @@ export const en = {
     "The task is in the composer. Read it over, then send.",
   "Resolve the conflicts in this thread": "Resolve the conflicts in this thread",
   "Fix the failing checks in this thread": "Fix the failing checks in this thread",
+  "{label} account for {owner} on {host}": "{label} account for {owner} on {host}",
+  "{label} account for {repository} on {host}": "{label} account for {repository} on {host}",
+  "{label} account · {environment}": "{label} account \u00b7 {environment}",
+  "{label} account": "{label} account",
+  "{label} account for {repository}": "{label} account for {repository}",
+  "The chosen login is no longer signed in, so the default account is used.":
+    "The chosen login is no longer signed in, so the default account is used.",
+  "The login pull requests in {repository} are read and written as. Default follows the {owner} owner in Source control settings.":
+    "The login pull requests in {repository} are read and written as. Default follows the {owner} owner in Source control settings.",
+  "This login is no longer signed in, so {name} uses the default account.":
+    "This login is no longer signed in, so {name} uses the default account.",
+  "Clear override": "Clear override",
+  "Repository owners": "Repository owners",
+  "{variable} is set on the server, so it overrides this choice until it is unset.":
+    "{variable} is set on the server, so it overrides this choice until it is unset.",
+  "Remove override for {name}": "Remove override for {name}",
+  "Default account": "Default account",
+  Overrides: "Overrides",
+  "Every repository uses the default account. Add an override to use another login for one owner or repository.":
+    "Every repository uses the default account. Add an override to use another login for one owner or repository.",
+  "All of this owner's repositories": "All of this owner's repositories",
+  "Add override": "Add override",
 } as const;

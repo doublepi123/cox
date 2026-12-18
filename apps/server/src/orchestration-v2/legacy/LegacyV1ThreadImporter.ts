@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../EventSink.ts";
+import { withWorktreeBindingGuardForEvents } from "../../workspace/worktreeDeletionGuard.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
@@ -606,47 +607,50 @@ const make = Effect.gen(function* () {
           payload: thread,
         },
       ];
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* Effect.forEach(
-            previews,
-            (message) =>
-              sql`
-                INSERT INTO orchestration_v2_turn_item_positions (
-                  thread_id,
-                  turn_item_id,
-                  ordinal
-                )
-                VALUES (
-                  ${thread.id},
-                  ${TurnItemId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${message.message_id}`)},
-                  ${message.ordinal}
-                )
-                ON CONFLICT(thread_id, turn_item_id) DO NOTHING
-              `,
-            { discard: true },
-          );
-          yield* eventSink.write({ events });
-          yield* sql`
-            INSERT INTO orchestration_v2_legacy_imports (
-              thread_id,
-              source_updated_at,
-              shell_imported_at,
-              transcript_imported_at,
-              imported_message_count,
-              last_error
-            )
-            VALUES (
-              ${thread.id},
-              ${row.updated_at},
-              ${DateTime.formatIso(now)},
-              NULL,
-              ${previews.length},
-              NULL
-            )
-            ON CONFLICT(thread_id) DO NOTHING
-          `;
-        }),
+      yield* withWorktreeBindingGuardForEvents(
+        events,
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* Effect.forEach(
+              previews,
+              (message) =>
+                sql`
+                  INSERT INTO orchestration_v2_turn_item_positions (
+                    thread_id,
+                    turn_item_id,
+                    ordinal
+                  )
+                  VALUES (
+                    ${thread.id},
+                    ${TurnItemId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${message.message_id}`)},
+                    ${message.ordinal}
+                  )
+                  ON CONFLICT(thread_id, turn_item_id) DO NOTHING
+                `,
+              { discard: true },
+            );
+            yield* eventSink.write({ events });
+            yield* sql`
+              INSERT INTO orchestration_v2_legacy_imports (
+                thread_id,
+                source_updated_at,
+                shell_imported_at,
+                transcript_imported_at,
+                imported_message_count,
+                last_error
+              )
+              VALUES (
+                ${thread.id},
+                ${row.updated_at},
+                ${DateTime.formatIso(now)},
+                NULL,
+                ${previews.length},
+                NULL
+              )
+              ON CONFLICT(thread_id) DO NOTHING
+            `;
+          }),
+        ),
       );
       importedThreadCount += 1;
       importedMessageCount += previews.length;

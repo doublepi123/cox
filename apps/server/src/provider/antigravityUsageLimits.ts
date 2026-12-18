@@ -170,8 +170,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
   let lastRead:
     | {
-        token: string | undefined;
-        fingerprint: string | undefined;
+        token: string;
+        fingerprint: string;
         email: string | undefined;
       }
     | undefined;
@@ -190,10 +190,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     yield* removeOldCopy;
     const token = yield* activeToken;
-    if (
-      (!token && (input.authMethod !== "oauth-personal" || platform !== "darwin")) ||
-      (token === unified && !(yield* fs.exists(path.join(profile, token))))
-    ) {
+    // Sessions force profile-local file token storage, so a missing profile token must not fall
+    // through to the host Keychain or a terminal login.
+    if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -214,21 +213,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
-    let copy: string | undefined;
-    if (token) {
-      const dir = path.join(usageHome, ".gemini", "antigravity-cli");
-      yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      copy = path.join(dir, token);
-      yield* fs.copyFile(path.join(profile, token), copy);
-      yield* fs.chmod(copy, 0o600);
-      if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
-    }
-    const stored = copy ? yield* tokenIdentity(copy) : undefined;
-    const env = antigravityUsageEnvironment(
-      input.environment,
-      token ? usageHome : undefined,
-      caBundlePath,
-    );
+    const dir = path.join(usageHome, ".gemini", "antigravity-cli");
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+    const copy = path.join(dir, token);
+    yield* fs.copyFile(path.join(profile, token), copy);
+    yield* fs.chmod(copy, 0o600);
+    if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+    const stored = yield* tokenIdentity(copy);
+    const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
     const child = yield* spawner.spawn(
@@ -251,8 +243,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
     if (
       (yield* activeToken) !== token ||
-      (token &&
-        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored?.fingerprint)
+      (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
     ) {
       lastRead = undefined;
       return yield* Effect.fail("credentialChanged" as const);
@@ -264,11 +255,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const log = yield* collectUint8StreamText({
         stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
       }).pipe(Effect.orElseSucceed(() => undefined));
+      // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
       const email =
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-        )?.[1] ?? stored?.email;
-      lastRead = { token, fingerprint: stored?.fingerprint, email };
+        )?.[1] ?? stored.email;
+      lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
     if (/please sign in/i.test(stderr.text)) {

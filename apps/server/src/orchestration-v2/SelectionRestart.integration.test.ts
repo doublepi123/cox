@@ -44,6 +44,8 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ResourceCleanup from "./ResourceCleanupService.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex-restart-test");
@@ -411,6 +413,8 @@ for (const capabilities of [
                 getInstance: () => Effect.succeed(undefined as never),
               }),
             ),
+            Layer.provide(AgentSourceControlEnvironment.layerNone),
+            Layer.provide(ServerSettings.layerTest()),
             Layer.orDie,
           );
           const state = yield* Ref.make<RestartAdapterState>({

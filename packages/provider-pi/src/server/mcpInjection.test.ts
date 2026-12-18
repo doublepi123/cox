@@ -179,6 +179,25 @@ describe("pi T3 MCP injection", () => {
     assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
   });
 
+  it("normalizes --agent-dir with equals and rejects empty or ambiguous values", () => {
+    assert.deepEqual(resolvePiLaunchArgs("--agent-dir=/tmp/pi-agent"), {
+      ok: true,
+      args: ["--agent-dir", "/tmp/pi-agent"],
+    });
+    assert.deepEqual(resolvePiLaunchArgs("--agent-dir"), {
+      ok: false,
+      message: "Pi launch argument '--agent-dir' requires a directory.",
+    });
+    assert.deepEqual(resolvePiLaunchArgs("--agent-dir="), {
+      ok: false,
+      message: "Pi launch argument '--agent-dir' requires a directory.",
+    });
+    assert.deepEqual(resolvePiLaunchArgs('--system-prompt "--agent-dir" --agent-dir /actual'), {
+      ok: false,
+      message: "Pi launch argument '--agent-dir' cannot be used as another option's value.",
+    });
+  });
+
   it.each([
     { launchArgs: "\u00a0--session-dir /tmp/pi-history\u00a0", sessionDir: "/tmp/pi-history" },
     { launchArgs: " --session-dir /tmp/pi-history\\  ", sessionDir: "/tmp/pi-history " },

@@ -188,9 +188,9 @@ vi.mock(import("../../state/server"), async (original) => {
 
   return {
     ...actual,
+    providersIgnoringCheckedAtAtom: (() => providerList) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      providersValueAtom: () => providerList,
       scheduledTasksLive: ({ environmentId }: { environmentId: string }) => taskList(environmentId),
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,

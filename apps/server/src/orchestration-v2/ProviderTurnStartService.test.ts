@@ -1529,6 +1529,9 @@ function makeLocalCommandHarness(input: {
   const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
     Effect.succeed(id === parentThreadId ? parentRecords : projection),
   );
+  const getHandoffItems = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getHandoffItems"]>((id) =>
+    Effect.succeed((id === parentThreadId ? parentRecords : projection).turnItems),
+  );
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
@@ -1668,6 +1671,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
+          getHandoffItems,
           getTurnItem: () => Effect.succeed(null),
           getTurnStartContext,
           getInheritedBackgroundTurnItems,
@@ -1677,6 +1681,15 @@ function makeLocalCommandHarness(input: {
           getTurnStartHistory: () =>
             input.sideChat !== undefined || input.previousTurn !== undefined
               ? Effect.succeed([])
+              : Effect.fail(
+                  new ProjectionStore.ProjectionStoreReadError({
+                    threadId,
+                    cause: input.historyReadFailureAfterFallback,
+                  }),
+                ),
+          sumTurnStartHistory: () =>
+            input.sideChat !== undefined || input.previousTurn !== undefined
+              ? Effect.succeed(0)
               : Effect.fail(
                   new ProjectionStore.ProjectionStoreReadError({
                     threadId,

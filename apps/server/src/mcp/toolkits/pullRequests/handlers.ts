@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -227,6 +228,11 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const git = yield* GitManager.GitManager;
+  const pullRequestSync = yield* Effect.serviceOption(
+    PullRequestSyncReactor.PullRequestSyncReactor,
+  );
+  const requestPullRequestSync = (target: ResolvedTarget) =>
+    Option.isNone(pullRequestSync) ? Effect.void : pullRequestSync.value.requestSync(target);
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -508,6 +514,8 @@ const make = Effect.gen(function* () {
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
       )
     ) {
+      // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
+      yield* requestPullRequestSync(target);
       return true;
     }
     yield* engine
@@ -608,6 +616,7 @@ const make = Effect.gen(function* () {
             });
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
         );
+        yield* Effect.forEach(alreadyLinked, requestPullRequestSync, { discard: true });
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
           [...Map.groupBy(prs, (pr) => `${pr.host}/${pr.repository}`).values()].map((group) => ({
             host: group[0]!.host,

@@ -7,7 +7,15 @@ import {
 } from "@t3tools/contracts";
 import { useTranslation } from "../../i18n";
 import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
-import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
@@ -20,6 +28,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
@@ -45,7 +54,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "touch"
+      "bounds" | "selection" | "anchorLeft" | "touch" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -102,6 +111,7 @@ export function AssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      release: selection.placement.release ?? null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -117,7 +127,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = ({ touch }: { touch: boolean }) => {
+    const update = ({ touch, release }: { touch: boolean; release?: SelectionPoint | null }) => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -192,6 +202,7 @@ export function AssistantSelectionToolbar({
             Array.from(captured.range.getClientRects()).find((line) => line.width > 0) ?? rect
           ).left,
           touch,
+          release: release ?? null,
         },
       });
     };
@@ -220,8 +231,20 @@ export function AssistantSelectionToolbar({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+  const cite = (event: MouseEvent<HTMLButtonElement>) => {
+    let { sourceAnchor } = selection;
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    if (
+      event.detail > 0 &&
+      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
+    ) {
+      const source = sourceAnchor.source.getBoundingClientRect();
+      sourceAnchor = {
+        ...sourceAnchor,
+        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
+      };
+    }
+    if (tooLong || !onCite(selection.citation, sourceAnchor)) return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;

@@ -2307,7 +2307,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             .workspaceStrategy;
           assert.deepInclude(
             workspaceStrategy,
-            { repositories: nested },
+            { repositories: nested, discoveredOptional: true },
             `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
           );
         }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
@@ -5022,6 +5022,53 @@ describe("OrchestratorMcpService thread list", () => {
         ],
       );
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("finds only the caller's launch by clientRequestId without listing other threads", () =>
+    Effect.gen(function* () {
+      const lookups: Array<ReadonlyArray<ThreadId> | undefined> = [];
+      const layer = layerOrchestratorService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              listProjectThreads: () => Effect.succeed(shells),
+              getShellSnapshot: (options) =>
+                Effect.sync(() => {
+                  lookups.push(options?.threadIds);
+                  const id = options?.threadIds?.[0];
+                  return {
+                    schemaVersion: 2,
+                    snapshotSequence: 0,
+                    threads: id === undefined ? shells : [{ ...shells[0]!, id }],
+                    archivedThreads: [],
+                  };
+                }),
+            }),
+            ServerSettings.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () => Effect.succeed([]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = yield* mcp.listThreads(client, {
+          projectId: ProjectId.make("project:a"),
+          clientRequestId: "lost-reply",
+        } as never);
+        assert.lengthOf(listed.threads, 1);
+        const requested = lookups[0]?.[0];
+        assert.isDefined(requested);
+        assert.match(String(requested), /^mcp:launch:[0-9a-f]{64}$/);
+        assert.equal(listed.threads[0]?.threadId, requested);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("keeps a page within the result budget and resumes at the thread left out", () => {

@@ -505,7 +505,15 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) => compareCommands(left, right, commandLabel));
+  const labels = new Map<KeybindingCommand, string>();
+  const label = (command: KeybindingCommand) => {
+    const cached = labels.get(command);
+    if (cached !== undefined) return cached;
+    const text = commandLabel(command);
+    labels.set(command, text);
+    return text;
+  };
+  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
 export function commandLabel(command: KeybindingCommand): string {

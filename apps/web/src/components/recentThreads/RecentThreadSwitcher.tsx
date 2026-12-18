@@ -228,7 +228,7 @@ function createRecentThreadSwitcher(
   return { subscribe, getSnapshot: () => view, dispatch };
 }
 
-/** Ctrl+Tab's recent threads: a tap flips back, a hold shows the list. */
+/** With a Ctrl shortcut, a tap switches threads and a hold shows the list. */
 export function RecentThreadSwitcher({
   threads = environmentThreadShells.liveNavigationThreadShellsAtom,
 }: {

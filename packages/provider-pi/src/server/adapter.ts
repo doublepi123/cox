@@ -702,7 +702,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return yield* protocolError(resolvedLaunchArgs.message);
       }
       const sessionEnvironment = scopeModelServiceEnvironment(
-        piEnvironment(options.settings, options.environment),
+        {
+          ...piEnvironment(options.settings, options.environment),
+          ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+        },
         input.providerSessionId,
       );
       const launch = buildLaunch({

@@ -3917,6 +3917,7 @@ export const zh = {
   "New conversation": "新建对话",
   Copy: "复制",
   Copied: "已复制",
+  "Copy file path": "复制文件路径",
   Approve: "批准",
   Reject: "拒绝",
   "Allow once": "允许一次",
@@ -4148,6 +4149,14 @@ export const zh = {
   "Glass opacity": "玻璃透明度",
   "Diff colors": "差异颜色",
   "Chat width": "聊天宽度",
+  "Broadcast mode": "广播模式",
+  "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.":
+    "在屏幕上隐藏检测到的邮箱、IP 地址和 API 密钥。部分内容仍可能可见；发送和复制的文本保持不变。",
+  "Shared panel width": "共享面板宽度",
+  "shared panel width": "共享面板宽度",
+  "Use one right panel width in every thread. When off, each thread keeps its own width.":
+    "在所有对话中共享同一个右侧面板宽度。关闭后，每个对话保留各自的宽度。",
+  "Use the same right panel width in every thread": "在所有对话中使用相同的右侧面板宽度",
   "HTML preview width": "HTML 预览宽度",
   "Let HTML previews in a chat grow wider than its messages, which stay centered.":
     "让聊天中的 HTML 预览比消息更宽，消息仍保持居中。",
@@ -5334,4 +5343,26 @@ export const zh = {
   "The task is in the composer. Read it over, then send.": "任务已放入输入框。检查一遍后再发送。",
   "Resolve the conflicts in this thread": "在此对话中解决冲突",
   "Fix the failing checks in this thread": "在此对话中修复失败的检查",
+  "{label} account for {owner} on {host}": "{host} 上 {owner} 使用的 {label} 账户",
+  "{label} account for {repository} on {host}": "{host} 上 {repository} 使用的 {label} 账户",
+  "{label} account · {environment}": "{label} 账户 · {environment}",
+  "{label} account": "{label} 账户",
+  "{label} account for {repository}": "{repository} 使用的 {label} 账户",
+  "The chosen login is no longer signed in, so the default account is used.":
+    "所选登录账户已不再登录，因此使用默认账户。",
+  "The login pull requests in {repository} are read and written as. Default follows the {owner} owner in Source control settings.":
+    "读写 {repository} 中拉取请求所用的登录账户。默认值遵循版本控制设置中 {owner} 所有者的设置。",
+  "This login is no longer signed in, so {name} uses the default account.":
+    "此登录账户已不再登录，因此 {name} 使用默认账户。",
+  "Clear override": "清除覆盖",
+  "Repository owners": "仓库所有者",
+  "{variable} is set on the server, so it overrides this choice until it is unset.":
+    "服务器上设置了 {variable}，因此在取消设置前它会覆盖此选择。",
+  "Remove override for {name}": "移除 {name} 的覆盖",
+  "Default account": "默认账户",
+  Overrides: "覆盖",
+  "Every repository uses the default account. Add an override to use another login for one owner or repository.":
+    "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
+  "All of this owner's repositories": "此所有者的所有仓库",
+  "Add override": "添加覆盖",
 } as const;

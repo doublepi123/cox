@@ -114,19 +114,23 @@ describe.skipIf(binaryPath === undefined)("OpenCode CLI (native)", () => {
           const events = yield* connection.events;
           const created = yield* events.pipe(
             Stream.filter((event) => event.type === "session.created"),
-            Stream.runHead,
+            Stream.take(2),
+            Stream.runCollect,
             Effect.timeout("20 seconds"),
             Effect.forkScoped,
           );
           const session = yield* client.session.create({
             location: Location.PublicRef.make({ directory: AbsolutePath.make(project) }),
           });
-          const announced = yield* Fiber.join(created);
-          assert.strictEqual(
-            announced._tag === "Some" && announced.value.type === "session.created"
-              ? announced.value.data.sessionID
-              : undefined,
-            session.id,
+          const second = yield* client.session.create({
+            location: Location.PublicRef.make({ directory: AbsolutePath.make(project) }),
+          });
+          const announced = [...(yield* Fiber.join(created))];
+          assert.deepStrictEqual(
+            announced.map((event) =>
+              event.type === "session.created" ? event.data.sessionID : undefined,
+            ),
+            [session.id, second.id],
           );
           const read = yield* client.session.get({ sessionID: session.id });
           assert.strictEqual(read.id, session.id);

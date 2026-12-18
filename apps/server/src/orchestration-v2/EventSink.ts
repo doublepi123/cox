@@ -46,6 +46,16 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import {
+  makeWorktreeBindingGuardBatch,
+  type WorktreeBindingGuardBatch,
+  type WorktreeBindingDeletionInProgressError,
+  WorktreeBindingOuterGuardRequiredError,
+  withWorktreeBindingGuardForEvents,
+  withWorktreeBindingGuardScope,
+  worktreeBindingGuardCovers,
+  worktreeBindingPathsForEvent,
+} from "../workspace/worktreeDeletionGuard.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -80,6 +90,7 @@ export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
+  readonly bindingGuard: WorktreeBindingGuardBatch;
   readonly projection: ProjectionStore.ProviderBatchProjection;
   eventCount: number;
 }
@@ -1345,6 +1356,7 @@ const layerBase: Layer.Layer<
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {
         publish: [],
+        bindingGuard: makeWorktreeBindingGuardBatch(),
         eventCount: 0,
         projection: {
           nodeReads: new Map(),
@@ -1377,6 +1389,7 @@ const layerBase: Layer.Layer<
             ? new EventSinkWriteError({ eventCount: batch.eventCount, cause })
             : cause,
         ),
+        Effect.ensuring(Effect.suspend(() => batch.bindingGuard.release())),
       );
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.event_count": batch.eventCount,
@@ -1384,6 +1397,31 @@ const layerBase: Layer.Layer<
       });
       return result;
     });
+
+    const withWriteBindingGuard = <A, E, R>(
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      effect: Effect.Effect<A, E, R>,
+    ): Effect.Effect<
+      A,
+      E | WorktreeBindingDeletionInProgressError | WorktreeBindingOuterGuardRequiredError,
+      R
+    > =>
+      Effect.gen(function* () {
+        const paths = events.flatMap(worktreeBindingPathsForEvent);
+        if (paths.length === 0) return yield* effect;
+        const batch = yield* CurrentProviderBatch;
+        if (batch !== undefined) {
+          yield* batch.bindingGuard.protect(paths);
+          return yield* withWorktreeBindingGuardScope(paths, effect);
+        }
+        if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+          if (!(yield* worktreeBindingGuardCovers(paths))) {
+            return yield* new WorktreeBindingOuterGuardRequiredError({ path: paths[0]! });
+          }
+          return yield* effect;
+        }
+        return yield* withWorktreeBindingGuardForEvents(events, effect);
+      });
 
     const coordinator = yield* ProviderCommitBatch.make(
       (work) =>
@@ -1431,7 +1469,7 @@ const layerBase: Layer.Layer<
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
-        writeEffect({ ...input, effects: [] }).pipe(
+        withWriteBindingGuard(input.events, writeEffect({ ...input, effects: [] })).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1442,7 +1480,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeWithEffects: (input) =>
-        writeEffect(input).pipe(
+        withWriteBindingGuard(input.events, writeEffect(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1453,7 +1491,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfRunCurrent: (input) =>
-        writeIfRunCurrentEffect(input).pipe(
+        withWriteBindingGuard(input.events, writeIfRunCurrentEffect(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1464,7 +1502,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadOwner: (input) =>
-        writeIfProviderThreadOwnerEffect(input).pipe(
+        withWriteBindingGuard(input.events, writeIfProviderThreadOwnerEffect(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1475,31 +1513,35 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadUnchanged: (input) =>
-        writeIfProviderThreadUnchangedEffect(input).pipe(
+        withWriteBindingGuard(input.events, writeIfProviderThreadUnchangedEffect(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       writeIfSubagentUnchanged: (input) =>
-        encodeSubagent(input.expected).pipe(
-          Effect.flatMap((expectedJson) =>
-            writeIfPayloadUnchanged(
-              sql<{ readonly payload_json: string }>`
+        withWriteBindingGuard(
+          input.events,
+          encodeSubagent(input.expected).pipe(
+            Effect.flatMap((expectedJson) =>
+              writeIfPayloadUnchanged(
+                sql<{ readonly payload_json: string }>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_subagents
                 WHERE subagent_id = ${input.expected.id}
                 LIMIT 1
               `,
-              expectedJson,
-              input.events,
+                expectedJson,
+                input.events,
+              ),
             ),
           ),
+        ).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       commitCommand: (input) =>
-        commitCommandEffect(input).pipe(
+        withWriteBindingGuard(input.events, commitCommandEffect(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1510,17 +1552,21 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfTurnItemUnchanged: (input) =>
-        encodeTurnItem(input.expected).pipe(
-          Effect.flatMap((expectedJson) =>
-            writeIfPayloadUnchanged(
-              sql<{ readonly payload_json: string }>`
+        withWriteBindingGuard(
+          input.events,
+          encodeTurnItem(input.expected).pipe(
+            Effect.flatMap((expectedJson) =>
+              writeIfPayloadUnchanged(
+                sql<{ readonly payload_json: string }>`
               SELECT payload_json FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${input.expected.threadId} AND turn_item_id = ${input.expected.id} LIMIT 1
             `,
-              expectedJson,
-              input.events,
+                expectedJson,
+                input.events,
+              ),
             ),
           ),
+        ).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),

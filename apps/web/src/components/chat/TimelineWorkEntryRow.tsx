@@ -41,6 +41,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { findRevealRef } from "./markdownFindContext";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -706,6 +707,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              className="leading-6"
             />
           ) : null}
           {createdThread ? (
@@ -792,8 +794,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         </WorkLogDetails>
       ) : null}
-      {expanded && workEntry.questionAnswer ? (
-        <QuestionAnswerHistory answer={workEntry.questionAnswer} questions={questions} />
+      {(expanded || ctx.findActive) && workEntry.questionAnswer ? (
+        <QuestionAnswerHistory
+          answer={workEntry.questionAnswer}
+          questions={questions}
+          hidden={!expanded}
+          revealRef={findRevealRef(() => {
+            if (!expanded) toggleExpanded();
+          })}
+        />
       ) : null}
       {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
       {expanded &&
@@ -839,9 +848,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 function QuestionAnswerHistory({
   answer,
   questions,
+  hidden,
+  revealRef,
 }: {
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
+  hidden: boolean;
+  revealRef: ReturnType<typeof findRevealRef>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { t } = useTranslation();
@@ -853,7 +866,14 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+    // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
+    <div
+      ref={revealRef}
+      hidden={hidden}
+      className="ms-7.5 mt-2 space-y-2"
+      onClick={stopRowToggle}
+      data-thread-find-text="true"
+    >
       {entries.map((entry) => {
         return (
           <div key={entry.id} className="space-y-1">

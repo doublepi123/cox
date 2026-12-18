@@ -235,6 +235,16 @@ describe("OMP extension source", () => {
     expect(OMP_EXTENSION_SOURCE).toContain("await settleToolUpdates()");
   });
 
+  it("guides per-tool, grouped mcp-cox and xd:// commands from the system prompt", () => {
+    expect(OMP_EXTENSION_SOURCE).toContain("Follow the command form the system prompt lists");
+    expect(OMP_EXTENSION_SOURCE).toContain("run mcp__cox__<name> --help in bash");
+    expect(OMP_EXTENSION_SOURCE).toContain("mcp-cox --help");
+    expect(OMP_EXTENSION_SOURCE).toContain("mcp-cox <group> <command>");
+    expect(OMP_EXTENSION_SOURCE).toContain("configurable MCP namespace threshold");
+    expect(OMP_EXTENSION_SOURCE).toContain("more than 12 discoverable Cox tools");
+    expect(OMP_EXTENSION_SOURCE).not.toContain("more than 12 Cox tools");
+  });
+
   it("joins omp system prompt segments into the Pi string contract", () => {
     expect(OMP_EXTENSION_SOURCE).toContain('systemPrompt.join("\\n\\n")');
   });

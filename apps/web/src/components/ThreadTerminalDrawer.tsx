@@ -634,10 +634,13 @@ function TerminalSessionViewport({
       readEnvironmentScope(environmentId, AuthFilesystemReadScope)
     );
   });
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const availableEditors = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.availableEditors,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
     worktreePath ?? cwd,
   );
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));

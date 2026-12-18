@@ -23,7 +23,7 @@ import {
   type RunId,
   type RuntimeMode,
   type ScheduledTaskId,
-  type TaskFolderError,
+  TaskFolderError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -80,6 +80,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+      readonly discoveredOptional?: boolean | undefined;
     };
 
 export interface ThreadLaunchInitialMessage {
@@ -698,6 +699,7 @@ const make = Effect.gen(function* () {
             projectId: input.projectId,
             repositories: input.workspaceStrategy.repositories,
             uncapped: input.initialMessage?.scheduledTaskId !== undefined,
+            discoveredOptional: input.workspaceStrategy.discoveredOptional,
           })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         let startRef = input.workspaceStrategy.baseRef;
@@ -981,8 +983,21 @@ const make = Effect.gen(function* () {
                       forget: true,
                       projectCommands: projectCommandsNow,
                       deleteBranch: removedBranch,
+                      authorizedWorktreeBindings: [{ threadId, worktreePath: removedPath }],
                     })
-                    .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+                    .pipe(
+                      Effect.flatMap(({ kept }) =>
+                        kept.length === 0
+                          ? Effect.void
+                          : Effect.fail(
+                              new TaskFolderError({
+                                operation: "remove",
+                                detail: `Kept ${kept.map((entry) => entry.path).join(", ")}.`,
+                              }),
+                            ),
+                      ),
+                      Effect.mapError(mapError(input, "provision-worktree", threadId)),
+                    );
             yield* Effect.gen(function* () {
               if (yield* worktreeIsShared(removedTaskFolder ?? removedPath, threadId)) return;
               yield* remove;

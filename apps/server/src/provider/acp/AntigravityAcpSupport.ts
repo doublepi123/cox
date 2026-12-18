@@ -92,6 +92,17 @@ export function antigravitySessionMeta(version: string | undefined, gateway: boo
   };
 }
 
+// agy 1.5.29 dropped `oauth-business`; its Google sign-in now offers Gemini Enterprise itself.
+export const antigravityAuthMethodId = (
+  authMethod: AntigravityRuntimeAuthMethod,
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) =>
+  authMethod === "oauth-business" &&
+  initializeResult.authMethods !== undefined &&
+  !initializeResult.authMethods.some((method) => method.id === authMethod)
+    ? "oauth-personal"
+    : authMethod;
+
 export function antigravityServesCox(version: string): boolean {
   const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
   if (match === null) return true;
@@ -139,7 +150,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...withoutProfileMcp(input),
-      authMethodId: input.authMethod ?? "oauth-personal",
+      authMethodId: (initializeResult) =>
+        antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: input.authMethod !== "gateway",
       sessionMeta: (result) =>
         antigravitySessionMeta(result.agentInfo?.version, input.authMethod === "gateway"),

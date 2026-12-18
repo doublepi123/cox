@@ -14,6 +14,10 @@ import {
   useEnvironmentPresentation,
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -56,6 +60,16 @@ export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
 }
 
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+/** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
+export function useProviderUpdateCandidates() {
+  return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
+}
+
 /** One environment's provider statuses now, for handlers that should not re-render on pushes. */
 export function readEnvironmentProviders(environmentId: EnvironmentId) {
   return appAtomRegistry
@@ -95,6 +109,10 @@ export function usePrimaryEnvironment(): EnvironmentPresentation | null {
 export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): string | null {
   const prepared = usePreparedConnection(environmentId);
   return Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+}
+
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
 }
 
 export function useEnvironmentIdentities() {

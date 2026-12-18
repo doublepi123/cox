@@ -1574,6 +1574,10 @@ const make = Effect.gen(function* () {
             force: false,
             forget: deleted,
             projectCommands: "permitted",
+            authorizedWorktreeBindings: group.map((member) => ({
+              threadId: member.id,
+              worktreePath,
+            })),
             inspect: Effect.fnUntraced(
               function* (checkout, phase) {
                 const nested = new Set(

@@ -104,6 +104,36 @@ describe("observeSelectionActions", () => {
     expect(onDismiss).toHaveBeenCalledTimes(3);
   });
 
+  it("reports where a single mouse drag released", () => {
+    using stack = new DisposableStack();
+    const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
+      e.remove(),
+    );
+    stack.use(fakeTimers());
+    const onSelection = vi.fn();
+    const actions = observeSelectionActions({
+      element,
+      onSelection,
+      onDismiss: () => {},
+    });
+    stack.defer(() => actions.dispose());
+
+    element.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, button: 0 }),
+    );
+    element.dispatchEvent(
+      new MouseEvent("mouseup", {
+        bubbles: true,
+        button: 0,
+        detail: 1,
+        clientX: 40,
+        clientY: 12,
+      }),
+    );
+    vi.advanceTimersByTime(20);
+    expect(onSelection.mock.calls).toEqual([[{ touch: false, release: { x: 40, y: 12 } }]]);
+  });
+
   it("shows a touch selection once its handles settle", () => {
     using stack = new DisposableStack();
     const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
@@ -157,5 +187,18 @@ describe("resolveSelectionToolbarPosition", () => {
     { touch: true, selection: { top: 200, bottom: 550 }, y: 142 },
   ])("places touch=$touch at $y for $selection", ({ touch, selection, y }) => {
     expect(resolveSelectionToolbarPosition({ ...space, selection, touch })).toEqual({ x: 40, y });
+  });
+
+  it("puts the toolbar under the release point, or below it near the right edge", () => {
+    const selection = { top: 200, bottom: 260 };
+    expect(
+      resolveSelectionToolbarPosition({ ...space, selection, release: { x: 200, y: 300 } }),
+    ).toEqual({ x: 184, y: 286 });
+    expect(
+      resolveSelectionToolbarPosition({ ...space, selection, release: { x: 380, y: 300 } }),
+    ).toEqual({ x: 312, y: 306 });
+    expect(
+      resolveSelectionToolbarPosition({ ...space, selection, release: { x: 380, y: 10 } }),
+    ).toEqual({ x: 312, y: 16 });
   });
 });

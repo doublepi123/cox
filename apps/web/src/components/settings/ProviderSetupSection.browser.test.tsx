@@ -494,6 +494,25 @@ function omoSection(patch: Partial<ServerProvider> = {}, readOnly = false) {
   );
 }
 
+function ompSection(patch: Partial<ServerProvider> = {}, readOnly = false) {
+  return (
+    <PiSetupSection
+      environmentId={environmentId}
+      instanceId={instanceId}
+      provider={{
+        ...provider,
+        driver: ProviderDriverKind.make("omp"),
+        setup: { canInstall: true, canAuthenticate: false },
+        ...patch,
+      }}
+      enabled
+      readOnly={readOnly}
+      onEnable={vi.fn()}
+      runtime="omp"
+    />
+  );
+}
+
 describe("OMO setup", () => {
   it("installs OMO for the selected instance without requiring an existing runtime", async () => {
     resetSetup();
@@ -640,6 +659,39 @@ describe("Pi setup", () => {
     await expect
       .element(screen.getByRole("button", { name: "Install Pi", exact: true }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("OMP setup", () => {
+  it("prompts a managed 19.8.1 install to update when 19.8.2 is latest", async () => {
+    resetSetup();
+    setup.installation = {
+      ...setup.installation!,
+      driver: ProviderDriverKind.make("omp"),
+      installedVersion: "19.8.1",
+      source: "managed",
+      phase: "succeeded",
+    };
+    await using screen = await render(
+      ompSection({
+        installed: true,
+        version: "19.8.1",
+        versionAdvisory: {
+          status: "behind_latest",
+          currentVersion: "19.8.1",
+          latestVersion: "19.8.2",
+          updateCommand: null,
+          canUpdate: false,
+          checkedAt: "2026-12-18T00:00:00.000Z",
+          message: null,
+        },
+      }),
+    );
+    expect(screen.container.textContent).toContain("Oh My Pi 19.8.1 is installed.");
+    const update = screen.getByRole("button", { name: "Update Oh My Pi", exact: true });
+    await expect.element(update).toBeInTheDocument();
+    await update.click();
+    expect(setup.startInstall).toHaveBeenCalledWith({ environmentId, input: { instanceId } });
   });
 });
 

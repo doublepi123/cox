@@ -644,6 +644,29 @@ it.effect("marks the default branch of a primary remote that is not named origin
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("distinguishes actual branches named like Git's porcelain markers", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const branch = () =>
+      driver
+        .statusDetailsLocal(cwd, { includeDivergence: false, includeNumstat: false })
+        .pipe(Effect.map((status) => status.branch));
+
+    assert.equal(yield* branch(), initialBranch);
+    for (const name of ["(detached)", "(unknown)"]) {
+      yield* git(cwd, ["switch", "-c", name]);
+      assert.equal(yield* branch(), name);
+    }
+    yield* git(cwd, ["switch", "--detach"]);
+    assert.equal(yield* branch(), null);
+    // This is the HEAD Git writes before a clone has checked out a branch.
+    yield* writeTextFile(cwd, ".git/HEAD", "ref: refs/heads/.invalid\n");
+    assert.equal(yield* branch(), null);
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"] as const)(
   "refuses worktrees from folders the repository does not track, checked from %s",
   (location) =>
@@ -2356,6 +2379,22 @@ it.effect("finds a Greek branch when the uppercase query prefix ends in sigma", 
         ["feature/ΟΣΑ"],
       );
     }
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("matches an ASCII query against accented and differently cased branches", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    yield* git(cwd, ["branch", "feature/café"]);
+    yield* git(cwd, ["branch", "other"]);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "FEATURE/CAFE" });
+    assert.sameMembers(
+      list.refs.map((ref) => ref.name),
+      ["Feature/Cafe-menu", "feature/café"],
+    );
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 

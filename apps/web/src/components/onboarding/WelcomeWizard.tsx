@@ -26,7 +26,9 @@ import {
   providerInstanceConfigEnabledFlag,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -53,10 +55,14 @@ import {
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
 import { readProjects, waitForProject } from "../../state/entities";
-import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
+import {
+  useEnvironmentIdentities,
+  useEnvironments,
+  usePrimaryEnvironment,
+} from "../../state/environments";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
-import { serverEnvironment } from "../../state/server";
+import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -253,7 +259,7 @@ function AgentsStep({
   readonly onContinue: () => void;
 }) {
   const { t } = useTranslation();
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   return (
     <StepShell
       title={t("Connect your agents")}
@@ -283,6 +289,24 @@ function AgentsStep({
   );
 }
 
+const welcomeServerConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ServerConfig | null => {
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    if (config === null) return null;
+    const previous = Option.getOrNull(get.self<ServerConfig | null>());
+    if (
+      previous !== null &&
+      previous.cwd === config.cwd &&
+      previous.environment === config.environment &&
+      previous.keybindings === config.keybindings &&
+      previous.settings === config.settings
+    ) {
+      return previous;
+    }
+    return config;
+  }).pipe(Atom.withLabel(`web-welcome-server-config:${environmentId}`)),
+);
+
 function ConnectedAgentsStep({
   environmentId,
   machineLabel,
@@ -291,11 +315,11 @@ function ConnectedAgentsStep({
   readonly machineLabel: string;
 }) {
   const { t: translateUi } = useTranslation();
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const serverConfig = useAtomValue(welcomeServerConfigAtom(environmentId));
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
   const [addingAccount, setAddingAccount] = useState(false);
   const [createdAccount, setCreatedAccount] = useState<{

@@ -140,6 +140,7 @@ const TranscriptRecord = Schema.Struct({
       type: Schema.optional(Schema.String),
       prompt: TranscriptMessage.fields.content,
       commandMode: Schema.optional(Schema.String),
+      isMeta: Schema.optional(Schema.Boolean),
     }),
   ),
   payload: Schema.optional(
@@ -372,7 +373,13 @@ function claudeVisibleText(record: DecodedTranscriptRecord) {
 }
 
 function isHiddenClaudeRecord(record: DecodedTranscriptRecord): boolean {
-  return record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true;
+  return (
+    record.isSidechain === true ||
+    record.isMeta === true ||
+    record.isCompactSummary === true ||
+    // Claude flags a message another agent sent mid-turn on the attachment, not the record.
+    record.attachment?.isMeta === true
+  );
 }
 
 // Claude repeats session fields on records that need not be retained.
@@ -540,7 +547,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
         : piRequestText(text)
   ).replace(WAKE_ENVELOPE, "$1");
-  const line = request.trim().split("\n")[0] ?? "";
+  const line = request.trim().split("\n", 1)[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
   const boundary = graphemeSegmenter().segment(line).containing(100)?.index ?? 100;
   return line.slice(0, boundary).trim() || undefined;

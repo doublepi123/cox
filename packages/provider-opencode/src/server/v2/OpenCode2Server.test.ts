@@ -160,6 +160,57 @@ describe("OpenCode2Server passwords", () => {
   });
 });
 
+describe("OpenCode2Server background compaction config", () => {
+  const password = Redacted.make("t3-generated");
+
+  it("keeps an existing inline config when background compaction is not disabled", () => {
+    const config = '{"model":"opencode/big-pickle"}';
+    const environment = OpenCode2Server.serverEnvironment(
+      { PATH: "/bin", OPENCODE_CONFIG_CONTENT: config },
+      password,
+      false,
+    );
+    assert.strictEqual(environment.OPENCODE_CONFIG_CONTENT, config);
+  });
+
+  it("adds compaction.background=false when compaction is optional or omitted", () => {
+    for (const [config, expected] of [
+      [
+        '{"model":"opencode/big-pickle"}',
+        { model: "opencode/big-pickle", compaction: { background: false } },
+      ],
+      [
+        '{ /* local */ "compaction": {"buffer": 8000,}, "model": "opencode/big-pickle", }',
+        { compaction: { buffer: 8000, background: false }, model: "opencode/big-pickle" },
+      ],
+      ['{"compaction":{"auto":true}}', { compaction: { auto: true, background: false } }],
+    ] as const) {
+      const environment = OpenCode2Server.serverEnvironment(
+        { PATH: "/bin", OPENCODE_CONFIG_CONTENT: config },
+        password,
+        true,
+      );
+      assert.deepStrictEqual(JSON.parse(environment.OPENCODE_CONFIG_CONTENT ?? "null"), expected);
+    }
+  });
+
+  it("leaves unreadable or non-object compaction config alone", () => {
+    for (const config of [
+      "{",
+      '{"compaction":"manual"}',
+      '{"compaction":[]}',
+      '{"compaction":null}',
+    ]) {
+      const environment = OpenCode2Server.serverEnvironment(
+        { PATH: "/bin", OPENCODE_CONFIG_CONTENT: config },
+        password,
+        true,
+      );
+      assert.strictEqual(environment.OPENCODE_CONFIG_CONTENT, config);
+    }
+  });
+});
+
 const FAKE_SERVER = `import { createServer } from "node:http";
 const expected = "Basic " + Buffer.from("opencode:" + process.env.OPENCODE_PASSWORD).toString("base64");
 const server = createServer((request, response) => {

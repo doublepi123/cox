@@ -28,7 +28,7 @@ export function DiffFilePathCopyButton({ filePath }: { filePath: string }) {
           ref={ref}
           size="icon-micro"
           variant="ghost-muted"
-          aria-label="Copy file path"
+          aria-label={isCopied ? t("Copied") : t("Copy file path")}
           onClick={() => copyToClipboard(filePath, undefined)}
         />
       }

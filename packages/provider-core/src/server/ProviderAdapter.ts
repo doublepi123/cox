@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
+
 import type {
   OrchestrationV2HistoricalMessage,
   OrchestrationV2OmoHistoryAction,
@@ -42,6 +45,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -73,8 +77,36 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /**
+   * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
+   * login Settings chose for its repository. Secret until the adapter hands them to a process.
+   */
+  environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
+
+/** The policy's workspace variables as plain values, for a process's environment. */
+export function runtimePolicyEnvironment(
+  policy: Pick<ProviderAdapterV2RuntimePolicy, "environment"> | null | undefined,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(policy?.environment ?? {}).map(([name, value]) => [name, Redacted.value(value)]),
+  );
+}
+
+/** Tells processes started with different workspace variables apart, without holding a secret. */
+export function runtimePolicyEnvironmentKey(
+  policy: Pick<ProviderAdapterV2RuntimePolicy, "environment"> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(policy?.environment ?? {})
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [
+        name,
+        NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
+      ]),
+  );
+}
 
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
@@ -836,6 +868,11 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterV2PreparedCompaction,
   ) => Effect.Effect<void>;
+  /**
+   * Compaction retains user input verbatim, so delegated results and other threads' messages
+   * arrive as references the agent reads with a tool.
+   */
+  readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (

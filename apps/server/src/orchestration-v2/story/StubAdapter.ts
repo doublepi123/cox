@@ -33,6 +33,7 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly prefersMessageReferences?: boolean;
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -175,6 +176,7 @@ export const make = (input: {
           lastError: null,
         },
         supportsRestartSteerReceipts: () => driver === "codex",
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         events: Stream.fromQueue(events),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {

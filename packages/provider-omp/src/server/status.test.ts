@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Result from "effect/Result";
-import { buildInitialOmpProviderSnapshot, parseOmpDiscoveredModels } from "./status.ts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+import {
+  buildInitialOmpProviderSnapshot,
+  enrichOmpSnapshot,
+  parseOmpDiscoveredModels,
+} from "./status.ts";
 import { OmpSettings } from "../settings.ts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -98,6 +107,60 @@ describe("buildInitialOmpProviderSnapshot", () => {
       enabled: true,
       installed: true,
       status: "warning",
+    });
+  });
+});
+
+describe("enrichOmpSnapshot", () => {
+  it("prompts an existing managed 19.8.1 install to update to 19.8.2", async () => {
+    const installPath = "/tmp/cox-tools/omp/omp/node_modules/.bin/omp";
+    const snapshot: ServerProvider = {
+      instanceId: ProviderInstanceId.make("omp"),
+      driver: ProviderDriverKind.make("omp"),
+      enabled: true,
+      installed: true,
+      version: "19.8.1",
+      installedVersion: "19.8.1",
+      status: "ready",
+      auth: { status: "authenticated", type: "omp" },
+      checkedAt: "2026-12-18T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+      setup: { canInstall: true, canAuthenticate: false },
+    };
+    const published: ServerProvider[] = [];
+    await Effect.runPromise(
+      enrichOmpSnapshot({
+        snapshot,
+        maintenanceCapabilities: makeManualOnlyProviderMaintenanceCapabilities({
+          provider: ProviderDriverKind.make("omp"),
+          packageName: "@oh-my-pi/pi-coding-agent",
+          installPath,
+        }),
+        publishSnapshot: (next) =>
+          Effect.sync(() => {
+            published.push(next);
+          }),
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ version: "19.8.2" })),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(published[0]?.versionAdvisory).toMatchObject({
+      status: "behind_latest",
+      currentVersion: "19.8.1",
+      latestVersion: "19.8.2",
+      canUpdate: false,
+      updateCommand: null,
+      message: `Version 19.8.2 is out. Cox runs ${installPath}; update it with the app or tool that installed it.`,
     });
   });
 });

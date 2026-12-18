@@ -1,8 +1,10 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { PreviewError } from "./previewFailure";
+import { PreviewError, previewFailure } from "./previewFailure";
 import {
   createLegacyTextEncodingDetector,
+  FILE_TEXT_SAMPLE_BYTES,
+  filePreviewEncoding,
   type LegacyTextEncoding,
 } from "@t3tools/shared/filePreview";
 import {
@@ -18,6 +20,7 @@ const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Float64Array[] = [new Float64Array(65536)];
 let entries = 1;
 let size = 0;
+let downloaded = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
@@ -34,7 +37,7 @@ function meta() {
     columns: Math.min(LARGE_TEXT_MAX_COLUMNS, columns),
     columnsTruncated: columns > LARGE_TEXT_MAX_COLUMNS,
     complete,
-    sizeBytes: size,
+    sizeBytes: downloaded,
   });
 }
 function at(index: number) {
@@ -62,7 +65,7 @@ async function read(start: number, end: number, as = encoding) {
   try {
     return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
   } catch {
-    throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
+    throw new PreviewError({ code: "text-not-utf8" });
   }
 }
 async function page(index: number) {
@@ -87,6 +90,127 @@ async function page(index: number) {
         .map((line) => [line]);
   reply({ type: "page", index, rows });
 }
+
+function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>) {
+  try {
+    return decoder.decode(bytes, { stream: bytes !== undefined });
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
+}
+
+async function* textChunks(
+  reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
+  limit: number,
+) {
+  const sample = new Uint8Array(FILE_TEXT_SAMPLE_BYTES);
+  let sampleLength = 0;
+  const addSample = (chunk: Uint8Array<ArrayBuffer>) => {
+    if (sampleLength >= FILE_TEXT_SAMPLE_BYTES) return;
+    const take = Math.min(chunk.length, FILE_TEXT_SAMPLE_BYTES - sampleLength);
+    sample.set(chunk.subarray(0, take), sampleLength);
+    sampleLength += take;
+  };
+  const sampleBytes = () => sample.subarray(0, sampleLength);
+  const pending: Uint8Array<ArrayBuffer>[] = [];
+  let detected: ReturnType<typeof filePreviewEncoding> | undefined;
+  let provisional = false;
+  while (detected === undefined) {
+    const next = await reader.read();
+    if (next.done) break;
+    pending.push(next.value);
+    addSample(next.value);
+    if (
+      sampleLength >= 2 &&
+      ((sample[0] === 0xff && sample[1] === 0xfe) || (sample[0] === 0xfe && sample[1] === 0xff))
+    ) {
+      detected = filePreviewEncoding(sampleBytes());
+      break;
+    }
+    if (sampleLength >= FILE_TEXT_SAMPLE_BYTES) {
+      detected = filePreviewEncoding(sampleBytes());
+      break;
+    }
+    if (sampleLength >= 2 && filePreviewEncoding(sampleBytes()) === "utf-8") {
+      detected = "utf-8";
+      provisional = true;
+      break;
+    }
+  }
+  if (detected === undefined) {
+    if (!pending.length) return;
+    detected = filePreviewEncoding(sampleBytes());
+  }
+  if (detected === "binary") throw new PreviewError({ code: "text-binary" });
+  const decoder =
+    detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true, ignoreBOM: true });
+  const encoder = new TextEncoder();
+  const encode = (chunk: Uint8Array<ArrayBuffer>) => {
+    downloaded += chunk.length;
+    if (downloaded > limit) throw new PreviewError({ code: "document-too-large" });
+    if (decoder) {
+      const text = decodeUtf16Chunk(decoder, chunk);
+      return text ? encoder.encode(text) : undefined;
+    }
+    return chunk.length ? chunk : undefined;
+  };
+  for (const chunk of pending) {
+    const out = encode(chunk);
+    if (out) yield out;
+  }
+  pending.length = 0;
+  if (!provisional) {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      const out = encode(next.value);
+      if (out) yield out;
+    }
+    if (decoder) decodeUtf16Chunk(decoder);
+    return;
+  }
+  let held: Uint8Array<ArrayBuffer>[] = [];
+  while (true) {
+    const next = await reader.read();
+    if (next.done) {
+      if (filePreviewEncoding(sampleBytes()) === "binary")
+        throw new PreviewError({ code: "text-binary" });
+      for (const chunk of held) {
+        const out = encode(chunk);
+        if (out) yield out;
+      }
+      return;
+    }
+    addSample(next.value);
+    if (sampleBytes().includes(0)) throw new PreviewError({ code: "text-binary" });
+    const sampled = filePreviewEncoding(sampleBytes());
+    if (held.length > 0 || sampled !== "utf-8") {
+      held.push(next.value);
+      if (sampleLength < FILE_TEXT_SAMPLE_BYTES) continue;
+      if (sampled === "binary") throw new PreviewError({ code: "text-binary" });
+      for (const chunk of held) {
+        const out = encode(chunk);
+        if (out) yield out;
+      }
+      held = [];
+      break;
+    }
+    if (sampleLength >= FILE_TEXT_SAMPLE_BYTES) {
+      const out = encode(next.value);
+      if (out) yield out;
+      break;
+    }
+    const out = encode(next.value);
+    if (out) yield out;
+  }
+  while (true) {
+    const next = await reader.read();
+    if (next.done) break;
+    const out = encode(next.value);
+    if (out) yield out;
+  }
+}
+
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
   const limit = input.allowLargeFile ? Infinity : LARGE_TEXT_MAX_BYTES;
@@ -113,6 +237,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
+  const stream = textChunks(reader, limit);
   let state = 0;
   let fieldStart = true;
   let cr = false;
@@ -148,7 +273,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
-        const next = await reader.read();
+        const next = await stream.next();
         if (next.done) {
           detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
@@ -162,11 +287,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     }
     const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const next = prefix ? { value: prefix, done: false as const } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await stream.next();
       prefix = undefined;
       if (next.done) break;
       const value = next.value;
-      if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
@@ -194,9 +318,9 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
           bom = bomBytes.length;
           fieldStart = false;
         }
-        if (byte === 0) throw new Error("This file contains binary data.");
+        if (byte === 0) throw new PreviewError({ code: "text-binary" });
         if (pos - at(entries - 1) > MAX_RECORD_BYTES)
-          throw new Error("A line or record exceeds the 1 MB preview limit.");
+          throw new PreviewError({ code: "text-line-too-long" });
         if (cr) {
           cr = false;
           if (byte === 10) {
@@ -232,7 +356,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             set(0, pos + 1);
           } else {
             if (entries > LARGE_TEXT_MAX_ROWS)
-              throw new Error("Text previews support up to 5 million rows.");
+              throw new PreviewError({ code: "text-too-many-rows" });
             set(entries++, pos + 1);
             columns = Math.max(columns, rowColumns);
           }
@@ -249,13 +373,12 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkEncoding();
-    if (total !== undefined && size !== total)
+    if (total !== undefined && downloaded !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)
-        throw new Error("A line or record exceeds the 1 MB preview limit.");
-      if (entries > LARGE_TEXT_MAX_ROWS)
-        throw new Error("Text previews support up to 5 million rows.");
+        throw new PreviewError({ code: "text-line-too-long" });
+      if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
       set(entries++, size);
       columns = Math.max(columns, rowColumns);
     }
@@ -275,12 +398,12 @@ self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
         ? page(input.index)
         : complete
           ? read(0, size).then((text) => reply({ type: "copy", text }))
-          : Promise.reject(new Error("Wait for the file to finish loading before copying."))
+          : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
   ).catch((cause: unknown) =>
     reply({
       type: "error",
       operation: input.type,
-      message: cause instanceof Error ? cause.message : "Could not read this file.",
+      ...previewFailure(cause, "read-failed"),
     }),
   );
 });

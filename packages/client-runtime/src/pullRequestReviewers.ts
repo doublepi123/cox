@@ -2,14 +2,14 @@ import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 export function mergeReviewerCandidates(
   loaded: ReadonlyArray<PullRequestReviewerCandidate>,
   searched: ReadonlyArray<PullRequestReviewerCandidate>,
   query: string,
 ): ReadonlyArray<PullRequestReviewerCandidate> {
-  const needle = foldSearchText(query.trim());
+  const needle = foldPullRequestCompletionSearch(query.trim());
   const key = (candidate: PullRequestReviewerCandidate) => `${candidate.kind}:${candidate.id}`;
   const known = new Set(loaded.map(key));
   const hostMatches = new Set(searched.map(key));
@@ -18,8 +18,8 @@ export function mergeReviewerCandidates(
       (candidate) =>
         hostMatches.has(key(candidate)) ||
         needle.length === 0 ||
-        foldSearchText(candidate.login).includes(needle) ||
-        foldSearchText(candidate.name ?? "").includes(needle),
+        foldPullRequestCompletionSearch(candidate.login).includes(needle) ||
+        foldPullRequestCompletionSearch(candidate.name ?? "").includes(needle),
     ),
     ...searched.filter((candidate) => !known.has(key(candidate))),
   ];

@@ -2052,6 +2052,7 @@ describe("UsageService", () => {
         ["~/ignored-pi", NodePath.join(home, "absolute-sessions"), "absolute-sessions", undefined],
         ["~/ignored-pi", NodePath.join(home, "spaced-sessions "), "spaced-sessions ", undefined],
         ["~/ignored-pi", undefined, "launch-sessions", "--session-dir ~/launch-sessions"],
+        ["~/ignored-pi", undefined, "launch-profile/sessions", "--agent-dir ~/launch-profile"],
         [
           "~/ignored-pi",
           undefined,
@@ -2138,6 +2139,573 @@ describe("UsageService", () => {
           Effect.provideService(HostProcess.HomeDirectory, home),
         );
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps Pi usage isolated to each instance home and allowed access", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const homeA = NodePath.join(home, "home-a");
+      const homeB = NodePath.join(home, "home-b");
+      const writePiUsage = async (file: string, id: string, output: number) => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(
+          file,
+          [
+            { type: "session", version: 3, id, timestamp: "2026-08-01T09:00:00Z", cwd: home },
+            {
+              type: "message",
+              id: `${id}-msg`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(home, "agent"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(home, "agent", "settings.json"),
+          JSON.stringify({ sessionDir: "~/from-settings-a" }),
+        );
+        await writePiUsage(
+          NodePath.join(home, "from-settings-a", "host-leak.jsonl"),
+          "host-leak",
+          33,
+        );
+        await writePiUsage(
+          NodePath.join(home, ".pi", "agent", "sessions", "host-default.jsonl"),
+          "host-default",
+          44,
+        );
+        await NodeFSP.mkdir(NodePath.join(homeA, "agent"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(homeA, "agent", "settings.json"),
+          JSON.stringify({ sessionDir: "~/from-settings-a" }),
+        );
+        await writePiUsage(
+          NodePath.join(homeA, "from-settings-a", "instance-a.jsonl"),
+          "instance-a",
+          11,
+        );
+        await writePiUsage(
+          NodePath.join(homeA, ".pi", "agent", "sessions", "instance-a-default.jsonl"),
+          "instance-a-default",
+          55,
+        );
+        await writePiUsage(
+          NodePath.join(homeB, ".pi", "agent", "sessions", "instance-b.jsonl"),
+          "instance-b",
+          22,
+        );
+      });
+      const isolatedSettings = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("pi-a")]: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            usageAccess: "allowed" as const,
+            config: { agentDir: "~/agent" },
+            environment: [{ name: "HOME", value: homeA, sensitive: false }],
+          },
+          [ProviderInstanceId.make("pi-b")]: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            usageAccess: "denied" as const,
+            config: {},
+            environment: [{ name: "HOME", value: homeB, sensitive: false }],
+          },
+        },
+      };
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-home-isolation",
+            home,
+            settings: isolatedSettings,
+            environment: { PI_CODING_AGENT_DIR: undefined },
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
+      assert.strictEqual(
+        pi.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+        11,
+      );
+      assert.deepEqual(
+        pi.map((bucket) => bucket.sourcePath),
+        [NodePath.join(homeA, "from-settings-a")],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps an allowed invalid Pi instance and a denied default instance out of usage", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const homeA = NodePath.join(home, "home-a");
+      const homeB = NodePath.join(home, "home-b");
+      const writePiUsage = async (file: string, id: string, output: number) => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(
+          file,
+          [
+            { type: "session", version: 3, id, timestamp: "2026-08-01T09:00:00Z", cwd: home },
+            {
+              type: "message",
+              id: `${id}-msg`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await writePiUsage(
+          NodePath.join(homeA, ".pi", "agent", "sessions", "invalid-default.jsonl"),
+          "invalid-default",
+          44,
+        );
+        await writePiUsage(
+          NodePath.join(homeB, ".pi", "agent", "sessions", "denied-default.jsonl"),
+          "denied-default",
+          22,
+        );
+        await writePiUsage(
+          NodePath.join(home, "pi", "sessions", "host-env-default.jsonl"),
+          "host-env-default",
+          88,
+        );
+        await writePiUsage(
+          NodePath.join(home, ".pi", "agent", "sessions", "host-default.jsonl"),
+          "host-default",
+          33,
+        );
+      });
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-invalid-instance",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("pi")]: {
+                  driver: ProviderDriverKind.make("pi"),
+                  enabled: true,
+                  usageAccess: "allowed" as const,
+                  config: { launchArgs: "--agent-dir=" },
+                  environment: [{ name: "HOME", value: homeA, sensitive: false }],
+                },
+                [ProviderInstanceId.make("pi-denied")]: {
+                  driver: ProviderDriverKind.make("pi"),
+                  enabled: true,
+                  usageAccess: "denied" as const,
+                  environment: [{ name: "HOME", value: homeB, sensitive: false }],
+                },
+              },
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
+      assert.strictEqual(
+        pi.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+        0,
+      );
+      assert.deepEqual(
+        summary.sources
+          .filter((source) => source.fingerprint.provider === "pi")
+          .map((source) => source.fingerprint.resolvedHomePath),
+        [],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps the actual Pi launch root when only config.sessionDir history is configured", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const historyDir = NodePath.join(home, "pi-history");
+      const actualDir = NodePath.join(home, "pi", "sessions");
+      const writePiUsage = async (file: string, id: string, output: number) => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(
+          file,
+          [
+            { type: "session", version: 3, id, timestamp: "2026-08-01T09:00:00Z", cwd: home },
+            {
+              type: "message",
+              id: `${id}-msg`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await writePiUsage(NodePath.join(actualDir, "default.jsonl"), "actual", 5);
+        await writePiUsage(NodePath.join(historyDir, "history.jsonl"), "history", 7);
+      });
+      const defaultBase = withDefaultInstances(settings, "pi");
+      const base = grantUsageAccess(defaultBase) ?? defaultBase;
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-session-history-only",
+            home,
+            settings: {
+              ...base,
+              providerInstances: {
+                ...base.providerInstances,
+                [ProviderInstanceId.make("pi")]: {
+                  driver: ProviderDriverKind.make("pi"),
+                  enabled: true,
+                  usageAccess: "allowed" as const,
+                  config: { sessionDir: historyDir },
+                },
+              },
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
+      assert.strictEqual(
+        pi.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+        12,
+      );
+      assert.deepEqual(
+        pi.map((bucket) => bucket.sourcePath).sort(),
+        [actualDir, historyDir].sort(),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not reuse a persisted Pi summary between normal default and invalid launch configuration",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const file = NodePath.join(home, "pi", "sessions", "default.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+          await NodeFSP.writeFile(
+            file,
+            [
+              {
+                type: "session",
+                version: 3,
+                id: "normal-default",
+                timestamp: "2026-08-01T09:00:00Z",
+              },
+              {
+                type: "message",
+                id: "normal-default-msg",
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "anthropic",
+                  model: "claude-fable-5",
+                  usage: { input: 1, output: 31 },
+                },
+              },
+            ]
+              .map((entry) => encodeUnknownJsonString(entry))
+              .join("\n") + "\n",
+          );
+        });
+        const defaultBase = withDefaultInstances(settings, "pi");
+        const base = grantUsageAccess(defaultBase) ?? defaultBase;
+        const withLaunch = (launchArgs: string | undefined) => ({
+          ...base,
+          providerInstances: {
+            ...base.providerInstances,
+            [ProviderInstanceId.make("pi")]: {
+              driver: ProviderDriverKind.make("pi"),
+              enabled: true,
+              usageAccess: "allowed" as const,
+              ...(launchArgs === undefined ? {} : { config: { launchArgs } }),
+            },
+          },
+        });
+        const serviceLayer = layerService({
+          prefix: "usage-pi-invalid-launch-cache",
+          home,
+          settings: withLaunch(undefined),
+        });
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const first = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* first.readSummary(WINDOW)), 31);
+          yield* first.awaitPersisted;
+          yield* settingsService.updateSettings({
+            providerInstances: withLaunch("--agent-dir=").providerInstances,
+          });
+          const restarted = yield* UsageService.make;
+          const fast = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+          assert.notStrictEqual(totalOutputTokens(fast), 31);
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 0);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(serviceLayer),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps legitimate default Pi history for an allowed default instance", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const file = NodePath.join(home, "pi", "sessions", "default.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(
+          file,
+          [
+            { type: "session", version: 3, id: "default-pi", timestamp: "2026-08-01T09:00:00Z" },
+            {
+              type: "message",
+              id: "default-msg",
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output: 33 },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      });
+      const base = withDefaultInstances(settings, "pi");
+      const defaultSettings = {
+        ...base,
+        providerInstances: {
+          ...base.providerInstances,
+          [ProviderInstanceId.make("pi")]: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            usageAccess: "allowed" as const,
+          },
+        },
+      };
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-default-home",
+            home,
+            settings: defaultSettings,
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
+      assert.strictEqual(
+        pi.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+        33,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps a custom launch profile inside its instance home without scanning defaults", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const homeA = NodePath.join(home, "home-a");
+      const profile = NodePath.join(homeA, "profile");
+      const profileHistory = NodePath.join(homeA, "profile-history");
+      const writePiUsage = async (file: string, id: string, output: number) => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(
+          file,
+          [
+            { type: "session", version: 3, id, timestamp: "2026-08-01T09:00:00Z", cwd: home },
+            {
+              type: "message",
+              id: `${id}-msg`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(profile, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(profile, "settings.json"),
+          JSON.stringify({ sessionDir: "~/profile-history" }),
+        );
+        await writePiUsage(NodePath.join(profileHistory, "profile.jsonl"), "profile", 7);
+        await writePiUsage(
+          NodePath.join(homeA, ".pi", "agent", "sessions", "instance-default.jsonl"),
+          "instance-default",
+          55,
+        );
+        await writePiUsage(
+          NodePath.join(home, ".pi", "agent", "sessions", "host-default.jsonl"),
+          "host-default",
+          44,
+        );
+        await writePiUsage(
+          NodePath.join(home, "pi", "sessions", "host-env-default.jsonl"),
+          "host-env-default",
+          88,
+        );
+      });
+      const base = withDefaultInstances(settings, "pi");
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-launch-profile-home",
+            home,
+            settings: {
+              ...base,
+              providerInstances: {
+                ...base.providerInstances,
+                [ProviderInstanceId.make("pi")]: {
+                  driver: ProviderDriverKind.make("pi"),
+                  enabled: true,
+                  usageAccess: "allowed" as const,
+                  config: { launchArgs: "--agent-dir ~/profile" },
+                  environment: [{ name: "HOME", value: homeA, sensitive: false }],
+                },
+              },
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
+      assert.strictEqual(
+        pi.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+        7,
+      );
+      assert.deepEqual(
+        pi.map((bucket) => bucket.sourcePath),
+        [profileHistory],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not reuse a persisted Pi summary after switching configuration profiles", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const writePiUsage = async (profile: string, id: string, output: number) => {
+        const directory = NodePath.join(home, profile, "sessions");
+        await NodeFSP.mkdir(directory, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(directory, `${id}.jsonl`),
+          [
+            { type: "session", version: 3, id, timestamp: "2026-08-01T09:00:00Z", cwd: home },
+            {
+              type: "message",
+              id: `${id}-msg`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "anthropic",
+                model: "claude-fable-5",
+                usage: { input: 1, output },
+              },
+            },
+          ]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await writePiUsage("pi-a", "pi-a-session", 5);
+        await writePiUsage("pi-b", "pi-b-session", 9);
+      });
+      const defaultBase = withDefaultInstances(settings, "pi");
+      const base = grantUsageAccess(defaultBase) ?? defaultBase;
+      const withProfile = (agentDir: string) => ({
+        ...base,
+        providerInstances: {
+          ...base.providerInstances,
+          [ProviderInstanceId.make("pi")]: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            usageAccess: "allowed" as const,
+            config: { agentDir: `~/${agentDir}` },
+          },
+        },
+      });
+      const serviceLayer = layerService({
+        prefix: "usage-pi-profile-switch",
+        home,
+        settings: withProfile("pi-a"),
+      });
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const first = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* first.readSummary(WINDOW)), 5);
+        yield* first.awaitPersisted;
+        yield* settingsService.updateSettings({
+          providerInstances: withProfile("pi-b").providerInstances,
+        });
+        const restarted = yield* UsageService.make;
+        const fast = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+        assert.notStrictEqual(totalOutputTokens(fast), 5);
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 9);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(serviceLayer),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -4990,6 +5558,7 @@ describe("UsageService", () => {
         const cursorSecret = "cur_live_secret_account_key_1";
         const mcpSecret = "mcp-header-super-secret-value";
         const piSessionDir = NodePath.join(home, "pi-custom-sessions");
+        const piAgentDir = NodePath.join(home, "pi-agent-profile");
         const settingsWithSecrets = {
           ...settings,
           providerInstances: {
@@ -5009,7 +5578,9 @@ describe("UsageService", () => {
             [ProviderInstanceId.make("pi")]: {
               driver: ProviderDriverKind.make("pi"),
               enabled: true,
-              config: { launchArgs: `--session-dir ${piSessionDir} --no-mcp` },
+              config: {
+                launchArgs: `--session-dir ${piSessionDir} --agent-dir ${piAgentDir} --no-mcp`,
+              },
             },
             [ProviderInstanceId.make("cursor")]: {
               driver: ProviderDriverKind.make("cursor"),
@@ -5055,6 +5626,7 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
+          assert.include(persistedText, piAgentDir);
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

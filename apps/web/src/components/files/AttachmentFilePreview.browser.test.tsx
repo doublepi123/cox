@@ -3109,11 +3109,34 @@ describe("attachment HTML preview recovery", () => {
       />,
     );
     await toggleMode(screen, "Show HTML source");
-    await vi.waitFor(() => expect(alert(screen)?.textContent).toContain("not UTF-8"));
+    await vi.waitFor(() =>
+      expect(screen.container.textContent).toContain(
+        "This file is not UTF-8 text. Open it in another app to view its contents.",
+      ),
+    );
+    expect(screen.container.textContent).toContain("No preview for this file");
+    expect(screen.container.querySelector("iframe")).toBeNull();
 
     await toggleMode(screen, "Show rendered page");
     expect(alert(screen)).toBeNull();
     expect(screen.container.querySelector("iframe")?.title).toBe("document.html");
+  });
+
+  it("stays in HTML source mode when the file cannot be decoded", async () => {
+    const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name={file.name}
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await screen.getByRole("button", { name: "Show HTML source" }).click();
+    await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+    expect(screen.container.querySelector("iframe")).toBeNull();
+    await screen.getByRole("button", { name: "Show rendered page" }).click();
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
   });
 });
 
@@ -3291,15 +3314,68 @@ it.each(["draft", "thread"] as const)(
         }}
       />,
     );
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(
-        "This file contains binary data and cannot be shown as text.",
-      ),
-    );
+    await expect
+      .element(screen.getByText("No preview for this file", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("This file contains binary data.", { exact: true }))
+      .toBeVisible();
     expect(fetch).toHaveBeenCalled();
     expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
+
+it("previews an unfamiliar text attachment as text", async () => {
+  const file = new Blob(["plain unknown text\n"], { type: "application/octet-stream" });
+  await using screen = await render(
+    <AttachmentFilePreview name="NOTES" mimeType={file.type} sizeBytes={file.size} file={file} />,
+  );
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("plain unknown text"));
+  expect(screen.container.textContent).not.toContain("No preview for this file");
+  expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each(["draft", "thread"] as const)(
+  "previews an unknown-size %s workspace text file",
+  async (source) => {
+    refresh.mockResolvedValue("https://example.test/notes.txt");
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("workspace text\n")),
+    );
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="notes.txt"
+        mimeType="text/plain"
+        sizeBytes={0}
+        asset={{
+          environmentId: EnvironmentId.make("test"),
+          resource:
+            source === "draft"
+              ? { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/notes.txt" }
+              : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/notes.txt" },
+        }}
+      />,
+    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("workspace text"));
+    expect(fetch).toHaveBeenCalled();
+    expect(screen.container.textContent).not.toContain("This file is empty.");
+  },
+);
+
+it.each([
+  ["NOTICE.doc", "application/octet-stream"],
+  ["report.xls", "application/vnd.ms-excel"],
+] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
+  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  const file = new File([header], name, { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" }).query()).toBeNull();
+});
 
 it("lays a long right-to-left attachment name out right to left in the header", async () => {
   const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية مع ملاحظات الفريق.txt";
@@ -5005,14 +5081,9 @@ it.each([
   );
 });
 
-it.each([
-  ["firmware", "Save it to open in an app that supports this format."],
-  [".cache", "Save it to open in an app that supports this format."],
-  ["a.dir/firmware", "Save it to open in an app that supports this format."],
-  ["blob.foo", "Save it to open in an app that supports foo files."],
-] as const)(
+it.each(["firmware", ".cache", "a.dir/firmware", "blob.foo"] as const)(
   "describes unsupported binary attachment %s without misreading its name as an extension",
-  async (name, expected) => {
+  async (name) => {
     const file = new Blob([new Uint8Array([0, 1, 2, 3])], { type: "application/octet-stream" });
     await using screen = await render(
       <AttachmentFilePreview name={name} mimeType={file.type} sizeBytes={file.size} file={file} />,
@@ -5020,7 +5091,10 @@ it.each([
     await expect
       .element(screen.getByText("No preview for this file", { exact: true }))
       .toBeVisible();
-    await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText("This file contains binary data.", { exact: true }))
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Save it to open in an app");
   },
 );
 

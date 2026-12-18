@@ -49,4 +49,51 @@ describe("queued run delivery order", () => {
       "run:visible-second",
     ]);
   });
+
+  it("keeps manual queue order for queued messages when history holds automatic ones", () => {
+    const projection = {
+      messages: [
+        {
+          id: "message:delivered-wake",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        },
+        { id: "message:first" },
+        { id: "message:moved" },
+      ],
+      runs: [
+        {
+          id: "run:delivered-wake",
+          ordinal: 1,
+          requestedAt: "2026-01-01T09:00:00Z",
+          status: "completed",
+          userMessageId: "message:delivered-wake",
+        },
+        {
+          id: "run:first",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: "2026-01-01T10:00:00Z",
+          status: "queued",
+          userMessageId: "message:first",
+        },
+        {
+          id: "run:moved",
+          ordinal: 3,
+          queuePosition: 1,
+          requestedAt: "2026-01-01T10:01:00Z",
+          status: "queued",
+          userMessageId: "message:moved",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:moved",
+      "run:first",
+    ]);
+  });
 });

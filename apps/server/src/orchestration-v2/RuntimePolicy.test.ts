@@ -12,13 +12,17 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -83,9 +87,17 @@ const trackedWorkspace = {
   folders: [{ name: "api", path: "/tracked/api", isGitRepository: true }],
   extraRoots: ["/tracked/api"],
 };
-const layerWithWorkspace = <E>(workspace: Layer.Layer<WorkspaceFolders.WorkspaceFolders, E>) =>
+const layerWithWorkspace = <E>(
+  workspace: Layer.Layer<WorkspaceFolders.WorkspaceFolders, E>,
+  options?: {
+    readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  },
+) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(workspace),
+    Layer.provide(options?.agentEnvironment ?? AgentSourceControlEnvironment.layerNone),
+    Layer.provide(ServerSettings.layerTest(options?.settings ?? {})),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -174,6 +186,79 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
     assert.deepEqual(turn.workspace, trackedWorkspace);
   }).pipe(Effect.provide(layerWithWorkspace(workspaceFolders)));
 });
+
+it.effect(
+  "hands a turn its checkout's forge variables, kept secret until an adapter reads them",
+  () => {
+    const checkouts: Array<string> = [];
+    const agentEnvironment = Layer.succeed(
+      AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+      AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
+        forCheckout: (cwd) =>
+          Effect.sync(() => {
+            checkouts.push(cwd);
+            return { GH_TOKEN: Redacted.make("work-token") };
+          }),
+      }),
+    );
+    return Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+      const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+      assert.isUndefined(checkpoint.environment);
+      const turn = yield* policy.resolve({ thread, modelSelection });
+      assert.deepEqual(checkouts, ["/project-root"]);
+      assert.notInclude(JSON.stringify(turn), "work-token");
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { GH_TOKEN: "work-token" });
+    }).pipe(
+      Effect.provide(
+        layerWithWorkspace(
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: ({ worktreePath }) =>
+              Effect.succeed(worktreePath === null ? trackedWorkspace : noWorkspace),
+          }),
+          { agentEnvironment },
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("leaves a provider instance's own GitHub token in charge of its agents", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const turn = yield* policy.resolve({ thread, modelSelection });
+    assert.isUndefined(turn.environment);
+  }).pipe(
+    Effect.provide(
+      layerWithWorkspace(
+        Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+          forThread: ({ worktreePath }) =>
+            Effect.succeed(worktreePath === null ? trackedWorkspace : noWorkspace),
+        }),
+        {
+          agentEnvironment: Layer.succeed(
+            AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+            AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
+              forCheckout: Effect.fn("test.forCheckout")(function* () {
+                return yield* Effect.succeed({ GH_TOKEN: Redacted.make("work-token") });
+              }),
+            }),
+          ),
+          settings: {
+            providerInstances: {
+              [modelSelection.instanceId]: {
+                driver: "codex",
+                environment: [{ name: "GH_TOKEN", value: "instance-token", sensitive: true }],
+              },
+            },
+          },
+        },
+      ),
+    ),
+  ),
+);
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
   it.effect("runs a mode the provider does not offer in Supervised", () =>

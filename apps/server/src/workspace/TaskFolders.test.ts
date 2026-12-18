@@ -11,7 +11,14 @@ import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
-import { type ProjectTrackedFolder, TaskFolderError, ThreadId } from "@t3tools/contracts";
+import {
+  EventId,
+  type OrchestrationV2AppThread,
+  type ProjectTrackedFolder,
+  TaskFolderError,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,6 +32,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
@@ -38,6 +46,45 @@ import {
 } from "./TaskFolders.testkit.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
+
+const makeThread = (
+  id: ThreadId,
+  now: DateTime.Utc,
+  worktreePath: string,
+  archivedAt: DateTime.Utc | null = null,
+): OrchestrationV2AppThread => ({
+  createdBy: "user",
+  creationSource: "web",
+  id,
+  projectId,
+  title: id,
+  providerInstanceId: "codex" as never,
+  modelSelection: { instanceId: "codex", model: "gpt-5.4" } as never,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath,
+  activeProviderThreadId: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+  forkedFrom: null,
+  createdAt: now,
+  updatedAt: now,
+  archivedAt,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  deletedAt: null,
+});
+
+const threadCreatedEvent = (key: string, thread: OrchestrationV2AppThread) => ({
+  id: EventId.make(`event:${key}`),
+  type: "thread.created" as const,
+  threadId: thread.id,
+  occurredAt: thread.createdAt,
+  payload: thread,
+});
 
 const layerFor = (state: TaskFoldersTestState) =>
   layerTaskFoldersWithGit(state).pipe(
@@ -1930,6 +1977,44 @@ const afterWaitingItsTurn = <A, E, R, E1, E2, R2>(
     assert.isNotNull(yield* Fiber.join(holding));
     return yield* Fiber.await(waiting);
   });
+
+it.live("keeps a task folder when a thread attaches while manual teardown waits", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, project, ran, writeLayout, createFor } = yield* layoutProject;
+      yield* writeLayout("create", "remove");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+      const worktreePath = (yield* createFor("pending"))!.worktree.path;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const checked = yield* Deferred.make<void>();
+      state.onWorktreePathsRead = Deferred.succeed(checked, undefined).pipe(Effect.asVoid);
+      const removal = yield* afterWaitingItsTurn(
+        state,
+        createFor("holding"),
+        taskFolders.removeWorktree({
+          cwd: project,
+          path: worktreePath,
+          force: true,
+          projectCommands: "permitted",
+        }),
+        Effect.gen(function* () {
+          yield* Deferred.await(checked);
+          yield* projections.apply(
+            threadCreatedEvent(
+              "attached",
+              makeThread(ThreadId.make("thread:attached"), yield* DateTime.now, worktreePath),
+            ),
+          );
+        }),
+      );
+      assert.isFalse(yield* ran("remove"));
+      assert.isTrue(yield* fileSystem.exists(worktreePath));
+      assert.include((yield* Effect.flip(removal)).message, "still used by a thread");
+    }),
+  ),
+);
 
 it.live(
   "leaves a layout command unrun when its approval is withdrawn while it waits its turn",

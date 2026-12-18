@@ -86,9 +86,9 @@ minimumReleaseAgeExclude:
   - cn@0.3.2
   - react@19.3.0
   - react-dom@19.3.0
-  - "@opencode/client@2.6.3"
-  - "@opencode/protocol@2.6.3"
-  - "@opencode/schema@2.6.3"
+  - "@opencode/client@2.6.4"
+  - "@opencode/protocol@2.6.4"
+  - "@opencode/schema@2.6.4"
   - "@muse-code/sdk@1.4.6"
   - pele@1.9.0
   - "@pierre/diffs@1.6.1"

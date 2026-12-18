@@ -147,7 +147,7 @@ function BackgroundWorkDetailsContent(
       className="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none"
     >
       <div className="min-h-0 overflow-hidden">
-        <div className="mb-1.5 max-h-96 space-y-3 overflow-y-auto ps-6 pe-0.5">
+        <div className="relative mb-1.5 max-h-96 space-y-3 overflow-y-auto ps-6 pe-0.5">
           {sections.map(
             ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => {
               const openThreadId = childThreadId ?? remoteChild?.threadId;

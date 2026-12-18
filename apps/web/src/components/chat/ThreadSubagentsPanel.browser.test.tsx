@@ -20,7 +20,8 @@ vi.mock(import("../../state/entities"), () => ({
   useQuietThreadProjection: (() => ({ projection: { subagents: state.subagents } })) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
-  useEnvironmentProviders: (() => new Map([[environmentId, [provider, omoProvider]]])) as never,
+  useEnvironmentProvidersIgnoringCheckedAt: (() =>
+    new Map([[environmentId, [provider, omoProvider]]])) as never,
 }));
 
 vi.mock(import("./OmoSubagentConsole"), () => ({

@@ -28,3 +28,14 @@ it("explains a denied clipboard write and lets the same path be copied again", a
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith("apps/web/src/index.ts");
 });
+
+it("names the button Copied while the checkmark shows", async () => {
+  using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await using screen = await render(<DiffFilePathCopyButton filePath="src/index.ts" />, {
+    router: false,
+  });
+
+  await screen.getByRole("button", { name: "Copy file path" }).click();
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledOnce();
+});

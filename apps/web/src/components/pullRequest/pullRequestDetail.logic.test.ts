@@ -2249,6 +2249,26 @@ describe("shouldRefreshPullRequestActivityRead", () => {
 });
 
 describe("pullRequestLinkedCommentExcerpt", () => {
+  it("keeps raised and lowered numbers in a linked comment's excerpt", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
+      author: null,
+      body: "Cache holds 10<sup>6</sup> entries; store H<sub>2</sub>O.",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
+      reviewState: null,
+    };
+    expect(
+      pullRequestLinkedCommentExcerpt("issuecomment-5", {
+        comments: [comment],
+        reviewThreads: [],
+      }),
+    ).toBe("Cache holds 10⁶ entries; store H₂O.");
+  });
+
   it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const comment: PullRequestComment = {

@@ -24,7 +24,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
         if (result.type === "error") {
-          const error = new Error(result.message);
+          const error = Object.assign(new Error(result.message), { code: result.code });
           rejectLoaded(error);
           rejectPage(error);
         }
@@ -91,6 +91,97 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       ['Pri"nce', 'Writer\r\nand "artist"'],
       [""],
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("indexes UTF-16 CSV rows across split code units and checks the original download size", async () => {
+  const text = "\uFEFF\uFEFFname,value\n" + "中文,内容\n".repeat(80);
+  const utf16 = new Uint8Array(text.length * 2);
+  const view = new DataView(utf16.buffer);
+  for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i));
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(utf16.subarray(0, 1));
+      controller.enqueue(utf16.subarray(1, 513));
+      controller.enqueue(utf16.subarray(513));
+      controller.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(body, { headers: { "Content-Length": String(utf16.length) } }),
+  );
+  try {
+    const page = await openWorker({ src: "/utf16.csv", delimiter: "," });
+    expect((await page(0))[0]).toEqual(["\uFEFFname", "value"]);
+    expect((await page(2)).at(-1)).toEqual(["中文", "内容"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ["unpaired surrogate", [0xff, 0xfe, 0, 0xdc]],
+  ["incomplete final code unit", [0xfe, 0xff, 0]],
+] as const)("reports a preview error for UTF-16 with an %s", async (_, bytes) => {
+  vi.stubGlobal("fetch", async () => new Response(new Uint8Array(bytes)));
+  try {
+    await expect(openWorker({ src: "/broken.txt", delimiter: null })).rejects.toThrow(
+      "not UTF-8 text",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+const textBinarySamples = [
+  ["control bytes", [65, 66, 1, 2, 3, 4, 5, 6]],
+  ["short NUL prefix", [65, 0, 66, 0, 67, 68, 69, 70]],
+] as const;
+
+const chunkings = (bytes: ReadonlyArray<number>) => {
+  const whole = new Uint8Array(bytes);
+  return [
+    ["whole", [whole]],
+    ["single bytes", Array.from(whole, (byte) => new Uint8Array([byte]))],
+    ...Array.from({ length: whole.length - 1 }, (_, index) => {
+      const split = index + 1;
+      return [`after ${split}`, [whole.slice(0, split), whole.slice(split)]] as const;
+    }),
+  ] as const;
+};
+
+it.each(
+  textBinarySamples.flatMap(([name, bytes]) =>
+    chunkings(bytes).map(([chunking, chunks]) => [`${name} (${chunking})`, chunks] as const),
+  ),
+)("classifies the initial sample as binary regardless of chunking: %s", async (_name, chunks) => {
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    await expect(openWorker({ src: "/binary.bin", delimiter: null })).rejects.toMatchObject({
+      code: "text-binary",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ["two-byte UTF-8", [65, 66]],
+  ["four-byte UTF-16LE without BOM", [65, 0, 66, 0]],
+] as const)("previews a short valid %s input at EOF", async (_name, bytes) => {
+  vi.stubGlobal("fetch", async () => new Response(new Uint8Array(bytes)));
+  try {
+    const page = await openWorker({ src: "/short.txt", delimiter: null });
+    expect(await page(0)).toEqual([["AB"]]);
   } finally {
     vi.unstubAllGlobals();
   }

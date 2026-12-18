@@ -38,7 +38,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { useTranslation } from "../../i18n";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { useQuietThreadProjection } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
@@ -300,7 +300,8 @@ export function ThreadSubagentsPanel(
   const isRightPanel = "threadRef" in props;
   const { t } = useTranslation();
   const thread = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
-  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_PROVIDERS;
+  const providers =
+    useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? EMPTY_PROVIDERS;
   const agents = deriveVisibleSubagentInstances(thread?.projection.subagents ?? []);
   if (agents.length === 0) {
     return isRightPanel ? (

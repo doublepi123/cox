@@ -64,12 +64,14 @@ vi.mock(import("../../state/environments"), async (original) => {
     ...(await original()),
     usePrimaryEnvironment: (() => primary) as never,
     useEnvironments: (() => ({ environments: [environment(state.selectedEnvironment)] })) as never,
+    useEnvironmentIdentities: (() => [environment(state.selectedEnvironment)]) as never,
   };
 });
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,

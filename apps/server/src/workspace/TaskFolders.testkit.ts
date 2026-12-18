@@ -2,8 +2,10 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProjectTrackedFolder,
+  type TaskFolder,
   type TaskFolderError,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,10 +32,16 @@ export interface TaskFoldersTestState {
   thread: { worktreePath: string | null; branch: string | null } | null;
   /** Runs after each read of an approval, in the fiber that asked. */
   onApprovalRead?: Effect.Effect<void>;
+  /** Runs once the thread worktree query has returned its snapshot. */
+  onWorktreePathsRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
   onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
+  /** Runs before each Git worktree removal. */
+  onRemoveWorktree?: (path: string) => Effect.Effect<void>;
+  /** Runs after each task folder record write. */
+  onStorePut?: (taskFolder: TaskFolder) => Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -46,7 +54,36 @@ export interface TaskFoldersTestState {
  * The real service and record over real Git, for tests that create and remove worktrees. The
  * workflow service only adds settings lookups on top of the driver, so the driver stands in.
  */
-export const layerTaskFoldersWithGit = (state: TaskFoldersTestState) => {
+export const layerTaskFoldersWithGit = (
+  state: TaskFoldersTestState,
+  options?: { readonly projectionStore?: ProjectionStore.ProjectionStoreV2["Service"] },
+) => {
+  const sqlite = SqlitePersistence.layerMemory;
+  const baseProjectionStore =
+    options?.projectionStore === undefined
+      ? ProjectionStore.layer.pipe(Layer.provide(sqlite), Layer.provide(NodeCrypto.layer))
+      : Layer.succeed(ProjectionStore.ProjectionStoreV2, options.projectionStore);
+  const layerProjectionStore = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getThreadWorktreePaths: (methodOptions) =>
+          store
+            .getThreadWorktreePaths(methodOptions)
+            .pipe(Effect.tap(() => state.onWorktreePathsRead ?? Effect.void)),
+        getThreadShell: () =>
+          Effect.succeed(
+            state.thread === null
+              ? null
+              : ({
+                  projectId: taskFoldersTestProjectId,
+                  ...state.thread,
+                } as OrchestrationV2ThreadShell),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(baseProjectionStore));
   const layerWorkflow = Layer.unwrap(
     Effect.gen(function* () {
       const git = yield* GitVcsDriver.GitVcsDriver;
@@ -59,7 +96,10 @@ export const layerTaskFoldersWithGit = (state: TaskFoldersTestState) => {
           (state.onCreateWorktree?.(input.cwd) ?? Effect.void).pipe(
             Effect.andThen(git.createWorktree(input, options)),
           ),
-        removeWorktree: git.removeWorktree,
+        removeWorktree: (input) =>
+          (state.onRemoveWorktree?.(input.path) ?? Effect.void).pipe(
+            Effect.andThen(git.removeWorktree(input)),
+          ),
         deleteLocalBranch: git.deleteLocalBranch,
         listLocalBranchNames: (cwd) =>
           git
@@ -101,6 +141,14 @@ export const layerTaskFoldersWithGit = (state: TaskFoldersTestState) => {
         Effect.map(TaskFolderStore.TaskFolderStore, (store) =>
           TaskFolderStore.TaskFolderStore.of({
             ...store,
+            put: (taskFolder) =>
+              store
+                .put(taskFolder)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.suspend(() => state.onStorePut?.(taskFolder) ?? Effect.void),
+                  ),
+                ),
             remove: (root) => Effect.suspend(() => state.onForget ?? store.remove(root)),
           }),
         ),
@@ -126,7 +174,7 @@ export const layerTaskFoldersWithGit = (state: TaskFoldersTestState) => {
       ),
     ),
     Layer.provide(layerWorkflow),
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () => Effect.succeedSome(project()),
@@ -144,19 +192,9 @@ export const layerTaskFoldersWithGit = (state: TaskFoldersTestState) => {
               workspaceRoot === state.workspaceRoot ? Option.some(project()) : Option.none(),
             ),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed(
-              state.thread === null
-                ? null
-                : ({
-                    projectId: taskFoldersTestProjectId,
-                    ...state.thread,
-                  } as OrchestrationV2ThreadShell),
-            ),
-        }),
+        layerProjectionStore,
         ServerSettings.layerTest(),
-        SqlitePersistence.layerMemory,
+        sqlite,
         Layer.effect(
           VcsProcess.VcsProcess,
           Effect.map(VcsProcess.VcsProcess, (processes) =>

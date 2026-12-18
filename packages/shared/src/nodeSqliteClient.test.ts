@@ -20,11 +20,19 @@ import * as SqliteClient from "./nodeSqliteClient.ts";
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
+const deadlineOverrides = vi.hoisted(() => ({
+  maxAgeMs: undefined as number | undefined,
+}));
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
+      const data = args[1]?.workerData;
+      if (data?.frames !== undefined && deadlineOverrides.maxAgeMs !== undefined) {
+        data.maxAgeMs = deadlineOverrides.maxAgeMs;
+        if ("idleMs" in data) data.idleMs = deadlineOverrides.maxAgeMs;
+      }
       super(
         ...((silentWorkers.on
           ? ["setInterval(() => {}, 1 << 30);", { eval: true }]
@@ -689,6 +697,107 @@ it.effect("keeps admitting writes while a reader stops TRUNCATE, then resets the
       // No further write arrives; the worker has to retry on its own.
       yield* Deferred.await(reset);
       assert.equal(yield* walSize, 0);
+    }),
+  ),
+);
+
+const checkpointMessage = (
+  worker: NodeWorkerThreads.Worker,
+  predicate: (message: Record<string, unknown>) => boolean,
+) =>
+  new Promise<void>((resolve) => {
+    const onMessage = (message: unknown) => {
+      if (typeof message !== "object" || message === null) return;
+      if (!predicate(message as Record<string, unknown>)) return;
+      worker.off("message", onMessage);
+      resolve();
+    };
+    worker.on("message", onMessage);
+  });
+
+const withDeadlineDatabase = <A, E>(
+  use: (input: {
+    readonly sql: SqlClient.SqlClient;
+    readonly worker: NodeWorkerThreads.Worker;
+    readonly outside: NodeSqlite.DatabaseSync;
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      deadlineOverrides.maxAgeMs = 30;
+    }),
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-deadline-" });
+        const filename = path.join(directory, "state.sqlite");
+        const outside = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+          (db) =>
+            Effect.sync(() => {
+              if (db.isTransaction) db.exec("COMMIT");
+              db.close();
+            }),
+        );
+        outside.exec(`
+          PRAGMA journal_mode = WAL;
+          PRAGMA wal_autocheckpoint = 0;
+          CREATE TABLE entries(value INTEGER NOT NULL);
+        `);
+        return yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const worker = startedWorkers.at(-1)!;
+          return yield* use({ sql, worker, outside });
+        }).pipe(Effect.provide(SqliteClient.layer({ filename, checkpointWorker: true })));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    () =>
+      Effect.sync(() => {
+        deadlineOverrides.maxAgeMs = undefined;
+      }),
+  );
+
+const isCheckpoint = (message: Record<string, unknown>) =>
+  message.type === "checkpoint" &&
+  typeof message.log === "number" &&
+  typeof message.checkpointed === "number" &&
+  message.log > 0;
+
+it.live(
+  "checkpoints a single small write at the deadline without reaching the frame threshold",
+  () =>
+    withDeadlineDatabase(({ sql, worker }) =>
+      Effect.gen(function* () {
+        const checked = checkpointMessage(
+          worker,
+          (message) => isCheckpoint(message) && message.checkpointed === message.log,
+        );
+        yield* sql`INSERT INTO entries VALUES (1)`;
+        yield* Effect.promise(() => checked).pipe(Effect.timeout("2 seconds"));
+      }),
+    ),
+);
+
+it.live("retries a pinned small WAL after the deadline and clears once released", () =>
+  withDeadlineDatabase(({ sql, worker, outside }) =>
+    Effect.gen(function* () {
+      outside.exec("BEGIN; SELECT COUNT(*) FROM entries");
+      const pinned = checkpointMessage(
+        worker,
+        (message) =>
+          isCheckpoint(message) &&
+          typeof message.checkpointed === "number" &&
+          typeof message.log === "number" &&
+          message.checkpointed < message.log,
+      );
+      const released = checkpointMessage(
+        worker,
+        (message) => isCheckpoint(message) && message.checkpointed === message.log,
+      );
+      yield* sql`INSERT INTO entries VALUES (1)`;
+      yield* Effect.promise(() => pinned).pipe(Effect.timeout("2 seconds"));
+      outside.exec("COMMIT");
+      yield* Effect.promise(() => released).pipe(Effect.timeout("2 seconds"));
     }),
   ),
 );

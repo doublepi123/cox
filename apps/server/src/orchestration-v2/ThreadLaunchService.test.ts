@@ -3639,3 +3639,82 @@ it.live(
     }).pipe(Effect.provide(layerGit), Effect.scoped);
   },
 );
+
+it.live(
+  "a worktree child of a root thread with more than 8 discovered repositories skips a broken one",
+  () => {
+    const state: TaskFoldersTestState = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+    };
+    const layerGit = GitVcsDriver.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-launch-broken-" })),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+      Layer.provide(layerGit),
+      Layer.orDie,
+    );
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const count = 9;
+      const umbrella = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "launch-child-broken-" }),
+      );
+      const repositories = Array.from({ length: count }, (_, index) =>
+        path.join(umbrella, `repo${index + 1}`),
+      );
+      for (const repository of repositories) {
+        yield* fs.makeDirectory(repository, { recursive: true });
+        for (const args of [
+          ["init", "-b", "main"],
+          ["config", "user.email", "launch@example.test"],
+          ["config", "user.name", "Launch"],
+          ["commit", "--allow-empty", "-m", "initial"],
+        ]) {
+          yield* git.execute({ operation: "launch-test", cwd: repository, args });
+        }
+      }
+      // Make one auto-discovered nested repository unable to create a worktree.
+      yield* fs.writeFileString(path.join(repositories.at(-1)!, ".git", "worktrees"), "");
+      state.workspaceRoot = umbrella;
+      state.trackedFolders = repositories.map((repository) => ({
+        path: repository,
+        name: path.basename(repository),
+        discovered: true,
+      }));
+      const harness = makeHarness({ taskFolders: layerTaskFolders });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const childRepositories = yield* launches.childWorktreeRepositories({
+          projectId,
+          parentWorktreePath: null,
+        });
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:child-broken",
+            thread: "thread:child-broken",
+            message: "Start",
+            workspace: {
+              type: "worktree",
+              baseRef: "HEAD",
+              ...(childRepositories === undefined
+                ? {}
+                : { repositories: childRepositories, discoveredOptional: true }),
+            },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        const worktreePath = settled.thread.worktreePath;
+        assert(worktreePath !== null);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const createdFolder = yield* taskFolders.find(worktreePath);
+        assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(layerGit), Effect.scoped);
+  },
+);

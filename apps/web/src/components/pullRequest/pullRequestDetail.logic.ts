@@ -4,6 +4,7 @@ import type { PullRequestDetailTab } from "~/rightPanelStore";
 import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "~/markdown/markdownText";
 import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
@@ -80,6 +81,21 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -895,17 +911,16 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  const characters = Array.from(trimmed);
-  let end = 0;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
+  // reads only up to the first excluded code point, so the rest of the body is never expanded.
+  const characters: string[] = [];
   let units = 0;
-  while (
-    end < characters.length &&
-    units + characters[end]!.length <= FINDING_BODY_MAX_LENGTH - 3
-  ) {
-    units += characters[end]!.length;
-    end += 1;
+  for (const character of trimmed) {
+    characters.push(character);
+    units += character.length;
+    if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
-  end = graphemeCutIndex(characters, end);
+  const end = graphemeCutIndex(characters, characters.length - 1);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 

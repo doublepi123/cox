@@ -11,6 +11,19 @@ import { ThreadDetailsUsage } from "./ThreadDetailsUsage";
 
 vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-10-30T12:00" }));
 
+const state = vi.hoisted(() => ({ providers: [] as ReadonlyArray<ServerProvider> }));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providersValueAtom: (() => Atom.make(state.providers)) as never,
+    },
+  };
+});
+
 const environmentId = EnvironmentId.make("usage-description");
 const checkedAt = "2026-10-30T12:00:00.000Z";
 
@@ -30,12 +43,13 @@ function renderUsage(usageLimits: ServerProviderUsageLimits, driver = "claudeAge
     skills: [],
     usageLimits,
   };
+  state.providers = [provider];
   return render(
     <ThreadDetailsUsage
       environmentId={environmentId}
       providerInstanceId={instanceId}
       model={null}
-      providers={[provider]}
+      cwd={null}
       sources={[]}
     />,
   );

@@ -94,6 +94,28 @@ describe("useResizableWidth", () => {
     }
   });
 
+  it("keeps panels that share a storage key in sync", async () => {
+    const previous = localStorage.getItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+    try {
+      await using screen = await render(
+        <>
+          <Panel defaultWidth={320} />
+          <Panel defaultWidth={320} />
+        </>,
+        { router: false },
+      );
+      const buttons = () => [...screen.container.querySelectorAll("button")];
+      expect(buttons().map((button) => button.textContent)).toEqual(["320", "320"]);
+      await act(() => buttons()[0]!.click());
+      expect(buttons().map((button) => button.textContent)).toEqual(["350", "350"]);
+      expect(localStorage.getItem(STORAGE_KEY)).toBe("350");
+    } finally {
+      if (previous === null) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, previous);
+    }
+  });
+
   it("returns to the saved width when the bounds widen again", async () => {
     const previous = localStorage.getItem(STORAGE_KEY);
     localStorage.setItem(STORAGE_KEY, "850");

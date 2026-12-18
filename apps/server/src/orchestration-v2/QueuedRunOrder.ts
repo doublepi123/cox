@@ -18,16 +18,17 @@ export function queuedRunsInDeliveryOrder(
 ): ReadonlyArray<OrchestrationV2Run> {
   const queued = projection.runs.filter((run) => run.status === "queued");
   if (queued.length < 2) return queued;
-  const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter(
-        (message) =>
-          message.delegatedCompletion !== undefined ||
-          (message.notification !== undefined && !isBufferedProviderNotification(message)),
-      )
-      .map((message) => message.id),
-  );
-  return queued.sort((left, right) => {
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
+  const automaticCompletionMessageIds = new Set<string>();
+  for (const message of projection.messages) {
+    if (!queuedIds.has(message.id)) continue;
+    if (
+      message.delegatedCompletion !== undefined ||
+      (message.notification !== undefined && !isBufferedProviderNotification(message))
+    )
+      automaticCompletionMessageIds.add(message.id);
+  }
+  queued.sort((left, right) => {
     const deliveryPriority =
       Number(automaticCompletionMessageIds.has(right.userMessageId)) -
       Number(automaticCompletionMessageIds.has(left.userMessageId));
@@ -37,4 +38,5 @@ export function queuedRunsInDeliveryOrder(
       left.ordinal - right.ordinal
     );
   });
+  return queued;
 }

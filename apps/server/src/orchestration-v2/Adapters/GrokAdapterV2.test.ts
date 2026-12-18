@@ -40,6 +40,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import { acpCompletedTurnShouldTerminalizeTool } from "@t3tools/provider-acp/server/adapter";
@@ -385,6 +387,8 @@ describe("Grok launch permission mode", () => {
                   } as ProviderInstance),
               }),
             ),
+            Layer.provide(AgentSourceControlEnvironment.layerNone),
+            Layer.provide(ServerSettings.layerTest()),
           ),
         ),
       );

@@ -1144,7 +1144,7 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
   expect(editor.element().textContent).toContain("fix this");
 });
 
-it("focuses the composer and accepts a suggested prompt with Tab on a fine-pointer composer", async () => {
+it("accepts a suggested prompt when clicking the Tab hint", async () => {
   const thread = threadWithHistory("thread-touch-suggestion", 1);
   const runId = thread.runs[0]!.id;
   using _environment = installFakeEnvironment([thread], {
@@ -1173,8 +1173,6 @@ it("focuses the composer and accepts a suggested prompt with Tab on a fine-point
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
-  expect(editor.element().textContent).toBe("");
-  await userEvent.keyboard("{Tab}");
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
 });
 

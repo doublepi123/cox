@@ -148,6 +148,109 @@ export const piUsageFormat = makePiTranscriptUsageFormat("pi");
 
 export type PiUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 
+const decodePiSessionDirSetting = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sessionDir: Schema.optional(Schema.String) })),
+);
+
+export interface PiLaunchDirectoryArgs {
+  readonly valid: boolean;
+  readonly sessionDir: string | null;
+  readonly agentDir: string | null;
+}
+
+export function piLaunchDirectoryArgs(launchArgs: string): PiLaunchDirectoryArgs {
+  const resolved = resolvePiLaunchArgs(launchArgs);
+  if (!resolved.ok) return { valid: false, sessionDir: null, agentDir: null };
+  let sessionDir: string | null = null;
+  let agentDir: string | null = null;
+  for (let index = 0; index < resolved.args.length; index += 1) {
+    const arg = resolved.args[index];
+    if (arg === undefined || !PI_ARGUMENTS_WITH_VALUES.has(arg)) continue;
+    const value = resolved.args[index + 1] ?? "";
+    index += 1;
+    if (arg === "--session-dir") sessionDir = value || null;
+    if (arg === "--agent-dir") agentDir = value || null;
+  }
+  return { valid: true, sessionDir, agentDir };
+}
+
+export function piLaunchSessionDir(launchArgs: string): string | undefined {
+  return piLaunchDirectoryArgs(launchArgs).sessionDir ?? undefined;
+}
+
+export function piLaunchAgentDir(launchArgs: string): string | undefined {
+  return piLaunchDirectoryArgs(launchArgs).agentDir ?? undefined;
+}
+
+type PiDirectoryResolution =
+  | { readonly kind: "invalid" }
+  | { readonly kind: "unresolved" }
+  | { readonly kind: "directory"; readonly dir: string };
+
+const resolveAbsolutePiPath = (
+  path: Path.Path,
+  value: string,
+  home: string,
+): string | undefined => {
+  const expanded = expandHomePath(value, home);
+  return path.isAbsolute(expanded) ? path.resolve(expanded) : undefined;
+};
+
+const resolvePiExplicitDirectory = (
+  path: Path.Path,
+  value: string | undefined,
+  home: string,
+): string | undefined => {
+  if (!value) return undefined;
+  return resolveAbsolutePiPath(path, value, home);
+};
+
+const resolvePiProfileSessionsDir = (
+  path: Path.Path,
+  home: string,
+  agentDir: string,
+): Effect.Effect<PiDirectoryResolution, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const settings = yield* (yield* FileSystem.FileSystem)
+      .readFileString(path.join(agentDir, "settings.json"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const configured = Option.getOrUndefined(decodePiSessionDirSetting(settings))?.sessionDir;
+    if (!configured) return { kind: "directory", dir: path.join(agentDir, "sessions") } as const;
+    const configuredDir = resolveAbsolutePiPath(path, configured, home);
+    return configuredDir === undefined
+      ? ({ kind: "unresolved" } as const)
+      : ({ kind: "directory", dir: configuredDir } as const);
+  });
+
+const resolvePiSessionRoot = (
+  path: Path.Path,
+  home: string,
+  environment: NodeJS.ProcessEnv,
+  overrides: { readonly sessionDir?: string; readonly agentDir?: string },
+): Effect.Effect<PiDirectoryResolution, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    for (const value of [overrides.sessionDir, environment.PI_CODING_AGENT_SESSION_DIR]) {
+      if (!value) continue;
+      const resolved = resolveAbsolutePiPath(path, value, home);
+      return resolved === undefined
+        ? ({ kind: "unresolved" } as const)
+        : ({ kind: "directory", dir: resolved } as const);
+    }
+    let agentDir: string;
+    if (overrides.agentDir) {
+      const resolved = resolveAbsolutePiPath(path, overrides.agentDir, home);
+      if (resolved === undefined) return { kind: "unresolved" } as const;
+      agentDir = resolved;
+    } else if (environment.PI_CODING_AGENT_DIR) {
+      const resolved = resolveAbsolutePiPath(path, environment.PI_CODING_AGENT_DIR, home);
+      if (resolved === undefined) return { kind: "unresolved" } as const;
+      agentDir = resolved;
+    } else {
+      agentDir = path.resolve(home, ".pi", "agent");
+    }
+    return yield* resolvePiProfileSessionsDir(path, home, agentDir);
+  });
+
 export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = {
   kind: "transcripts",
   provider: "pi",
@@ -158,47 +261,47 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
     modelServiceAgentDir,
   }) {
     const path = yield* Path.Path;
-    const home = yield* HostProcess.HomeDirectory;
+    const hostHome = yield* HostProcess.HomeDirectory;
     const platform = yield* HostProcess.Platform;
-    const launchHome = piHome(environment, home, platform);
-    const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
-    const launchDir =
-      sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
-    const configuredDir = config?.sessionDir?.trim();
-    const resolvedConfiguredDir =
-      configuredDir === undefined ? undefined : expandHomePath(configuredDir, launchHome);
-    return [
-      ...(launchDir !== undefined && path.isAbsolute(launchDir)
-        ? [{ dir: path.resolve(launchDir) }]
-        : []),
-      ...(resolvedConfiguredDir !== undefined && path.isAbsolute(resolvedConfiguredDir)
-        ? [{ dir: path.resolve(resolvedConfiguredDir) }]
-        : []),
-      ...(modelServiceAgentDir === undefined
-        ? []
-        : [{ dir: path.join(modelServiceAgentDir, "sessions") }]),
-      {
-        dir: yield* resolvePiSessionsDir(
-          config ? piEnvironment(config, environment) : environment,
-          home,
-        ),
-      },
-    ];
+    const launchHome = piHome(environment, hostHome, platform);
+    const launch =
+      config === undefined
+        ? ({ valid: true, sessionDir: null, agentDir: null } as const)
+        : piLaunchDirectoryArgs(config.launchArgs);
+    const launchEnvironment = config ? piEnvironment(config, environment) : environment;
+    const actual = launch.valid
+      ? yield* resolvePiSessionRoot(path, launchHome, launchEnvironment, {
+          ...(launch.sessionDir === null ? {} : { sessionDir: launch.sessionDir }),
+          ...(launch.agentDir === null ? {} : { agentDir: launch.agentDir }),
+        })
+      : ({ kind: "invalid" } as const);
+    const hasLaunchOverride =
+      !launch.valid || launch.sessionDir !== null || launch.agentDir !== null;
+    const hasHistoryCandidate =
+      Boolean(config?.agentDir?.trim()) ||
+      Boolean(launchEnvironment.PI_CODING_AGENT_SESSION_DIR?.trim());
+    const history =
+      hasLaunchOverride && hasHistoryCandidate
+        ? yield* resolvePiSessionRoot(path, launchHome, launchEnvironment, {})
+        : undefined;
+    const directories: Array<{ readonly dir: string }> = [];
+    const seen = new Set<string>();
+    const addDirectory = (dir: string | undefined) => {
+      if (dir === undefined) return;
+      const resolved = path.resolve(dir);
+      if (seen.has(resolved)) return;
+      seen.add(resolved);
+      directories.push({ dir: resolved });
+    };
+    addDirectory(actual.kind === "directory" ? actual.dir : undefined);
+    addDirectory(resolvePiExplicitDirectory(path, config?.sessionDir?.trim(), launchHome));
+    addDirectory(
+      modelServiceAgentDir === undefined ? undefined : path.join(modelServiceAgentDir, "sessions"),
+    );
+    addDirectory(history?.kind === "directory" ? history.dir : undefined);
+    return directories;
   }),
 };
-
-export function piLaunchSessionDir(launchArgs: string): string | undefined {
-  const resolved = resolvePiLaunchArgs(launchArgs);
-  if (!resolved.ok) return undefined;
-  let sessionDir: string | undefined;
-  for (let index = 0; index < resolved.args.length; index += 1) {
-    const arg = resolved.args[index];
-    if (arg === undefined || !PI_ARGUMENTS_WITH_VALUES.has(arg)) continue;
-    index += 1;
-    if (arg === "--session-dir") sessionDir = resolved.args[index] || undefined;
-  }
-  return sessionDir;
-}
 
 export function piHome(
   environment: NodeJS.ProcessEnv,
@@ -207,10 +310,6 @@ export function piHome(
 ): string {
   return (platform === "win32" ? environment.USERPROFILE : environment.HOME) || hostHome;
 }
-
-const decodePiSessionDirSetting = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ sessionDir: Schema.optional(Schema.String) })),
-);
 
 /** Where Pi stores session JSONL files for a provider environment, matching Pi's own lookup. */
 export const resolvePiSessionsDir = Effect.fn("resolvePiSessionsDir")(function* (

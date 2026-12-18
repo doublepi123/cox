@@ -143,6 +143,7 @@ export function AssistantCitationCommentEditor({
               title={saveShortcut}
               disabled={commentTooLong}
               onPointerDown={(event) => event.preventDefault()}
+              data-citation-save=""
               onClick={submit}
             >
               {commentTooLong ? t("Shorten comment") : t("Save")}

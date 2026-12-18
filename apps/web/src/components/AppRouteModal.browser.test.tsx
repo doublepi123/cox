@@ -182,6 +182,28 @@ describe("AppRouteModal", () => {
     await expect.element(usage).not.toBeInTheDocument();
   });
 
+  it("stays open when an IME cancels composition with Escape", async () => {
+    await using _screen = await render(
+      <AppRouteModal label="Settings">
+        <CommitOnBlurField onCommit={() => undefined} />
+      </AppRouteModal>,
+      { router: "/settings/general" },
+    );
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(settings).toBeVisible();
+    const input = page.getByRole("textbox", { name: "Instructions" }).element();
+    await act(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "keyCode", { value: 229 });
+      input.dispatchEvent(event);
+    });
+    await expect.element(settings).toBeVisible();
+  });
+
   // regression: #45028. A press that starts on the backdrop and is released inside the window
   // gets its click dispatched on the viewport, their nearest common ancestor.
   it("stays open when a press on the backdrop is released inside the window", async () => {

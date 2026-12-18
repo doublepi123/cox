@@ -142,6 +142,7 @@ const layerTest = (input: {
   readonly executableFiles?: ReadonlyMap<string, string>;
   readonly openFolder?: WindowsShellOpen.WindowsFolderOpener;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
+  readonly nativeProbes?: ExternalLauncher.WindowsNativeProbesService | null;
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -179,6 +180,7 @@ const layerTest = (input: {
           layerSpawner,
           layerFileSystem,
           input.openFolder ? Layer.succeed(WindowsShellOpen.Opener, input.openFolder) : Layer.empty,
+          Layer.succeed(ExternalLauncher.WindowsNativeProbes, input.nativeProbes ?? null),
         ),
       ),
     ),
@@ -905,6 +907,200 @@ it.effect.each([
       assert.include(script, testCase.reveal === "explorer" ? "SelectItem" : "Invoke-Item");
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const fakeKoffiNativeProbes = (input: {
+  readonly sessionId?: number;
+  readonly sessionOk?: number;
+  readonly registry: Readonly<Record<string, { readonly status: number; readonly value?: string }>>;
+}) =>
+  ExternalLauncher.makeWindowsNativeProbes(
+    () =>
+      ({
+        out: (type: unknown) => type,
+        pointer: (type: unknown) => type,
+        load: (library: string | null) => {
+          if (library === "kernel32.dll") {
+            return {
+              func: (_cc: string, name: string) => {
+                assert.equal(name, "ProcessIdToSessionId");
+                return (_pid: number, sessionOut: [number]) => {
+                  const ok = input.sessionOk ?? 1;
+                  if (ok !== 0) sessionOut[0] = input.sessionId ?? 1;
+                  return ok;
+                };
+              },
+            };
+          }
+          if (library === "advapi32.dll") {
+            return {
+              func: (_cc: string, name: string) => {
+                assert.equal(name, "RegGetValueW");
+                return Object.assign(() => 0, {
+                  async: (
+                    _root: number,
+                    subKey: string,
+                    valueName: string | null,
+                    _flags: number,
+                    _typeOut: null,
+                    data: Buffer,
+                    bytes: Buffer,
+                    callback: (error: Error | null, status: number) => void,
+                  ) => {
+                    const entry = input.registry[`${subKey}|${valueName ?? ""}`] ?? { status: 2 };
+                    if (entry.status === 0 && entry.value !== undefined) {
+                      const encoded = Buffer.from(`${entry.value}\0`, "utf16le");
+                      const capacity = bytes.readUInt32LE(0);
+                      bytes.writeUInt32LE(encoded.length, 0);
+                      if (encoded.length > capacity) {
+                        callback(null, 234);
+                        return;
+                      }
+                      encoded.copy(data);
+                    }
+                    callback(null, entry.status);
+                  },
+                });
+              },
+            };
+          }
+          throw new Error(`Unexpected library: ${String(library)}`);
+        },
+      }) as unknown as ReturnType<Parameters<typeof ExternalLauncher.makeWindowsNativeProbes>[0]>,
+  );
+
+it.effect(
+  "probes Windows session and HKCR folder handlers via koffi without spawning tasklist.exe or reg.exe",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-ffi-" });
+      yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
+
+      const runReveal = (
+        nativeProbes: ExternalLauncher.WindowsNativeProbesService,
+        options: {
+          readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
+          readonly spawnResult?: (
+            command: ChildProcess.StandardCommand,
+          ) => MockSpawnResult | undefined;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const spawned: ChildProcess.StandardCommand[] = [];
+          const folderOpens: string[] = [];
+          const exit = yield* Effect.gen(function* () {
+            const launcher = yield* ExternalLauncher.ExternalLauncher;
+            return yield* launcher
+              .launchEditor({
+                editor: "file-manager",
+                cwd: "C:/Users/t3/my project/a,b.ts",
+                reveal: true,
+              })
+              .pipe(Effect.exit);
+          }).pipe(
+            Effect.provide(
+              layerTest({
+                platform: "win32",
+                env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
+                existingPaths: ["C:/Users/t3/my project/a,b.ts"],
+                executableFiles: new Map([
+                  [
+                    String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+                    path.join(binDir, "explorer.EXE"),
+                  ],
+                ]),
+                nativeProbes,
+                onSpawn: (command) => spawned.push(command),
+                ...(options.spawnResult ? { spawnResult: options.spawnResult } : {}),
+                openFolder: async (folderPath) => {
+                  folderOpens.push(folderPath);
+                  return options.opener ?? "opened";
+                },
+              }),
+            ),
+          );
+          return { exit, spawned, folderOpens };
+        });
+
+      // Stock Windows: Directory/Drive = "none", Folder = ERROR_FILE_NOT_FOUND, interactive session.
+      const stock = yield* runReveal(
+        fakeKoffiNativeProbes({
+          sessionId: 1,
+          registry: {
+            "Directory\\shell|": { status: 0, value: "none" },
+            "Drive\\shell|": { status: 0, value: "none" },
+            "Folder\\shell|": { status: 2 },
+          },
+        }),
+      );
+      assert.isTrue(Exit.isSuccess(stock.exit));
+      assert.deepEqual(
+        stock.spawned.filter((command) => /tasklist\.exe$|reg\.exe$/.test(command.command)),
+        [],
+      );
+      assert.deepEqual(stock.folderOpens, []);
+
+      // Session 0 fails immediately with ExternalLauncherNoDesktopSessionError and zero spawns.
+      const session0 = yield* runReveal(fakeKoffiNativeProbes({ sessionId: 0, registry: {} }));
+      assert.isTrue(Exit.isFailure(session0.exit));
+      if (Exit.isFailure(session0.exit)) {
+        assert.instanceOf(
+          Cause.squash(session0.exit.cause),
+          ExternalLauncher.ExternalLauncherNoDesktopSessionError,
+        );
+      }
+      assert.deepEqual(session0.spawned, []);
+
+      // Replacement file manager with a long command (>4096 bytes exercises ERROR_MORE_DATA retry).
+      const longHandler = `"C:\\Tools\\${"a".repeat(2500)}\\files.exe" "%1"`;
+      const replaced = yield* runReveal(
+        fakeKoffiNativeProbes({
+          sessionId: 1,
+          registry: {
+            "Directory\\shell|": { status: 0, value: "none" },
+            "Drive\\shell|": { status: 0, value: "none" },
+            "Folder\\shell|": { status: 0, value: "openindopus" },
+            "Folder\\shell\\openindopus\\command|": { status: 0, value: longHandler },
+          },
+        }),
+      );
+      assert.isTrue(Exit.isSuccess(replaced.exit));
+      assert.deepEqual(
+        replaced.spawned.filter((command) => /tasklist\.exe$|reg\.exe$/.test(command.command)),
+        [],
+      );
+      assert.deepEqual(replaced.folderOpens, ["C:\\Users\\t3\\my project"]);
+
+      // Runtime koffi load failure falls back cleanly to tasklist.exe and reg.exe.
+      const brokenKoffi = ExternalLauncher.makeWindowsNativeProbes(() => {
+        throw new Error("koffi missing");
+      });
+      const fallback = yield* runReveal(brokenKoffi, {
+        spawnResult: (command) => {
+          if (command.command === "C:\\Windows\\System32\\tasklist.exe") {
+            return { stdout: `"node.exe","4724","Console","1","60,464 K"\r\n` };
+          }
+          if (command.command.endsWith("reg.exe")) {
+            return stockShellVerb(command);
+          }
+          return undefined;
+        },
+      });
+      assert.isTrue(Exit.isSuccess(fallback.exit));
+      assert.deepEqual(
+        fallback.spawned
+          .filter((command) => /tasklist\.exe$|reg\.exe$/.test(command.command))
+          .map((command) => command.command),
+        [
+          "C:\\Windows\\System32\\tasklist.exe",
+          "C:\\Windows\\System32\\reg.exe",
+          "C:\\Windows\\System32\\reg.exe",
+          "C:\\Windows\\System32\\reg.exe",
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.skipIf(windowsHost)(

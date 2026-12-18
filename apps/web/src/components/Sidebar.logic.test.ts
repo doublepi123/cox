@@ -19,6 +19,7 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   resolveSidebarRowThreadId,
+  resolveAdjacentThreadId,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   resolveProjectStatusIndicator,
@@ -724,6 +725,27 @@ function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
     ...overrides,
   });
 }
+
+describe("resolveAdjacentThreadId", () => {
+  it("wraps around the thread list and starts from either end", () => {
+    const ids = ["a", "b", "c"] as const;
+    expect(
+      resolveAdjacentThreadId({ threadIds: ids, currentThreadId: "c", direction: "next" }),
+    ).toBe("a");
+    expect(
+      resolveAdjacentThreadId({ threadIds: ids, currentThreadId: "a", direction: "previous" }),
+    ).toBe("c");
+    expect(
+      resolveAdjacentThreadId({ threadIds: ids, currentThreadId: "a", direction: "next" }),
+    ).toBe("b");
+    expect(
+      resolveAdjacentThreadId({ threadIds: ["a"], currentThreadId: "a", direction: "next" }),
+    ).toBeNull();
+    expect(
+      resolveAdjacentThreadId({ threadIds: ids, currentThreadId: null, direction: "previous" }),
+    ).toBe("c");
+  });
+});
 
 describe("getFallbackThreadIdAfterDelete", () => {
   it("skips other threads being deleted in the same action", () => {

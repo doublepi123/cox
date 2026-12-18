@@ -731,11 +731,21 @@ it.live.each([{ projectIsRepository: true }, { projectIsRepository: false }])(
           ]);
         yield* thread.turn(1, edit("1"));
         yield* thread.turn(2, edit("2"));
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const authorizedWorktreeBindings = (yield* store.getThreadWorktreePaths({
+          includeArchived: true,
+        })).filter(
+          (binding) => path.resolve(binding.worktreePath) === path.resolve(taskFolder.projectPath),
+        );
+        assert.deepEqual(authorizedWorktreeBindings, [
+          { threadId, worktreePath: taskFolder.projectPath },
+        ]);
         const removal = yield* taskFolders.remove({
           root: taskFolder.root,
           force: true,
           forget: false,
           projectCommands: "permitted",
+          authorizedWorktreeBindings,
         });
         assert.deepEqual(removal.kept, []);
         assert.isFalse(yield* fileSystem.exists(taskFolder.root));

@@ -58,6 +58,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
@@ -344,6 +345,7 @@ const cleanupFixture = (
     worktreeOnDelete: true,
   },
   sqlClient?: SqlClient.SqlClient,
+  options?: { readonly projectionStore?: ProjectionStore.ProjectionStoreV2["Service"] },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -424,37 +426,41 @@ const cleanupFixture = (
             })),
           ),
       } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
-        getShellSnapshot: (input?: { location?: string }) =>
-          Effect.sync(() => {
-            snapshotReads++;
-            const visible = threads.filter((thread) => thread.deletedAt === null);
-            return {
-              threads:
-                input?.location === "archive"
-                  ? []
-                  : visible.filter((thread) => thread.archivedAt === null),
-              archivedThreads:
-                input?.location === "active"
-                  ? []
-                  : visible.filter((thread) => thread.archivedAt !== null),
-            };
-          }),
-        getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
-          Effect.sync(() =>
-            threads.flatMap((thread) =>
-              thread.deletedAt === null &&
-              (input?.includeArchived === true || thread.archivedAt === null) &&
-              thread.worktreePath !== null
-                ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
-                : [],
-            ),
-          ),
-        getThreadShell: (threadId: ThreadId) =>
-          Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
-        findThread: (threadId: ThreadId) =>
-          Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
-      } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      Effect.provideService(
+        ProjectionStore.ProjectionStoreV2,
+        options?.projectionStore ??
+          ({
+            getShellSnapshot: (input?: { location?: string }) =>
+              Effect.sync(() => {
+                snapshotReads++;
+                const visible = threads.filter((thread) => thread.deletedAt === null);
+                return {
+                  threads:
+                    input?.location === "archive"
+                      ? []
+                      : visible.filter((thread) => thread.archivedAt === null),
+                  archivedThreads:
+                    input?.location === "active"
+                      ? []
+                      : visible.filter((thread) => thread.archivedAt !== null),
+                };
+              }),
+            getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
+              Effect.sync(() =>
+                threads.flatMap((thread) =>
+                  thread.deletedAt === null &&
+                  (input?.includeArchived === true || thread.archivedAt === null) &&
+                  thread.worktreePath !== null
+                    ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
+                    : [],
+                ),
+              ),
+            getThreadShell: (threadId: ThreadId) =>
+              Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
+            findThread: (threadId: ThreadId) =>
+              Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      ),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         getShellSnapshot: (input?: { threadIds?: ReadonlyArray<ThreadId> }) =>
           Effect.sync(() => ({
@@ -1013,6 +1019,100 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
     }),
   ),
+);
+
+const threadPayload = (thread: OrchestrationV2ThreadShell): OrchestrationV2AppThread => ({
+  createdBy: thread.createdBy,
+  creationSource: thread.creationSource,
+  id: thread.id,
+  projectId: thread.projectId,
+  title: thread.title,
+  providerInstanceId: thread.providerInstanceId,
+  modelSelection: thread.modelSelection,
+  runtimeMode: thread.runtimeMode,
+  interactionMode: thread.interactionMode,
+  branch: thread.branch,
+  worktreePath: thread.worktreePath,
+  activeProviderThreadId: thread.activeProviderThreadId,
+  lineage: thread.lineage,
+  forkedFrom: thread.forkedFrom,
+  createdAt: thread.createdAt,
+  updatedAt: thread.updatedAt,
+  archivedAt: thread.archivedAt,
+  settledOverride: thread.settledOverride,
+  settledAt: thread.settledAt,
+  lastVisitedAt: thread.lastVisitedAt ?? null,
+  snoozedUntil: thread.snoozedUntil ?? null,
+  snoozedAt: thread.snoozedAt ?? null,
+  deletedAt: thread.deletedAt,
+});
+
+it.live(
+  "removes an authorized task folder with a shared real projection and keeps its restore record",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const projectionContext = yield* Layer.build(
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(Sqlite.layerMemory),
+          ),
+        );
+        const store = Context.get(projectionContext, ProjectionStore.ProjectionStoreV2);
+        const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture(
+          undefined,
+          undefined,
+          { projectionStore: store },
+        );
+        const trackedRepository = Effect.fnUntraced(function* (name: string) {
+          const folder = `${repo}/dist/${name}`;
+          yield* fs.makeDirectory(folder, { recursive: true });
+          yield* command(folder, ["init", "-b", "main"]);
+          yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+          yield* command(folder, ["config", "user.name", "Cleanup test"]);
+          yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+          yield* command(folder, ["add", "."]);
+          yield* command(folder, ["commit", "-m", "initial"]);
+          return { name, path: folder };
+        });
+        const api = yield* trackedRepository("api");
+        const web = yield* trackedRepository("web");
+        const taskFolderContext = yield* Layer.build(
+          layerTaskFoldersWithGit(
+            { workspaceRoot: repo, trackedFolders: [api, web], thread: null },
+            { projectionStore: store },
+          ).pipe(Layer.provide(NodeCrypto.layer)),
+        );
+        const taskFolders = Context.get(taskFolderContext, TaskFolders.TaskFolders);
+        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+        const { taskFolder } = yield* taskFolders.create({
+          plan: plan!,
+          branch: "task",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const root = taskFolder.root;
+        const owner = shell({ branch: "task", worktreePath: root });
+        setTaskFolders(taskFolders);
+        setThreads([owner]);
+        yield* store.apply({
+          id: EventId.make("event:cleanup-owner"),
+          type: "thread.created",
+          threadId: owner.id,
+          occurredAt: at(0),
+          payload: threadPayload(owner),
+        });
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(root)).toBe(false);
+        const record = yield* taskFolders.find(root);
+        expect(record).not.toBeNull();
+        expect(record?.repositories).toHaveLength(2);
+      }),
+    ),
 );
 
 it.live("removes a task folder's clean checkout whose branch was renamed", () =>

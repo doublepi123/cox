@@ -104,6 +104,7 @@ function LabsSettings() {
       <SettingsSection id="beta" title={translateUi("Beta")}>
         <BoringSidebarRow />
         <BoringSidebarMultilineRow />
+        <BroadcastModeRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -112,6 +113,28 @@ function LabsSettings() {
       </SettingsSection>
       <LegacyFeaturesSection />
     </SettingsPageContainer>
+  );
+}
+
+function BroadcastModeRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("broadcast-mode")}
+      devicePreference
+      description={t(
+        "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
+      )}
+      control={
+        <Switch
+          checked={settings.broadcastMode}
+          onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
+          aria-label={t("Broadcast mode")}
+        />
+      }
+    />
   );
 }
 

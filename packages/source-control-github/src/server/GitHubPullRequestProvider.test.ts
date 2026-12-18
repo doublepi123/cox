@@ -16,6 +16,16 @@ import type {
 import { gitHubViewerPermissions, loginAvatarUrl, make } from "./GitHubPullRequestProvider.ts";
 import type { GitHubReviewThreadComments } from "./gitHubPullRequestJson.ts";
 
+const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi);
+/** The API with a policy that runs every call as it is: these tests map answers, not accounts. */
+const mockApi = (api: Parameters<typeof mockGitHubPullRequestApi>[0]) =>
+  Layer.merge(
+    mockGitHubPullRequestApi(api),
+    Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
+      withRepositoryAccount: (_input, effect) => effect,
+    }),
+  );
+
 const coreFields = {
   maintainerCanModify: true,
   canEditMaintainerEdits: false,
@@ -38,7 +48,7 @@ it.effect("maps credential verification failures without relabeling operation fa
     let operations = 0;
     const provider = yield* make.pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           revalidateChecks: (_input, read) => read,
           withVerifiedCredential: (_input, use) =>
             verificationFails
@@ -75,7 +85,7 @@ it.effect("advertises standalone branch deletion for source repository writers",
     let action: string | undefined;
     const provider = yield* make.pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           runPullRequestAction: (input) =>
             Effect.sync(() => {
               action = input.action;
@@ -243,7 +253,7 @@ describe("gitHubViewerPermissions", () => {
       }
     }).pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           revalidateChecks: (_input, read) => read,
           getPullRequestDetail: () =>
             Effect.succeed({
@@ -336,7 +346,7 @@ describe("gitHubViewerPermissions", () => {
       ]);
     }).pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           revalidateChecks: (_input, read) => read,
           getPullRequestDetail: () =>
             Effect.succeed({
@@ -448,7 +458,7 @@ it.effect("does not classify same-repository gates as fork workflow approvals", 
     expect(detail.checks).toEqual([]);
   }).pipe(
     Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+      mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed({ ...openDetail, isCrossRepository: false }),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
@@ -487,7 +497,7 @@ it.effect("discovers workflow approval for a same-repository bot pull request", 
     ]);
   }).pipe(
     Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+      mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed({ ...openDetail, isCrossRepository: false }),
         listWorkflowRunsRequiringApproval: () =>
@@ -535,7 +545,7 @@ it.effect("keeps an unsafe workflow approval scope visible as unknown", () =>
     ]);
   }).pipe(
     Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+      mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed(openDetail),
         listWorkflowRunsRequiringApproval: () =>
@@ -576,7 +586,7 @@ describe("getViewerPermissions", () => {
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,
     onDetail: (allowReserve: boolean) => void = () => {},
   ) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+    mockApi({
       revalidateChecks: (_input, read) => read,
       getPullRequestDetail: () =>
         SourceControlRateLimit.Interactive.pipe(
@@ -621,7 +631,7 @@ describe("getViewerPermissions", () => {
       expect(permissions.actions).not.toContain("update-branch");
     }).pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           revalidateChecks: (_input, read) => read,
           getPullRequestDetail: () =>
             Effect.fail(
@@ -698,7 +708,7 @@ describe("getChangeRequest commits", () => {
   };
 
   const layerWith = (commits: GitHubReviewThreadComments["commits"]) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+    mockApi({
       revalidateChecks: (_input, read) => read,
       getPullRequestActivity: () =>
         Effect.succeed({
@@ -800,7 +810,7 @@ describe("getChangeRequestActivity", () => {
     viewer: { canUpdate: true, didAuthor: false },
   };
   const layerFor = (body: string) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+    mockApi({
       revalidateChecks: (_input, read) => read,
       getPullRequestActivity: () =>
         Effect.succeed({
@@ -833,7 +843,7 @@ describe("getChangeRequestActivity", () => {
   );
 
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+    mockApi({
       getPullRequestActivity: () =>
         Effect.succeed({ author: null, comments: [], commits: [], truncated: false }),
       listReviewThreadComments: () => Effect.fail(error),
@@ -928,7 +938,7 @@ describe("listChangeRequests", () => {
       const list = (continues: boolean, involvement: "all" | "reviewing") =>
         make.pipe(
           Effect.provide(
-            Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+            mockApi({
               listPullRequests: () =>
                 Effect.succeed({ items: [teamOnly], truncated: false, continues }),
             }),
@@ -1002,7 +1012,7 @@ describe("listChangeRequestsAcross", () => {
         const reads: Array<ReadonlyArray<string>> = [];
         const provider = yield* make.pipe(
           Effect.provide(
-            Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+            mockApi({
               listPullRequests: () =>
                 Effect.succeed({ items: [item], truncated: true, continues: false }),
               searchPullRequests: () => Effect.succeed({ items, truncated: false }),
@@ -1058,7 +1068,7 @@ describe("listChangeRequestsAcross", () => {
       }));
       const provider = yield* make.pipe(
         Effect.provide(
-          Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          mockApi({
             listPullRequests: () => Effect.succeed({ items, truncated: false, continues: true }),
             listMergeability: ({ ids }) =>
               ids.length > 1
@@ -1099,7 +1109,7 @@ describe("listChangeRequestsAcross", () => {
   }) =>
     make.pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           searchPullRequests: (search: Search) => {
             if (search.state !== "all") return Effect.succeed(input.pages.shift()!);
             const repository = search.repositories[0]!;

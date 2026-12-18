@@ -373,7 +373,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null,
           usage: visible.usage ? (
             <>
-              <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+              <ThreadDetailsUsage
+                {...props.usage}
+                environmentId={props.environmentId}
+                cwd={props.gitCwd}
+              />
               {props.computerTiming && <ComputerRunTimingSection timing={props.computerTiming} />}
             </>
           ) : null,

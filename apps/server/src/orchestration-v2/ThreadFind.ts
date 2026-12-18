@@ -1,16 +1,20 @@
 import {
   OrchestrationV2TurnItemJson,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2UserInputQuestion,
   OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
+  type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
+import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -110,6 +114,56 @@ function parseText(
         windowsDrivePaths,
         homeDirectory,
       ) ?? []);
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
+
+function getQuestionAnswerText(
+  value: unknown,
+  question?: Pick<AnsweredQuestion, "options">,
+): string {
+  if (typeof value === "string") {
+    // Options with an explicit value were submitted as that value, not their label.
+    const option = question?.options.find((candidate) => candidate.value === value);
+    // Answers holding context chips are stored in provider form.
+    return option ? option.label : composerContextProviderTextForDisplay(value);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => getQuestionAnswerText(entry, question))
+      .filter(Boolean)
+      .join(", ");
+  }
+  const nested = record(value);
+  return nested ? getQuestionAnswerText(nested.answers, question) : "";
+}
+
+/** Each answered question as an answered question card shows it. */
+function questionAnswerEntries(
+  answer: UserInputAttachmentAnswerPayload,
+  questions: readonly OrchestrationV2UserInputQuestion[] | undefined,
+) {
+  const ids = new Set([
+    ...Object.keys(answer.questionTextById ?? {}),
+    ...Object.keys(answer.answers),
+    ...Object.keys(answer.attachmentsByQuestionId),
+  ]);
+  return Array.from(ids, (id) => {
+    const question = questions?.find((candidate) => candidate.id === id);
+    const value = answer.answers[id];
+    return {
+      id,
+      question: answer.questionTextById?.[id] || question?.question,
+      text: getQuestionAnswerText(value, question),
+      attachments: answer.attachmentsByQuestionId[id] ?? [],
+    };
+  });
 }
 
 function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): FindDocument {
@@ -213,11 +267,12 @@ function resultForSelection(
   snapshotSequence: number,
 ): OrchestrationV2SearchThreadResult {
   let startIndex = 0;
-  const entries = documents.flatMap(({ entryId, runId, count }) => {
-    const entry = { entryId, runId, count, startIndex };
+  const entries: Array<NonNullable<OrchestrationV2SearchThreadResult["navigation"]>[number]> = [];
+  for (const { entryId, runId, count } of documents) {
+    if (count === 0) continue;
+    entries.push({ entryId, runId, count, startIndex });
     startIndex += count;
-    return count > 0 ? [entry] : [];
-  });
+  }
   const selectedEntry = entries.findIndex((entry) => entry.entryId === selected.document?.entryId);
   const navigation =
     entries.length <= 17
@@ -245,7 +300,7 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
     })[],
     ProjectionStoreV2Error
   >,
@@ -408,7 +463,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       for (let start = 0; start < candidates.length; start += 128) {
         payloads.push(...(yield* load(threadId, candidates.slice(start, start + 128))));
       }
-      return { payloads, cwd, sequence, cacheKey, sourceThreadIds };
+      const compactedRunIds = new Set(
+        index.flatMap((row) =>
+          row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
+        ),
+      );
+      return { payloads, compactedRunIds, cwd, sequence, cacheKey, sourceThreadIds };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
     (effect, input) =>
@@ -427,7 +487,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const data = yield* snapshot(input, scans);
         if (data.result) return Stream.succeed(data.result);
-        const { payloads, cwd, sequence, cacheKey, sourceThreadIds } = data;
+        const { payloads, compactedRunIds, cwd, sequence, cacheKey, sourceThreadIds } = data;
         const decode = (row: FindPayload) =>
           decodeItem(row.payload).pipe(
             Effect.map((item) => ({ ...row, item })),
@@ -435,17 +495,30 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
             ),
           );
-        // Answers rendered inside question cards must not appear as separate matches.
+        // An answered question card shows its questions and answers, including an answer sent
+        // during the same run, which must not match again as its own message.
         const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
+        const answeredCards = new Map<number, readonly string[]>();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const { item } = yield* decode(payload);
-          if (item.type === "user_input_request" && item.questionAnswer)
-            foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          if (item.type !== "user_input_request" || !item.questionAnswer) continue;
+          foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          // The timeline replaces an answered Claude resume prompt with its run's compaction.
+          if (
+            item.runId !== null &&
+            compactedRunIds.has(item.runId) &&
+            claudeResumeCompactionAge(item.questionAnswer) !== null
+          )
+            continue;
+          const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
+            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+          );
+          answeredCards.set(payload.position, segments);
         }
         const rows = payloads.filter(
           (row) =>
-            row.type !== "user_input_request" &&
+            (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
         );
         let anchorOccurrence: number | undefined;
@@ -453,6 +526,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const count = Effect.fnUntraced(function* (row: FindPayload) {
           const cached = documents.get(row.position);
           if (cached) return cached;
+          const cardSegments =
+            row.type === "user_input_request" ? answeredCards.get(row.position) : undefined;
+          if (cardSegments !== undefined) {
+            const decoded = yield* decode(row);
+            const document = documentFor(decoded, countSegments(cardSegments, input.query));
+            if (input.start?.near && input.start.entryId === document.entryId) {
+              anchorOccurrence = startOccurrence(cardSegments, input.query, input.start);
+            }
+            documents.set(row.position, document);
+            yield* Effect.yieldNow;
+            return document;
+          }
           const decoded = yield* decode(row);
           const key = textKey(decoded.item, cwd, input.skills ?? []);
           const segments = yield* Cache.get(

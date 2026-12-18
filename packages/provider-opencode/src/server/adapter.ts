@@ -1229,7 +1229,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: scopeModelServiceEnvironment(options.environment, input.providerSessionId),
+          // An external server keeps the environment it was started with.
+          environment: scopeModelServiceEnvironment(
+            {
+              ...options.environment,
+              ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+            },
+            input.providerSessionId,
+          ),
         });
         const client = runtime.createOpenCodeSdkClient({
           baseUrl: connection.url,

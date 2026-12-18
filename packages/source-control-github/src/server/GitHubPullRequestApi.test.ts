@@ -151,12 +151,16 @@ const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
 
-const mockApi = Layer.succeed(
+const mockApi = Layer.effect(
   GitHubRest.GitHubRest,
-  GitHubRest.GitHubRest.of({
-    rest: (input) => mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
-    appCredential: () => Effect.succeedNone,
+  Effect.gen(function* () {
+    const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+    return GitHubRest.GitHubRest.of({
+      rest: (input) => mockedExecute({ kind: "rest", ...input }),
+      credential: policy.credential,
+      appCredential: policy.appCredential,
+      withRepositoryAccount: policy.withRepositoryAccount,
+    });
   }),
 );
 

@@ -1830,6 +1830,155 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "consumes the upstream 2.6.4 held-child inbox cancellation order without resuming early or twice",
+    () =>
+      Effect.gen(function* () {
+        const GRANDCHILD = "ses_blocker000000000000000000";
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const firstOffer = yield* Deferred.make<void>();
+        const gate = makeProviderReplayGate(["last-cancel", "wake-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...backgroundLaunch(CHILD),
+            returnedRunning("call-background"),
+            event("session.created", {
+              ...childCreated(GRANDCHILD),
+              parentID: CHILD,
+              title: "Blocker",
+            }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_blocker",
+              sessionID: GRANDCHILD,
+              item: {
+                type: "user",
+                payload: { text: "blocking pending prompt" },
+                delivery: "queue",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            childSaid("held child answer"),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_blocker_child",
+              sessionID: CHILD,
+              item: {
+                type: "user",
+                payload: { text: "child pending prompt" },
+                delivery: "queue",
+              },
+            }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            event("session.inbox.cancelled", { sessionID: GRANDCHILD, inboxID: "msg_blocker" }),
+            event(
+              "session.inbox.cancelled",
+              { sessionID: CHILD, inboxID: "msg_blocker_child" },
+              "last-cancel",
+            ),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_report_held",
+              sessionID: SESSION,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<subagent sessionID="${CHILD}" state="completed" description="Sleep">\nheld child answer\n</subagent>`,
+                  description: "Sleep",
+                  metadata: {
+                    source: "subagent",
+                    childID: CHILD,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: SESSION }),
+            event("session.text.ended", {
+              sessionID: SESSION,
+              assistantMessageID: "msg_parent_ack",
+              ordinal: 0,
+              text: "parent ack",
+            }),
+            event("session.execution.succeeded", { sessionID: SESSION }, "wake-end"),
+          ],
+          { replayGate: gate },
+        ).pipe(
+          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+            offer: (request) =>
+              Effect.gen(function* () {
+                offers.push(request);
+                yield* Deferred.succeed(firstOffer, undefined);
+              }),
+            take: Effect.never,
+          }),
+        );
+        const calls = new Map<string, { status: string; result: string | null }>();
+        const roster: { current: ReadonlyArray<unknown> | undefined } = { current: undefined };
+        const terminals: Array<string> = [];
+        let wake = yield* Deferred.make<void>();
+        yield* runtime.events.pipe(
+          Stream.tap((event) =>
+            Effect.gen(function* () {
+              if (event.type === "subagent.updated" && event.subagent.title !== null) {
+                calls.set(event.subagent.title, {
+                  status: event.subagent.status,
+                  result: event.subagent.result,
+                });
+              }
+              if (
+                event.type === "provider_thread.updated" &&
+                event.providerThread.id === thread.id
+              ) {
+                roster.current = event.providerThread.pendingBackgroundTasks;
+              }
+              if (event.type === "turn.terminal") terminals.push(event.status);
+              yield* Deferred.succeed(wake, undefined);
+            }),
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const until = (check: () => boolean): Effect.Effect<void> =>
+          Effect.suspend(() => {
+            if (check()) return Effect.void;
+            return Effect.gen(function* () {
+              wake = yield* Deferred.make<void>();
+              if (check()) return;
+              yield* Deferred.await(wake);
+              yield* until(check);
+            });
+          });
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("last-cancel")));
+        assert.lengthOf(offers, 0);
+        assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+        assert.strictEqual(calls.get("Sleep")?.status, "running");
+        assert.deepEqual(terminals, ["completed"]);
+        gate.release("last-cancel");
+        yield* Deferred.await(firstOffer);
+        assert.include(offers[0]!.detail ?? "", "held child answer");
+        yield* until(() => calls.get("Sleep")?.status === "completed");
+        assert.deepEqual(calls.get("Sleep"), {
+          status: "completed",
+          result: "held child answer",
+        });
+        assert.lengthOf(offers, 1);
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("wake-end")));
+        yield* runtime.startTurn(continuationTurn(thread, offers[0]!));
+        gate.release("wake-end");
+        yield* until(() => terminals.length === 2);
+        assert.deepEqual(terminals, ["completed", "completed"]);
+        assert.lengthOf(offers, 1);
+        assert.deepEqual(calls.get("Sleep"), {
+          status: "completed",
+          result: "held child answer",
+        });
+        assert.deepEqual(roster.current, []);
+        assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("clears the caller's pending work when a called session's held wake runs", () =>
     Effect.gen(function* () {
       const OTHER = "ses_other00000000000000000000";
