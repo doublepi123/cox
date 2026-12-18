@@ -30,6 +30,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
 import { checkOmpProviderStatus } from "./status.ts";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { isSupportedOmpVersion } from "./compatibility.ts";
 
 const ModelRequest = Schema.Struct({
@@ -103,18 +104,25 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
                       ? { op: "done", task: "Native fixture task" }
                       : { op: "init", items: ["Native fixture task"] },
                   }
-                : marker === "QA_TASK"
+                : marker === "QA_ASK"
                   ? {
-                      name: "task",
+                      name: "ask",
                       args: {
-                        task: "QA_CHILD",
-                        solutionSpace: "Return fixture text",
-                        agent: "task",
-                        isolated: false,
-                        tools: [],
+                        html: '<form><p>Pick a store.</p><fieldset><legend>Store</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite</label><label><input type="radio" name="store" value="redis"> Redis</label></fieldset><label>Days <input type="number" name="days" value="30"></label></form>',
                       },
                     }
-                  : undefined;
+                  : marker === "QA_TASK"
+                    ? {
+                        name: "task",
+                        args: {
+                          task: "QA_CHILD",
+                          solutionSpace: "Return fixture text",
+                          agent: "task",
+                          isolated: false,
+                          tools: [],
+                        },
+                      }
+                    : undefined;
         if (tool && !issued.has(key)) {
           issued.add(key);
           response.write(
@@ -206,7 +214,7 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
             binaryPath: launcher,
             agentDir: agent,
             launchArgs:
-              "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task",
+              "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task,ask",
           };
           const probeEnvironment = { ...environment, PI_CODING_AGENT_DIR: agent };
           const inventory = yield* checkOmpProviderStatus(config, probeEnvironment, workspace);
@@ -366,6 +374,36 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
                 event.plan.steps.some((step) => step.text === "Tasks: Native fixture task"),
             ),
           );
+          if (compareSemverVersions(inventory.version, "19.1.0") >= 0) {
+            yield* start("QA_ASK");
+            const asked = yield* Effect.gen(function* () {
+              while (true) {
+                const event = yield* Queue.take(events);
+                if (
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "user_input_request" &&
+                  event.turnItem.status === "waiting"
+                )
+                  return event.turnItem;
+              }
+            }).pipe(Effect.timeout("30 seconds"));
+            assert.deepEqual(
+              asked.questions.map((question) => question.id),
+              ["store", "days"],
+            );
+            yield* runtime.respondToRuntimeRequest({
+              requestId: asked.requestId,
+              answers: { store: "Redis", days: "7" },
+            });
+            yield* settle();
+            assert(
+              requests.some(
+                (body) =>
+                  body.includes('\\"store\\": \\"redis\\"') && body.includes('\\"days\\": 7'),
+              ),
+              "Native ask form answers must reach the model as submitted data",
+            );
+          }
           yield* start("QA_TASK");
           yield* settle();
           assert(

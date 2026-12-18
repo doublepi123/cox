@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { PiRpcError, type PiRpcRecord } from "@t3tools/provider-pi/server";
+import { ompFormData, parseOmpForm, type OmpForm } from "./form.ts";
 
 const Frame = Schema.Record(Schema.String, Schema.Unknown);
 const isRecord = Schema.is(Frame);
@@ -114,6 +115,7 @@ export class OmpPromptFrames {
     string,
     { readonly accept: string; readonly deny: string; readonly session: string | undefined }
   >();
+  private readonly forms = new Map<string, OmpForm>();
   private readonly pending = new Map<
     string,
     {
@@ -155,11 +157,20 @@ export class OmpPromptFrames {
       if (ticket.deferred !== undefined) Deferred.doneUnsafe(ticket.deferred, Effect.fail(error));
     this.pending.clear();
     this.approvals.clear();
+    this.forms.clear();
     this.aborted = false;
     this.error = undefined;
   }
 
   uiRequest(event: PiRpcRecord): PiRpcRecord {
+    if (event.method === "form" && typeof event.id === "string" && typeof event.html === "string") {
+      const form = parseOmpForm(event.html);
+      this.forms.set(event.id, form);
+      const { html: _html, ...request } = event;
+      return { ...request, method: "question", title: "Form", questions: form.questions };
+    }
+    if (event.method === "cancel" && typeof event.targetId === "string")
+      this.forms.delete(event.targetId);
     const choices = Array.isArray(event.options) ? event.options : [];
     const accept = choices.find(
       (value): value is string => value === "Approve" || value === "Approve Once",
@@ -185,6 +196,13 @@ export class OmpPromptFrames {
   }
 
   uiResponse(record: PiRpcRecord): PiRpcRecord {
+    const form = typeof record.id === "string" ? this.forms.get(record.id) : undefined;
+    if (form !== undefined) {
+      this.forms.delete(String(record.id));
+      return record.cancelled === true
+        ? { type: record.type, id: record.id, cancelled: true }
+        : { type: record.type, id: record.id, data: ompFormData(form, record.answers) };
+    }
     const labels = typeof record.id === "string" ? this.approvals.get(record.id) : undefined;
     if (labels === undefined) return record;
     this.approvals.delete(String(record.id));

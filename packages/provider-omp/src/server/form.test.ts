@@ -1,0 +1,198 @@
+import { describe, expect, it } from "@effect/vitest";
+import { OmpPromptFrames } from "./framing.ts";
+import { ompFormData, parseOmpForm } from "./form.ts";
+
+const STORE_FORM = `<form>
+  <p>Sessions live in memory and are lost on restart.</p>
+  <fieldset>
+    <legend>Session store</legend>
+    <label><input type="radio" name="store" value="sqlite" checked> SQLite: one file, no new service</label>
+    <label><input type="radio" name="store" value="redis"> Redis: shared across instances, needs ops</label>
+  </fieldset>
+  <label>Session lifetime (days) <input type="number" name="ttl_days" value="30" min="1"></label>
+</form>`;
+
+describe("OMP ask forms", () => {
+  it("turns a form into one question per named control", () => {
+    expect(parseOmpForm(STORE_FORM).questions).toEqual([
+      {
+        id: "store",
+        header: "Session store",
+        question: "Session store\n\nSessions live in memory and are lost on restart.",
+        options: [
+          {
+            label: "SQLite: one file, no new service",
+            description: "SQLite: one file, no new service (preselected)",
+          },
+          {
+            label: "Redis: shared across instances, needs ops",
+            description: "Redis: shared across instances, needs ops",
+          },
+        ],
+        multiSelect: false,
+      },
+      {
+        id: "ttl_days",
+        header: "Session lifetime (days)",
+        question: "Session lifetime (days)\n\nDefault: 30",
+        options: [],
+        multiSelect: false,
+      },
+    ]);
+  });
+
+  it("submits option values, typed answers and text defaults by control name", () => {
+    const form = parseOmpForm(STORE_FORM);
+    expect(
+      ompFormData(form, {
+        store: { selected: ["Redis: shared across instances, needs ops"] },
+        ttl_days: { selected: [] },
+      }),
+    ).toEqual({ store: "redis", ttl_days: "30" });
+    expect(
+      ompFormData(form, {
+        store: { selected: [], text: "Postgres" },
+        ttl_days: { selected: [], text: "7" },
+      }),
+    ).toEqual({ store: "Postgres", ttl_days: "7" });
+    expect(ompFormData(form, {})).toEqual({ ttl_days: "30" });
+  });
+
+  it("keeps checkbox groups as arrays and lone checkboxes as one value", () => {
+    const form = parseOmpForm(`<form>
+      <p>Which checks?</p>
+      <label><input type="checkbox" name="checks" value="lint"> Lint</label>
+      <label><input type="checkbox" name="checks" value="test"> Test</label>
+      <label><input type="checkbox" name="agree" value="yes"> I agree</label>
+    </form>`);
+    expect(form.questions.map(({ id, multiSelect }) => ({ id, multiSelect }))).toEqual([
+      { id: "checks", multiSelect: true },
+      { id: "agree", multiSelect: true },
+    ]);
+    expect(
+      ompFormData(form, {
+        checks: { selected: ["Test"], text: "Typecheck" },
+        agree: { selected: ["I agree"] },
+      }),
+    ).toEqual({ checks: ["test", "Typecheck"], agree: "yes" });
+  });
+
+  it("offers selects without a free-text answer and ignores typed text for them", () => {
+    const form = parseOmpForm(`<form>
+      <label for="region">Region</label>
+      <select id="region" name="region"><option value="eu">Europe<option value="us" selected>United States</select>
+      <select name="langs" multiple><option>Go</option><option>Rust</option></select>
+    </form>`);
+    expect(form.questions[0]).toMatchObject({
+      id: "region",
+      header: "Region",
+      options: [
+        { label: "Europe", description: "Europe" },
+        { label: "United States", description: "United States (preselected)" },
+      ],
+    });
+    expect(
+      ompFormData(form, {
+        region: { selected: [], text: "Mars" },
+        langs: { selected: ["Rust", "Go"] },
+      }),
+    ).toEqual({ langs: ["Go", "Rust"] });
+  });
+
+  it("asks each booldeck card as a yes or no question", () => {
+    const form = parseOmpForm(`<form>
+      <p>Which findings should I fix?</p>
+      <booldeck yes="Fix" no="Ignore">
+        <card name="n_plus_one"><pre class="mermaid">flowchart LR
+  orders --> q1</pre><p>N+1 queries in /orders</p></card>
+        <card name="stale_badge"><img src="shots/badge.png" alt="Badge after logout"><p>Badge count &amp; logout</p></card>
+      </booldeck>
+    </form>`);
+    expect(form.questions).toEqual([
+      {
+        id: "n_plus_one",
+        header: "Question",
+        question:
+          "Which findings should I fix?\n\n```\nflowchart LR\n  orders --> q1\n```\n\nN+1 queries in /orders",
+        options: [
+          { label: "Fix", description: "Fix" },
+          { label: "Ignore", description: "Ignore" },
+        ],
+        multiSelect: false,
+      },
+      {
+        id: "stale_badge",
+        header: "Question",
+        question: "Badge after logout\n\nBadge count & logout",
+        options: [
+          { label: "Fix", description: "Fix" },
+          { label: "Ignore", description: "Ignore" },
+        ],
+        multiSelect: false,
+      },
+    ]);
+    expect(
+      ompFormData(form, { n_plus_one: { selected: ["Ignore"] }, stale_badge: { selected: [] } }),
+    ).toEqual({ n_plus_one: false });
+  });
+
+  it("puts tables and lists into the question that follows them", () => {
+    const form = parseOmpForm(`<form>
+      <table><tr><th>File</th><th>Lines</th></tr><tr><td>a|b.ts</td><td>12</td></tr></table>
+      <ul><li>first</li><li>second</li></ul>
+      <label>Notes <textarea name="notes">keep
+this</textarea></label>
+    </form>`);
+    expect(form.questions[0]?.question).toBe(
+      "| File | Lines |\n| --- | --- |\n| a\\|b.ts | 12 |\n\n- first\n- second\n\nNotes\n\nDefault: keep\nthis",
+    );
+  });
+
+  it("asks a form without controls as one submit question", () => {
+    const form = parseOmpForm("<form><p>Nothing to choose.</p></form>");
+    expect(form.questions).toEqual([
+      {
+        id: "cox-omp-form-submit",
+        header: "Form",
+        question: "Nothing to choose.",
+        options: [{ label: "Submit", description: "Submit the form." }],
+        multiSelect: false,
+      },
+    ]);
+    expect(ompFormData(form, { "cox-omp-form-submit": { selected: ["Submit"] } })).toEqual({});
+  });
+
+  it("answers an RPC form request with submitted data", () => {
+    const frames = new OmpPromptFrames();
+    const request = frames.uiRequest({
+      type: "extension_ui_request",
+      id: "form-1",
+      method: "form",
+      html: STORE_FORM,
+      timeout: 60_000,
+    });
+    expect(request).toMatchObject({
+      type: "extension_ui_request",
+      id: "form-1",
+      method: "question",
+      timeout: 60_000,
+      questions: [{ id: "store" }, { id: "ttl_days" }],
+    });
+    expect(request).not.toHaveProperty("html");
+    expect(
+      frames.uiResponse({
+        type: "extension_ui_response",
+        id: "form-1",
+        answers: { store: { selected: ["SQLite: one file, no new service"] } },
+      }),
+    ).toEqual({
+      type: "extension_ui_response",
+      id: "form-1",
+      data: { store: "sqlite", ttl_days: "30" },
+    });
+    frames.uiRequest({ id: "form-2", method: "form", html: STORE_FORM });
+    expect(
+      frames.uiResponse({ type: "extension_ui_response", id: "form-2", cancelled: true }),
+    ).toEqual({ type: "extension_ui_response", id: "form-2", cancelled: true });
+  });
+});
