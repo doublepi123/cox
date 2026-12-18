@@ -57,7 +57,7 @@ Preflight is triage, not a decision:
 
 - `applies`: the upstream diff applies to the Cox tree as it is. It still needs review for Cox boundaries and tests.
 - `already-present`: the reverse diff applies, so Cox probably has the change. Confirm the behavior and record `equivalent`.
-- `conflicts`: the common case. On December 2 the first preflight found 108 of 771 patches applying forward and none in reverse; a later check of 413 open candidates found no whole patch applying either way. The [12-15 r2](upstream-audit-2026-12-15-r2/README.md) round's 200 commits after `22ebdc041ec5` had 31 applying and 169 conflicting.
+- `conflicts`: the common case. On December 2 the first preflight found 108 of 771 patches applying forward and none in reverse; a later check of 413 open candidates found no whole patch applying either way. The [12-15 r2](upstream-audit-2026-12-15-r2/README.md) round's 200 commits after `22ebdc041ec5` had 31 applying and 169 conflicting, and the [12-17](upstream-audit-2026-12-17/README.md) round's 952 had 145 applying and 807 conflicting.
 
 `hints` only flag paths absent from Cox that match a standing exclusion (section 4), or a commit none of whose paths exist in Cox. Read the diff before deciding. After Cox moves, recheck a lane with `node scripts/upstream-port.ts preflight --lane <dir>/lanes/web.json --cox HEAD`.
 
@@ -103,7 +103,10 @@ AGENTS.md scope decides exclusions. Rounds have repeatedly excluded:
 - Upstream Electron shell internals such as the preview manager and custom frontend window, the T3 installer, service and update CLIs, and AppImage specifics. Cox keeps its own desktop client and update lifecycle with backups, rollback and consent.
 - Voice, speech, read-aloud and dictation; issue trackers (Jira, Linear); managed policy; marketing and docs sites; upstream CI, release, metrics, scenario and eval tooling; upstream toolchain pins that conflict with Cox's Node and pnpm versions ([12-07-r2](upstream-audit-2026-12-07-r2/README.md)).
 - WSL integration, deferred by the maintainer and recorded as `excluded` ([12-03](upstream-audit-2026-12-03/README.md)). Reopen only on request.
-- Refactors that would only rename across Cox-only adapters, and upstream bulk test deletions ([12-05](upstream-audit-2026-12-05/README.md), [12-13](upstream-audit-2026-12-13/README.md)).
+- Refactors that would only rename across Cox-only adapters, and upstream bulk test deletions ([12-05](upstream-audit-2026-12-05/README.md), [12-13](upstream-audit-2026-12-13/README.md)). Pure restructurings with no observable effect on Cox are excluded on the same rule, for example the client state rewrite #57524 on [December 17](upstream-audit-2026-12-17/README.md).
+- Upstream thread groups, the client-runtime `diffFileOrder` review ordering, and pop-out-window-only fixes (Cox runs the thread in a single window).
+
+When an upstream commit changes a default that Cox users rely on, keep Cox's default and take the rest of the commit, unless the user decides otherwise. On December 17, #57973 hid Git actions by default; Cox kept them visible and took the Stop push control.
 
 Ports must keep:
 
@@ -118,6 +121,7 @@ Ports must keep:
 
 1. Read `git show <sha>` in full, including tests. Find Cox's counterpart of each touched file; Cox paths often differ.
 2. Write the acceptance first: what a user or caller observes, plus what must stay unchanged. The December 2 progress log records these as "pre-edit acceptance" lines.
+   An earlier ledger's `equivalent` is a claim, not evidence. On December 17 the upstream tests or behavior of seven commits that the November 20 audit marked `equivalent` (#22614, #23588, #24005, #24494, #25241, #29617, #33863) proved missing in Cox, so a port that builds on one of them starts by running that commit's upstream test.
 3. **Red.** Port or write the regression test and run it against unchanged Cox. Keep the failing output (`<name>-red.log` or `-before.log`). If the test cannot fail on Cox, say why in the rationale; that is often evidence for `equivalent`.
 4. Apply the relevant hunks or adapt them. Do not copy whole upstream files over Cox files.
 5. **Green.** Rerun the same test and adjacent tests (`<name>-green.log` or `-after.log`). Never record a pass you did not observe; keep the exit status with the log.
@@ -127,6 +131,14 @@ Ports must keep:
 Workers in a lane follow the same steps and return a result per SHA: `{sha, decision, reason, paths, checks}` with the concrete exit status of each check. The lead verifies each result, reconciles cross-area commits and runs the combined checks.
 
 The 12-15 r2 round gave each lane worker its own worktree and branch (`cox/port-<MMDD>-<lane>`) created from the round's integration branch, with a shared instruction file in the scratch directory. The lead cherry-picked each finished lane with `git cherry-pick <cox-base>..<lane-branch>` and resolved the rare conflicts against upstream's final form (two lanes touching `WorkspaceFolders.ts`). Because cherry-picks change SHAs, `cox_changes` is filled after integration by matching each `port(t3): <subject>` on the integration branch to its upstream subject, plus any `fix(port)` prerequisite named in the worker's result. Put commits that share a file in one lane, as `terminal-links.ts` and `markdown-clipboard.ts` were, so integration stays mechanical.
+
+The December 17 round ran 25 lanes, eight at a time, and started each new lane from the integration head at that moment so it saw the lanes already integrated. Each lane is then cherry-picked with its own start commit as the base (`git cherry-pick <lane-base>..<lane-branch>`), not the round's Cox base; record the base when the lane worktree is created. Further lessons from that round:
+
+- Almost every lane appends to the end of `apps/web/src/i18n/en.ts` and `zh.ts`. Resolve those conflicts by keeping both sides, then run `pnpm --filter @t3tools/web exec tsc --noEmit`, which rejects a duplicated key.
+- Import lists and files reworked by two lanes (`Migrations.ts` made lazy while new migrations were added, `GitVcsDriver.ts` index checksums, `Sidebar.tsx` search) need a manual merge to upstream's final form, followed by the focused tests of both lanes.
+- Give each worker its own helper directory, such as `/tmp/opencode/<lane>-lane/`. Workers sharing `/tmp/opencode` overwrote each other's scripts.
+- A worker's deferral that only waits for another lane (a helper or contract that lane adds) goes to the lead or to a later lane once the prerequisite is integrated. Four of seven deferrals were closed that way.
+- Lane-end checks cover only the files a lane touched. Two integration regressions (a React Compiler coverage failure and a regenerated HTML preview bootstrap that broke server HTML render tests) and one stale `agentContextBudget.json` were found only by the full server and Web suites, so run them before the ledger is final.
 
 ## 6. Checks
 
@@ -147,6 +159,10 @@ Per round, before the ledger is final, run the local gates `pnpm lint` and `pnpm
 A change to a provider's capabilities or steering also needs that provider's recorded replay suite (`apps/server/src/orchestration-v2/testkit/<Provider>ReplayFixtures.integration.test.ts`). Those fixtures are recorded from live sessions, so a port that changes the provider protocol cannot be checked by rewriting them; on 12-15 r2 the Grok steering port passed its unit and policy tests and then hung `message_steering/grok`, and was reverted.
 
 `pnpm build` compiles `native/protocol-bridge` with Go and copies the Go standard library `LICENSE` from `go env GOROOT`, both run inside `native/protocol-bridge`. The bridge's `go.mod` requires Go 1.27.3, so with the default `GOTOOLCHAIN=auto` an older system Go (such as Ubuntu's `golang-1.26`, which also keeps its `LICENSE` under `/usr/share/doc`) selects the 1.27.3 toolchain automatically and the license comes from that toolchain; no manual `GOTOOLCHAIN` or `GOPROXY` setting is needed. Run the server suite after a successful build: `ModelServiceGateway.test.ts` starts the built bridge and fails all 67 cases without it.
+
+Under load the Web browser suite can fail without a failing assertion: a test file reports "Failed to fetch dynamically imported module" or "Cannot connect to the iframe". Rerun only those files, alone or in small batches, keep both logs and record the rerun in the README. The `acp_elicitation/acpRegistry` replay case and some `GitVcsDriverCore.test.ts` cases (Git exit 128) also failed intermittently under a load average of 6 to 8 on December 17 and passed on rerun.
+
+A port that changes an MCP tool's description or parameters changes `apps/server/src/provider/agentContextBudget.json`; update it after checking the change, as `AgentContextBudget.test.ts` asks.
 
 Full suites catch what focused checks miss. On December 10 the full package run found four failures across three files after all focused checks had passed, and the full server suite reported 22 failures that the lane checks had not caught. Record the totals in the README. Native checks that cannot run on the host (Windows, macOS, iOS, authenticated providers) are listed as unverified, and the commit stays `pending-verification` if the check is required.
 
