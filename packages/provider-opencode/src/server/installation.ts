@@ -19,12 +19,27 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+const INSTALL_FAILED =
+  "Could not install OpenCode. Check your connection and Node.js/npm installation, then retry.";
+const UNSUPPORTED_CPU = /This CPU is not supported: [^\r\n]*/;
+
+const isProviderSetupError = Schema.is(ProviderSetupError);
+
+const installFailureMessage = (cause: Cause.Cause<unknown>) => {
+  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+  return isProviderSetupError(failure) && UNSUPPORTED_CPU.test(failure.detail)
+    ? failure.detail
+    : INSTALL_FAILED;
+};
 
 export const makeOpenCodeInstallation = Effect.fn("makeOpenCodeInstallation")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -95,19 +110,16 @@ export const makeOpenCodeInstallation = Effect.fn("makeOpenCodeInstallation")(fu
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, { env, shell: resolved.shell }),
     );
-    const [stdout, , code] = yield* Effect.all(
+    const [stdout, stderr, code] = yield* Effect.all(
       [
         collectUint8StreamText({ stream: child.stdout, maxBytes: 16_384 }),
-        Stream.runDrain(child.stderr),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16_384 }),
         child.exitCode,
       ],
       { concurrency: "unbounded" },
     );
     if (code !== 0)
-      return yield* error(
-        "install",
-        "Could not install OpenCode. Check your connection and Node.js/npm installation, then retry.",
-      );
+      return yield* error("install", UNSUPPORTED_CPU.exec(stderr.text)?.[0] ?? INSTALL_FAILED);
     return stdout.text;
   }, Effect.scoped);
   const inspect = Effect.gen(function* () {
@@ -224,7 +236,7 @@ export const makeOpenCodeInstallation = Effect.fn("makeOpenCodeInstallation")(fu
               phase: Cause.hasInterruptsOnly(result.cause) ? "cancelled" : "failed",
               message: Cause.hasInterruptsOnly(result.cause)
                 ? "OpenCode installation cancelled."
-                : "Could not install OpenCode. Check your connection and Node.js/npm installation, then retry.",
+                : installFailureMessage(result.cause),
             },
       );
     }),

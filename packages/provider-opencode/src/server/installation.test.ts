@@ -22,6 +22,7 @@ const makeHarness = Effect.fn("OpenCodeInstallation.test.harness")(function* (
     readonly fail?: boolean;
     readonly version?: string;
     readonly serverUrl?: string;
+    readonly postinstallError?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -47,6 +48,8 @@ const makeHarness = Effect.fn("OpenCodeInstallation.test.harness")(function* (
       calls.push(command.args.map(String));
       const script = command.args.map(String)[0];
       const install = script === "install";
+      const postinstallFails =
+        options.postinstallError !== undefined && script?.endsWith("postinstall.mjs") === true;
       if (install) yield* Deferred.succeed(downloading, undefined);
       if (script?.endsWith("postinstall.mjs")) {
         const home = path.dirname(script);
@@ -58,7 +61,9 @@ const makeHarness = Effect.fn("OpenCodeInstallation.test.harness")(function* (
         exitCode:
           install && options.blocked
             ? Deferred.await(release).pipe(Effect.as(ChildProcessSpawner.ExitCode(0)))
-            : Effect.succeed(ChildProcessSpawner.ExitCode(install && fail ? 1 : 0)),
+            : Effect.succeed(
+                ChildProcessSpawner.ExitCode((install && fail) || postinstallFails ? 1 : 0),
+              ),
         isRunning: Effect.succeed(install && Boolean(options.blocked)),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -67,7 +72,9 @@ const makeHarness = Effect.fn("OpenCodeInstallation.test.harness")(function* (
           script === "--version"
             ? Stream.encodeText(Stream.make(options.version ?? "opencode v2.2.5\n"))
             : Stream.empty,
-        stderr: Stream.empty,
+        stderr: postinstallFails
+          ? Stream.encodeText(Stream.make(options.postinstallError!))
+          : Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
@@ -199,6 +206,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("OpenCode install
       yield* h.installation.start;
       assert.strictEqual((yield* h.terminal).phase, "succeeded");
       assert.strictEqual(h.refreshed(), 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a CPU the OpenCode CLI does not support instead of a network failure", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        postinstallError: [
+          "file:///staging/node_modules/@opencode/cli/postinstall.mjs:196",
+          "    throw new Error(",
+          "Error: This CPU is not supported: OpenCode needs an x86-64 CPU with SSE4.2 and POPCNT (Intel Nehalem, AMD Bulldozer or newer). See https://opencode.ai/docs/troubleshooting#illegal-instruction-at-startup",
+          "    at main (file:///staging/node_modules/@opencode/cli/postinstall.mjs:196:11)",
+          "",
+        ].join("\n"),
+      });
+      yield* h.installation.start;
+      const state = yield* h.terminal;
+      assert.strictEqual(state.phase, "failed");
+      assert.strictEqual(
+        state.message,
+        "This CPU is not supported: OpenCode needs an x86-64 CPU with SSE4.2 and POPCNT (Intel Nehalem, AMD Bulldozer or newer). See https://opencode.ai/docs/troubleshooting#illegal-instruction-at-startup",
+      );
     }).pipe(Effect.scoped),
   );
 
