@@ -157,23 +157,23 @@ async function createCoxOmoMemoryComponent(options) {
           'name:"post-commit",script:"#!/bin/sh\\nexit 0\\n"', "post-commit hook");
       }
       if (name === "omo.js") {
-        source = applyPattern(source, /async run\((\w+),(\w+)\)\{let (\w+)=\[\.\.\.(\w+),\.\.\.\1\]/g,
+        source = applyPattern(source, /async run\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\[\.\.\.([\w$]+),\.\.\.\1\]/g,
           'async run($1,$2){if($1.some(v=>["push","fetch","pull","clone","ls-remote"].includes(v)))throw Error("Remote memory transport is disabled in Cox.");let $3=[...$4,"-c","protocol.allow=never",...$1]',
           "git remote");
-        source = applyPattern(source, /if\(!(\w+)\.oneShot\|\|(\w+)\((\w+),\1\.exists\)\)/g, "if(true)", "oneshot");
-        source = applyPattern(source, /\{hasUI:\w+\.hasUI,(env:\w+,pi:\w+)\}/g, "{$1}", "durable RPC memory surface");
-        source = applyPattern(source, /(\w+)=new (\w+)\(\{identity:(\w+)\((\w+)\),memoryRoot:/g,
+        source = applyPattern(source, /if\(!([\w$]+)\.oneShot\|\|([\w$]+)\(([\w$]+),\1\.exists\)\)/g, "if(true)", "oneshot");
+        source = applyPattern(source, /\{hasUI:[\w$]+\.hasUI,(env:[\w$]+,pi:[\w$]+)\}/g, "{$1}", "durable RPC memory surface");
+        source = applyPattern(source, /([\w$]+)=new ([\w$]+)\(\{identity:([\w$]+)\(([\w$]+)\),memoryRoot:/g,
           "$1=new $2({...t.runnerOptions,env:t.env,supervisorPath:t.supervisorPath,identity:$3($4),memoryRoot:",
           "runtime constructor");
-        source = applyPattern(source, /env:(\w+)\((\w+)\.env\),hardDeadlineAt:/g,
+        source = applyPattern(source, /env:([\w$]+)\(([\w$]+)\.env\),hardDeadlineAt:/g,
           "env:$1({...$2.env,COX_MODEL_SERVICE_KEY:undefined}),hardDeadlineAt:", "runtime env");
-        source = applyPattern(source, /(\w+)=(\w+)\(\{sessions:(\w+),loadConfig:(\w+),cwd:(\w+),env:(\w+),now:(\w+),logger:(\w+)\.logger,/g,
+        source = applyPattern(source, /([\w$]+)=([\w$]+)\(\{sessions:([\w$]+),loadConfig:([\w$]+),cwd:([\w$]+),env:([\w$]+),now:([\w$]+),logger:([\w$]+)\.logger,/g,
           "$1=$2({sessions:$3,loadConfig:$4,cwd:$5,env:$6,now:$7,logger:$8.logger,...e.wiringOptions,",
           "memory wiring");
-        source = applyPattern(source, /let (\w+),(\w+)=new (\w+),(\w+)=(\w+)\((\w+),\2\)/g,
+        source = applyPattern(source, /let ([\w$]+),([\w$]+)=new ([\w$]+),([\w$]+)=([\w$]+)\(([\w$]+),\2\)/g,
           "let $1,$2=e.work??new $3,$4=$5($6,$2)", "work tracker");
         const runtimeCtor = source.search(/\.\.\.t\.runnerOptions,env:t\.env,supervisorPath:t\.supervisorPath,identity:/);
-        const wiring = source.search(/logger:(\w+)\.logger,\.\.\.e\.wiringOptions,/);
+        const wiring = source.search(/logger:([\w$]+)\.logger,\.\.\.e\.wiringOptions,/);
         const createMemoryRuntime = runtimeCtor >= 0 ? lastFunctionName(source, runtimeCtor) : undefined;
         const createMemoryComponent = wiring >= 0 ? lastFunctionName(source, wiring) : undefined;
         const facts = source.match(/createFactsExtractor\?\?\(e=>new ([A-Za-z_$][\w$]*)\(e\)\)/);

@@ -77,6 +77,9 @@ const loadFactory = async () => {
     readonly env: NodeJS.ProcessEnv;
     readonly native?: object;
     readonly readModule?: (name: string) => Promise<{ readonly source: string }>;
+    readonly loadModules?: (input: {
+      readonly modules: ReadonlyMap<string, { readonly name: string; readonly source: string }>;
+    }) => Promise<object>;
   }) => Promise<Component>;
 };
 
@@ -476,6 +479,47 @@ describe("Cox native global memory", () => {
     expect(nativeOptions?.env.GIT_CONFIG_KEY_0).toBe("user.name");
     expect(nativeOptions?.env.GIT_CONFIG_VALUE_0).toBe("Cox Fixture");
     expect(nativeOptions?.env.OPENAI_API_KEY).toBeUndefined();
+  });
+
+  it("patches native sources whose minified identifiers contain a dollar sign", async () => {
+    const factory = await loadFactory();
+    const omoSource = [
+      'const h={name:"post-commit",script:H$};',
+      "class G{async run(a$,b){let c=[...d$,...a$];return c}}",
+      "function once(o$){if(!o$.oneShot||f$(g,o$.exists))return 1}",
+      "function surface(t){return {hasUI:t.hasUI,env:e$,pi:p$}}",
+      "function mk$Runtime(e,t){let u=new M$e({identity:$te(e),memoryRoot:e.root});return u}",
+      "function spawn(e){return {env:k$9(e.env),hardDeadlineAt:1}}",
+      "function wire$(e,t){let x=y$({sessions:s,loadConfig:l,cwd:c,env:v,now:n,logger:t.logger,a:1});let a1,$w=new W$,b2=f$(g,$w);return x}",
+      "const z=e=>e.createFactsExtractor??(e=>new F$x(e));",
+      "const S$=z$({enabled:b$().default(!0),agent:1});",
+    ].join("\n");
+    let patched: ReadonlyMap<string, { readonly name: string; readonly source: string }> =
+      new Map();
+    await factory({
+      root: "/fixture/runtime",
+      config: {},
+      env: { COX_OMO_MEMORY_HOME: "/fixture/memory" },
+      readModule: async (name) => ({
+        source: name === "omo.js" ? omoSource : "export default {}",
+      }),
+      loadModules: async ({ modules }) => {
+        patched = modules;
+        return {
+          createMemoryComponent: () => ({ register() {} }),
+          memorySettingsSchema: { parse: (value: unknown) => value },
+          FactsExtractor: class {},
+        };
+      },
+    });
+    const omo = [...patched.values()].find((module) => module.name === "omo.js")?.source ?? "";
+    expect(omo).toContain(
+      "u=new M$e({...t.runnerOptions,env:t.env,supervisorPath:t.supervisorPath,identity:$te(e),memoryRoot:",
+    );
+    expect(omo).toContain("let a1,$w=e.work??new W$,b2=f$(g,$w)");
+    expect(omo).toContain(
+      "export { wire$ as createMemoryComponent, S$ as memorySettingsSchema, mk$Runtime as createMemoryRuntime, F$x as FactsExtractor };",
+    );
   });
 
   it("fails closed on oversized or incompatible native sources", async () => {
