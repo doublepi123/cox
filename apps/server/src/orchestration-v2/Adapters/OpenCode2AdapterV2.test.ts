@@ -3425,9 +3425,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["completed", "error", "cancelled"] as const)(
-    "retains native image job %s after its launch returns",
-    (outcome) =>
+  it.effect.each([
+    { outcome: "completed", name: "experimental_image_generate" },
+    { outcome: "error", name: "experimental_image_generate" },
+    { outcome: "cancelled", name: "experimental_image_generate" },
+    { outcome: "completed", name: "generate_image" },
+    { outcome: "error", name: "generate_image" },
+  ] as const)(
+    "retains native image job $outcome from $name after its launch returns",
+    ({ outcome, name }) =>
       Effect.gen(function* () {
         const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-image" };
         const notice = (sessionID: string) =>
@@ -3444,7 +3450,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                     ? "Image outcome retained. Saved image: /work/opencode2/image.png (test/image)."
                     : "Image outcome retained",
                 metadata: {
-                  source: "experimental_image_generate",
+                  source: name,
                   jobID: "image_test",
                   state: outcome,
                   path: "/work/opencode2/image",
@@ -3456,7 +3462,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           [
             out("session.prompt", { sessionID: SESSION, text: "<any>" }),
             promptAccepted,
-            event("session.tool.input.started", { ...tool, name: "experimental_image_generate" }),
+            event("session.tool.input.started", { ...tool, name }),
             event("session.tool.called", { ...tool, input: { prompt: "A tree" }, executed: false }),
             event(
               "session.tool.success",

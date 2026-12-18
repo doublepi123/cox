@@ -713,6 +713,12 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
   "SkillNotFoundError",
 ]);
 
+const IMAGE_TOOLS: ReadonlySet<string | undefined> = new Set([
+  "generate_image",
+  "experimental_image_generate",
+]);
+const isImageTool = (name: string | undefined) => IMAGE_TOOLS.has(name);
+
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
@@ -1457,7 +1463,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           if (projected) return;
         }
       }
-      if (tool.name === "experimental_image_generate" && status === "completed") {
+      if (isImageTool(tool.name) && status === "completed") {
         const jobID = stringField(result?.metadata, "jobID");
         const path = stringField(result?.metadata, "path");
         const model = stringField(result?.metadata, "model");
@@ -3176,7 +3182,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         readonly metadata?: Readonly<Record<string, unknown>> | undefined;
       },
     ) {
-      if (stringField(payload.metadata, "source") === "experimental_image_generate") {
+      if (isImageTool(stringField(payload.metadata, "source"))) {
         return yield* imageReport(state, payload);
       }
       const childId = stringField(payload.metadata, "childID");
@@ -3630,8 +3636,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         client.message.list,
       ).pipe(
         Stream.runForEach((message) =>
-          message.type === "synthetic" &&
-          stringField(message.metadata, "source") === "experimental_image_generate"
+          message.type === "synthetic" && isImageTool(stringField(message.metadata, "source"))
             ? imageReport(state, message)
             : Effect.void,
         ),
