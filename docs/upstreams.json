@@ -367,6 +367,10 @@
         {
           "id": "opencode-v1-event-stream-1.14.34",
           "summary": "Release notes say opencode-ai 1.14.34 to 1.14.49 close /event after server.connected (fixed in 1.14.50). Cox keeps the 1.14.19 minimum; not reproduced natively."
+        },
+        {
+          "id": "opencode-v2-video-jobs",
+          "summary": "OpenCode 2.4.0 added generate_video, a background job that wakes the agent when it finishes. Cox shows the call as finished and does not track the job or show the video; no replay covers it."
         }
       ]
     },

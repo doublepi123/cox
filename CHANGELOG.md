@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- OpenCode: Cox now uses the OpenCode 2.6.3 client libraries and the OpenCode 1.19.6 SDK, tested against OpenCode 1.14.19 to 1.19.6 and 2.0.28 to 2.6.3. Installing OpenCode on a CPU it does not support now says so instead of suggesting a connection problem. The [OpenCode review](docs/upstream-audit-2026-12-18-opencode/README.md) lists what changed.
+- OpenCode: Cox now uses the OpenCode 2.6.3 client libraries and the OpenCode 1.19.6 SDK, tested with OpenCode 1.14.19, 1.19.6, 2.0.28, 2.2.6, 2.4.6 and 2.6.3. Image generation on OpenCode 2.4 and later shows its preview and result again, and installing OpenCode on a CPU it does not support now says so instead of suggesting a connection problem. The [OpenCode review](docs/upstream-audit-2026-12-18-opencode/README.md) lists what changed.
 
 ## 0.2.94 — 2026-12-18
 
