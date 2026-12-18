@@ -637,11 +637,8 @@ export const zh = {
   "Used only for genuinely hard, logic-heavy tasks with clear goals.":
     "仅用于目标明确、真正困难且逻辑密集的任务。",
   "Deep work": "深度工作",
-  "The default deep lane for one goal and one deliverable, with decisions settled from evidence; covers backend, algorithms and browser or computer use.":
-    "默认深度通道：一个目标、一个交付物，依据证据做出决策；涵盖后端、算法以及浏览器或电脑操作。",
-  "Deep escalation": "深度升级",
-  "The escalation deep lane for a central decision that evidence alone cannot settle.":
-    "升级用深度通道，处理仅凭证据无法确定的核心决策。",
+  "Handles one goal with one deliverable whose mechanism must be traced before it changes; several goals go out as parallel calls.":
+    "处理单一目标和单一交付物，并在修改前先追清其机制；多个目标拆成并行调用。",
   "Creative problem solving": "创造性问题解决",
   "Handles unconventional, creative problem solving and design.":
     "负责非常规、富有创意的问题解决和设计。",

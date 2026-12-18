@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
 import {
+  canonicalOmoCategoryAssignments,
   OMO_NATIVE_AGENT_ROLES,
   OMO_NATIVE_CATEGORY_ROLES,
   officialOmoAssignment,
@@ -32,7 +33,7 @@ const decodePackageManifest = Schema.decodeUnknownEffect(
 );
 
 const agents = OMO_NATIVE_AGENT_ROLES.map((role) => role.name);
-const categories = [...OMO_NATIVE_CATEGORY_ROLES.map((role) => role.name), "deep"];
+const categories = OMO_NATIVE_CATEGORY_ROLES.map((role) => role.name);
 
 export function omoEnvironment(
   settings: OmoSettings,
@@ -130,7 +131,6 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
     model: string | undefined,
     rawLevel: string | undefined,
     explicit: boolean,
-    suppressDeepDuplicate: boolean,
   ): OmoReasoningLevel | undefined => {
     if (!rawLevel) return undefined;
     if (!isOmoReasoningLevel(rawLevel)) throw new Error("Unsupported OMO thinking strength.");
@@ -142,11 +142,7 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
       capabilities: typeof metadata === "object" ? (metadata.capabilities ?? null) : null,
     });
     if (!levels.some((candidate) => candidate === rawLevel)) {
-      if (
-        explicit &&
-        model !== undefined &&
-        !(kind === "category" && name === "deep" && suppressDeepDuplicate)
-      )
+      if (explicit && model !== undefined)
         ignoredReasoning.push(`${kind} ${name} (${rawLevel} on ${model})`);
       return undefined;
     }
@@ -191,7 +187,6 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
           model,
           primaryRawLevel,
           Boolean(explicitPrimaryReasoning),
-          Object.hasOwn(reasoning, "deep-low"),
         );
         const seen = new Set<string>();
         const resolvedEntries: Array<{
@@ -215,7 +210,6 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
             fallbackModel,
             fallbackRawLevel,
             Boolean(fallbackRawLevel),
-            Object.hasOwn(fallbacks, "deep-low"),
           );
           resolvedEntries.push({ slug: fallbackModel, reasoning: fallbackLevel });
         }
@@ -242,30 +236,9 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
         ];
       }),
     );
-  const categoryModels = {
-    ...settings.categoryModels,
-    ...(Object.hasOwn(settings.categoryModels, "deep-low")
-      ? { deep: settings.categoryModels["deep-low"]! }
-      : Object.hasOwn(settings.categoryModels, "deep")
-        ? { "deep-low": settings.categoryModels.deep! }
-        : {}),
-  };
-  const categoryReasoning = {
-    ...settings.categoryReasoning,
-    ...(Object.hasOwn(settings.categoryReasoning, "deep-low")
-      ? { deep: settings.categoryReasoning["deep-low"]! }
-      : Object.hasOwn(settings.categoryReasoning, "deep")
-        ? { "deep-low": settings.categoryReasoning.deep! }
-        : {}),
-  };
-  const categoryFallbacks = {
-    ...settings.categoryFallbacks,
-    ...(Object.hasOwn(settings.categoryFallbacks, "deep-low")
-      ? { deep: settings.categoryFallbacks["deep-low"]! }
-      : Object.hasOwn(settings.categoryFallbacks, "deep")
-        ? { "deep-low": settings.categoryFallbacks.deep! }
-        : {}),
-  };
+  const categoryModels = canonicalOmoCategoryAssignments(settings.categoryModels);
+  const categoryReasoning = canonicalOmoCategoryAssignments(settings.categoryReasoning);
+  const categoryFallbacks = canonicalOmoCategoryAssignments(settings.categoryFallbacks);
   const agentFallbacks = settings.agentFallbacks;
   const config = {
     agents: assign("agent", agents, settings.agentModels, agentFallbacks, settings.agentReasoning),

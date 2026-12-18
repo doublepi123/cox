@@ -81,8 +81,8 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     summary:
       "Reviews work plans for clarity, verifiability and completeness; runs once per review round.",
     officialChain: [
-      { model: "gpt-6.2-astra", reasoning: "xhigh" },
-      { model: "gpt-6-astra", reasoning: "xhigh" },
+      { model: "gpt-6.3-astra", reasoning: "xhigh" },
+      { model: "gpt-6.3-astra", reasoning: "high" },
       { model: "claude-opus-5-5", reasoning: "max" },
       { model: "gemini-4-argon", reasoning: "high" },
       { model: "gemini-3.1-pro", reasoning: "high" },
@@ -99,7 +99,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     summary:
       "Handles visual design, UI and UX, frontend work, styling, animation and design systems.",
     officialChain: [
-      { model: "gemini-4-argon", reasoning: "low" },
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
       { model: "claude-opus-5-5", reasoning: "max" },
@@ -113,8 +112,8 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     summary:
       "Handles big-picture system design and broad debugging across many sources; implements when needed.",
     officialChain: [
-      { model: "claude-fable-5-2", reasoning: "max" },
-      { model: "claude-fable-5-1", reasoning: "max" },
+      { model: "claude-fable-5-2", reasoning: "xhigh" },
+      { model: "claude-fable-5-1", reasoning: "xhigh" },
     ],
   },
   {
@@ -123,34 +122,19 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "Hard logic tasks",
     summary: "Used only for genuinely hard, logic-heavy tasks with clear goals.",
     officialChain: [
+      { model: "gpt-6.3-astra", reasoning: "max" },
       { model: "gpt-6.2-astra", reasoning: "max" },
-      { model: "gpt-6-astra", reasoning: "max" },
-      { model: "gpt-5.6-sol", reasoning: "max" },
     ],
   },
   {
-    name: "deep-low",
+    name: "deep",
     kind: "category",
     title: "Deep work",
     summary:
-      "The default deep lane for one goal and one deliverable, with decisions settled from evidence; covers backend, algorithms and browser or computer use.",
+      "Handles one goal with one deliverable whose mechanism must be traced before it changes; several goals go out as parallel calls.",
     officialChain: [
-      { model: "gpt-6.2-sol", reasoning: "medium" },
-      { model: "gpt-6.2-sol-fast", reasoning: "medium" },
-      { model: "gpt-6.1-sol", reasoning: "medium" },
-      { model: "gpt-6.1-sol-fast", reasoning: "medium" },
-      { model: "gpt-5.6-sol", reasoning: "medium" },
-      { model: "gpt-5.6-sol-fast", reasoning: "medium" },
-    ],
-  },
-  {
-    name: "deep-high",
-    kind: "category",
-    title: "Deep escalation",
-    summary: "The escalation deep lane for a central decision that evidence alone cannot settle.",
-    officialChain: [
-      { model: "gpt-6.2-astra", reasoning: "high" },
-      { model: "gpt-6-astra", reasoning: "high" },
+      { model: "gpt-6.3-astra", reasoning: "medium" },
+      { model: "gpt-6.2-astra", reasoning: "medium" },
     ],
   },
   {
@@ -196,7 +180,8 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
       { model: "gpt-6.1-sol", reasoning: "medium" },
       { model: "gpt-5.6-sol", reasoning: "medium" },
       { model: "claude-sonnet-5", reasoning: "low" },
-      { model: "qwen3.8-max-preview", reasoning: "high" },
+      { model: "qwen3.8-max", reasoning: "xhigh" },
+      { model: "qwen3.8-max", reasoning: "high" },
       { model: "deepseek-v4-pro", reasoning: "max" },
       { model: "mimo-v2.5-pro", reasoning: "high" },
     ],
@@ -227,9 +212,8 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
 
 export const OMO_MAIN_AGENT_CHAIN: ReadonlyArray<OmoRoleRung> = [
   { model: "claude-opus-5-5", reasoning: "medium" },
-  { model: "claude-fable-5-2", reasoning: "max" },
+  { model: "claude-fable-5-2", reasoning: "medium" },
   { model: "kimi-k3.1-pro", reasoning: "max" },
-  { model: "glm-5.3", reasoning: "max" },
 ];
 
 export const OMO_LEGACY_AGENT_NAMES: ReadonlyArray<string> = [
@@ -243,10 +227,27 @@ export const OMO_LEGACY_AGENT_NAMES: ReadonlyArray<string> = [
   "multimodal-looker",
 ];
 
+export const OMO_LEGACY_CATEGORY_NAMES: ReadonlyArray<string> = ["deep-low", "deep-high"];
+
 export function omoRoleInfo(kind: OmoRoleKind, name: string): OmoRoleInfo | undefined {
   if (kind === "agent") return OMO_NATIVE_AGENT_ROLES.find((role) => role.name === name);
-  const canonicalName = name === "deep" ? "deep-low" : name;
+  const canonicalName = OMO_LEGACY_CATEGORY_NAMES.includes(name) ? "deep" : name;
   return OMO_NATIVE_CATEGORY_ROLES.find((role) => role.name === canonicalName);
+}
+
+export function canonicalOmoCategoryAssignments<Value>(
+  value: Readonly<Record<string, Value>>,
+): Record<string, Value> {
+  const entries = Object.entries(value);
+  const result: Record<string, Value> = Object.fromEntries(
+    entries.filter(([name]) => !OMO_LEGACY_CATEGORY_NAMES.includes(name)),
+  );
+  if (Object.hasOwn(result, "deep")) return result;
+  for (const legacyName of OMO_LEGACY_CATEGORY_NAMES) {
+    const legacy = entries.find(([name]) => name === legacyName);
+    if (legacy) return { ...result, deep: legacy[1] };
+  }
+  return result;
 }
 
 function normalizeOmoModelId(id: string): string {

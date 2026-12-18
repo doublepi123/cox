@@ -46,17 +46,17 @@ export const OMO_MODEL_PROFILE_CANDIDATES: Record<
     ["claude-fable-5-1", "xhigh", claude],
   ],
   "geeky-normal": [
+    ["gpt-6.3-astra", "medium", astra],
     ["gpt-6.2-astra", "medium", astra],
-    ["gpt-6-astra", "medium", gpt],
-    ["gpt-6.2-sol", "medium", sol],
     ["gpt-6.2-sol-fast", "medium", sol],
+    ["gpt-6.2-sol", "medium", sol],
     ["gpt-6.1-sol-fast", "medium", sol],
-    ["gpt-6.1-sol", "medium", sol],
+    ["gpt-6.1-sol", "medium", gpt],
     ["gpt-5.6-sol", "medium", gpt],
   ],
   "geeky-heavy": [
+    ["gpt-6.3-astra", "high", astra],
     ["gpt-6.2-astra", "high", astra],
-    ["gpt-6-astra", "high", gpt],
   ],
 };
 

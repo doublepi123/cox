@@ -290,13 +290,11 @@ const hooks = registerHooks({ resolve(specifier, context, next) { return specifi
 try {
   const native = await import(scopeUrl);
   const config = JSON.parse(await readFile(configFile, "utf8"));
-  for (const category of ["deep", "deep-low", "deep-high"]) {
-    const resolved = native.resolveCategory(category, config, registry);
-    assert.equal(resolved.kind, "resolved");
-    assert.equal(resolved.spec.provider, "cox");
-    assert.equal(resolved.spec.modelId, category === "deep-high" ? "main" : "expert");
-    assert.equal(resolved.spec.fallback_models?.length ?? 0, 0);
-  }
+  const resolved = native.resolveCategory("deep", config, registry);
+  assert.equal(resolved.kind, "resolved");
+  assert.equal(resolved.spec.provider, "cox");
+  assert.equal(resolved.spec.modelId, "expert");
+  assert.equal(resolved.spec.fallback_models?.length ?? 0, 0);
 } finally { hooks.deregister(); }
 console.log(JSON.stringify({ registration: true, persisted: true, automaticFacts: final.outcome, reflection: true,
   crossProjectRecall: true, isolatedCatalog: true, noRemotePush: true, networkCalls, deepRouting: true }));
@@ -326,8 +324,6 @@ it.skipIf(!process.env.COX_OMO_NATIVE_TEST_ROOT)(
             task: {},
             categories: {
               deep: { models: ["cox/expert"], models_distribution: "round_robin" },
-              "deep-low": { models: ["cox/expert"], models_distribution: "round_robin" },
-              "deep-high": { models: ["cox/main"], models_distribution: "round_robin" },
             },
           }),
         );

@@ -675,11 +675,8 @@ export const en = {
   "Used only for genuinely hard, logic-heavy tasks with clear goals.":
     "Used only for genuinely hard, logic-heavy tasks with clear goals.",
   "Deep work": "Deep work",
-  "The default deep lane for one goal and one deliverable, with decisions settled from evidence; covers backend, algorithms and browser or computer use.":
-    "The default deep lane for one goal and one deliverable, with decisions settled from evidence; covers backend, algorithms and browser or computer use.",
-  "Deep escalation": "Deep escalation",
-  "The escalation deep lane for a central decision that evidence alone cannot settle.":
-    "The escalation deep lane for a central decision that evidence alone cannot settle.",
+  "Handles one goal with one deliverable whose mechanism must be traced before it changes; several goals go out as parallel calls.":
+    "Handles one goal with one deliverable whose mechanism must be traced before it changes; several goals go out as parallel calls.",
   "Creative problem solving": "Creative problem solving",
   "Handles unconventional, creative problem solving and design.":
     "Handles unconventional, creative problem solving and design.",

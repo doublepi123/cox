@@ -69,12 +69,9 @@ describe("OMO model configuration", () => {
           path.join(base, "providers", "omo", "instance-b", "memory"),
         );
         expect(first.environment.OMO_MEMORY_HOME).toBe(first.environment.COX_OMO_MEMORY_HOME);
-        expect(JSON.parse(first.environment.COX_OMO_FIXED_ROLES!).categories).toEqual([
-          "deep-low",
-          "deep",
-        ]);
+        expect(JSON.parse(first.environment.COX_OMO_FIXED_ROLES!).categories).toEqual(["deep"]);
         const explicit = yield* prepareOmoConfiguration(
-          { ...config, categoryModels: { deep: "cox/expert", "deep-low": "" } },
+          { ...config, categoryModels: { deep: "" } },
           {},
           base,
           "instance-a",
@@ -136,7 +133,7 @@ describe("OMO model configuration", () => {
           "instance",
         );
         expect(prepared.settings.modelServiceWarning).toBe(
-          "Existing warning. These OMO role thinking strengths are not supported by their models and were ignored: agent oracle (max on cox/main), category deep-low (max on cox/main). Choose a supported strength in settings.",
+          "Existing warning. These OMO role thinking strengths are not supported by their models and were ignored: agent oracle (max on cox/main), category deep (max on cox/main). Choose a supported strength in settings.",
         );
         expect(
           JSON.parse(prepared.environment.COX_OMO_TASK_CONFIG!).agents.oracle,
@@ -190,14 +187,12 @@ describe("OMO model configuration", () => {
       "visual-engineering",
       "architect",
       "ultrabrain",
-      "deep-low",
-      "deep-high",
+      "deep",
       "artistry",
       "quick",
       "unspecified-low",
       "unspecified-high",
       "writing",
-      "deep",
     ]);
     const legacy = omoTaskConfiguration(
       settings({ agentModels: { sisyphus: "cox/expert" }, agentReasoning: { sisyphus: "high" } }),
@@ -219,8 +214,8 @@ describe("OMO model configuration", () => {
         customModels: [{ slug: "cox/main" }, { slug: "cox/other" }],
         agentModels: { explore: "cox/main" },
         agentFallbacks: { explore: ["cox/other", "cox/main", "cox/missing", "cox/other"] },
-        categoryModels: { "deep-low": "cox/main" },
-        categoryFallbacks: { "deep-low": ["cox/other", "cox/missing"] },
+        categoryModels: { deep: "cox/main" },
+        categoryFallbacks: { deep: ["cox/other", "cox/missing"] },
         taskMaxDepth: 4,
         taskWorktreeIsolation: true,
       }),
@@ -231,8 +226,7 @@ describe("OMO model configuration", () => {
       models: ["cox/main", "cox/other"],
       models_distribution: "sequential",
     });
-    expect(native.categories.deep).toEqual(native.categories["deep-low"]);
-    expect(native.categories["deep-low"]).toEqual({
+    expect(native.categories.deep).toEqual({
       models: ["cox/main", "cox/other"],
       models_distribution: "sequential",
     });
@@ -346,15 +340,17 @@ describe("OMO model configuration", () => {
           { slug: "cox/main", capabilities: thinking(["low", "high"]) },
           { slug: "cox/sol", capabilities: thinking(["medium", "high"]) },
           { slug: "cox/haiku", capabilities: thinking(["medium"]) },
+          { slug: "cox/astra", capabilities: thinking(["medium", "high"]) },
         ],
         modelServiceUpstreamIds: {
           "cox/main": "vendor/main-model",
           "cox/sol": "openai/gpt-6.2-sol",
+          "cox/astra": "openai/gpt-6.2-astra",
           "cox/haiku": "claude-haiku-5-5",
         },
         agentModels: { "plan-reviewer": "cox/main" },
         agentReasoning: { librarian: "high" },
-        categoryReasoning: { "deep-low": "high" },
+        categoryReasoning: { deep: "high" },
       }),
       "/tasks",
     );
@@ -371,12 +367,21 @@ describe("OMO model configuration", () => {
       models: ["cox/main"],
       models_distribution: "round_robin",
     });
-    expect(result.config.categories["deep-low"]).toEqual({
-      models: ["cox/sol"],
+    expect(result.config.categories.deep).toEqual({
+      models: ["cox/astra"],
       models_distribution: "round_robin",
       reasoning: "high",
     });
-    expect(result.config.categories.deep).toEqual(result.config.categories["deep-low"]);
+    expect(result.config.categories.ultrabrain).toEqual({
+      models: ["cox/astra"],
+      models_distribution: "round_robin",
+      reasoning: "high",
+    });
+    expect(result.config.categories["unspecified-low"]).toEqual({
+      models: ["cox/sol"],
+      models_distribution: "round_robin",
+      reasoning: "medium",
+    });
     expect(result.config.categories.quick).toEqual({
       models: ["cox/haiku"],
       models_distribution: "round_robin",
@@ -389,53 +394,48 @@ describe("OMO model configuration", () => {
     expect(result.ignoredReasoning).toEqual(["agent librarian (high on cox/haiku)"]);
     expect(result.fixedRoles).toEqual({
       agents: ["explore", "librarian", "plan-reviewer"],
-      categories: ["deep-low", "quick", "unspecified-low", "deep"],
+      categories: ["ultrabrain", "deep", "quick", "unspecified-low"],
     });
   });
 
-  it("assigns both native deep lanes and preserves saved deep selections through the alias", () => {
+  it("folds legacy deep-low and deep-high settings onto deep without emitting them", () => {
     const native = omoTaskConfiguration(
       settings({
         provider: "cox",
         model: "main",
-        categoryModels: { deep: "cox/expert" },
-        categoryReasoning: { deep: "high" },
+        categoryModels: { "deep-high": "cox/expert", "deep-low": "cox/low" },
+        categoryReasoning: { "deep-high": "high" },
+        categoryFallbacks: { "deep-low": ["cox/other"] },
       }),
       "/tasks",
     );
-    expect(native.categories["deep-low"]).toEqual({
-      models: ["cox/expert"],
-      models_distribution: "round_robin",
-      reasoning: "high",
+    expect(native.categories.deep).toEqual({
+      models: [{ model: "cox/low", reasoning: "high" }, "cox/other"],
+      models_distribution: "sequential",
     });
-    expect(native.categories["deep-high"]).toEqual({
-      models: ["cox/main"],
-      models_distribution: "round_robin",
-    });
-    expect(native.categories.deep).toEqual(native.categories["deep-low"]);
+    expect(native.categories).not.toHaveProperty("deep-low");
+    expect(native.categories).not.toHaveProperty("deep-high");
     const defaults = omoTaskConfiguration(settings({ provider: "cox", model: "main" }), "/tasks");
-    expect(defaults.categories["deep-low"]?.models).toEqual(["cox/main"]);
-    expect(defaults.categories["deep-high"]?.models).toEqual(["cox/main"]);
+    expect(defaults.categories.deep?.models).toEqual(["cox/main"]);
+    expect(defaults.categories).not.toHaveProperty("deep-low");
+    expect(defaults.categories).not.toHaveProperty("deep-high");
   });
 
-  it("gives canonical deep-low overrides precedence, including explicit main-model inheritance", () => {
+  it("gives canonical deep overrides precedence over legacy deep keys, including main-model inheritance", () => {
     const native = omoTaskConfiguration(
       settings({
         provider: "cox",
         model: "main",
-        categoryModels: { deep: "cox/legacy", "deep-low": "", "deep-high": "cox/expert" },
-        categoryReasoning: { deep: "high", "deep-low": "", "deep-high": "max" },
+        categoryModels: { deep: "", "deep-low": "cox/legacy", "deep-high": "cox/expert" },
+        categoryReasoning: { deep: "", "deep-high": "max" },
       }),
       "/tasks",
     );
-    expect(native.categories["deep-low"]).toEqual({
+    expect(native.categories.deep).toEqual({
       models: ["cox/main"],
       models_distribution: "round_robin",
     });
-    expect(native.categories["deep-high"]).toMatchObject({
-      models: ["cox/expert"],
-      reasoning: "max",
-    });
+    expect(Object.keys(native.categories)).not.toContain("deep-high");
   });
 
   it("defaults global memory on, exposes a real boolean opt-out and forbids native sync", () => {

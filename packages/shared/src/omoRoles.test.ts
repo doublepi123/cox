@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canonicalOmoCategoryAssignments,
+  OMO_LEGACY_CATEGORY_NAMES,
   OMO_MAIN_AGENT_CHAIN,
   OMO_NATIVE_AGENT_ROLES,
   OMO_NATIVE_CATEGORY_ROLES,
@@ -19,14 +21,14 @@ function roleNamed(kind: "agent" | "category", name: string): OmoRoleInfo {
 
 describe("officialOmoAssignment", () => {
   const catalog: ReadonlyArray<OmoCatalogModel> = [
-    { slug: "cox/gpt-6.1-sol", reasoningLevels: ["off", "low", "medium", "high"] },
+    { slug: "cox/gpt-6.2-astra", reasoningLevels: ["off", "low", "medium", "high"] },
     { slug: "cox/deepseek-v4.1-flash", reasoningLevels: ["off", "high"] },
     { slug: "cox/gpt-6-luna", reasoningLevels: ["low"] },
   ];
 
   it("matches a catalog slug exactly and keeps the rung reasoning when supported", () => {
-    expect(officialOmoAssignment(roleNamed("category", "deep-low"), catalog)).toEqual({
-      model: "cox/gpt-6.1-sol",
+    expect(officialOmoAssignment(roleNamed("category", "deep"), catalog)).toEqual({
+      model: "cox/gpt-6.2-astra",
       reasoning: "medium",
     });
   });
@@ -42,8 +44,8 @@ describe("officialOmoAssignment", () => {
 
   it("falls back to the id without -fast when the exact id is missing", () => {
     expect(
-      officialOmoAssignment([{ model: "gpt-6.1-sol-fast", reasoning: "medium" }], catalog),
-    ).toEqual({ model: "cox/gpt-6.1-sol", reasoning: "medium" });
+      officialOmoAssignment([{ model: "gpt-6.2-astra-fast", reasoning: "medium" }], catalog),
+    ).toEqual({ model: "cox/gpt-6.2-astra", reasoning: "medium" });
   });
 
   it("matches deepseek-flash through the deepseek-v4.1-flash alias", () => {
@@ -105,9 +107,12 @@ describe("officialOmoAssignment", () => {
     ).toBeUndefined();
   });
 
-  it("resolves the deep category name to the deep-low info", () => {
-    expect(omoRoleInfo("category", "deep")).toBe(omoRoleInfo("category", "deep-low"));
-    expect(omoRoleInfo("category", "deep")?.name).toBe("deep-low");
+  it("resolves the legacy deep-low and deep-high category names to the deep info", () => {
+    const deep = omoRoleInfo("category", "deep");
+    expect(deep?.name).toBe("deep");
+    expect(omoRoleInfo("category", "deep-low")).toBe(deep);
+    expect(omoRoleInfo("category", "deep-high")).toBe(deep);
+    expect(omoRoleInfo("agent", "deep-low")).toBeUndefined();
   });
 });
 
@@ -116,5 +121,191 @@ describe("OMO Native role catalog", () => {
     expect(OMO_MAIN_AGENT_CHAIN.length).toBeGreaterThan(0);
     expect(OMO_NATIVE_AGENT_ROLES.every((role) => role.officialChain.length > 0)).toBe(true);
     expect(OMO_NATIVE_CATEGORY_ROLES.every((role) => role.officialChain.length > 0)).toBe(true);
+  });
+});
+
+function chainTable(roles: ReadonlyArray<OmoRoleInfo>) {
+  return roles.map((role) => [role.name, role.officialChain] as const);
+}
+
+describe("OMO Native v5.1.141 role chains", () => {
+  it("pins the agent chains", () => {
+    expect(chainTable(OMO_NATIVE_AGENT_ROLES)).toEqual([
+      [
+        "explore",
+        [
+          { model: "kimi-for-coding-highspeed", reasoning: "off" },
+          { model: "gpt-6-luna-fast", reasoning: "low" },
+          { model: "claude-haiku-5-5", reasoning: "medium" },
+          { model: "deepseek-flash", reasoning: "max" },
+          { model: "qwen3.7-plus" },
+          { model: "minimax-m2.7" },
+        ],
+      ],
+      [
+        "librarian",
+        [
+          { model: "kimi-for-coding-highspeed", reasoning: "off" },
+          { model: "gpt-6-luna-fast", reasoning: "low" },
+          { model: "claude-haiku-5-5", reasoning: "medium" },
+          { model: "deepseek-flash", reasoning: "max" },
+          { model: "qwen3.7-plus" },
+          { model: "minimax-m2.7" },
+        ],
+      ],
+      [
+        "plan-consultant",
+        [
+          { model: "claude-fable-5-2", reasoning: "max" },
+          { model: "claude-fable-5-1", reasoning: "max" },
+          { model: "claude-opus-5-5", reasoning: "max" },
+          { model: "kimi-k3.1-pro", reasoning: "max" },
+          { model: "kimi-k3", reasoning: "max" },
+        ],
+      ],
+      [
+        "plan-reviewer",
+        [
+          { model: "gpt-6.3-astra", reasoning: "xhigh" },
+          { model: "gpt-6.3-astra", reasoning: "high" },
+          { model: "claude-opus-5-5", reasoning: "max" },
+          { model: "gemini-4-argon", reasoning: "high" },
+          { model: "gemini-3.1-pro", reasoning: "high" },
+          { model: "glm-5.2" },
+        ],
+      ],
+    ]);
+  });
+
+  it("pins the category chains", () => {
+    expect(chainTable(OMO_NATIVE_CATEGORY_ROLES)).toEqual([
+      [
+        "visual-engineering",
+        [
+          { model: "claude-fable-5-2", reasoning: "max" },
+          { model: "claude-fable-5-1", reasoning: "max" },
+          { model: "claude-opus-5-5", reasoning: "max" },
+          { model: "kimi-k3.1-pro", reasoning: "max" },
+        ],
+      ],
+      [
+        "architect",
+        [
+          { model: "claude-fable-5-2", reasoning: "xhigh" },
+          { model: "claude-fable-5-1", reasoning: "xhigh" },
+        ],
+      ],
+      [
+        "ultrabrain",
+        [
+          { model: "gpt-6.3-astra", reasoning: "max" },
+          { model: "gpt-6.2-astra", reasoning: "max" },
+        ],
+      ],
+      [
+        "deep",
+        [
+          { model: "gpt-6.3-astra", reasoning: "medium" },
+          { model: "gpt-6.2-astra", reasoning: "medium" },
+        ],
+      ],
+      [
+        "artistry",
+        [
+          { model: "claude-fable-5-2", reasoning: "max" },
+          { model: "claude-fable-5-1", reasoning: "max" },
+          { model: "claude-opus-5-5", reasoning: "max" },
+          { model: "kimi-k3.1-pro", reasoning: "max" },
+        ],
+      ],
+      [
+        "quick",
+        [
+          { model: "gpt-6-luna-fast", reasoning: "low" },
+          { model: "claude-haiku-5-5", reasoning: "medium" },
+          { model: "deepseek-flash", reasoning: "off" },
+          { model: "qwen3.6-flash", reasoning: "low" },
+          { model: "minimax-m3" },
+          { model: "minimax-m2.7" },
+          { model: "grok-4.20-0309-non-reasoning" },
+          { model: "glm-5.3-flash", reasoning: "low" },
+          { model: "mimo-v2.6-flash", reasoning: "low" },
+        ],
+      ],
+      [
+        "unspecified-low",
+        [
+          { model: "claude-sonnet-5-5", reasoning: "medium" },
+          { model: "mimo-v2.6-pro", reasoning: "high" },
+          { model: "grok-4.7", reasoning: "xhigh" },
+          { model: "glm-5.3", reasoning: "high" },
+          { model: "gpt-6.2-sol", reasoning: "medium" },
+          { model: "gpt-6.1-sol", reasoning: "medium" },
+          { model: "gpt-5.6-sol", reasoning: "medium" },
+          { model: "claude-sonnet-5", reasoning: "low" },
+          { model: "qwen3.8-max", reasoning: "xhigh" },
+          { model: "qwen3.8-max", reasoning: "high" },
+          { model: "deepseek-v4-pro", reasoning: "max" },
+          { model: "mimo-v2.5-pro", reasoning: "high" },
+        ],
+      ],
+      [
+        "unspecified-high",
+        [
+          { model: "claude-opus-5-5", reasoning: "medium" },
+          { model: "glm-5.3", reasoning: "max" },
+          { model: "kimi-k3.1-pro", reasoning: "max" },
+        ],
+      ],
+      [
+        "writing",
+        [
+          { model: "gemini-4-argon", reasoning: "low" },
+          { model: "claude-opus-5-5", reasoning: "low" },
+          { model: "claude-opus-4-6", reasoning: "max" },
+        ],
+      ],
+    ]);
+  });
+
+  it("pins the main-agent chain to the daily-normal profile", () => {
+    expect(OMO_MAIN_AGENT_CHAIN).toEqual([
+      { model: "claude-opus-5-5", reasoning: "medium" },
+      { model: "claude-fable-5-2", reasoning: "medium" },
+      { model: "kimi-k3.1-pro", reasoning: "max" },
+    ]);
+  });
+});
+
+describe("canonicalOmoCategoryAssignments", () => {
+  it("lists the legacy deep category names", () => {
+    expect(OMO_LEGACY_CATEGORY_NAMES).toEqual(["deep-low", "deep-high"]);
+  });
+
+  it("keeps an existing deep key and drops the legacy keys", () => {
+    expect(
+      canonicalOmoCategoryAssignments({
+        "deep-low": "cox/low",
+        deep: "cox/deep",
+        "deep-high": "cox/high",
+        quick: "cox/quick",
+      }),
+    ).toEqual({ deep: "cox/deep", quick: "cox/quick" });
+  });
+
+  it("moves the first present legacy key onto deep", () => {
+    expect(
+      canonicalOmoCategoryAssignments({ "deep-high": "cox/high", "deep-low": "cox/low" }),
+    ).toEqual({ deep: "cox/low" });
+    expect(canonicalOmoCategoryAssignments({ "deep-high": ["cox/high"], quick: [] })).toEqual({
+      deep: ["cox/high"],
+      quick: [],
+    });
+  });
+
+  it("returns other keys unchanged when no deep key is present", () => {
+    expect(canonicalOmoCategoryAssignments({ quick: "cox/quick" })).toEqual({
+      quick: "cox/quick",
+    });
   });
 });

@@ -60,8 +60,8 @@ const models = [
 const officialModels = [
   {
     slug: "cox/astra",
-    name: "GPT-6 Astra",
-    modelId: "gpt-6-astra",
+    name: "GPT-6.3 Astra",
+    modelId: "gpt-6.3-astra",
     reasoningLevels: ["low", "medium", "high", "xhigh"] as const,
   },
   {
@@ -128,7 +128,7 @@ describe("OMO native roles", () => {
     expect(categories.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(categories.querySelectorAll('[role="group"]')).toHaveLength(10);
+    expect(categories.querySelectorAll('[role="group"]')).toHaveLength(9);
     expect(agents.querySelectorAll('[role="group"]')).toHaveLength(4);
     await screen.getByRole("button", { name: "Hide specialized tasks" }).click();
     await expect.element(roleTrigger(screen, "explore")).not.toBeInTheDocument();
@@ -158,15 +158,15 @@ describe("OMO native roles", () => {
     await expand(screen);
     await expect
       .element(roleTrigger(screen, "plan-reviewer"))
-      .toHaveTextContent("GPT-6 Astra (Auto)");
+      .toHaveTextContent("GPT-6.3 Astra (Auto)");
     await expect
       .element(
         screen
           .getByRole("group", { name: "Plan review", exact: true })
-          .getByText("plan-reviewer · gpt-6-astra · xhigh", { exact: true }),
+          .getByText("plan-reviewer · gpt-6.3-astra · xhigh", { exact: true }),
       )
       .toBeVisible();
-    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("GPT-6 Astra");
+    await expect.element(roleTrigger(screen, "explore")).toHaveTextContent("GPT-6.3 Astra");
     await expect
       .element(roleTrigger(screen, "explore"))
       .toHaveAttribute("data-omo-routing-value", "custom");
@@ -197,7 +197,7 @@ describe("OMO native roles", () => {
     ).toBe("Automatic (medium)");
     await librarian.selectOptions("cox/astra");
     await closeRole();
-    await expect.element(roleTrigger(screen, "librarian")).toHaveTextContent("GPT-6 Astra");
+    await expect.element(roleTrigger(screen, "librarian")).toHaveTextContent("GPT-6.3 Astra");
     await expect
       .element(screen.getByRole("status"))
       .toHaveTextContent(
@@ -287,7 +287,7 @@ describe("OMO native roles", () => {
         })
         .click();
       const rows = Array.from(screen.container.querySelectorAll<HTMLElement>("[data-omo-role]"));
-      expect(rows).toHaveLength(15);
+      expect(rows).toHaveLength(14);
       for (const row of rows) {
         const rowBox = row.getBoundingClientRect();
         const trigger = row.querySelector<HTMLElement>('[data-slot="popover-trigger"]')!;
@@ -367,7 +367,7 @@ describe("OMO native roles", () => {
     await closeRole();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
     await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
-    await screen.getByRole("button", { name: "Use Automatic for deep-low" }).click();
+    await screen.getByRole("button", { name: "Use Automatic for deep" }).click();
     await screen.getByRole("button", { name: "Apply OMO models" }).click();
     expect(save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -653,8 +653,8 @@ describe("OMO native roles", () => {
       <OmoSettingsSection instance={instance} models={models} readOnly={false} onUpdate={save} />,
     );
     await expand(screen);
-    await openRole(screen, "deep-low");
-    const deep = page.getByRole("combobox", { name: "deep-low", exact: true });
+    await openRole(screen, "deep");
+    const deep = page.getByRole("combobox", { name: "deep", exact: true });
     expect([...deep.element().querySelectorAll("option")].map((option) => option.value)).toEqual([
       "",
       "cox/Vendor/Exact",
@@ -685,11 +685,83 @@ describe("OMO native roles", () => {
       config: {
         binaryPath: "custom-omo",
         agentModels: { explore: "cox/Vendor/Exact", custom_agent: "cox/other" },
-        categoryModels: { "deep-low": "cox/other" },
+        categoryModels: { deep: "cox/other" },
         agentReasoning: {},
         categoryReasoning: {},
       },
     });
+  });
+
+  it("shows legacy deep-low and deep-high settings as the deep role and saves them as deep", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            categoryModels: { "deep-high": "cox/Vendor/Exact", "deep-low": "cox/other" },
+            categoryReasoning: { "deep-high": "low" },
+            categoryFallbacks: { "deep-low": ["cox/Vendor/Exact"] },
+          },
+        }}
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expect
+      .element(screen.getByText("Customized roles: 2. The rest choose their model automatically."))
+      .toBeVisible();
+    await expand(screen);
+    await expect.element(roleTrigger(screen, "deep")).toHaveTextContent("Other model");
+    await expect.element(roleTrigger(screen, "deep-low")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(screen, "deep-high")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
+    await screen.getByRole("button", { name: "Use Automatic for explore" }).click();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentModels: {},
+          categoryModels: { deep: "cox/other" },
+          categoryReasoning: { deep: "low" },
+          categoryFallbacks: { deep: ["cox/Vendor/Exact"] },
+        }),
+      }),
+    );
+  });
+
+  it("removes legacy deep keys when the deep role is reset", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            categoryModels: { "deep-low": "cox/other", quick: "cox/other" },
+            categoryReasoning: { "deep-high": "low" },
+          },
+        }}
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expand(screen);
+    await screen.getByRole("button", { name: "Use Automatic for deep" }).click();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          categoryModels: { quick: "cox/other" },
+          categoryReasoning: {},
+        }),
+      }),
+    );
   });
 
   it("validates custom role names and keeps raw content while changing interface language", async () => {
