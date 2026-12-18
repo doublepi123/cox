@@ -55,6 +55,17 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
         body += chunk.toString();
       });
       request.on("end", () => {
+        if (request.method !== "POST") {
+          if (request.url !== "/v1/models") {
+            response.writeHead(404).end();
+            return;
+          }
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({ object: "list", data: [{ id: "fixture", object: "model" }] }),
+          );
+          return;
+        }
         const parsed = decodeModelRequest(JSON.parse(body));
         assert.equal(parsed.model, "fixture");
         requests.push(body);
