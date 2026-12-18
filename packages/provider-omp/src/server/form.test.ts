@@ -162,6 +162,61 @@ this</textarea></label>
     expect(ompFormData(form, { "cox-omp-form-submit": { selected: ["Submit"] } })).toEqual({});
   });
 
+  it("keeps disabled options in the submitted shape without offering them", () => {
+    const form = parseOmpForm(`<form>
+      <label><input type="checkbox" name="checks" value="lint" disabled> Lint</label>
+      <label><input type="checkbox" name="checks" value="test"> Test</label>
+      <label><input type="radio" name="pick" value="a"> A</label>
+      <label><input type="radio" name="pick" value="other" disabled> Other</label>
+    </form>`);
+    expect(form.questions.map((question) => question.options.map(({ label }) => label))).toEqual([
+      ["Test"],
+      ["A"],
+    ]);
+    expect(
+      ompFormData(form, {
+        checks: { selected: ["Test"] },
+        pick: { selected: [], text: "typed" },
+      }),
+    ).toEqual({ checks: ["test"] });
+  });
+
+  it("ignores controls shown inside code samples and pictures", () => {
+    const form = parseOmpForm(`<form>
+      <pre>&lt;b&gt;draft&lt;/b&gt; <input name="sample"></pre>
+      <svg aria-label="Diagram"><foreignObject><input name="drawn"></foreignObject></svg>
+      <label>Answer <input name="answer"></label>
+    </form>`);
+    expect(form.questions.map(({ id }) => id)).toEqual(["answer"]);
+    expect(form.questions[0]?.question).toContain("<b>draft</b>");
+    expect(form.questions[0]?.question).toContain("Diagram");
+  });
+
+  it("decodes every HTML entity in submitted values", () => {
+    const form = parseOmpForm(`<form>
+      <label><input type="radio" name="price" value="5&euro;"> Five &frac12;</label>
+      <label><input type="radio" name="price" value="&#x2603;"> Snow</label>
+    </form>`);
+    expect(form.questions[0]?.options.map(({ label }) => label)).toEqual(["Five ½", "Snow"]);
+    expect(ompFormData(form, { price: { selected: ["Five ½"] } })).toEqual({ price: "5€" });
+  });
+
+  it("gives untrimmed control names a question id and submits under the original name", () => {
+    const form = parseOmpForm(`<form>
+      <label>Spaced <input name=" spaced " value="x"></label>
+      <label><input type="radio" name="blank" value="  "> </label>
+      <label><input type="radio" name="blank" value="b"> B</label>
+    </form>`);
+    expect(form.questions.map(({ id }) => id)).toEqual(["cox-omp-field-0", "blank"]);
+    expect(form.questions[1]?.options.map(({ label }) => label)).toEqual(["Empty value", "B"]);
+    expect(
+      ompFormData(form, {
+        "cox-omp-field-0": { selected: [], text: "y" },
+        blank: { selected: ["Empty value"] },
+      }),
+    ).toEqual({ " spaced ": "y", blank: "  " });
+  });
+
   it("answers an RPC form request with submitted data", () => {
     const frames = new OmpPromptFrames();
     const request = frames.uiRequest({

@@ -1,4 +1,5 @@
 import type { PiRpcRecord } from "@t3tools/provider-pi/server";
+import { decodeHTML, decodeHTMLAttribute } from "entities/decode";
 
 interface FormElement {
   readonly tag: string;
@@ -10,6 +11,7 @@ interface ChoiceOption {
   readonly value: string;
   label: string;
   readonly checked: boolean;
+  readonly disabled: boolean;
 }
 
 type FormField =
@@ -128,42 +130,6 @@ const BLOCK = new Set([
   "tr",
 ]);
 const IGNORED_INPUTS = new Set(["button", "file", "hidden", "image", "reset", "submit"]);
-const ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  apos: "'",
-  copy: "©",
-  gt: ">",
-  hellip: "…",
-  laquo: "«",
-  ldquo: "“",
-  lsquo: "‘",
-  lt: "<",
-  mdash: "—",
-  middot: "·",
-  nbsp: " ",
-  ndash: "–",
-  quot: '"',
-  raquo: "»",
-  rarr: "→",
-  rdquo: "”",
-  rsquo: "’",
-  times: "×",
-};
-
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, entity: string) => {
-    if (entity.startsWith("#")) {
-      const code =
-        entity[1] === "x" || entity[1] === "X"
-          ? Number.parseInt(entity.slice(2), 16)
-          : Number.parseInt(entity.slice(1), 10);
-      return Number.isInteger(code) && code > 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : match;
-    }
-    return ENTITIES[entity.toLowerCase()] ?? match;
-  });
-}
 
 function parseHtml(html: string): FormElement {
   const root: FormElement = { tag: "#root", attributes: new Map(), children: [] };
@@ -179,10 +145,10 @@ function parseHtml(html: string): FormElement {
   while (index < html.length) {
     const next = html.indexOf("<", index);
     if (next < 0) {
-      current().children.push(decodeEntities(html.slice(index)));
+      current().children.push(decodeHTML(html.slice(index)));
       break;
     }
-    if (next > index) current().children.push(decodeEntities(html.slice(index, next)));
+    if (next > index) current().children.push(decodeHTML(html.slice(index, next)));
     if (html.startsWith("<!--", next)) {
       const end = html.indexOf("-->", next + 4);
       index = end < 0 ? html.length : end + 3;
@@ -210,7 +176,10 @@ function parseHtml(html: string): FormElement {
     for (const attribute of (match[2] ?? "").matchAll(attributePattern)) {
       const name = attribute[1]!.toLowerCase();
       if (!attributes.has(name))
-        attributes.set(name, decodeEntities(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""));
+        attributes.set(
+          name,
+          decodeHTMLAttribute(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""),
+        );
     }
     if (CLOSES_PARAGRAPH.has(tag) && stack.some((element) => element.tag === "p")) close("p");
     if (tag === "li" || tag === "option" || tag === "tr" || tag === "td" || tag === "th") {
@@ -225,7 +194,7 @@ function parseHtml(html: string): FormElement {
     if (RAW_TEXT.has(tag)) {
       const end = html.toLowerCase().indexOf(`</${tag}`, index);
       const text = html.slice(index, end < 0 ? html.length : end);
-      element.children.push(tag === "textarea" ? decodeEntities(text) : text);
+      element.children.push(tag === "textarea" ? decodeHTML(text) : text);
       const closing = end < 0 ? -1 : html.indexOf(">", end);
       index = closing < 0 ? html.length : closing + 1;
       continue;
@@ -308,6 +277,7 @@ function markdownOf(element: FormElement): string {
 }
 
 function containsControl(element: FormElement): boolean {
+  if (element.tag === "pre" || element.tag === "svg") return false;
   return element.children.some(
     (child) =>
       typeof child !== "string" &&
@@ -384,7 +354,7 @@ class FormBuilder {
       if (SKIPPED.has(child.tag)) continue;
       if (child.tag === "label" && child.attributes.has("for") && !containsControl(child)) continue;
       if (
-        ["input", "select", "textarea", "label", "fieldset", "booldeck", "legend"].includes(
+        ["input", "select", "textarea", "label", "fieldset", "booldeck", "legend", "svg"].includes(
           child.tag,
         ) ||
         BLOCK.has(child.tag) ||
@@ -444,6 +414,18 @@ class FormBuilder {
         this.deck(element);
         return;
       case "pre":
+        this.context.push(markdownOf(element));
+        return;
+      case "svg": {
+        const title = element.children.find(
+          (child): child is FormElement => typeof child !== "string" && child.tag === "title",
+        );
+        this.addText(
+          element.attributes.get("aria-label") ??
+            (title === undefined ? "" : title.children.join("")),
+        );
+        return;
+      }
       case "ul":
       case "ol":
       case "table":
@@ -498,7 +480,7 @@ class FormBuilder {
   private control(control: FormElement, wrappingLabel: string | undefined) {
     const name = control.attributes.get("name") ?? "";
     const type = (control.attributes.get("type") ?? "text").toLowerCase();
-    if (name.length === 0 || control.attributes.has("disabled")) return;
+    if (name.length === 0) return;
     if (control.tag === "input" && IGNORED_INPUTS.has(type)) return;
     const id = control.attributes.get("id");
     const label =
@@ -511,6 +493,7 @@ class FormBuilder {
         value: control.attributes.get("value") ?? "on",
         label: label || control.attributes.get("value") || name,
         checked: control.attributes.has("checked"),
+        disabled: control.attributes.has("disabled"),
       };
       const group = this.groups.get(key);
       if (group !== undefined) {
@@ -541,12 +524,12 @@ class FormBuilder {
         for (const child of node.children) {
           if (typeof child === "string") continue;
           if (child.tag === "option") {
-            if (child.attributes.has("disabled")) continue;
             const text = collapse(textOf(child));
             options.push({
               value: child.attributes.get("value") ?? text,
               label: text || child.attributes.get("value") || "Empty value",
               checked: child.attributes.has("selected"),
+              disabled: child.attributes.has("disabled"),
             });
           } else collect(child);
         }
@@ -591,7 +574,16 @@ function truncate(text: string, length: number): string {
   return text.length <= length ? text : `${text.slice(0, length - 1).trimEnd()}…`;
 }
 
-function question(field: FormField): OmpFormQuestion {
+function questionId(field: FormField, index: number): string {
+  return field.name.length > 0 &&
+    field.name.trim() === field.name &&
+    field.name !== SUBMIT_QUESTION_ID
+    ? field.name
+    : `cox-omp-field-${index}`;
+}
+
+function question(field: FormField, index: number): OmpFormQuestion {
+  const id = questionId(field, index);
   const title = field.legend || field.label;
   const header = truncate(collapse(title) || "Question", 80);
   const parts = [...(field.legend ? [field.legend] : []), ...field.context];
@@ -601,11 +593,10 @@ function question(field: FormField): OmpFormQuestion {
     else if (field.placeholder.length > 0) parts.push(`Hint: ${field.placeholder}`);
   }
   const body = parts.join("\n\n").trim() || header;
-  if (field.kind === "text")
-    return { id: field.name, header, question: body, options: [], multiSelect: false };
+  if (field.kind === "text") return { id, header, question: body, options: [], multiSelect: false };
   if (field.kind === "card")
     return {
-      id: field.name,
+      id,
       header,
       question: body,
       options: [
@@ -616,20 +607,26 @@ function question(field: FormField): OmpFormQuestion {
     };
   const used = new Set<string>();
   for (const option of field.options) {
-    const base = collapse(option.label) || option.value || "Empty value";
+    const base = collapse(option.label) || collapse(option.value) || "Empty value";
     let label = base;
     for (let suffix = 2; used.has(label); suffix++) label = `${base} (${suffix})`;
     used.add(label);
     option.label = label;
   }
   return {
-    id: field.name,
+    id,
     header,
     question: body,
-    options: field.options.map((option) => ({
-      label: option.label,
-      description: option.checked ? `${option.label} (preselected)` : option.label,
-    })),
+    options: field.options.flatMap((option) =>
+      option.disabled
+        ? []
+        : [
+            {
+              label: option.label,
+              description: option.checked ? `${option.label} (preselected)` : option.label,
+            },
+          ],
+    ),
     multiSelect: field.multi,
   };
 }
@@ -642,7 +639,7 @@ export function parseOmpForm(html: string): OmpForm {
     fields,
     questions:
       fields.length > 0
-        ? fields.map(question)
+        ? fields.map((field, index) => question(field, index))
         : [
             {
               id: SUBMIT_QUESTION_ID,
@@ -668,8 +665,8 @@ function answerParts(raw: unknown): { readonly selected: string[]; readonly text
 export function ompFormData(form: OmpForm, answers: unknown): Record<string, unknown> {
   const answered = typeof answers === "object" && answers !== null ? (answers as PiRpcRecord) : {};
   const data: Record<string, unknown> = {};
-  for (const field of form.fields) {
-    const { selected, text } = answerParts(answered[field.name]);
+  for (const [index, field] of form.fields.entries()) {
+    const { selected, text } = answerParts(answered[questionId(field, index)]);
     if (field.kind === "text") {
       data[field.name] = text.length > 0 ? text : field.value;
       continue;
@@ -680,7 +677,7 @@ export function ompFormData(form: OmpForm, answers: unknown): Record<string, unk
       continue;
     }
     const values = field.options.flatMap((option) =>
-      selected.includes(option.label) ? [option.value] : [],
+      !option.disabled && selected.includes(option.label) ? [option.value] : [],
     );
     const other = hasOther(field) && text.length > 0 ? text : undefined;
     if (field.multi && field.options.length > 1) {
