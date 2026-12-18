@@ -42,7 +42,7 @@ const resolveModelProfile = ${resolveOmoModelProfile.toString()};
 
 const excluded = new Set([
   "config-startup", "config-watch", "model-profile", "onboarding", "onboarding-scan",
-  "side-panel", "telemetry", "device-service", "feedback", "thread",
+  "side-panel", "telemetry", "device-service", "remote", "feedback", "thread",
   "desktop-toolkit", "computer-use",
 ]);
 

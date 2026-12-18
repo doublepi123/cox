@@ -49,6 +49,8 @@ async function loadReady(
       string,
       Array<(event: unknown, ctx: { readonly sessionManager?: object }) => unknown>
     >;
+    readonly nativeComponents?: ReadonlyArray<string>;
+    readonly onComposed?: (names: ReadonlyArray<string>) => void;
     readonly onBridgeOptions?: (options: {
       readonly orchestrationInstructions: string;
       readonly bridgeInstructions: string;
@@ -64,10 +66,15 @@ async function loadReady(
       .replace("export default async function", "async function"),
   );
   const entry = {
-    omoSenpiComponents: [{ name: "task" }, { name: "memory" }],
+    omoSenpiComponents: [
+      { name: "task" },
+      { name: "memory" },
+      ...(options.nativeComponents ?? []).map((name) => ({ name })),
+    ],
     composeOmoSenpiExtension:
       (components: Array<{ name: string; register?: () => unknown }>) =>
       async (pi: { registerTool: (tool: { name: string; exposure: string }) => void }) => {
+        options.onComposed?.(components.map((component) => component.name));
         if (options.captureRegistration) {
           const register = pi.registerTool.bind(pi);
           pi.registerTool = (tool) => register(tool);
@@ -188,6 +195,17 @@ describe("OMO readiness separates native tasks from Cox orchestration", () => {
     header.resolve();
     await beforeStart;
     expect(started).toBe(true);
+  });
+
+  it("leaves out native components that reach other devices, accounts or telemetry", async () => {
+    let composed: ReadonlyArray<string> = [];
+    await loadReady({
+      nativeComponents: ["remote", "device-service", "thread", "telemetry", "lsp"],
+      onComposed: (names) => {
+        composed = names;
+      },
+    });
+    expect(composed).toEqual(["task", "memory", "lsp"]);
   });
 
   it("awaits safe memory startup before registration and supports explicit opt-out", async () => {
