@@ -33,7 +33,7 @@
           "name": "minimum",
           "file": "packages/provider-omo/src/server/compatibility.ts",
           "constant": "OMO_MINIMUM_VERSION",
-          "value": "5.1.69"
+          "value": "5.1.108"
         },
         {
           "name": "install-spec",
@@ -51,7 +51,7 @@
           "name": "ci-minimum",
           "file": ".github/workflows/ci.yml",
           "pattern": "omo-version: \\[\"([^\"]+)\", \"latest\"\\]",
-          "value": "5.1.69"
+          "value": "5.1.108"
         },
         {
           "name": "computer-engine",
@@ -66,10 +66,10 @@
           "value": "5.1.69"
         }
       ],
-      "reviewedThrough": null,
+      "reviewedThrough": "5.1.141",
       "latestSeen": {
         "npm omo-ai": "5.1.141",
-        "tags code-yeongyu/oh-my-openagent": "v5.1.147"
+        "tags code-yeongyu/oh-my-openagent": "v5.1.148"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omo test",
@@ -80,8 +80,8 @@
       ],
       "open": [
         {
-          "id": "omo-review-baseline",
-          "summary": "No release-note review is recorded. Code requires 5.1.69, CI tests 5.1.69 and latest, the desktop computer engine is v5.1.81. The first round reviews 5.1.69 to latest and sets reviewedThrough."
+          "id": "omo-computer-engine-pin",
+          "summary": "The desktop computer engine stays at v5.1.81. v5.1.141 keeps the senpi-desktop/1 ABI, protocol 1 and the asset names, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
         }
       ]
     },
@@ -93,18 +93,29 @@
       "file": "packages/shared/src/omoRoles.ts",
       "from": "export const OMO_NATIVE_AGENT_ROLES",
       "to": "export function omoRoleInfo",
-      "sha256": "b5b692d4d17dad38a5194159504fa4d2589f7092382aa4948e46a7d12f28812b",
-      "upstreamRef": null,
-      "claimedRef": "5.1.83 (stated only in CHANGELOG.md 0.2.68, 2026-12-06; no commit message or code names it)",
-      "syncedOn": null,
-      "lastCoxChange": "e5e558864cee368badb2347bd581194e15ff0b44",
-      "test": null,
-      "open": [
-        {
-          "id": "omo-role-chains-ref",
-          "summary": "The upstream tag and file the role chains were copied from are unknown. Compare the chains with an OMO release, record that tag and commit as upstreamRef, and add a test that pins the chains to it."
-        }
-      ]
+      "sha256": "234d670226d1ee35e35bc2ac30dffa7209bb6b9dc53f5951f64755d2263a9c43",
+      "upstreamRef": "v5.1.141 030e71316e7c84f9dee6dd5c6be772ef5d71129c packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts, packages/model-core/src/latest-models.ts, packages/omo-senpi/src/components/model-profile/builtin-profiles.ts (daily-normal)",
+      "claimedRef": null,
+      "syncedOn": "2026-12-18",
+      "lastCoxChange": "12adb126930903e8e04b17f93b1a4b69c745522d",
+      "test": "packages/shared/src/omoRoles.test.ts",
+      "open": []
+    },
+    {
+      "name": "omo-model-profiles",
+      "title": "OMO builtin model profile lanes",
+      "kind": "data",
+      "upstream": "omo",
+      "file": "packages/provider-omo/src/modelProfiles.ts",
+      "from": "export const OMO_MODEL_PROFILE_CANDIDATES",
+      "to": "export interface OmoProfileInventoryModel",
+      "sha256": "1d81432608850fdf1fdd7342c2343e25e93457b7b8a672dac3aad63098b5c4a0",
+      "upstreamRef": "v5.1.141 030e71316e7c84f9dee6dd5c6be772ef5d71129c packages/omo-senpi/src/components/model-profile/builtin-profiles.ts, packages/model-core/src/latest-models.ts",
+      "claimedRef": null,
+      "syncedOn": "2026-12-18",
+      "lastCoxChange": "12adb126930903e8e04b17f93b1a4b69c745522d",
+      "test": "packages/provider-omo/src/modelProfiles.test.ts",
+      "open": []
     },
     {
       "name": "omo-icon",

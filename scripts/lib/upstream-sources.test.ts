@@ -385,6 +385,7 @@ describe("upstream sources", () => {
       "git-ledger:t3",
       "version:omo",
       "data:omo-role-chains",
+      "data:omo-model-profiles",
       "data:omo-icon",
       "version:omp",
       "version:pi",

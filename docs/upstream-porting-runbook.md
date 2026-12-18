@@ -5,7 +5,7 @@ Cox follows the six upstreams below. Other managed CLIs, such as DSH (`DSH_VERSI
 | Upstream                                         | Name          | Kind       | Cox takes                                                                 | Procedure                |
 | ------------------------------------------------ | ------------- | ---------- | ------------------------------------------------------------------------- | ------------------------ |
 | T3 Code, `pingdotgg/t3code` (MIT)                | `t3`          | git-ledger | Every upstream commit, adapted one by one                                 | Sections 1 to 9          |
-| OMO Native, `code-yeongyu/oh-my-openagent` (SUL) | `omo`         | version    | Behavior of a managed CLI, plus two items of hand-copied data             | Sections 10, 11.1 and 12 |
+| OMO Native, `code-yeongyu/oh-my-openagent` (SUL) | `omo`         | version    | Behavior of a managed CLI, plus three items of hand-copied data           | Sections 10, 11.1 and 12 |
 | Oh My Pi, `can1357/oh-my-pi` (MIT)               | `omp`         | version    | Behavior of a managed CLI and its Bun runtime                             | Sections 10 and 11.2     |
 | Pi, `earendil-works/pi` (MIT)                    | `pi`          | version    | Behavior of a managed CLI and its extension API                           | Sections 10 and 11.3     |
 | OpenCode, `anomalyco/opencode` (MIT)             | `opencode`    | version    | Behavior of the v1 and v2 CLIs, and the SDK and client packages           | Sections 10 and 11.4     |
@@ -317,7 +317,7 @@ OMO and OMP install `latest` by default (`OMO_INSTALL_SPEC`, `OMP_INSTALL_SPEC`)
 - **Never take.** OMO is under the Sustainable Use License 1.0 (`third-party-licenses.config.json`, `release/npm/THIRD_PARTY_NOTICES.json`). Cox takes behavior, protocol facts and data such as role names and model ids, and implements them itself. Do not copy OMO runtime or other implementation code into Cox, not even a helper; reading the source to learn behavior is fine. The official icon is the only copied asset and carries its notice (section 12).
 - **Pins.** `OMO_MINIMUM_VERSION` and `OMO_INSTALL_SPEC` (`packages/provider-omo/src/server/compatibility.ts`), the `native-omo` matrix (minimum and `latest`), `COMPUTER_ENGINE_RELEASE`, and the icon notice version.
 - **Checks.** `pnpm --filter @t3tools/provider-omo test`; the `native-omo` job for the minimum and the head version: install `omo-ai@<version>` into a prefix under the scratch directory, set `COX_OMO_NPM_TEST_LAUNCHER` and `COX_OMO_NATIVE_TEST_ROOT` as `.github/workflows/ci.yml` does, and run `pnpm --filter @t3tools/provider-omo test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts`; `pnpm exec vp test run packages/shared/src/omoRoles.test.ts apps/web/src/components/OmoIcon.test.tsx`; `pnpm --filter @t3tools/client-runtime test` when history or DAG handling changed; `pnpm desktop:test` for an engine bump.
-- **Record.** Role-chain and icon changes update their data entries (section 12).
+- **Record.** Role-chain, model-profile and icon changes update their data entries (section 12).
 
 ### 11.2 Oh My Pi
 
@@ -361,7 +361,7 @@ A data entry in `docs/upstreams.json` covers values or assets copied from an ups
 
 Copy data only from a fixed tag, and record that tag and commit before you commit the data. When `verify` reports a changed fingerprint, decide whether the edit changed upstream-derived values; record the new `upstreamRef` if it did, then copy the printed `sha256`. The test in `scripts/lib/upstream-sources.test.ts` runs the same check in `pnpm test`, so a pin or data change without a record update fails CI.
 
-The OMO role chains (`packages/shared/src/omoRoles.ts`, from `OMO_NATIVE_AGENT_ROLES` to `omoRoleInfo`) have no known ref. CHANGELOG.md 0.2.68 says they were synced to 5.1.83, but no commit message or code names a version; the file changed in b74c40d0a65, 68c6faad3d5, fb884c70f6d and e5e558864ce. The open item `omo-role-chains-ref` stays until a round compares the chains with a tagged release, records it and adds a test.
+The OMO role chains (`packages/shared/src/omoRoles.ts`, from `OMO_NATIVE_AGENT_ROLES` to `omoRoleInfo`) and the builtin model profile lanes (`packages/provider-omo/src/modelProfiles.ts`, `OMO_MODEL_PROFILE_CANDIDATES`) were re-derived from v5.1.141 on 2026-12-18. The chains come from `packages/senpi-task/src/agents/builtin/fallback-chains.ts` and `packages/senpi-task/src/category/fallback-chains.ts`, the main-agent chain and the profile lanes from `packages/omo-senpi/src/components/model-profile/builtin-profiles.ts`; rungs that name `LATEST_MODEL_BY_FAMILY` resolve through `packages/model-core/src/latest-models.ts` at the same tag. `omoRoles.test.ts` and `modelProfiles.test.ts` pin every rung, so a later round edits the data and its test together.
 
 ## 13. Upstream record format
 
