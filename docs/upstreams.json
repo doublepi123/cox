@@ -256,7 +256,8 @@
         {
           "type": "npm",
           "package": "@opencode/cli",
-          "basePin": "v2-client"
+          "basePin": "v2-client",
+          "reviewedThrough": "2.6.3"
         },
         {
           "type": "npm",
@@ -265,11 +266,13 @@
         {
           "type": "npm",
           "package": "@opencode/client",
-          "basePin": "v2-client"
+          "basePin": "v2-client",
+          "reviewedThrough": "2.6.3"
         },
         {
           "type": "git-tags",
-          "repo": "anomalyco/opencode"
+          "repo": "anomalyco/opencode",
+          "reviewedThrough": "2.6.3"
         }
       ],
       "pins": [
@@ -295,46 +298,46 @@
           "name": "sdk-patch",
           "file": "pnpm-workspace.yaml",
           "pattern": "\"@opencode-ai/sdk@([^\"]+)\": patches/",
-          "value": "1.19.5"
+          "value": "1.19.6"
         },
         {
           "name": "v2-client",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/client\": \"([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         },
         {
           "name": "v2-protocol",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/protocol\": \"([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         },
         {
           "name": "v2-schema",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/schema\": \"([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         },
         {
           "name": "v2-client-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/client@([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         },
         {
           "name": "v2-protocol-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/protocol@([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         },
         {
           "name": "v2-schema-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/schema@([^\"]+)\"",
-          "value": "2.0.28"
+          "value": "2.6.3"
         }
       ],
-      "reviewedThrough": null,
+      "reviewedThrough": "1.19.6",
       "latestSeen": {
         "npm opencode-ai": "1.19.6",
         "npm @opencode/cli": "2.6.3",
@@ -345,12 +348,25 @@
       "checks": [
         "pnpm --filter @t3tools/provider-opencode test",
         "pnpm --filter @t3tools/provider-opencode typecheck",
-        "pnpm --filter cox exec vp test run src/orchestration-v2/testkit/OpenCodeReplayFixtures.integration.test.ts"
+        "pnpm --filter cox exec vp test run src/orchestration-v2/testkit/OpenCodeReplayFixtures.integration.test.ts",
+        "COX_OPENCODE_NATIVE_BINARY=<prefix>/node_modules/.bin/opencode pnpm --filter @t3tools/provider-opencode exec vp test run --config ../../vite.config.ts src/server/opencode.native.test.ts"
       ],
       "open": [
         {
-          "id": "opencode-review-baseline",
-          "summary": "No release-note review is recorded and no native CI job installs OpenCode. Code requires 1.14.19 for the v1 CLI (opencode-ai); the v2 CLI (@opencode/cli) uses client packages pinned at 2.0.28. The first round reviews both lines and sets reviewedThrough."
+          "id": "opencode-native-ci",
+          "summary": "No CI job installs OpenCode. The native check (src/server/opencode.native.test.ts) ran locally on Linux x64 against opencode-ai 1.14.19 and 1.19.6 and @opencode/cli 2.0.28, 2.2.6, 2.4.6 and 2.6.3; macOS, Windows and model turns (subagents, compaction, usage rows) were not run."
+        },
+        {
+          "id": "opencode-v2-before-2.0.6",
+          "summary": "@opencode/cli 2.0.0 to 2.0.5 have no /api/info, so Cox cannot verify their server and shows an HTTP 404 error. This predates the 2.6.3 client; no v2 minimum is enforced. Decide whether to add one."
+        },
+        {
+          "id": "opencode-v2-nested-subagents",
+          "summary": "OpenCode 2.6.0 raised the default subagent depth to 2 and runs subagents in the background since 2.3.0. The adapter follows parent chains, but no replay records a grandchild subagent; record one from a live session."
+        },
+        {
+          "id": "opencode-v1-event-stream-1.14.34",
+          "summary": "Release notes say opencode-ai 1.14.34 to 1.14.49 close /event after server.connected (fixed in 1.14.50). Cox keeps the 1.14.19 minimum; not reproduced natively."
         }
       ]
     },

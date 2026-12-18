@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- OpenCode: Cox now uses the OpenCode 2.6.3 client libraries and the OpenCode 1.19.6 SDK, tested against OpenCode 1.14.19 to 1.19.6 and 2.0.28 to 2.6.3. Installing OpenCode on a CPU it does not support now says so instead of suggesting a connection problem. The [OpenCode review](docs/upstream-audit-2026-12-18-opencode/README.md) lists what changed.
+
 ## 0.2.94 — 2026-12-18
 
 - Chat and composer: type `:skill-name` to insert a local skill's instructions into the draft, jump between turns with bindable shortcuts, see recent searches inline in the sidebar, and keep Resolve and Fix on a thread's pull request row in that thread.
