@@ -5,7 +5,7 @@
     "branch": "main"
   },
   "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
-  "syncedThrough": "c6ee9f783c3f941352473934e1237afbe90b15f9",
+  "syncedThrough": "f79f8748a361c61079bbe8b50adec6e846940fe1",
   "rounds": [
     {
       "date": "2026-11-20",
@@ -190,7 +190,22 @@
       "ledger": "docs/upstream-audit-2026-12-15-r2/commits.tsv",
       "shaColumn": "upstream_sha",
       "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-17",
+      "base": "c6ee9f783c3f941352473934e1237afbe90b15f9",
+      "head": "f79f8748a361c61079bbe8b50adec6e846940fe1",
+      "ledger": "docs/upstream-audit-2026-12-17/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
     }
   ],
-  "open": []
+  "open": [
+    {
+      "sha": "bb93db04cc068cfab74f0c7ffc07af9bcbddec32",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-17/commits.tsv",
+      "subject": "fix(server): slow delegate launches when a provider reports a limit (#56301)"
+    }
+  ]
 }

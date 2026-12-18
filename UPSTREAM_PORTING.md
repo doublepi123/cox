@@ -7,8 +7,8 @@ Check it with `node scripts/upstream-port.ts verify`.
 
 Cursor SDK 1.4.2 and the November Cursor adapter pass: [docs/upstream-ports-cursor-2026-11.md](docs/upstream-ports-cursor-2026-11.md).
 
-Latest audit: [December 15 round 2](docs/upstream-audit-2026-12-15-r2/README.md), reviewing all
-200 commits `22ebdc041ec5..c6ee9f783c3f` and closing the five November 20 open items.
+Latest audit: [December 17](docs/upstream-audit-2026-12-17/README.md), reviewing all
+952 commits `c6ee9f783c3f..f79f8748a361`, with one deferred item open.
 
 December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
 [12-04](docs/upstream-audit-2026-12-04/README.md),
@@ -22,7 +22,8 @@ December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
 [12-12](docs/upstream-audit-2026-12-12/README.md),
 [12-13](docs/upstream-audit-2026-12-13/README.md),
 [12-14](docs/upstream-audit-2026-12-14/README.md),
-[12-15](docs/upstream-audit-2026-12-15/README.md).
+[12-15](docs/upstream-audit-2026-12-15/README.md),
+[12-15 round 2](docs/upstream-audit-2026-12-15-r2/README.md).
 
 Previously: [November 30 review](docs/upstream-audit-2026-11-30/README.md), reviewing all
 339 commits from the November 29 audit cutoff through T3 `028da988`. The
