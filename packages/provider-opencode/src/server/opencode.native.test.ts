@@ -36,7 +36,9 @@ const isolatedHome = Effect.gen(function* () {
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-opencode-native-" });
   const home = path.join(root, "home");
   const project = path.join(root, "project");
+  const temporary = path.join(root, "tmp");
   yield* fs.makeDirectory(project, { recursive: true });
+  yield* fs.makeDirectory(temporary, { recursive: true });
   const environment: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     HOME: home,
@@ -45,6 +47,10 @@ const isolatedHome = Effect.gen(function* () {
     XDG_CONFIG_HOME: path.join(home, "config"),
     XDG_STATE_HOME: path.join(home, "state"),
     XDG_CACHE_HOME: path.join(home, "cache"),
+    TMPDIR: temporary,
+    TEMP: temporary,
+    TMP: temporary,
+    OPENCODE_CONFIG_CONTENT: "{}",
     OPENCODE_DISABLE_AUTOUPDATE: "1",
   };
   return { environment, project, data: path.join(home, "data", "opencode") };
