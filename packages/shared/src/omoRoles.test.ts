@@ -293,9 +293,12 @@ describe("canonicalOmoCategoryAssignments", () => {
     ).toEqual({ deep: "cox/deep", quick: "cox/quick" });
   });
 
-  it("moves the first present legacy key onto deep", () => {
+  it("moves the first legacy key in saved order onto deep", () => {
     expect(
       canonicalOmoCategoryAssignments({ "deep-high": "cox/high", "deep-low": "cox/low" }),
+    ).toEqual({ deep: "cox/high" });
+    expect(
+      canonicalOmoCategoryAssignments({ "deep-low": "cox/low", "deep-high": "cox/high" }),
     ).toEqual({ deep: "cox/low" });
     expect(canonicalOmoCategoryAssignments({ "deep-high": ["cox/high"], quick: [] })).toEqual({
       deep: ["cox/high"],

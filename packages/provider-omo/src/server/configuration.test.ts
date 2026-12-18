@@ -403,7 +403,7 @@ describe("OMO model configuration", () => {
       settings({
         provider: "cox",
         model: "main",
-        categoryModels: { "deep-high": "cox/expert", "deep-low": "cox/low" },
+        categoryModels: { "deep-low": "cox/low", "deep-high": "cox/expert" },
         categoryReasoning: { "deep-high": "high" },
         categoryFallbacks: { "deep-low": ["cox/other"] },
       }),

@@ -243,11 +243,8 @@ export function canonicalOmoCategoryAssignments<Value>(
     entries.filter(([name]) => !OMO_LEGACY_CATEGORY_NAMES.includes(name)),
   );
   if (Object.hasOwn(result, "deep")) return result;
-  for (const legacyName of OMO_LEGACY_CATEGORY_NAMES) {
-    const legacy = entries.find(([name]) => name === legacyName);
-    if (legacy) return { ...result, deep: legacy[1] };
-  }
-  return result;
+  const legacy = entries.find(([name]) => OMO_LEGACY_CATEGORY_NAMES.includes(name));
+  return legacy ? { ...result, deep: legacy[1] } : result;
 }
 
 function normalizeOmoModelId(id: string): string {

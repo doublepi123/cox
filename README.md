@@ -347,8 +347,8 @@ Memory integration uses structural feature detection rather than pinning minifie
 and reports a status warning when a safety patch cannot be applied instead of refusing to start.
 Native terminal onboarding, terminal side panels, telemetry, device services and remote thread
 tools are not enabled in Cox sessions. Cox injects its own role configuration without writing
-the user's global or project `omo.json`. Saved `deep` assignments route through the native
-`deep-low` lane, while `deep-high` can be configured independently.
+the user's global or project `omo.json`. OMO 5.1.108 merged `deep-low` and `deep-high` into one
+`deep` lane; saved assignments for the old names carry over to `deep`.
 
 ## Development
 

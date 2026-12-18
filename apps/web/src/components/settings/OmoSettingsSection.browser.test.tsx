@@ -701,7 +701,7 @@ describe("OMO native roles", () => {
           ...instance,
           config: {
             ...instanceConfig,
-            categoryModels: { "deep-high": "cox/Vendor/Exact", "deep-low": "cox/other" },
+            categoryModels: { "deep-low": "cox/other", "deep-high": "cox/Vendor/Exact" },
             categoryReasoning: { "deep-high": "low" },
             categoryFallbacks: { "deep-low": ["cox/Vendor/Exact"] },
           },
