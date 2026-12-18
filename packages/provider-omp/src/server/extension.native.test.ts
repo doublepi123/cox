@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Native fixture drives the omp CLI over raw RPC with a loopback model server.
+// @effect-diagnostics nodeBuiltinImport:off - Native fixture drives the omp CLI over raw RPC with a loopback model server.
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -188,18 +188,11 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
       try {
         await new Promise<void>((resolve, reject) => {
           let output = "";
-          const timer = setTimeout(() => reject(new Error("omp did not end the turn")), 60_000);
           child.stdout.on("data", (chunk: Buffer) => {
             output += chunk.toString();
-            if (output.includes('"type":"agent_end"')) {
-              clearTimeout(timer);
-              resolve();
-            }
+            if (output.includes('"type":"agent_end"')) resolve();
           });
-          child.on("exit", (code) => {
-            clearTimeout(timer);
-            reject(new Error(`omp exited with ${code}`));
-          });
+          child.on("exit", (code) => reject(new Error(`omp exited with ${code}`)));
           child.stdin.write(`${JSON.stringify({ type: "prompt", message: "QA_EXTENSION" })}\n`);
         });
       } finally {
@@ -218,5 +211,4 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
       await rm(home, { recursive: true, force: true });
     }
   },
-  120_000,
 );
