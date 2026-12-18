@@ -188,7 +188,7 @@
       "open": [
         {
           "id": "omp-ask-form-fidelity",
-          "summary": "Since 19.1.0 the ask tool sends one HTML form. Cox turns it into questions through the shared Pi question contract, which carries no prefilled text, per-option notes or images: a text field left empty submits its default, pictures show as their alt text, and typed text on a select or booldeck card is dropped. Passing initialAnswer and allowCustomAnswer through the Pi adapter would close it; that adapter is shared with OMO."
+          "summary": "Since 19.1.0 the ask tool sends one HTML form. Cox turns it into questions through the shared Pi question contract. The Pi adapter drops initialAnswer for question requests and lets every question take typed text, so a text field left empty submits its default instead of showing it prefilled, pictures show as their alt text, per-option notes are not offered, and typed text on a select or booldeck card is dropped in form.ts because omp would reject it. Closing it needs the Pi adapter (shared with OMO) to carry initialAnswer and a per-question allowCustomAnswer for question requests."
         }
       ]
     },
