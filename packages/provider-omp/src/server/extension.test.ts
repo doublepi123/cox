@@ -105,6 +105,32 @@ describe("buildOmpLaunch", () => {
     expect(launch.env.T3_PI_MCP_EXTENSION_PATH).toBeUndefined();
   });
 
+  it("drops hooks and trusted extensions that omp refuses beside --no-tools", () => {
+    const launch = buildOmpLaunch({
+      launchArgs: [
+        "--hook",
+        "/user/hook.ts",
+        "--trusted-extension=/user/trusted.ts",
+        "--trusted-extension",
+        "/user/other.ts",
+        "--hook=/user/second.ts",
+        "--no-skills",
+      ],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: "/cache/cox-omp-extension.ts",
+      disableExtensions: true,
+      disableTools: true,
+    });
+    expect(launch.args).toEqual([
+      "--mode",
+      "rpc-ui",
+      "--no-skills",
+      "--no-extensions",
+      "--no-tools",
+    ]);
+  });
+
   it("passes scoped MCP credentials only while a session exists", () => {
     const environment = {
       T3_MCP_URL: "https://stale.example/mcp",

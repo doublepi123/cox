@@ -162,16 +162,18 @@ function hasExplicitExtension(args: ReadonlyArray<string>, extensionPath: string
   return false;
 }
 
+const EXTENSION_LOADING_ARGUMENTS = new Set(["--extension", "-e", "--hook", "--trusted-extension"]);
+
 function withoutExplicitExtensions(args: ReadonlyArray<string>): ReadonlyArray<string> {
   const filtered: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === undefined) continue;
-    if (arg === "--extension" || arg === "-e") {
+    if (EXTENSION_LOADING_ARGUMENTS.has(arg)) {
       index += 1;
       continue;
     }
-    if (arg.startsWith("--extension=") || arg.startsWith("-e=")) continue;
+    if ([...EXTENSION_LOADING_ARGUMENTS].some((flag) => arg.startsWith(`${flag}=`))) continue;
     filtered.push(arg);
   }
   return filtered;
