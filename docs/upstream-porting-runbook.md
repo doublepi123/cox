@@ -1,13 +1,33 @@
 # Upstream porting runbook
 
-Cox takes changes from T3 Code (`upstream`, `https://github.com/pingdotgg/t3code.git`) by adapting each upstream commit to Cox. The repositories have independent roots, so rounds never merge, rebase onto or cherry-pick whole upstream history. This runbook is the procedure for one round. [UPSTREAM_PORTING.md](../UPSTREAM_PORTING.md) indexes the rounds already done.
+Cox follows the six upstreams below. Other managed CLIs, such as DSH (`DSH_VERSION` in `packages/provider-dsh/src/server/acpSupport.ts`), Cursor and Grok, are not followed by this process until they are added to the record. [`docs/upstreams.json`](upstreams.json) lists the six with their kind, where new versions appear, the pins in Cox code and what is still open; `node scripts/upstream-port.ts status` reports all of them and `verify` checks the record against the code.
 
-| Record                                                    | Purpose                                                                                                     |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| [`docs/upstream-sync.json`](upstream-sync.json)           | The upstream SHA through which every commit has a disposition, the rounds and open items                    |
-| `docs/upstream-audit-YYYY-MM-DD/`                         | One directory per round from November 20: `README.md`, `commits.tsv`, and `cox-commits.tsv` from December 3 |
-| [`scripts/upstream-port.ts`](../scripts/upstream-port.ts) | `status`, `verify`, `plan` and `preflight` commands used below                                              |
-| `UPSTREAM_PORTING_202611*.md`, `docs/upstream-ports-*.md` | Early November rounds, before the per-round audit directories                                               |
+| Upstream                                         | Name          | Kind       | Cox takes                                                                 | Procedure                |
+| ------------------------------------------------ | ------------- | ---------- | ------------------------------------------------------------------------- | ------------------------ |
+| T3 Code, `pingdotgg/t3code` (MIT)                | `t3`          | git-ledger | Every upstream commit, adapted one by one                                 | Sections 1 to 9          |
+| OMO Native, `code-yeongyu/oh-my-openagent` (SUL) | `omo`         | version    | Behavior of a managed CLI, plus two items of hand-copied data             | Sections 10, 11.1 and 12 |
+| Oh My Pi, `can1357/oh-my-pi` (MIT)               | `omp`         | version    | Behavior of a managed CLI and its Bun runtime                             | Sections 10 and 11.2     |
+| Pi, `earendil-works/pi` (MIT)                    | `pi`          | version    | Behavior of a managed CLI and its extension API                           | Sections 10 and 11.3     |
+| OpenCode, `anomalyco/opencode` (MIT)             | `opencode`    | version    | Behavior of the v1 and v2 CLIs, and the SDK and client packages           | Sections 10 and 11.4     |
+| CLIProxyAPI, `router-for-me/CLIProxyAPI` (MIT)   | `cliproxyapi` | version    | The translator SDK, compiled into `native/protocol-bridge` as a Go module | Sections 10 and 11.5     |
+
+The kinds differ in how changes reach Cox:
+
+- **git-ledger.** Cox adapts each upstream commit into its own tree, so every commit gets a decision in a ledger and the record names the last SHA covered. Only T3 works this way.
+- **version.** Cox runs, imports or compiles a published release and never copies its history. A round reads the release notes and the diff between the last reviewed version and the latest one, decides whether Cox follows, and records the version it reviewed through. CLIProxyAPI is a version upstream too: Cox consumes it through `go.mod`, and the only way its changes enter Cox is a module bump. The bridge compiles only part of the module: the translator packages and what they import, which includes some configuration, authentication and plugin-store packages, but not the proxy server, its executors or its management API. A per-commit ledger would mostly say "not compiled"; the review instead diffs the packages the bridge compiles (section 11.5).
+- **data.** Values copied by hand from an upstream release, such as the OMO role chains. Each data entry belongs to a version upstream and records the upstream ref, the file and a fingerprint (section 12).
+
+Commits do not split cleanly by package directory: 68c6faad3d5 changed the OMO role data in `packages/shared/src/omoRoles.ts` and OMP usage in `packages/provider-omp/src/server/usage.ts` together with model-service code. Attribute work to an upstream by its commit prefix and the record, never by the directories a commit touched.
+
+Sections 1 to 9 are the procedure for one T3 round. Cox takes changes from T3 Code (`upstream`, `https://github.com/pingdotgg/t3code.git`) by adapting each upstream commit to Cox. The repositories have independent roots, so rounds never merge, rebase onto or cherry-pick whole upstream history. [UPSTREAM_PORTING.md](../UPSTREAM_PORTING.md) indexes the rounds already done.
+
+| Record                                                    | Purpose                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [`docs/upstreams.json`](upstreams.json)                   | Every upstream: kind, sources, pins, version reviewed through, data fingerprints and open items (section 13) |
+| [`docs/upstream-sync.json`](upstream-sync.json)           | The upstream SHA through which every commit has a disposition, the rounds and open items                     |
+| `docs/upstream-audit-YYYY-MM-DD/`                         | One directory per round from November 20: `README.md`, `commits.tsv`, and `cox-commits.tsv` from December 3  |
+| [`scripts/upstream-port.ts`](../scripts/upstream-port.ts) | `status`, `verify`, `plan` and `preflight` commands used below                                               |
+| `UPSTREAM_PORTING_202611*.md`, `docs/upstream-ports-*.md` | Early November rounds, before the per-round audit directories                                                |
 
 ## 1. Prepare
 
@@ -21,11 +41,11 @@ Cox takes changes from T3 Code (`upstream`, `https://github.com/pingdotgg/t3code
 
 ```sh
 git fetch upstream
-node scripts/upstream-port.ts verify
-node scripts/upstream-port.ts status
+node scripts/upstream-port.ts verify --upstream t3
+node scripts/upstream-port.ts status --upstream t3
 ```
 
-`verify` must print `OK through <syncedThrough>` before a new round starts. It checks that the recorded rounds form one contiguous chain from the fork point, that each ledger names every commit of `git rev-list <base>..<head>` exactly once, and that the record's `open` list matches the deferred and pending items the ledgers leave open.
+Without `--upstream`, both commands also cover the version upstreams. `status` prints `github main <sha>, <n> after syncedThrough` from the GitHub API, so the pending count is visible before a fetch; `pending` counts the local `upstream/main` ref. `verify` must print `OK through <syncedThrough>` before a new round starts. It checks that the recorded rounds form one contiguous chain from the fork point, that each ledger names every commit of `git rev-list <base>..<head>` exactly once, and that the record's `open` list matches the deferred and pending items the ledgers leave open.
 
 - **Base** is `syncedThrough` from the sync record. Never infer it from PR numbers or dates.
 - **Head** is a fixed SHA, normally `upstream/main` at fetch time. Write the full SHA into your notes immediately; `upstream/main` moves.
@@ -198,7 +218,7 @@ Carried open items get rows too, with their final decision. Values must not cont
 ## 9. Close the round
 
 1. Append the round to `docs/upstream-sync.json`: `date`, `base`, `head`, `ledger`, `shaColumn` (`upstream_sha`), `dispositionColumn` (`decision`).
-2. Set `syncedThrough` to the round's head.
+2. Set `syncedThrough` to the round's head, and `lastChecked` of `t3` in `docs/upstreams.json` to the round date.
 3. Update `open`: remove items the round closed and add every `deferred` or `pending-verification` row, with `sha`, `disposition`, `ledger` and `subject`.
 4. Run `node scripts/upstream-port.ts verify` until it prints `OK`.
 5. Point the "Latest audit" line of [UPSTREAM_PORTING.md](../UPSTREAM_PORTING.md) at the new README.
@@ -230,3 +250,179 @@ Carried open items get rows too, with their final decision. Values must not cont
 ```
 
 The chain starts at the [November 20 fork audit](upstream-audit-2026-11-20/README.md), which dispositioned all 3,911 commits from the fork point `79f1fadfc602` to `d26066000d31` and supersedes the earlier November rounds as the base. Its one deferred commit and four implemented-but-unverified commits stayed open until the [December 15 r2](upstream-audit-2026-12-15-r2/README.md) round carried and closed them.
+
+## 10. Follow a version upstream
+
+A version round covers one upstream from its last reviewed version to a fixed latest version. Prepare as in section 1: clean `main`, scratch directory outside the repository, AGENTS.md rules. Clone upstream sources only into the scratch directory, for example `git clone --filter=blob:none https://github.com/<repo>.git <scratch>/<name>`; never add them as a remote or a submodule of Cox.
+
+### 10.1 Check
+
+```sh
+node scripts/upstream-port.ts verify --upstream <name>
+node scripts/upstream-port.ts status --upstream <name>
+```
+
+`status` only reads: it queries the npm registry (`npm view`), the Go module proxy and the GitHub tags (`git ls-remote`), and prints `unavailable (…)` for a lookup that fails; `--offline` skips them. For each upstream it shows:
+
+- `pins`: the recorded values, with `(code has …)` where the code differs. `verify` fails on any difference.
+- `reviewed through`: the last version whose changes a round reviewed. When none is recorded, the round starts from the pin named `minimum`, the oldest version Cox accepts.
+- One line per source: the latest stable version, how many stable releases lie between that source's review base and it, and how many appeared since the version seen at `lastChecked`. A source with its own `basePin` or `reviewedThrough` (OpenCode's v2 packages, section 11.4) counts from that instead. Only `major.minor.patch` versions with an optional prerelease are counted. For npm the `latest` dist-tag decides; versions published under another tag (OMO publishes `beta`) are not counted. Git tags can run ahead of npm. A Go source also reports a new major module path (`/v9`), which needs an import path change. Lookups run one after another with a 30-second limit each; a failed one prints its command and reason, and rerunning usually clears a transient npm failure.
+
+Fix the round's head as one concrete version and write it in your notes. The review base is `reviewedThrough`, or the `minimum` pin when it is `null`; for a source with `basePin` it is that source's `reviewedThrough`, or the named pin.
+
+### 10.2 Read the changes
+
+For each release from the base to the head, read the GitHub release notes (`gh release list -R <repo>`, `gh release view <tag> -R <repo>`) and the changelog at the head tag. Then compare the tags in the scratch clone (`git log --oneline <base-tag>..<head-tag>`, `git diff <base-tag> <head-tag> -- <paths>`), restricted to what Cox depends on (section 11). Release notes are often incomplete; a changed flag, file format or exported type shows up only in the diff.
+
+Classify each change that can affect Cox:
+
+| Class                   | Examples                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| Launch and installation | npm package or bin path, CLI flags, environment variables, Bun or Node requirement        |
+| Protocol and API        | RPC or event framing, extension API, SDK types, server endpoints, permission capabilities |
+| Stored formats          | Session, history, DAG, memory or config files Cox reads or writes                         |
+| Upstream data           | Role names, model ids and role chains, assets Cox copied (section 12)                     |
+| Licensing and identity  | License text, notice requirements, trademark use                                          |
+| No effect               | Everything else; name the area so the next round need not reread it                       |
+
+Then decide for the range:
+
+- **follow**: Cox changes to keep working with, or to use, the new versions.
+- **skip**: nothing affects Cox. The round still records the head as reviewed.
+- **wait**: a release is broken, unstable or needs a decision from the user. Record an open item and stop at the last version you can follow.
+
+OMO and OMP install `latest` by default (`OMO_INSTALL_SPEC`, `OMP_INSTALL_SPEC`), and Pi and OpenCode users update their own CLIs, so users often run versions newer than any round has reviewed. A breaking change found in review is therefore a bug to fix promptly, not a future upgrade.
+
+### 10.3 Follow
+
+1. Write the acceptance first, as in section 5: what a user observes with the new version, and what must keep working with the minimum version.
+2. Red, then green: reproduce the difference with a focused test, a native test or a recorded replay, change Cox and rerun. Keep logs with exit statuses in the scratch directory.
+3. Raise a minimum pin only when Cox starts to depend on a newer feature or drops support for an older behavior. Following new releases does not by itself raise the minimum.
+4. Change each pin in code and the same value in `docs/upstreams.json`, including the CI matrix in `.github/workflows/ci.yml` for OMO and OMP. Keep the oldest supported version in the matrix.
+5. Run the record's `checks` and the native jobs that apply, then `node scripts/upstream-port.ts verify`. A native or authenticated check that cannot run on the host stays an open item.
+
+### 10.4 Record
+
+1. Set `reviewedThrough` to the round's head, `lastChecked` to the date, and `latestSeen` to the latest version each source reported.
+2. Remove the open items the round closed and add one per deferral, with an `id` and a `summary` that says what blocks it.
+3. When the round changed code, write `docs/upstream-audit-YYYY-MM-DD-<name>/README.md` with the range, the classified changes, the decision, the checks with real numbers and what stays unverified.
+4. Commit code as `sync(<name>): <what changed> for <version>`, one commit per behavior, and the record as `docs: record the <name> upstream review through <version>`. A follow-up fix found during integration is `fix(sync): <what>`.
+
+## 11. Version upstreams
+
+### 11.1 OMO Native
+
+- **Source.** `code-yeongyu/oh-my-openagent`, npm `omo-ai` (bin `bin/omo.js`). Its engine is `@code-yeongyu/senpi`, a Pi derivative; `runtimeAssets.ts` also recognizes the Pi package names, so Pi changes (11.3) can arrive in OMO later. Desktop computer-engine binaries come from this repository's release assets.
+- **Cox uses.** The launcher and its runtime assets (`packages/provider-omo/src/server/runtimeAssets.ts`, `configuration.ts`), Cox's own extension (`extension.ts`), the permission capability `OMO_PERMISSION_CAPABILITY`, memory, schedules, subagents and workflows, the history and DAG formats read by `packages/provider-pi/src/server/omoHistory.ts` and `packages/client-runtime/src/state/omoHistoryProjection.ts` and `omoDag.ts`, and the desktop computer engine `COMPUTER_ENGINE_RELEASE` in `apps/desktop/src/computer/engine.ts`. The macOS engine is a patched build (`MAC_COMPUTER_ENGINE_BUILD`, `scripts/build-mac-computer-engine.mjs`), so an engine bump also rebuilds it.
+- **Never take.** OMO is under the Sustainable Use License 1.0 (`third-party-licenses.config.json`, `release/npm/THIRD_PARTY_NOTICES.json`). Cox takes behavior, protocol facts and data such as role names and model ids, and implements them itself. Do not copy OMO runtime or other implementation code into Cox, not even a helper; reading the source to learn behavior is fine. The official icon is the only copied asset and carries its notice (section 12).
+- **Pins.** `OMO_MINIMUM_VERSION` and `OMO_INSTALL_SPEC` (`packages/provider-omo/src/server/compatibility.ts`), the `native-omo` matrix (minimum and `latest`), `COMPUTER_ENGINE_RELEASE`, and the icon notice version.
+- **Checks.** `pnpm --filter @t3tools/provider-omo test`; the `native-omo` job for the minimum and the head version: install `omo-ai@<version>` into a prefix under the scratch directory, set `COX_OMO_NPM_TEST_LAUNCHER` and `COX_OMO_NATIVE_TEST_ROOT` as `.github/workflows/ci.yml` does, and run `pnpm --filter @t3tools/provider-omo test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts`; `pnpm exec vp test run packages/shared/src/omoRoles.test.ts apps/web/src/components/OmoIcon.test.tsx`; `pnpm --filter @t3tools/client-runtime test` when history or DAG handling changed; `pnpm desktop:test` for an engine bump.
+- **Record.** Role-chain and icon changes update their data entries (section 12).
+
+### 11.2 Oh My Pi
+
+- **Source.** `can1357/oh-my-pi`, npm `@oh-my-pi/pi-coding-agent` (bin `omp`, which npm maps to `dist/cli.js`; the CI job falls back to `dist/omp.js`), run on Bun from `@oven/bun-*`.
+- **Cox uses.** Installation and launch (`packages/provider-omp/src/server/installation.ts`, `configuration.ts`), the RPC framing and session handling (`framing.ts`, `session.ts`, `runtime.ts`), commands, compaction, subagents, todos, usage and Cox's extension (`extension.ts`).
+- **Never take.** Nothing beyond AGENTS.md scope; the code is MIT, but Cox drives the CLI rather than embedding it, so port behavior into the provider, not OMP modules.
+- **Pins.** `OMP_MINIMUM_VERSION`, `OMP_INSTALL_SPEC` (`compatibility.ts`), `OMP_BUN_VERSION` (`configuration.ts`), and the `native-omp` matrix: the minimum, one tested newer version and the Bun package version. Move the tested version to the round's head when it passes.
+- **Checks.** `pnpm --filter @t3tools/provider-omp test`; the `native-omp` job for both matrix versions with `COX_OMP_NPM_TEST_LAUNCHER` and `COX_OMP_BUN_PATH` set as in CI.
+
+### 11.3 Pi
+
+- **Source.** `earendil-works/pi`, npm `@earendil-works/pi-coding-agent`.
+- **Cox uses.** Installation and status (`packages/provider-pi/src/server/installation.ts`, `status.ts`), the generated MCP extension, which imports Pi's extension API (`ExtensionAPI`, `ExtensionContext`) in `mcpExtensionSource.ts`, and session handling in the provider. Pi is also the base of OMO's engine and of Oh My Pi.
+- **Pins.** `MINIMUM_PI_VERSION` and the authentication-check gate `PI_AUTH_CHECK_VERSION` (`status.ts`).
+- **Checks.** `pnpm --filter @t3tools/provider-pi test` and `pnpm --filter cox exec vp test run src/orchestration-v2/testkit/PiReplayFixtures.integration.test.ts`. No CI job installs Pi, so run the new version locally against the extension and record what ran. Replays are recorded from live sessions (section 6); a protocol change cannot be checked by editing them.
+
+### 11.4 OpenCode
+
+- **Source.** `anomalyco/opencode`. Two CLI generations: v1 is npm `opencode-ai`, v2 is npm `@opencode/cli`; `versionProbe.ts` treats major 2 and above as v2. Libraries: `@opencode-ai/sdk` (v1) and `@opencode/client`, `@opencode/protocol` and `@opencode/schema` (v2).
+- **Cox uses.** The version probe and server health check (`packages/provider-opencode/src/server/versionProbe.ts`, `OpenCodeRuntime.ts`), the v1 adapter on the SDK and the v2 adapter on the client packages (`src/server/v2/`). Updates stay within the installed generation because 2.x converts the shared database in place (`openCodeUpdateFor` in `driver.ts`).
+- **Pins.** `MINIMUM_OPENCODE_VERSION`; the SDK ranges in `packages/provider-opencode/package.json` and `apps/server/package.json`; the patched SDK version in `pnpm-workspace.yaml` (`patches/@opencode-ai__sdk@1.19.5.patch`); the exact v2 package versions in `packages/provider-opencode/package.json` and their three `minimumReleaseAgeExclude` entries in `pnpm-workspace.yaml`. An SDK bump regenerates the patch with `pnpm patch`, and a client bump moves all three v2 packages and their three exclusions together. The `@opencode/cli` and `@opencode/client` sources carry `"basePin": "v2-client"`, so `status` counts v2 releases from 2.0.28; give them their own `reviewedThrough` after a v2 review.
+- **Not this upstream.** The Office viewers under `apps/web/src/components/files/office/` (`LICENSE.opencode`) came through T3 and follow the T3 ledger.
+- **Checks.** `pnpm --filter @t3tools/provider-opencode test` and `typecheck`, and `pnpm --filter cox exec vp test run src/orchestration-v2/testkit/OpenCodeReplayFixtures.integration.test.ts`. No CI job installs OpenCode; run both generations locally when the probe or adapters change.
+
+### 11.5 CLIProxyAPI
+
+- **Source.** `router-for-me/CLIProxyAPI`, Go module `github.com/router-for-me/CLIProxyAPI/v8` from the Go module proxy, tags on GitHub.
+- **Cox uses.** `native/protocol-bridge` imports `sdk/translator` and `sdk/translator/builtin`, which pull in about 50 packages of the module at v8.0.53: 30 under `internal/translator/`, plus `internal/thinking`, `internal/registry`, `internal/config`, `internal/githubauth`, `internal/pluginstore`, `sdk/config`, `sdk/proxyutil`, `sdk/cliproxy/executionregistry` and other helpers. Translator changes matter most; a change in the others matters when it alters what the translators see. List the exact set for a version with `go -C native/protocol-bridge list -deps -f '{{if .Module}}{{if eq .Module.Path "github.com/router-for-me/CLIProxyAPI/v8"}}{{.ImportPath}}{{end}}{{end}}' ./...`, run before and after the bump, and review `git diff <base-tag> <head-tag> -- <those package directories>` in the scratch clone. The bridge is used by `apps/server/src/modelServices/**`. `apps/server/src/usage/cliproxyApi.ts` came through T3 and stays in the T3 ledger.
+- **Follow.** `go -C native/protocol-bridge get github.com/router-for-me/CLIProxyAPI/v8@<version>`, then `go -C native/protocol-bridge mod tidy`, and update the `sourceUrl` tag in `third-party-licenses.config.json`. `pnpm build` regenerates `native/protocol-bridge/dist/PROTOCOL_BRIDGE_NOTICES.txt`. A new major version changes the import path in every bridge source file.
+- **Checks.** `pnpm test:protocol-bridge`, `pnpm build`, then `pnpm --filter cox exec vp test run src/modelServices` (`ModelServiceGateway.test.ts` needs the built bridge, section 6).
+
+## 12. Hand-copied upstream data
+
+A data entry in `docs/upstreams.json` covers values or assets copied from an upstream release into a Cox file. It records:
+
+- `file`, and optionally `from` and `to` markers that bound the copied region.
+- `upstreamRef`: the tag, commit and upstream path the data was taken from, or `null` when unknown.
+- `claimedRef`: an unverified statement of the source, such as a changelog line, kept apart from `upstreamRef`.
+- `syncedOn`, `lastCoxChange` (the last Cox commit that changed the data) and `test`, a test that ties the data to the ref where that is feasible. `apps/web/src/components/OmoIcon.test.tsx` pins the converted icon paths by digest and the notice's version, source URL and license text; it does not fetch or hash the upstream SVG, whose digest appears only in the notice text.
+- `sha256`: the SHA-256 of the region with whitespace collapsed, so formatting does not change it. `verify` fails when the region changes and prints the new value.
+
+Copy data only from a fixed tag, and record that tag and commit before you commit the data. When `verify` reports a changed fingerprint, decide whether the edit changed upstream-derived values; record the new `upstreamRef` if it did, then copy the printed `sha256`. The test in `scripts/lib/upstream-sources.test.ts` runs the same check in `pnpm test`, so a pin or data change without a record update fails CI.
+
+The OMO role chains (`packages/shared/src/omoRoles.ts`, from `OMO_NATIVE_AGENT_ROLES` to `omoRoleInfo`) have no known ref. CHANGELOG.md 0.2.68 says they were synced to 5.1.83, but no commit message or code names a version; the file changed in b74c40d0a65, 68c6faad3d5, fb884c70f6d and e5e558864ce. The open item `omo-role-chains-ref` stays until a round compares the chains with a tagged release, records it and adds a test.
+
+## 13. Upstream record format
+
+`docs/upstreams.json` holds one entry per upstream or data item. `docs/upstream-sync.json` stays the T3 record of section 9 and keeps its format.
+
+```json
+{
+  "upstreams": [
+    {
+      "name": "t3",
+      "title": "T3 Code",
+      "kind": "git-ledger",
+      "repo": "pingdotgg/t3code",
+      "license": "MIT",
+      "commitPrefix": "port(t3)",
+      "lastChecked": "2026-12-17",
+      "record": "docs/upstream-sync.json"
+    },
+    {
+      "name": "omp",
+      "title": "Oh My Pi",
+      "kind": "version",
+      "repo": "can1357/oh-my-pi",
+      "license": "MIT",
+      "commitPrefix": "sync(omp)",
+      "lastChecked": "2026-12-18",
+      "sources": [{ "type": "npm", "package": "@oh-my-pi/pi-coding-agent" }],
+      "pins": [
+        {
+          "name": "minimum",
+          "file": "packages/provider-omp/src/server/compatibility.ts",
+          "constant": "OMP_MINIMUM_VERSION",
+          "value": "18.20.2"
+        }
+      ],
+      "reviewedThrough": null,
+      "latestSeen": { "npm @oh-my-pi/pi-coding-agent": "19.8.0" },
+      "checks": ["pnpm --filter @t3tools/provider-omp test"],
+      "open": [{ "id": "omp-review-baseline", "summary": "…" }]
+    },
+    {
+      "name": "omo-role-chains",
+      "title": "OMO official role model chains",
+      "kind": "data",
+      "upstream": "omo",
+      "file": "packages/shared/src/omoRoles.ts",
+      "from": "export const OMO_NATIVE_AGENT_ROLES",
+      "to": "export function omoRoleInfo",
+      "sha256": "…",
+      "upstreamRef": null,
+      "claimedRef": "…",
+      "syncedOn": null,
+      "lastCoxChange": "<40-character SHA>",
+      "test": null,
+      "open": [{ "id": "omo-role-chains-ref", "summary": "…" }]
+    }
+  ]
+}
+```
+
+- `sources[].type` is `npm` (`package`), `go` (`module`) or `git-tags` (`repo`, read with `git ls-remote --tags`). `latestSeen` is keyed by the source label `status` prints (`npm <package>`, `go <module>`, `tags <repo>`). A source may add `basePin`, the name of a pin to count from, and its own `reviewedThrough`.
+- `status --upstream <data-name>` shows the version upstream the data belongs to; `verify --upstream <data-name>` checks only that data entry.
+- A pin names a `file` and either a `constant` (a `NAME = "value"` declaration) or a `pattern`, a regular expression with exactly one capture group. Either must match exactly once in the file, and the captured text must equal `value`.
+- `reviewedThrough` is `null` until a round has reviewed the upstream's releases. The seed values of December 18 are all `null` except CLIProxyAPI, which Cox builds at exactly `v8.0.53`.
