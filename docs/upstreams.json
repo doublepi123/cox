@@ -167,7 +167,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "18.22.0"
+          "value": "19.8.1"
         },
         {
           "name": "ci-bun",
@@ -176,9 +176,9 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": null,
+      "reviewedThrough": "19.8.1",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.0",
+        "npm @oh-my-pi/pi-coding-agent": "19.8.1",
         "tags can1357/oh-my-pi": "v19.8.1"
       },
       "checks": [
@@ -187,8 +187,8 @@
       ],
       "open": [
         {
-          "id": "omp-review-baseline",
-          "summary": "No release-note review is recorded. Code requires 18.20.2 and CI also tests 18.22.0; 19.x is a new major. The first round reviews 18.20.2 to latest and sets reviewedThrough."
+          "id": "omp-ask-form-fidelity",
+          "summary": "Since 19.1.0 the ask tool sends one HTML form. Cox turns it into questions through the shared Pi question contract, which carries no prefilled text, per-option notes or images: a text field left empty submits its default, pictures show as their alt text, and typed text on a select or booldeck card is dropped. Passing initialAnswer and allowCustomAnswer through the Pi adapter would close it; that adapter is shared with OMO."
         }
       ]
     },
