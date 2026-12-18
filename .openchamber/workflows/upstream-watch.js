@@ -154,8 +154,14 @@ const choices = step('choices', () => {
 
 let decision = null
 if (args.askNext && args.trigger === undefined) {
+  const words = { follow: '建议跟进', skip: '暂不需要', wait: '先等等' }
+  const lines = checked.map((entry) =>
+    entry.result
+      ? `- ${entry.plain}：${words[entry.result.recommendation] ?? entry.result.recommendation}，${entry.result.newCount} 个新版本或改动`
+      : `- ${entry.plain}：没查完`,
+  )
   decision = await ask(
-    `${report ?? '报告没有写出来，请看各项目的检查结果。'}\n\n看完上面的报告，下一步想先跟进哪个项目？选好后不会自动开始，只是记下你的决定。`,
+    `完整报告在这次运行的结果里。简要结论：\n${lines.join('\n')}\n\n下一步想先跟进哪个项目？选好后不会自动开始，只是记下你的决定。`.slice(0, 1900),
     { choices },
   )
 }
