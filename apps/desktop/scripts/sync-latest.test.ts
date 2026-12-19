@@ -78,19 +78,206 @@ function fixture(existing = false) {
   return { api, source, options };
 }
 
+const coxCombinationRelease = (version: string, backend: string) => ({
+  ...release(version, backend, false),
+  tag_name: `v${backend}`,
+});
+
 describe("rolling desktop download release", () => {
-  it("retains immutable client update targets when the same client gains a newer bundled Cox", async () => {
+  it("replays 0.2.52 + Cox 0.2.94 to 0.2.95 while keeping the equivalent update feed untouched", async () => {
+    const source = release("0.2.52", "0.2.94");
+    const coxRelease = coxCombinationRelease("0.2.52", "0.2.95");
+    const originalFeed = feed(source);
+    const api = vi.fn(
+      async (path: string, method = "GET", _body?: Readonly<Record<string, unknown>>) => {
+        if (method !== "GET") return { id: 99 };
+        if (path.startsWith("releases?"))
+          return [source, coxRelease, { tag_name: desktopLatestTag }];
+        if (path === `releases/tags/${source.tag_name}`) return source;
+        if (path === `commits/${source.tag_name}`) return { sha: commit };
+        if (path === `releases/tags/${desktopLatestTag}`)
+          return {
+            id: 99,
+            body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.95**",
+            assets: [{ name: "desktop-update.json" }],
+          };
+        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: "old" } };
+        throw new Error("Unexpected request: " + path);
+      },
+    );
+    const options = {
+      readFeed: vi.fn(async () => originalFeed),
+      publishFeed: vi.fn(async () => {}),
+      publishRollingAssets: vi.fn(async () => {}),
+    };
+    await expect(syncDesktopLatest(api, options)).resolves.toBe("desktop-v0.2.52");
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(options.publishRollingAssets).toHaveBeenCalledWith([
+      {
+        releaseTag: "v0.2.95",
+        sourceName: "cox-desktop-0.2.52-cox-0.2.95-mac-arm64.dmg",
+        targetName: "Cox-Desktop-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "v0.2.95",
+        sourceName: "cox-desktop-0.2.52-cox-0.2.95-mac-x64.dmg",
+        targetName: "Cox-Desktop-mac-x64.dmg",
+      },
+      {
+        releaseTag: "v0.2.95",
+        sourceName: "cox-desktop-0.2.52-cox-0.2.95-win-x64.exe",
+        targetName: "Cox-Desktop-win-x64.exe",
+      },
+      {
+        releaseTag: "desktop-v0.2.52",
+        sourceName: "cox-desktop-0.2.52-client-only-mac-arm64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.52",
+        sourceName: "cox-desktop-0.2.52-client-only-mac-x64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-x64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.52",
+        sourceName: "cox-desktop-0.2.52-client-only-win-x64.exe",
+        targetName: "Cox-Desktop-client-only-win-x64.exe",
+      },
+    ]);
+    const body = api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body as string;
+    expect(body).toContain("releases/download/v0.2.95/cox-desktop-0.2.52-cox-0.2.95-mac-arm64.dmg");
+    expect(body).toContain(
+      "Automatic update feed / 自动更新源: **desktop-v0.2.52** · bundled Cox / 内置后端: **0.2.94**",
+    );
+    expect(body).toContain("publish a new complete `desktop-v*` client release");
+    expect(api.mock.calls.filter(([, method]) => method && method !== "GET")).toHaveLength(2);
+  });
+
+  it("advances both download and automatic update channels for a complete new desktop-v release", async () => {
+    const previousSource = release("0.2.52", "0.2.94");
+    const source = release("0.2.53", "0.2.95");
+    const previousFeed = feed(previousSource);
+    const nextFeed = feed(source);
+    const api = vi.fn(
+      async (path: string, method = "GET", _body?: Readonly<Record<string, unknown>>) => {
+        if (method !== "GET") return { id: 99 };
+        if (path.startsWith("releases?"))
+          return [previousSource, source, { tag_name: desktopLatestTag }];
+        if (path === `releases/tags/${source.tag_name}`) return source;
+        if (path === `commits/${source.tag_name}`) return { sha: commit };
+        if (path === `releases/tags/${desktopLatestTag}`)
+          return {
+            id: 99,
+            body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.94**",
+            assets: [{ name: "desktop-update.json" }],
+          };
+        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: "old" } };
+        throw new Error("Unexpected request: " + path);
+      },
+    );
+    const options = {
+      readFeed: vi.fn(async (url: string) =>
+        url.includes("desktop-v0.2.53") ? nextFeed : previousFeed,
+      ),
+      publishFeed: vi.fn(async () => {}),
+      publishRollingAssets: vi.fn(async () => {}),
+    };
+    await expect(syncDesktopLatest(api, options)).resolves.toBe("desktop-v0.2.53");
+    expect(options.publishFeed).toHaveBeenCalledWith(nextFeed);
+    expect(options.publishRollingAssets).toHaveBeenCalledWith([
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.95-mac-arm64.dmg",
+        targetName: "Cox-Desktop-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.95-mac-x64.dmg",
+        targetName: "Cox-Desktop-mac-x64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.95-win-x64.exe",
+        targetName: "Cox-Desktop-win-x64.exe",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-mac-arm64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-mac-x64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-x64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-win-x64.exe",
+        targetName: "Cox-Desktop-client-only-win-x64.exe",
+      },
+    ]);
+    const body = api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body as string;
+    expect(body).toContain(
+      "releases/download/desktop-v0.2.53/cox-desktop-0.2.53-cox-0.2.95-mac-arm64.dmg",
+    );
+    expect(body).toContain(
+      "Automatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
+    );
+    expect(body).not.toContain("publish a new complete `desktop-v*` client release");
+  });
+
+  it("rejects a newer bundled backend that is not from an independent Cox v* release", async () => {
     const { api, source, options } = fixture(true);
-    const original = feed(source);
-    options.readFeed.mockResolvedValue(original);
+    const originalFeed = feed(source);
+    options.readFeed.mockResolvedValue(originalFeed);
     const additional = release("0.2.3", "0.1.99", false).assets.filter(
       (asset) => !source.assets.some((existing) => existing.name === asset.name),
     );
     source.assets.push(...additional);
-    await expect(syncDesktopLatest(api, options)).resolves.toBe("desktop-v0.2.3");
-    expect(options.publishFeed).toHaveBeenCalledWith(original);
-    expect(api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body).toContain("0.1.99");
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow("independent v0.1.99 release");
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(api.mock.calls.every(([, method]) => !method || method === "GET")).toBe(true);
   });
+
+  it("rejects a Cox release whose tag does not match its bundled backend", async () => {
+    const source = release();
+    const mismatched = { ...release("0.2.3", "0.2.66", false), tag_name: "v9.0.0" };
+    const api = vi.fn(
+      async (path: string, method = "GET", _body?: Readonly<Record<string, unknown>>) => {
+        if (method !== "GET") return { id: 99 };
+        if (path.startsWith("releases?")) return [source, mismatched];
+        if (path === `releases/tags/${source.tag_name}`) return source;
+        throw new Error("Unexpected request: " + path);
+      },
+    );
+    await expect(
+      syncDesktopLatest(api, {
+        readFeed: vi.fn(async () => feed(source)),
+        publishFeed: vi.fn(async () => {}),
+      }),
+    ).rejects.toThrow("Cox release tag does not match its bundled backend");
+    expect(api.mock.calls.every(([, method]) => !method || method === "GET")).toBe(true);
+  });
+
+  it("refuses to roll the rolling downloads back to an older bundled Cox", async () => {
+    const { api, options } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path === `releases/tags/${desktopLatestTag}`
+        ? {
+            id: 99,
+            body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.3\n\nClient / 客户端: **0.2.3** · Bundled Cox / 内置后端: **0.1.99**",
+            assets: [],
+          }
+        : original(path, method, body),
+    );
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow(
+      "desktop downloads back to an older bundled Cox version",
+    );
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(api.mock.calls.every(([, method]) => !method || method === "GET")).toBe(true);
+  });
+
   it("creates only the rolling tag and release without changing server latest or copying assets", async () => {
     const { api, options } = fixture();
     expect(await syncDesktopLatest(api, options)).toBe("desktop-v0.2.3");
@@ -150,6 +337,22 @@ describe("rolling desktop download release", () => {
     expect(notes).toContain("DESKTOP-SHA256SUMS-client-0.2.3-cox-0.1.42.txt");
     expect(desktopLatestNotes(release("0.2.3", "0.1.42", false))).not.toContain(
       "cox-desktop-0.2.3-client-only-",
+    );
+  });
+
+  it("annotates the automatic update channel when a Cox vX.Y.Z release advances downloads only", () => {
+    const source = release("0.2.52", "0.2.94");
+    const coxRelease = coxCombinationRelease("0.2.52", "0.2.95");
+    const notes = desktopLatestNotes(source, [source, coxRelease], "0.2.94");
+    expect(notes).toContain(
+      "releases/download/v0.2.95/cox-desktop-0.2.52-cox-0.2.95-mac-arm64.dmg",
+    );
+    expect(notes).toContain(
+      "Automatic update feed / 自动更新源: **desktop-v0.2.52** · bundled Cox / 内置后端: **0.2.94**",
+    );
+    expect(notes).toContain("publish a new complete `desktop-v*` client release");
+    expect(desktopLatestNotes(source, [source, coxRelease], "0.2.95")).not.toContain(
+      "publish a new complete `desktop-v*` client release",
     );
   });
 
@@ -241,6 +444,25 @@ describe("rolling desktop download release", () => {
     expect(options.publishFeed).not.toHaveBeenCalled();
   });
 
+  it("also refuses to roll back the bundled Cox version while keeping the same client version", async () => {
+    const { api, options } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path === `releases/tags/${desktopLatestTag}`
+        ? { id: 99, assets: [{ name: "desktop-update.json" }] }
+        : original(path, method, body),
+    );
+    options.readFeed.mockImplementation(async (url?: string) =>
+      feed(
+        url?.includes("cox-desktop-latest")
+          ? release("0.2.3", "0.1.99")
+          : release("0.2.3", "0.1.42"),
+      ),
+    );
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow("older bundled Cox version");
+    expect(options.publishFeed).not.toHaveBeenCalled();
+  });
+
   it("selects newer combination installers published on a Cox vX.Y.Z release and maps rolling alias filenames", async () => {
     const { api, source, options } = fixture(true);
     const publishRollingAssets = vi.fn(async () => {});
@@ -258,10 +480,18 @@ describe("rolling desktop download release", () => {
         "cox-desktop-0.2.3-cox-0.2.66-win-x64.exe.sha256",
       ].map((name) => ({ name, size: 120 })),
     };
-    const original = api.getMockImplementation()!;
-    api.mockImplementation(async (path, method, body) =>
-      path.startsWith("releases?") ? [source, coxRelease] : original(path, method, body),
-    );
+    const originalApi = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) => {
+      if (path === `releases/tags/${desktopLatestTag}`)
+        return {
+          id: 99,
+          body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.3\n\nClient / 客户端: **0.2.3** · Bundled Cox / 内置后端: **0.1.42**",
+          assets: [{ name: "desktop-update.json" }],
+        };
+      if (path.startsWith("releases?")) return [source, coxRelease, { tag_name: desktopLatestTag }];
+      return originalApi(path, method, body);
+    });
+    options.readFeed.mockImplementation(async () => feed(source));
     const resolved = resolveDesktopLatestBundle(source, [source, coxRelease]);
     expect(resolved.bundledTag).toBe("v0.2.66");
     expect(resolved.backendVersion).toBe("0.2.66");
@@ -269,6 +499,7 @@ describe("rolling desktop download release", () => {
     expect(api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body).toContain(
       "releases/download/v0.2.66/cox-desktop-0.2.3-cox-0.2.66-mac-arm64.dmg",
     );
+    expect(options.publishFeed).not.toHaveBeenCalled();
     expect(publishRollingAssets).toHaveBeenCalledWith([
       {
         releaseTag: "v0.2.66",

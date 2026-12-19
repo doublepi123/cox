@@ -47,6 +47,47 @@ function validAssetNames(value: unknown): ReadonlySet<string> {
   );
 }
 
+function bundledFeedVersion(feed: ClientUpdateFeed): string {
+  const versions = new Set(
+    feed.artifacts
+      .filter((artifact) => artifact.flavor === "bundled")
+      .map((artifact) => artifact.backendVersion),
+  );
+  const [version] = versions;
+  if (versions.size !== 1 || !isBackendVersion(version))
+    throw new Error("Invalid desktop update feed.");
+  return version;
+}
+
+function sameClientUpdateFeed(left: ClientUpdateFeed, right: ClientUpdateFeed): boolean {
+  if (
+    left.schema !== right.schema ||
+    left.version !== right.version ||
+    left.tag !== right.tag ||
+    left.artifacts.length !== right.artifacts.length
+  )
+    return false;
+  return left.artifacts.every((artifact) => {
+    const other = right.artifacts.find(
+      (candidate) =>
+        candidate.platform === artifact.platform &&
+        candidate.architecture === artifact.architecture &&
+        candidate.flavor === artifact.flavor,
+    );
+    return (
+      other !== undefined &&
+      other.backendVersion === artifact.backendVersion &&
+      other.filename === artifact.filename &&
+      other.url === artifact.url &&
+      other.size === artifact.size &&
+      other.sha256 === artifact.sha256 &&
+      other.sha512 === artifact.sha512 &&
+      other.installMode === artifact.installMode &&
+      other.macUpdateProtocol === artifact.macUpdateProtocol
+    );
+  });
+}
+
 export function resolveDesktopLatestBundle(
   value: unknown,
   releases: readonly unknown[] = [value],
@@ -83,6 +124,8 @@ export function resolveDesktopLatestBundle(
       if (!name.startsWith(prefix) || !name.endsWith("-mac-arm64.dmg")) continue;
       const backend = name.slice(prefix.length, -"-mac-arm64.dmg".length);
       if (!isBackendVersion(backend)) continue;
+      if (tag !== clientTag && tag !== `v${backend}`)
+        throw new Error("The Cox release tag does not match its bundled backend.");
       if (requireAllBundledFiles) {
         const required = [
           `DESKTOP-SHA256SUMS-client-${clientVersion}-cox-${backend}.txt`,
@@ -165,8 +208,16 @@ export function resolveDesktopLatestBundle(
   };
 }
 
-export function desktopLatestNotes(value: unknown, releases: readonly unknown[] = [value]): string {
+export function desktopLatestNotes(
+  value: unknown,
+  releases: readonly unknown[] = [value],
+  autoUpdateBackendVersion?: string,
+): string {
   const resolved = resolveDesktopLatestBundle(value, releases);
+  const feedBackendVersion = autoUpdateBackendVersion ?? resolved.backendVersion;
+  if (!isBackendVersion(feedBackendVersion))
+    throw new Error("A stable automatic update backend version is required.");
+  const downloadOnly = compareBackendVersions(resolved.backendVersion, feedBackendVersion) > 0;
   const download = (tag: string, name: string) =>
     `https://github.com/${repository}/releases/download/${tag}/${name}`;
   const rolling = (name: string) => download(desktopLatestTag, name);
@@ -176,6 +227,8 @@ export function desktopLatestNotes(value: unknown, releases: readonly unknown[] 
     `Client / 客户端: **${resolved.clientVersion}** · Bundled Cox / 内置后端: **${resolved.backendVersion}**`,
     "",
     `Versioned release / 版本发布: https://github.com/${repository}/releases/tag/${resolved.clientTag}`,
+    "",
+    `Automatic update feed / 自动更新源: **desktop-v${resolved.clientVersion}** · bundled Cox / 内置后端: **${feedBackendVersion}**${downloadOnly ? " — automatic updates remain bound to this released client version; publish a new complete `desktop-v*` client release to advance automatic updates. / 客户端自动更新仍绑定此已发布的独立客户端版本；如需自动更新到更高内置后端，请发布新的完整 `desktop-v*` 客户端版本。" : ""}`,
     "",
     "This rolling tag follows the latest stable desktop release. Versioned links point to the immutable release assets; stable alias filenames on `cox-desktop-latest` power one-click website downloads.",
     "此滚动标签始终指向最新稳定客户端。带版本号链接指向对应原始发布资产；固定文件名别名供官网按系统一键直连下载。",
@@ -230,7 +283,6 @@ export async function syncDesktopLatest(
   const tag = latestDesktopTag(releases);
   const source = await api(`releases/tags/${tag}`);
   const resolved = resolveDesktopLatestBundle(source, releases);
-  const body = desktopLatestNotes(source, releases);
   const version = tag.slice(9);
   const assets = record(source).assets as unknown[];
   const feedName = `desktop-update-${version}.json`;
@@ -240,6 +292,17 @@ export async function syncDesktopLatest(
     await options.readFeed(`https://github.com/${repository}/releases/download/${tag}/${feedName}`),
   );
   if (feed.tag !== tag) throw new Error("The desktop update feed belongs to a different release.");
+  const feedBackendVersion = bundledFeedVersion(feed);
+  const backendComparison = compareBackendVersions(resolved.backendVersion, feedBackendVersion);
+  if (backendComparison < 0)
+    throw new Error(
+      `The latest published combination uses older bundled Cox ${resolved.backendVersion} than the immutable update feed ${feedBackendVersion}.`,
+    );
+  if (backendComparison > 0 && resolved.bundledTag !== `v${resolved.backendVersion}`)
+    throw new Error(
+      `The desktop update feed for ${tag} describes bundled Cox ${feedBackendVersion}, but bundled Cox ${resolved.backendVersion} is not published by an independent v${resolved.backendVersion} release.`,
+    );
+  const body = desktopLatestNotes(source, releases, feedBackendVersion);
   for (const artifact of feed.artifacts) {
     const asset = assets.find((value) => record(value).name === artifact.filename);
     if (
@@ -252,28 +315,47 @@ export async function syncDesktopLatest(
   const commit = record(await api(`commits/${tag}`)).sha;
   if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit))
     throw new Error("Invalid desktop source commit.");
+  let previousFeed: ClientUpdateFeed | undefined;
   const existing = await api(`releases/tags/${desktopLatestTag}`);
   if (existing !== null) {
     const previous = record(existing);
-    const previousVersion =
-      typeof previous.body === "string"
-        ? previous.body.match(/releases\/tag\/desktop-v([0-9]+\.[0-9]+\.[0-9]+)/)?.[1]
-        : undefined;
+    const previousBody = typeof previous.body === "string" ? previous.body : "";
+    const previousVersion = previousBody.match(
+      /releases\/tag\/desktop-v([0-9]+\.[0-9]+\.[0-9]+)/,
+    )?.[1];
     if (previousVersion && compareBackendVersions(version, previousVersion) < 0)
       throw new Error("Refusing to roll the desktop update feed back to an older version.");
+    const previousDownloadBackend = previousBody.match(
+      /Bundled Cox \/ 内置后端: \*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*/,
+    )?.[1];
+    if (
+      isBackendVersion(previousDownloadBackend) &&
+      compareBackendVersions(resolved.backendVersion, previousDownloadBackend) < 0
+    )
+      throw new Error(
+        "Refusing to roll the desktop downloads back to an older bundled Cox version.",
+      );
     if (
       Array.isArray(previous.assets) &&
       previous.assets.some((asset) => record(asset).name === "desktop-update.json")
     ) {
-      const previousFeed = parseClientUpdateFeed(
+      previousFeed = parseClientUpdateFeed(
         await options.readFeed(
           `https://github.com/${repository}/releases/download/${desktopLatestTag}/desktop-update.json`,
         ),
       );
       if (compareBackendVersions(version, previousFeed.version) < 0)
         throw new Error("Refusing to roll the desktop update feed back to an older version.");
+      if (
+        compareBackendVersions(version, previousFeed.version) === 0 &&
+        compareBackendVersions(feedBackendVersion, bundledFeedVersion(previousFeed)) < 0
+      )
+        throw new Error(
+          "Refusing to roll the desktop update feed back to an older bundled Cox version.",
+        );
     }
   }
+  const updateFeed = previousFeed === undefined || !sameClientUpdateFeed(previousFeed, feed);
   const reference = await api(`git/ref/tags/${desktopLatestTag}`);
   if (reference === null) {
     await api("git/refs", "POST", { ref: `refs/tags/${desktopLatestTag}`, sha: commit });
@@ -297,7 +379,7 @@ export async function syncDesktopLatest(
       throw new Error("Invalid rolling desktop release ID.");
     await api(`releases/${id}`, "PATCH", release);
   }
-  await options.publishFeed(feed);
+  if (updateFeed) await options.publishFeed(feed);
   await options.publishRollingAssets?.(resolved.rollingAssets);
   return tag;
 }

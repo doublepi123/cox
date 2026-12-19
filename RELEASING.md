@@ -117,6 +117,19 @@ macOS checks unpacked/DMG signatures and exercises application replacement and r
 `smoke:mac-update`. DMG installers are the only macOS distribution assets; no duplicate ZIP is
 published. Every first client release requires bundled and client-only installers for all three
 platform targets and a complete verified update feed before `cox-desktop-latest` moves forward.
+An existing client version can gain newer bundled Cox installers on a later `v<cox-version>`
+release while its immutable `desktop-v<client-version>` update feed stays unchanged. When that
+feed is valid for the released desktop client and the newer bundled combination comes from the
+matching independent `v<cox-version>` release, the rolling sync keeps updating the download page,
+fixed aliases and checksum list, reuses the existing equivalent `desktop-update.json` without
+overwriting it, and marks on the rolling page that automatic updates remain bound to the released
+client version and need a new complete desktop client release. Mismatched, non-independent,
+incomplete or downgrade combinations fail before mutation. A complete new
+`desktop-v<client-version>` release with a matching verified feed advances both channels; never
+rewrite old release assets or invent a client version. Advancing automatic updates therefore
+requires a real `apps/desktop/package.json` version bump, a matching `desktop-v<version>` tag, all
+six targets and a verified update feed; combination-only `v<cox-version>` builds never advance the
+automatic channel for an unchanged client version.
 Ad-hoc signatures do not confer Developer ID trust
 or notarization; release signing credentials remain separate.
 
