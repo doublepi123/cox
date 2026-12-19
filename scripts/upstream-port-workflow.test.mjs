@@ -212,7 +212,9 @@ function buildCheck(name, root, scenario) {
       error: "",
     };
     const override = scenario.sourceOverrides?.[`${name}:${def.source}`];
-    return override ? { ...base, ...override } : base;
+    const result = override ? { ...base, ...override } : base;
+    const alias = scenario.sourceAliases?.[`${name}:${def.source}`];
+    return alias ? { ...result, source: alias } : result;
   });
   const custom = scenario.checkCustom?.[name];
   if (custom === "missing") sourceResults.pop();
@@ -233,6 +235,10 @@ function buildCheck(name, root, scenario) {
   }
   if (custom === "badSha") {
     sourceResults[0] = { ...sourceResults[0], base: "not-a-full-sha" };
+  }
+  if (custom === "duplicateAlias") {
+    const tags = sourceResults.find((entry) => entry.source.startsWith("tags "));
+    if (tags) sourceResults.push({ ...tags, source: tags.source.replace(/^tags /, "git-tags ") });
   }
   return {
     upstream: name,
@@ -1903,4 +1909,68 @@ test("首次发布与异常恢复：无状态可独占初始化；查询失败/�
   assert.equal(recovered.result.status, "already-released");
   assert.equal(recovered.result.release.publicActions.length, 0);
   assert.equal(recovered.result.release.stateVerified, true);
+});
+
+test("来源别名：pi 的 git-tags earendil-works/pi 规范化为 tags 且输出标准值", async () => {
+  const run = await runWorkflow({
+    updates: [],
+    sourceAliases: { "pi:tags earendil-works/pi": "git-tags earendil-works/pi" },
+    sourceOverrides: {
+      "pi:npm @earendil-works/pi-coding-agent": { base: "1.10.0", target: "1.10.0", newCount: 0 },
+      "pi:tags earendil-works/pi": { base: "1.10.0", target: "v1.10.0", newCount: 0 },
+    },
+  });
+  assert.equal(run.result.status, "no-updates");
+  assert.equal(run.asks.length, 0);
+  const piCheck = run.result.checks.find((entry) => entry.upstream === "pi");
+  assert.ok(piCheck.sourceResults.some((entry) => entry.source === "tags earendil-works/pi"));
+  assert.equal(
+    piCheck.sourceResults.some((entry) => entry.source.startsWith("git-tags")),
+    false,
+  );
+  const piSchema = byId(run, "check-pi").options.schema.properties.sourceResults.items.properties
+    .source.enum;
+  assert.ok(piSchema.includes("tags earendil-works/pi"));
+  assert.ok(piSchema.includes("git-tags earendil-works/pi"));
+  assert.equal(piSchema.includes("tags can1357/oh-my-pi"), false);
+  const checkPrompt = byId(run, "check-pi").prompt;
+  assert.ok(checkPrompt.includes("Return sourceResults[].source EXACTLY using canonical labels"));
+  assert.ok(checkPrompt.includes("git-tags <repo>"));
+});
+
+test("来源别名边界：冒名仓库、错误 kind 别名、重复别名和缺失仍拒绝", async () => {
+  const cases = [
+    {
+      label: "impersonation",
+      scenario: {
+        updates: [],
+        sourceAliases: { "pi:tags earendil-works/pi": "git-tags earendil-works/other" },
+      },
+    },
+    {
+      label: "wrongKind",
+      scenario: {
+        updates: [],
+        sourceAliases: {
+          "cliproxyapi:go github.com/router-for-me/CLIProxyAPI/v8":
+            "git-tags github.com/router-for-me/CLIProxyAPI/v8",
+        },
+      },
+    },
+    {
+      label: "duplicateAlias",
+      scenario: { updates: [], checkCustom: { pi: "duplicateAlias" } },
+    },
+    {
+      label: "missing",
+      scenario: { updates: [], checkCustom: { pi: "missing" } },
+    },
+  ];
+  for (const item of cases) {
+    const run = await runWorkflow(item.scenario);
+    assert.equal(run.result.status, "stopped", item.label);
+    assert.equal(run.result.stage, "check", item.label);
+    assert.equal(run.asks.length, 0, item.label);
+    assert.ok(run.result.reason.length > 0, item.label);
+  }
 });
