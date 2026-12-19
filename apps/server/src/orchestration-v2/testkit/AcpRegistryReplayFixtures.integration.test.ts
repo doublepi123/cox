@@ -24,6 +24,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { materializeFixtureInput, SIMPLE_PROMPT } from "./fixtures/shared.ts";
 import {
+  findReplayFixture,
   itRunsReplayFixtures,
   readReplayFixtureTranscript,
   runReplayFixture,
@@ -348,6 +349,51 @@ describe("ACP registry replay fixtures", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("answers shared provider questions after their turn item reaches the projection", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("acp_elicitation");
+      if (fixture === undefined) return yield* Effect.die("acp_elicitation fixture is missing");
+      const provider = fixture.providers.find((candidate) => candidate.driver === "acpRegistry");
+      if (provider === undefined) {
+        return yield* Effect.die("acp_elicitation has no acpRegistry provider");
+      }
+      yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver: provider,
+        harness: AcpRegistryOrchestratorReplayHarness,
+        wrapProjectionStore: (store) => {
+          let staleReads = 2;
+          return {
+            ...store,
+            getThreadProjection: (threadId) =>
+              store.getThreadProjection(threadId).pipe(
+                Effect.map((projection) => {
+                  if (staleReads === 0) return projection;
+                  const request = projection.runtimeRequests.find(
+                    (candidate) =>
+                      candidate.status === "pending" && candidate.kind === "user_input",
+                  );
+                  if (request === undefined) return projection;
+                  const hasItem = projection.turnItems.some(
+                    (item) => item.type === "user_input_request" && item.requestId === request.id,
+                  );
+                  if (!hasItem) return projection;
+                  staleReads -= 1;
+                  return {
+                    ...projection,
+                    turnItems: projection.turnItems.filter(
+                      (item) => item.type !== "user_input_request" || item.requestId !== request.id,
+                    ),
+                  };
+                }),
+              ),
+          };
+        },
+      });
+    }),
   );
 
   itRunsReplayFixtures("acpRegistry", (input) =>
