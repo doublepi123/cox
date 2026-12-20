@@ -875,6 +875,27 @@ describe("Antigravity setup", () => {
       .toBeVisible();
   });
 
+  it("requests the hosted Antigravity redirect instead of a localhost URL", async () => {
+    resetSetup();
+    setup.auth = authState({
+      authorizationUrl:
+        "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+    });
+    await using screen = await renderSetup();
+    expect(
+      screen.occurrences(
+        "After Google sign-in, paste the full URL of the Antigravity callback page here.",
+      ),
+    ).toBe(1);
+    const callbackUrl = "https://antigravity.google/oauth-callback?state=test&code=test";
+    await userEvent.fill(screen.callbackInput(), callbackUrl);
+    await screen.click("Continue");
+    expect(setup.completeAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, flowId: "flow-1", callbackUrl },
+    });
+  });
+
   it("waits for verified auth after submitting a callback to the selected environment", async () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";

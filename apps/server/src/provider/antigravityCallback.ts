@@ -4,6 +4,8 @@ import * as NodeHttp from "node:http";
 import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { ANTIGRAVITY_TERMINAL_REDIRECT } from "./antigravityAuthSupport.ts";
+
 export interface AntigravityPendingCallback {
   readonly redirectUri: string;
   readonly state: string;
@@ -26,8 +28,8 @@ export const validateAntigravityCallbackUrl = Effect.fn("validateAntigravityCall
     });
     const expected = new URL(pending.redirectUri);
     if (
-      callback.protocol !== "http:" ||
-      callback.hostname !== "127.0.0.1" ||
+      (pending.redirectUri !== ANTIGRAVITY_TERMINAL_REDIRECT &&
+        (callback.protocol !== "http:" || callback.hostname !== "127.0.0.1")) ||
       callback.origin !== expected.origin ||
       callback.pathname !== expected.pathname ||
       callback.username !== "" ||
@@ -70,6 +72,10 @@ export const forwardAntigravityCallback = (
         operation: "complete",
         detail: "Could not deliver the sign-in response. Start sign-in again.",
       });
+    if (callback.protocol !== "http:" || callback.hostname !== "127.0.0.1") {
+      resume(Effect.fail(failed()));
+      return;
+    }
     let response: NodeHttp.IncomingMessage | undefined;
     const request = NodeHttp.request(
       {

@@ -15,7 +15,6 @@ import {
   resolveNodeExecutable,
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -48,6 +47,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  runAntigravityTerminalLogin,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -55,7 +55,6 @@ import {
   antigravityCliSessionMode,
   antigravityModelOptions,
   antigravityExpandsSkillsConfigHome,
-  antigravityThinkingConfig,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   antigravityServesCox,
@@ -289,16 +288,7 @@ export const AntigravityDriver: ProviderDriver<
     let completedAttempt = 0;
     let rejectedRuntime: { readonly identity: string; readonly version: string } | undefined;
 
-    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner"> & {
-        readonly profileMcpLogFile?: string;
-      },
-      observeExternalVersion = false,
-    ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
-      AcpErrors.AcpError | ProviderSetupError,
-      Scope.Scope
-    > {
+    const prepareRuntime = Effect.fn("AntigravityDriver.prepareRuntime")(function* () {
       if (authConfigIssue !== null) {
         return yield* new ProviderSetupError({
           instanceId,
@@ -338,6 +328,20 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      return { executable, profile };
+    });
+
+    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
+      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner"> & {
+        readonly profileMcpLogFile?: string;
+      },
+      observeExternalVersion = false,
+    ): Effect.fn.Return<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      AcpErrors.AcpError | ProviderSetupError,
+      Scope.Scope
+    > {
+      const { executable, profile } = yield* prepareRuntime();
       const { profileMcpLogFile, ...runtimeInput } = input;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -490,6 +494,53 @@ export const AntigravityDriver: ProviderDriver<
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
+      ...(auth.authMethod === "oauth-personal"
+        ? {
+            terminalLogin: Effect.fn("AntigravityDriver.terminalLogin")(function* (
+              onUrl: (url: string) => Effect.Effect<string, AcpErrors.AcpError>,
+            ) {
+              const { executable, profile } = yield* prepareRuntime().pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSetupError({
+                      cause,
+                      instanceId,
+                      operation: "start",
+                      detail: "Could not prepare Antigravity terminal sign-in.",
+                    }),
+                ),
+              );
+              if (executable.harnessPath !== null) {
+                return yield* new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail:
+                    "Install the Antigravity CLI to sign in without a browser on this server.",
+                });
+              }
+              const spawn = buildAntigravityAcpSpawnInput({
+                installation: executable,
+                profile,
+                cwd: profile.geminiHome,
+                baseEnv: processEnvironment,
+                auth,
+              });
+              yield* runAntigravityTerminalLogin(spawn, onUrl).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSetupError({
+                      cause,
+                      instanceId,
+                      operation: "start",
+                      detail:
+                        "Antigravity terminal sign-in failed. Check that the CLI supports agy acp --login and try again.",
+                    }),
+                ),
+              );
+            }),
+          }
+        : {}),
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
         Effect.suspend(() => provider.onSignedIn).pipe(

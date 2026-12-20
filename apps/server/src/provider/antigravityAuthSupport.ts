@@ -187,8 +187,17 @@ function authSupportError(detail: string) {
   return new AcpErrors.AcpTransportError({ detail, cause: undefined });
 }
 
+export function isAntigravityBrowserUnavailable(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    error.method === "authenticate" &&
+    /no browser is available here|no graphical display is available/i.test(error.errorMessage)
+  );
+}
+
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (
+    isAntigravityBrowserUnavailable(error) ||
     (isAcpRequestError(error) && error.code === -32000) ||
     (isAcpTransportError(error) && error.detail === ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE)
   );
@@ -821,9 +830,45 @@ export function buildAntigravityAcpSpawnInput(input: {
   };
 }
 
+export const ANTIGRAVITY_TERMINAL_REDIRECT = "https://antigravity.google/oauth-callback";
+
+export const runAntigravityTerminalLogin = Effect.fn("runAntigravityTerminalLogin")(function* (
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+  onUrl: (url: string) => Effect.Effect<string, AcpErrors.AcpError>,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make(spawn.command, [...spawn.args, "--login"], {
+      cwd: spawn.cwd,
+      env: spawn.env,
+      extendEnv: false,
+      shell: false,
+      stderr: "ignore",
+    }),
+  );
+  let sent = false;
+  yield* child.stdout.pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.runForEach((line) =>
+      Effect.gen(function* () {
+        const url = line.trim();
+        if (sent || !url.startsWith("https://accounts.google.com/")) return;
+        const callback = yield* onUrl(url);
+        yield* Stream.make(callback + "\n").pipe(Stream.encodeText, Stream.run(child.stdin));
+        sent = true;
+      }),
+    ),
+  );
+  if ((yield* child.exitCode) !== 0 || !sent) {
+    return yield* authSupportError("Antigravity terminal sign-in failed.");
+  }
+}, Effect.scoped);
+
 export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAuthorizationUrl")(
   function* (
     authorizationUrl: string,
+    terminal = false,
   ): Effect.fn.Return<AntigravityAuthorizationUrl, AcpErrors.AcpError> {
     const invalidUrl = () =>
       authSupportError("Antigravity returned an invalid Google sign-in URL.");
@@ -835,7 +880,7 @@ export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAutho
     const redirectUri = url.searchParams.get("redirect_uri");
     if (
       url.origin !== "https://accounts.google.com" ||
-      url.pathname !== "/o/oauth2/v2/auth" ||
+      url.pathname !== (terminal ? "/o/oauth2/auth" : "/o/oauth2/v2/auth") ||
       url.username !== "" ||
       url.password !== "" ||
       url.hash !== "" ||
@@ -848,12 +893,16 @@ export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAutho
       state.length > 512 ||
       /\s/.test(state) ||
       redirectUri === null ||
-      !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/.test(redirectUri)
+      (terminal
+        ? redirectUri !== ANTIGRAVITY_TERMINAL_REDIRECT ||
+          url.searchParams.get("code_challenge_method") !== "S256" ||
+          !url.searchParams.get("code_challenge")
+        : !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/.test(redirectUri))
     ) {
       return yield* invalidUrl();
     }
     const redirect = yield* decodeUrl(redirectUri).pipe(Effect.mapError(invalidUrl));
-    if (Number(redirect.port) < 1_024) return yield* invalidUrl();
+    if (!terminal && Number(redirect.port) < 1_024) return yield* invalidUrl();
     return { authorizationUrl, redirectUri, state };
   },
 );

@@ -21,6 +21,7 @@ import * as AcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  isAntigravityBrowserUnavailable,
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
 } from "./antigravityAuthSupport.ts";
@@ -57,6 +58,7 @@ interface AuthFlow {
   readonly expiresAtMillis: number;
   state: ProviderAuthState;
   pending: AntigravityAuthorizationUrl | undefined;
+  terminalResponse?: Deferred.Deferred<string>;
   callbackSent: boolean;
   fiber: Fiber.Fiber<void> | undefined;
   forwarding: Fiber.Fiber<void, ProviderSetupError> | undefined;
@@ -94,6 +96,9 @@ export interface AntigravityAuthOptions<
   ) => Effect.Effect<void>;
   readonly onSignedOut: Effect.Effect<void>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
+  readonly terminalLogin?: (
+    onUrl: (url: string) => Effect.Effect<string, AcpErrors.AcpError>,
+  ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
   readonly usesBrowser?: boolean;
 }
 
@@ -133,6 +138,9 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
       return `Antigravity exited unexpectedly${reason}. Start sign-in again.`;
     }
     if (isAcpRequestError(error.value)) {
+      if (isAntigravityBrowserUnavailable(error.value)) {
+        return "Antigravity cannot open a browser on this server. Use personal Google sign-in with a CLI that supports agy acp --login.";
+      }
       if (error.value.errorMessage.includes("SUBSCRIPTION_REQUIRED")) {
         return "Google requires an eligible Antigravity subscription for this account.";
       }
@@ -264,7 +272,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
     );
 
   const receiveAuthorizationUrl = (flow: AuthFlow, url: string) =>
-    parseAntigravityAuthorizationUrl(url).pipe(
+    parseAntigravityAuthorizationUrl(url, flow.terminalResponse !== undefined).pipe(
       Effect.flatMap((authorization) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
@@ -289,39 +297,66 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       ),
     );
 
+  const authenticate = Effect.fn("AntigravityAuth.authenticate")(function* (flow: AuthFlow) {
+    const runtime = yield* options.makeRuntime(
+      flow.callbackSent
+        ? {}
+        : {
+            onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url),
+          },
+    );
+    // `start` reuses this memoized handshake.
+    yield* runtime.initialize();
+    yield* Effect.sleep(NO_RESPONSE_HINT_MS).pipe(
+      Effect.andThen(
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (activeFlow !== flow || flow.state.phase !== "starting") return;
+            yield* publishFlow(flow, { ...flow.state, message: NO_RESPONSE_MESSAGE });
+          }),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    const started = yield* runtime.start();
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        if (activeFlow !== flow) return;
+        flow.pending = undefined;
+        yield* publishFlow(flow, {
+          ...flow.state,
+          phase: "verifying",
+          authorizationUrl: null,
+          message: "Checking Antigravity access and models.",
+        });
+      }),
+    );
+    yield* options.onAuthenticated(started, runtime);
+  }, Effect.scoped);
+
   const runSignIn = Effect.fn("AntigravityAuth.runSignIn")(
     function* (flow: AuthFlow, stopSessions: Effect.Effect<void, ProviderSetupError>) {
       yield* stopSessions.pipe(Effect.ensuring(stopOwnedProcesses));
-      const runtime = yield* options.makeRuntime({
-        onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url),
-      });
-      // `start` reuses this memoized handshake.
-      yield* runtime.initialize();
-      yield* Effect.sleep(NO_RESPONSE_HINT_MS).pipe(
-        Effect.andThen(
-          lock.withPermits(1)(
-            Effect.gen(function* () {
-              if (activeFlow !== flow || flow.state.phase !== "starting") return;
-              yield* publishFlow(flow, { ...flow.state, message: NO_RESPONSE_MESSAGE });
-            }),
-          ),
+      yield* authenticate(flow).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (
+              !usesBrowser ||
+              !options.terminalLogin ||
+              flow.pending ||
+              !isAntigravityBrowserUnavailable(error)
+            ) {
+              return yield* error;
+            }
+            const response = yield* Deferred.make<string>();
+            flow.terminalResponse = response;
+            yield* options.terminalLogin((url) =>
+              receiveAuthorizationUrl(flow, url).pipe(Effect.andThen(Deferred.await(response))),
+            );
+            yield* authenticate(flow);
+          }),
         ),
-        Effect.forkScoped,
       );
-      const started = yield* runtime.start();
-      yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          if (activeFlow !== flow) return;
-          flow.pending = undefined;
-          yield* publishFlow(flow, {
-            ...flow.state,
-            phase: "verifying",
-            authorizationUrl: null,
-            message: "Checking Antigravity access and models.",
-          });
-        }),
-      );
-      yield* options.onAuthenticated(started, runtime);
     },
     (effect, flow, _stopSessions) =>
       effect.pipe(
@@ -461,8 +496,10 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             message: "Waiting for Google to finish sign-in.",
           });
           const forwarding = yield* (
-            options.forwardCallback?.(callback) ??
-            forwardAntigravityCallback(options.instanceId, callback)
+            flow.terminalResponse
+              ? Deferred.succeed(flow.terminalResponse, callback.href).pipe(Effect.asVoid)
+              : (options.forwardCallback?.(callback) ??
+                forwardAntigravityCallback(options.instanceId, callback))
           ).pipe(
             // stopFlow interrupts this fiber, so it runs from a sibling fiber.
             Effect.tapError(() =>

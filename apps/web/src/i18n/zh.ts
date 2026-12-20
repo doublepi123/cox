@@ -2294,6 +2294,8 @@ export const zh = {
     "无法打开登录页，请复制链接并在浏览器中打开。",
   "in your browser.": "在浏览器中打开。",
   "Loading sign-in terminal…": "正在加载登录终端…",
+  "After Google sign-in, paste the full URL of the Antigravity callback page here.":
+    "完成 Google 登录后，请在此粘贴 Antigravity 回调页面的完整网址。",
   "If the final localhost page does not load, paste its full URL here.":
     "如果最后的 localhost 页面无法加载，请在此粘贴其完整网址。",
   "Sensitive, stored separately": "敏感信息，单独存储",

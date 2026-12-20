@@ -466,7 +466,13 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {t("If the final localhost page does not load, paste its full URL here.")}
+                {provider.driver === "antigravity" &&
+                URL.parse(url)?.searchParams.get("redirect_uri") ===
+                  "https://antigravity.google/oauth-callback"
+                  ? t(
+                      "After Google sign-in, paste the full URL of the Antigravity callback page here.",
+                    )
+                  : t("If the final localhost page does not load, paste its full URL here.")}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}

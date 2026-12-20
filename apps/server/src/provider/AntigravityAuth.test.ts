@@ -19,6 +19,10 @@ import {
   type AntigravityAuth,
   type AntigravityAuthRuntime,
 } from "./AntigravityAuth.ts";
+import {
+  runAntigravityTerminalLogin,
+  parseAntigravityAuthorizationUrl,
+} from "./antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
@@ -27,6 +31,11 @@ const otherOwner = "t3-auth-session-other";
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=test-state";
 const callbackUrl = "http://127.0.0.1:51234/?state=test-state&code=test-code";
+
+const terminalUrl =
+  "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=test-state&code_challenge=test&code_challenge_method=S256";
+const terminalCallback =
+  "https://antigravity.google/oauth-callback?state=test-state&code=test-code";
 
 const initialized = {
   protocolVersion: 1,
@@ -55,6 +64,7 @@ const phase = (auth: AntigravityAuth, value: ProviderAuthState["phase"], session
 
 const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   options: {
+    readonly headless?: boolean;
     readonly interactive?: boolean;
     readonly authorizationUrls?: ReadonlyArray<string>;
     readonly supportsLogout?: boolean;
@@ -72,8 +82,17 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     | undefined;
   let forwarded = 0;
   let catalog = ["previous-account-model"];
+  let terminalStarted = false;
   const auth = yield* makeAntigravityAuth({
     instanceId,
+    terminalLogin: (onUrl) =>
+      Effect.gen(function* () {
+        terminalStarted = true;
+        events.push("terminal");
+        const value = yield* onUrl(terminalUrl).pipe(Effect.orDie);
+        assert.equal(value, terminalCallback);
+        events.push("terminal-complete");
+      }),
     makeRuntime: (input) =>
       Effect.gen(function* () {
         receiveAuthorizationUrl = input.onAuthorizationUrl;
@@ -101,7 +120,15 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* initialize;
               events.push("authenticate");
               yield* Deferred.succeed(authenticateCalled, undefined);
-              if (options.interactive !== false && input.onAuthorizationUrl) {
+              if (options.headless && !terminalStarted) {
+                return yield* new AcpErrors.AcpRequestError({
+                  code: -32603,
+                  method: "authenticate",
+                  errorMessage:
+                    "No browser is available here (no graphical display is available to open a browser).",
+                });
+              }
+              if (!options.headless && options.interactive !== false && input.onAuthorizationUrl) {
                 for (const url of options.authorizationUrls ?? [authorizationUrl]) {
                   yield* input.onAuthorizationUrl(url);
                 }
@@ -152,6 +179,79 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth", (it) => {
+  it.effect("restarts ACP after a private, validated headless sign-in", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ headless: true });
+      const state = yield* harness.auth.controller.start(owner);
+      const waiting = yield* phase(harness.auth, "waiting");
+      assert.equal(waiting.authorizationUrl, terminalUrl);
+      assert.deepEqual(harness.events.slice(-2), ["process-close", "terminal"]);
+      const complete = (url: string, session = owner) =>
+        harness.auth.controller.complete(session, { flowId: state.flowId!, callbackUrl: url });
+      for (const invalid of [
+        callbackUrl,
+        terminalCallback.replace("test-state", "wrong"),
+        terminalCallback.replace("antigravity.google", "example.com"),
+        terminalCallback + "&code=other",
+      ]) {
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(complete(invalid))));
+      }
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(complete(terminalCallback, otherOwner))));
+      yield* complete(terminalCallback);
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.succeed(harness.discovered, undefined);
+      yield* phase(harness.auth, "succeeded");
+      assert.equal(harness.forwarded(), 0);
+      assert.deepEqual(harness.catalog(), ["gemini-test"]);
+      assert.equal(harness.events.filter((event) => event === "process-open").length, 2);
+    }),
+  );
+
+  it.effect("cancels terminal login without starting a new ACP session", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ headless: true });
+      const state = yield* harness.auth.controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      yield* harness.auth.controller.cancel(owner, state.flowId!);
+      yield* phase(harness.auth, "cancelled");
+      assert.notInclude(harness.events, "terminal-complete");
+    }),
+  );
+
+  it.effect("keeps hosted PKCE redirects separate from loopback sign-in", () =>
+    Effect.gen(function* () {
+      for (const url of [
+        authorizationUrl,
+        terminalUrl.replace("S256", "plain"),
+        terminalUrl.replace("antigravity.google", "example.com"),
+      ]) {
+        assert.isTrue(
+          Exit.isFailure(yield* Effect.exit(parseAntigravityAuthorizationUrl(url, true))),
+        );
+      }
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(parseAntigravityAuthorizationUrl(terminalUrl))),
+      );
+    }),
+  );
+
+  it.effect("sends the response only to the terminal login process on stdin", () =>
+    Effect.gen(function* () {
+      const script = `
+        if (process.argv[1] !== "--login") process.exit(1);
+        console.log("  ${terminalUrl}");
+        process.stdin.once("data", value => process.exit(value.toString() === "${terminalCallback}\\n" ? 0 : 1));
+      `;
+      yield* runAntigravityTerminalLogin(
+        { command: process.execPath, args: ["-e", script, "--"] },
+        (url) => {
+          assert.equal(url, terminalUrl);
+          return Effect.succeed(terminalCallback);
+        },
+      );
+    }),
+  );
+
   it.effect("accepts a delayed duplicate after callback completion starts", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
