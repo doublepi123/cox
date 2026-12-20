@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.2.98 — 2026-12-20
+
+- Model service names: models from Cox model services now show readable names such as `gpt-6.2-sol~3f9a1c2b7d` instead of `cox-ms-` followed by 48 hex characters, in every agent's own model list, configuration and logs. The short code after `~` keeps the same model name from two services apart and never changes when a service is renamed or another is added. Saved settings move to the new names automatically, and existing conversations, scheduled tasks and workflows that still name the old IDs keep working. A conversation whose model was removed now says so instead of quietly switching to another model, and usage keeps old and new names under one model without borrowing another instance's prices.
 - Oh My Pi role models: a new button fills role models from Oh My Pi's own recommendations after a preview, and on instances bound to Cox model services, roles you have not set now use those recommendations automatically instead of the main model. Exploration subagents such as scout use the recommended fast model and reviewers use the recommended strong model, so charges can change; the settings show each pick with its model service, and a switch turns the automatic picks off. Your own role choices, and roles set in a project's `.omp/config.yml`, always win.
 
 - Service updates: Settings keeps "Check for updates" next to "Download update", and a download checks npm again first, so a release published since the last hourly check is installed instead of the one found earlier.
