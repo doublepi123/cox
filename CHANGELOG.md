@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.99 — 2026-12-21
+
+- Oh My Pi role models: recommended models written with a gateway prefix, such as `stencil/openai/gpt-6.3-astra`, now match your Cox model services, so the deep-thinking role picks GPT-6.3 Astra instead of falling back to a later entry. The recommendation preview lets you choose a model for every role, shows the current automatic pick next to the recommendation, and says plainly when nothing needs to change. Role settings now label each role as customised, automatic, following another role or decided by Oh My Pi, keep secondary roles folded away, mark unsaved roles and count them in the save bar, and fit phone screens without the save bar covering the last section.
+
 ## 0.2.98 — 2026-12-20
 
 - Model service names: models from Cox model services now show readable names such as `gpt-6.2-sol~3f9a1c2b7d` instead of `cox-ms-` followed by 48 hex characters, in every agent's own model list, configuration and logs. The short code after `~` keeps the same model name from two services apart and never changes when a service is renamed or another is added. Saved settings move to the new names automatically, and existing conversations, scheduled tasks and workflows that still name the old IDs keep working. A conversation whose model was removed now says so instead of quietly switching to another model, and usage keeps old and new names under one model without borrowing another instance's prices.
