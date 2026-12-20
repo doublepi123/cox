@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.96 — 2026-12-20
+
+- T3 follow-through: add the `/fork` composer command and slash-menu item to fork from the last response, including side chats keeping their source project; wait for the base branch before the first worktree send; remove ended delegate children once their shells settle; improve document previews and text extraction, terminal links and input, sidebar environment filtering, right-panel Office previews, pull request and source-control checks, workflow and scheduled-task handling, usage reporting and MCP tools across 425 T3 commits through `db9d1e794206`. Migrations 141–147 add search, provider and turn-planning indexes. The [T3 review](docs/upstream-audit-2026-12-19/README.md) records every disposition; seven items remain deferred, including `#56301`, `#57906`, `#58912` and `#59065`.
+- Switching providers or resuming a session no longer resends attachments that were already answered on the destination thread; unfinished runs still resend them.
+- Claude: stopping before the end of a turn now shows a single "Steer delivery not confirmed" notice for pending steers that were not requeued.
+- Oh My Pi 19.8.4: managed API-key scoping supports the new `subq` provider with `SUBQ_API_KEY`; upstream removed the `omp` Wrapped command. Native CI tests 18.20.2 and 19.8.4; `omp-ask-form-fidelity` remains open and native platforms were checked on Linux x64 only.
+- OMO Native: reviewed through 5.1.160; no provider code change in this round.
+- DSH (DeepSeek Harness): tracked in the upstream record only with pins unchanged; `@deepseek-ai/dsh` 0.3.0-rc.4 requires a newer Node engine than Cox 0.2.96 ships, so the upgrade remains deferred.
+
 ## 0.2.95 — 2026-12-18
 
 - OpenChamber workflows: add the manual `upstream-port` workflow for checking and porting the six Cox upstreams with independent review, and have `upstream-watch` audit its recommendations before reporting.
