@@ -53,7 +53,7 @@ import { resolveClaudeModelServiceCatalog } from "../provider/ClaudeModelCatalog
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { buildCodexTurnStartParams } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { modelServiceRuntimeId } from "@t3tools/shared/modelServices";
+import { modelServiceRuntimeId, modelServiceTargets } from "@t3tools/shared/modelServices";
 import { ClaudeSettings } from "@t3tools/contracts";
 import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
 import { OmoSettings } from "@t3tools/provider-omo/settings";
@@ -7992,6 +7992,398 @@ it.layer(layer)("model service gateway", (it) => {
           yield* fs.readFileString(String(omoConfig.agentDir) + "/settings.json"),
         );
         expect(settingsJson.retry.modelFallback).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+  it.effect("resolves canonical, legacy hash and readable alias ids on OpenAI routes", () =>
+    Effect.gen(function* () {
+      const modelA = "Vendor/Exact";
+      const modelB = "hidden";
+      const alias = "legacy-readable";
+      const binding: ModelServiceBinding = {
+        modelIds: [],
+        sources: [{ serviceId, modelIds: [modelA, modelB] }],
+        defaultModelRef: { serviceId, modelId: modelA },
+        legacyAliases: [{ id: alias, model: { serviceId, modelId: modelB } }],
+      };
+      const h = yield* harness({
+        protocol: "openai-responses",
+        binding,
+        respond: () => Response.json(responsesAnswer),
+      });
+      const services = (yield* h.settings.getSettings).modelServices;
+      const targets = modelServiceTargets(services, binding);
+      const targetA = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelA,
+      )!;
+      const targetB = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelB,
+      )!;
+      const canonicalA = modelServiceRuntimeId(binding, { serviceId, modelId: modelA });
+      const canonicalB = modelServiceRuntimeId(binding, { serviceId, modelId: modelB });
+      const oldHashA = targetA.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const oldHashB = targetB.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      expect(canonicalA).toContain("~");
+      expect(canonicalB).toBe(alias);
+      expect(oldHashA).toBeTruthy();
+      expect(oldHashB).toBeTruthy();
+      for (const model of [canonicalA, oldHashA, alias, oldHashB]) {
+        const response = yield* h.invoke("/v1/responses", { model, input: "hello" });
+        expect(response.status).toBe(200);
+      }
+      expect(h.calls).toHaveLength(4);
+      expect(h.calls.map((call) => sentBody(call).model)).toEqual([modelA, modelA, modelB, modelB]);
+      const catalog = yield* h.invoke("/v1/models");
+      expect(JSON.parse(catalog.text).data.map((entry: { id: string }) => entry.id)).toEqual([
+        canonicalA,
+        alias,
+      ]);
+      const unknown = yield* h.invoke("/v1/responses", {
+        model: "does-not-exist",
+        input: "hello",
+      });
+      expect(unknown.status).toBe(403);
+      expect(h.calls).toHaveLength(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resolves canonical, legacy hash and readable alias ids on Anthropic routes", () =>
+    Effect.gen(function* () {
+      const modelA = "Vendor/Exact";
+      const modelB = "hidden";
+      const alias = "legacy-readable";
+      const binding: ModelServiceBinding = {
+        modelIds: [],
+        sources: [{ serviceId, modelIds: [modelA, modelB] }],
+        defaultModelRef: { serviceId, modelId: modelA },
+        legacyAliases: [{ id: alias, model: { serviceId, modelId: modelB } }],
+      };
+      const h = yield* harness({
+        driver: "claudeAgent",
+        protocol: "anthropic-messages",
+        binding,
+        respond: () =>
+          Response.json({
+            id: "msg_fixture",
+            type: "message",
+            role: "assistant",
+            model: "upstream-model",
+            content: [{ type: "text", text: "answer" }],
+            stop_reason: "end_turn",
+          }),
+      });
+      const services = (yield* h.settings.getSettings).modelServices;
+      const targets = modelServiceTargets(services, binding);
+      const targetA = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelA,
+      )!;
+      const targetB = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelB,
+      )!;
+      const canonicalA = modelServiceRuntimeId(binding, { serviceId, modelId: modelA });
+      const canonicalB = modelServiceRuntimeId(binding, { serviceId, modelId: modelB });
+      const oldHashA = targetA.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const oldHashB = targetB.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const models = [
+        [canonicalA, canonicalA],
+        [oldHashA, canonicalA],
+        [alias, canonicalB],
+        [oldHashB, canonicalB],
+      ] as const;
+      for (const [requested, expectedResponseModel] of models) {
+        const response = yield* h.invoke("/v1/messages", {
+          model: requested,
+          max_tokens: 16,
+          messages: [{ role: "user", content: "hello" }],
+        });
+        expect(response.status).toBe(200);
+        expect(JSON.parse(response.text).model).toBe(expectedResponseModel);
+      }
+      expect(h.calls).toHaveLength(4);
+      expect(h.calls.map((call) => sentBody(call).model)).toEqual([modelA, modelA, modelB, modelB]);
+      const unknown = yield* h.invoke("/v1/messages", {
+        model: "does-not-exist",
+        max_tokens: 16,
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(unknown.status).toBe(403);
+      expect(h.calls).toHaveLength(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resolves canonical, legacy hash and readable alias ids on Gemini routes", () =>
+    Effect.gen(function* () {
+      const modelA = "Vendor/Exact";
+      const modelB = "hidden";
+      const alias = "legacy-readable";
+      const binding: ModelServiceBinding = {
+        modelIds: [],
+        sources: [{ serviceId, modelIds: [modelA, modelB] }],
+        defaultModelRef: { serviceId, modelId: modelA },
+        legacyAliases: [{ id: alias, model: { serviceId, modelId: modelB } }],
+      };
+      const h = yield* harness({
+        driver: "pi",
+        protocol: "gemini",
+        binding,
+        respond: () =>
+          Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }] }),
+      });
+      const services = (yield* h.settings.getSettings).modelServices;
+      const targets = modelServiceTargets(services, binding);
+      const targetA = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelA,
+      )!;
+      const targetB = targets.find(
+        (target) => target.ref.serviceId === serviceId && target.ref.modelId === modelB,
+      )!;
+      const canonicalA = modelServiceRuntimeId(binding, { serviceId, modelId: modelA });
+      const canonicalB = modelServiceRuntimeId(binding, { serviceId, modelId: modelB });
+      const oldHashA = targetA.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const oldHashB = targetB.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const body = { contents: [{ role: "user", parts: [{ text: "hello" }] }] };
+      for (const model of [canonicalA, oldHashA, canonicalB, oldHashB]) {
+        const response = yield* h.invoke(
+          `/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          body,
+        );
+        expect(response.status).toBe(200);
+      }
+      expect(h.calls).toHaveLength(4);
+      expect(
+        h.calls.map((call) => new URL(call.url).pathname.split("/").at(-1)?.split(":")[0] ?? ""),
+      ).toEqual([encodeURIComponent(modelA), encodeURIComponent(modelA), "hidden", "hidden"]);
+      const unknown = yield* h.invoke(
+        `/v1beta/models/${encodeURIComponent("does-not-exist")}:generateContent`,
+        body,
+      );
+      expect(unknown.status).toBe(403);
+      expect(h.calls).toHaveLength(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    "codex",
+    "claudeAgent",
+    "pi",
+    "omo",
+    "omp",
+    "dsh",
+    "opencode",
+    "antigravity",
+    "cursorCli",
+    "fx",
+  ])("emits canonical readable ids for the %s catalog", (driver) =>
+    Effect.gen(function* () {
+      const modelId = "Vendor/Exact";
+      const instanceIdForDriver = ProviderInstanceId.make(`canonical-${driver}`);
+      const binding: ModelServiceBinding = {
+        modelIds: [],
+        sources: [{ serviceId, modelIds: [modelId] }],
+        defaultModelRef: { serviceId, modelId },
+      };
+      const h = yield* harness({
+        driver,
+        instanceId: instanceIdForDriver,
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const services = (yield* h.settings.getSettings).modelServices;
+      const oldHash = modelServiceTargets(services, binding)[0]!.legacyIds.find((id) =>
+        id.startsWith("cox-ms-"),
+      )!;
+      const migratedBinding: ModelServiceBinding = {
+        ...binding,
+        legacyAliases: [{ id: oldHash, model: { serviceId, modelId } }],
+      };
+      const canonical = modelServiceRuntimeId(migratedBinding, { serviceId, modelId });
+      const migratedTarget = modelServiceTargets(services, migratedBinding)[0]!;
+      expect(canonical).toBe(migratedTarget.id);
+      expect(migratedTarget.legacyIds).toContain(oldHash);
+      expect(canonical).not.toBe(oldHash);
+      const materialized = yield* h.gateway.materialize(yield* h.settings.getSettings, {
+        [instanceIdForDriver]: {
+          ...h.instances[instanceIdForDriver]!,
+          modelService: migratedBinding,
+        },
+      });
+      const config = record(materialized[instanceIdForDriver]!.config);
+      const environment = Object.fromEntries(
+        (materialized[instanceIdForDriver]!.environment ?? []).map((entry) => [
+          entry.name,
+          entry.value,
+        ]),
+      );
+      const customModelSlugs = (config.customModels as ReadonlyArray<{ slug: string }>).map(
+        (model) => model.slug,
+      );
+      const coxSlug = `cox/${canonical}`;
+      if (driver === "codex") {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const catalog = JSON.parse(
+          yield* fs.readFileString(
+            `${serverConfig.baseDir}/model-services/runtime/${instanceIdForDriver}/codex-models.json`,
+          ),
+        );
+        expect(catalog.models.map((model: { slug: string }) => model.slug)).toEqual([canonical]);
+        expect(String(config.launchArgs)).toContain(canonical);
+        expect(String(config.launchArgs)).not.toContain(oldHash);
+        expect(customModelSlugs).toEqual([canonical]);
+      }
+      if (driver === "claudeAgent") {
+        for (const name of [
+          "ANTHROPIC_MODEL",
+          "ANTHROPIC_DEFAULT_SONNET_MODEL",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL",
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        ])
+          expect(environment[name]).toBe(canonical);
+        expect(customModelSlugs).toEqual([canonical]);
+      }
+      if (driver === "pi" || driver === "omo") {
+        const catalog = JSON.parse(
+          yield* fs.readFileString(String(config.agentDir) + "/models.json"),
+        );
+        expect(catalog.providers.cox.models.map((model: { id: string }) => model.id)).toEqual([
+          canonical,
+        ]);
+        expect(config.model).toBe(canonical);
+        expect(customModelSlugs).toEqual([coxSlug]);
+        expect(JSON.stringify(catalog)).not.toContain(oldHash);
+        if (driver === "omo") {
+          expect(config.modelServiceUpstreamIds).toEqual({ [coxSlug]: modelId });
+          expect(JSON.stringify(config.modelServiceUpstreamIds)).not.toContain(oldHash);
+        }
+      }
+      if (driver === "omp") {
+        const catalog = parseYaml(
+          yield* fs.readFileString(String(config.agentDir) + "/models.yml"),
+        ) as { providers: { cox: { models: Array<{ id: string }> } } };
+        expect(catalog.providers.cox.models.map((model) => model.id)).toEqual([canonical]);
+        expect(config.model).toBe(canonical);
+        expect(customModelSlugs).toEqual([coxSlug]);
+        expect(yield* fs.readFileString(String(config.agentDir) + "/models.yml")).not.toContain(
+          oldHash,
+        );
+      }
+      if (driver === "dsh") {
+        const patchText = yield* fs.readFileString(String(config.modelServicePatch));
+        const rows = parseYaml(patchText) as Array<Record<string, unknown>>;
+        const route = record(record(record(rows[0]!.config).providers).cox);
+        const models = route.models as ReadonlyArray<{ id: string }>;
+        expect(models.map((model) => model.id)).toEqual([canonical]);
+        expect(rows[1]!.config).toEqual({ provider: "cox", model: canonical });
+        expect(customModelSlugs).toEqual([coxSlug]);
+        expect(patchText).not.toContain(oldHash);
+      }
+      if (driver === "opencode") {
+        const generated = JSON.parse(String(environment.OPENCODE_CONFIG_CONTENT));
+        expect(Object.keys(generated.provider.cox.models)).toEqual([canonical]);
+        expect(generated.model).toBe(coxSlug);
+        expect(generated.small_model).toBe(coxSlug);
+        expect(String(environment.OPENCODE_CONFIG_CONTENT)).not.toContain(oldHash);
+      }
+      if (driver === "antigravity") {
+        expect(environment.AGY_LLM_GATEWAY_MODELS).toBe(canonical);
+        expect(customModelSlugs).toEqual([canonical]);
+      }
+      if (driver === "cursorCli") {
+        const generated = parseToml(
+          yield* fs.readFileString(String(environment.GROK_HOME) + "/config.toml"),
+        ) as { models: { default: string }; model: Record<string, unknown> };
+        expect(generated.models.default).toBe(canonical);
+        expect(Object.keys(generated.model)).toEqual([canonical]);
+      }
+      if (driver === "fx") {
+        const generated = JSON.parse(
+          yield* fs.readFileString(String(environment.FX_HOME) + "/settings.json"),
+        );
+        expect(generated.models).toEqual({ cox: canonical });
+        expect(Object.keys(generated.providers.cox.model_metadata)).toEqual([canonical]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("replaces Cox-owned OMP auto roles using legacy hashes with canonical ids", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const binding = ompBinding([serviceId], { serviceId, modelId: fable });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-auto-role-migration"),
+        services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const services = (yield* h.settings.getSettings).modelServices;
+      const targets = modelServiceTargets(services, binding);
+      const haikuHash = targets
+        .find((target) => target.ref.modelId === haiku)!
+        .legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const fableHash = targets
+        .find((target) => target.ref.modelId === fable)!
+        .legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+      const oldHaikuSlug = `cox/${haikuHash}`;
+      const oldFableSlug = `cox/${fableHash}`;
+      const configPath = String(h.config.agentDir) + "/config.yml";
+      yield* fs.writeFileString(
+        configPath,
+        JSON.stringify({
+          theme: "fixture",
+          modelRoles: { smol: oldHaikuSlug, slow: oldFableSlug },
+          coxModelServiceAutoRoles: { smol: oldHaikuSlug, slow: oldFableSlug },
+        }),
+      );
+      yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+      const text = yield* fs.readFileString(configPath);
+      const config = parseYaml(text) as {
+        theme?: string;
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      const haikuSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: haiku })}`;
+      const fableSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`;
+      expect(config.theme).toBe("fixture");
+      expect(config.modelRoles).toEqual({ smol: haikuSlug, slow: fableSlug });
+      expect(config.coxModelServiceAutoRoles).toEqual({ smol: haikuSlug, slow: fableSlug });
+      expect(text).not.toContain(oldHaikuSlug);
+      expect(text).not.toContain(oldFableSlug);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["pi", "omo"])(
+    "updates a stale Cox default model id in the %s runtime settings",
+    (driver) =>
+      Effect.gen(function* () {
+        const modelId = "Vendor/Exact";
+        const binding: ModelServiceBinding = {
+          modelIds: [],
+          sources: [{ serviceId, modelIds: [modelId] }],
+          defaultModelRef: { serviceId, modelId },
+        };
+        const h = yield* harness({ driver, binding });
+        const fs = yield* FileSystem.FileSystem;
+        const settingsPath = String(h.config.agentDir) + "/settings.json";
+        const services = (yield* h.settings.getSettings).modelServices;
+        const oldHash = modelServiceTargets(services, binding)[0]!.legacyIds.find((id) =>
+          id.startsWith("cox-ms-"),
+        )!;
+        const existing = JSON.parse(yield* fs.readFileString(settingsPath));
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            ...existing,
+            theme: "fixture",
+            defaultProvider: "cox",
+            defaultModel: oldHash,
+          }),
+        );
+        yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+        const updated = JSON.parse(yield* fs.readFileString(settingsPath));
+        expect(updated.theme).toBe("fixture");
+        expect(updated.defaultProvider).toBe("cox");
+        expect(updated.defaultModel).toBe(modelServiceRuntimeId(binding, { serviceId, modelId }));
+        expect(updated.retry.enabled).toBe(true);
       }).pipe(Effect.scoped),
   );
 });

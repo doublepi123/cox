@@ -1,6 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ModelServiceConfig, ModelServiceId } from "@t3tools/contracts";
-import { modelServiceQualifiedId } from "@t3tools/shared/modelServices";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ModelServiceConfig,
+  ModelServiceId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ModelServiceBinding,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { modelServiceQualifiedId, modelServiceTargets } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 
 import {
@@ -169,6 +177,257 @@ describe("UsageAggregator", () => {
       ]),
     );
   });
+  it("prices canonical readable ids, legacy hashes and legacy aliases alike", () => {
+    const serviceId = ModelServiceId.make("priced-service");
+    const modelId = "priced-model";
+    const ref = { serviceId, modelId };
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [modelId] }],
+      legacyAliases: [{ id: "legacy-alias", model: ref }],
+    };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      modelServices: {
+        [serviceId]: decodeService({
+          name: "Priced Service",
+          baseUrl: "https://priced.example",
+          protocol: "openai-chat",
+          models: [
+            {
+              id: modelId,
+              price: {
+                inputCostPerMillionTokens: 2,
+                outputCostPerMillionTokens: 4,
+              },
+            },
+          ],
+        }),
+      },
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [ProviderInstanceId.make("pi")]: {
+          driver: ProviderDriverKind.make("pi"),
+          modelService: binding,
+        },
+      },
+    };
+    const oldHash = modelServiceTargets(settings.modelServices, binding)[0]!.legacyIds.find((id) =>
+      id.startsWith("cox-ms-"),
+    )!;
+    const pricing = createModelServiceUsagePricing(settings, (sourcePath) =>
+      sourcePath === "/runtime/pi/sessions" ? "pi" : undefined,
+    );
+    const expected = {
+      name: "priced-model · Priced Service",
+      rateModel: modelId,
+      pricing: expect.objectContaining({ manual: true }),
+    };
+    expect(pricing(modelServiceQualifiedId(ref))).toMatchObject(expected);
+    expect(pricing(oldHash)).toMatchObject(expected);
+    expect(pricing("cox/legacy-alias", "/runtime/pi/sessions")).toMatchObject(expected);
+    expect(pricing("legacy-alias", "/runtime/pi/sessions")).toMatchObject(expected);
+  });
+
+  it("keeps bare single-source aliases per instance and resolves pre-split hashes", () => {
+    const modelId = "gpt-6.2-sol";
+    const primary = ModelServiceId.make("alias-primary");
+    const secondary = ModelServiceId.make("alias-secondary");
+    const split = ModelServiceId.make("split-service");
+    const preSplitHash = `cox-ms-${"0123456789abcdef".repeat(3)}`;
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      modelServices: {
+        [primary]: decodeService({
+          name: "Primary Service",
+          baseUrl: "https://primary.example",
+          protocol: "openai-chat",
+          models: [
+            {
+              id: modelId,
+              name: "Primary Model",
+              price: { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 4 },
+            },
+          ],
+        }),
+        [secondary]: decodeService({
+          name: "Secondary Service",
+          baseUrl: "https://secondary.example",
+          protocol: "openai-chat",
+          models: [
+            {
+              id: modelId,
+              name: "Secondary Model",
+              price: { inputCostPerMillionTokens: 10, outputCostPerMillionTokens: 20 },
+            },
+          ],
+        }),
+        [split]: decodeService({
+          name: "Split Service",
+          baseUrl: "https://split.example",
+          protocol: "openai-chat",
+          models: [
+            {
+              id: "split-model",
+              name: "Split Model",
+              price: { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 6 },
+            },
+          ],
+        }),
+      },
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [ProviderInstanceId.make("pi-primary")]: {
+          driver: ProviderDriverKind.make("pi"),
+          modelService: { serviceId: primary, modelIds: [modelId] },
+        },
+        [ProviderInstanceId.make("pi-secondary")]: {
+          driver: ProviderDriverKind.make("pi"),
+          modelService: { serviceId: secondary, modelIds: [modelId] },
+        },
+        [ProviderInstanceId.make("pi-split")]: {
+          driver: ProviderDriverKind.make("pi"),
+          modelService: {
+            modelIds: [],
+            sources: [{ serviceId: split, modelIds: ["split-model"] }],
+            legacyAliases: [
+              {
+                id: preSplitHash,
+                model: { serviceId: split, modelId: "split-model" },
+              },
+            ],
+          },
+        },
+      },
+    };
+    const pricing = createModelServiceUsagePricing(settings, (sourcePath) => {
+      const match = /^\/runtime\/(pi-[^/]+)\//.exec(sourcePath);
+      return match?.[1];
+    });
+    expect(pricing("cox/gpt-6.2-sol", "/runtime/pi-primary/sessions/session.jsonl")).toMatchObject({
+      name: "Primary Model · Primary Service",
+      pricing: expect.objectContaining({ manual: true }),
+    });
+    expect(
+      pricing("cox/gpt-6.2-sol", "/runtime/pi-secondary/sessions/session.jsonl"),
+    ).toMatchObject({
+      name: "Secondary Model · Secondary Service",
+      pricing: expect.objectContaining({ manual: true }),
+    });
+    expect(pricing("gpt-6.2-sol", "/runtime/pi-primary/sessions/session.jsonl")).toMatchObject({
+      name: "Primary Model · Primary Service",
+    });
+    expect(pricing("gpt-6.2-sol")).toBeUndefined();
+    expect(pricing("gpt-6.2-sol", "/native/claude/project/session.jsonl")).toBeUndefined();
+    expect(pricing(preSplitHash)).toMatchObject({
+      name: "Split Model · Split Service",
+      rateModel: "split-model",
+    });
+    expect(
+      pricing(`cox/${preSplitHash}`, "/runtime/pi-split/sessions/session.jsonl"),
+    ).toMatchObject({
+      name: "Split Model · Split Service",
+    });
+  });
+
+  it("uses instance provenance first and treats conflicting global ids as ambiguous", () => {
+    const modelId = "gpt-6.2-sol";
+    const primary = ModelServiceId.make("service-a");
+    const secondary = ModelServiceId.make("service-b");
+    const originalId = modelServiceQualifiedId({ serviceId: primary, modelId });
+    const primaryService = decodeService({
+      name: "Service A",
+      baseUrl: "https://a.example",
+      protocol: "openai-chat",
+      models: [
+        {
+          id: modelId,
+          name: "Model A",
+          price: { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 4 },
+        },
+      ],
+    });
+    const secondaryService = decodeService({
+      name: "Service B",
+      baseUrl: "https://b.example",
+      protocol: "openai-chat",
+      models: [
+        {
+          id: modelId,
+          name: "Model B",
+          price: { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+        },
+      ],
+    });
+    const primaryBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: primary, modelIds: [modelId] }],
+    };
+    const secondaryBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: secondary, modelIds: [modelId] }],
+      legacyAliases: [{ id: originalId, model: { serviceId: secondary, modelId } }],
+    };
+    const primaryInstance = ProviderInstanceId.make("pi-a");
+    const secondaryInstance = ProviderInstanceId.make("pi-b");
+    const instanceForSource = (sourcePath: string) =>
+      sourcePath.startsWith("/runtime/pi-a/")
+        ? "pi-a"
+        : sourcePath.startsWith("/runtime/pi-b/")
+          ? "pi-b"
+          : undefined;
+    const instance = (binding: ModelServiceBinding) => ({
+      driver: ProviderDriverKind.make("pi"),
+      modelService: binding,
+    });
+    const makePricing = (
+      services: ServerSettings["modelServices"],
+      instances: ServerSettings["providerInstances"],
+    ) =>
+      createModelServiceUsagePricing(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          modelServices: services,
+          providerInstances: { ...DEFAULT_SERVER_SETTINGS.providerInstances, ...instances },
+        },
+        instanceForSource,
+      );
+
+    const primaryOnly = makePricing(
+      { [primary]: primaryService },
+      { [primaryInstance]: instance(primaryBinding) },
+    );
+    expect(primaryOnly(originalId)).toMatchObject({ name: "Model A · Service A" });
+    expect(primaryOnly.isAmbiguousIdentity(originalId)).toBe(false);
+
+    const secondaryOnly = makePricing(
+      { [secondary]: secondaryService },
+      { [secondaryInstance]: instance(secondaryBinding) },
+    );
+    expect(secondaryOnly(originalId)).toMatchObject({ name: "Model B · Service B" });
+    expect(secondaryOnly.isAmbiguousIdentity(originalId)).toBe(false);
+
+    const both = makePricing(
+      { [primary]: primaryService, [secondary]: secondaryService },
+      {
+        [primaryInstance]: instance(primaryBinding),
+        [secondaryInstance]: instance(secondaryBinding),
+      },
+    );
+    expect(both(originalId)).toBeUndefined();
+    expect(both(`cox/${originalId}`)).toBeUndefined();
+    expect(both.isAmbiguousIdentity(originalId)).toBe(true);
+    expect(both(originalId, "/runtime/pi-a/sessions/session.jsonl")).toMatchObject({
+      name: "Model A · Service A",
+    });
+    expect(both(originalId, "/runtime/pi-b/sessions/session.jsonl")).toMatchObject({
+      name: "Model B · Service B",
+    });
+    expect(both(`cox/${originalId}`, "/runtime/pi-b/sessions/session.jsonl")).toMatchObject({
+      name: "Model B · Service B",
+    });
+  });
+
   it("splits a bucket's cost by category and speed", () => {
     const [bucket] = aggregate([record(), record({ speed: "fast" })]).buckets;
 

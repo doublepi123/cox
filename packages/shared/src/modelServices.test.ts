@@ -1,18 +1,37 @@
-import { DEFAULT_SERVER_SETTINGS, ModelServiceConfig, ModelServiceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ModelServiceConfig,
+  ModelServiceId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ModelSelection,
+  type ModelServiceBinding,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 import {
   boundModelServiceModels,
+  canonicalModelServiceRuntimeId,
+  isModelServiceSelection,
   modelServiceAgentCapabilities,
   modelServiceCandidateProtocols,
   modelServiceDisplayName,
   modelServiceEffectiveDefaultTarget,
   modelServiceProviderModels,
   modelServiceModelSlug,
+  modelServiceQualifiedId,
+  modelServiceReadableId,
   modelServiceReasoningDescriptor,
+  modelServiceRuntimeId,
+  modelServiceTargets,
   modelServiceUpstreamProtocol,
   multiSourceModelServiceBinding,
+  normalizeModelServiceSelection,
+  resolveModelServiceTarget,
 } from "./modelServices.ts";
 
 const id = ModelServiceId.make("shared");
@@ -496,5 +515,301 @@ describe("central model settings", () => {
       promoted.legacyAliases?.[0]?.id,
     );
     expect(modelServiceReasoningDescriptor("omo", capabilities)?.id).toBe("thinking");
+  });
+
+  it("builds readable ids from bounded slugs and ref digests", () => {
+    const digest = (serviceId: string, modelId: string) =>
+      Hex.encode(
+        sha256(new TextEncoder().encode(JSON.stringify([serviceId, modelId]))).subarray(0, 5),
+      ).toLowerCase();
+    const cases = [
+      ["Vendor/Exact", "Vendor-Exact"],
+      ["Vendor/Exact/ID", "Vendor-Exact-ID"],
+      ["  a::b,,c@@d/e ", "a-b-c-d-e"],
+      ["..foo..bar--", "foo..bar"],
+      ["///", "model"],
+      ["...---", "model"],
+    ] as const;
+    for (const [modelId, slug] of cases) {
+      expect(modelServiceReadableId("shared", modelId)).toBe(
+        `${slug}~${digest("shared", modelId)}`,
+      );
+    }
+    expect(modelServiceReadableId("shared", "Vendor/Exact")).toMatch(/^Vendor-Exact~[0-9a-f]{10}$/);
+    expect(modelServiceReadableId("shared", "A".repeat(80)).split("~")[0]).toHaveLength(64);
+    expect(modelServiceReadableId("shared", "Vendor/Exact")).not.toMatch(/[:@/, \s]/);
+  });
+
+  it("distinguishes colliding slugs, long ids and equal uuid prefixes", () => {
+    const slash = modelServiceReadableId("shared", "vendor/model");
+    const dash = modelServiceReadableId("shared", "vendor-model");
+    expect(slash.split("~")[0]).toBe("vendor-model");
+    expect(dash.split("~")[0]).toBe("vendor-model");
+    expect(slash).not.toBe(dash);
+    const longBase = "a".repeat(70);
+    const longA = modelServiceReadableId("shared", `${longBase}x`);
+    const longB = modelServiceReadableId("shared", `${longBase}y`);
+    expect(longA.split("~")[0]).toHaveLength(64);
+    expect(longB.split("~")[0]).toBe(longA.split("~")[0]);
+    expect(longA).not.toBe(longB);
+    const serviceUuidA = ModelServiceId.make("service_ABCDEF12-3456-7890-ABCD-EF1234567890");
+    const serviceUuidB = ModelServiceId.make("service_abcdef12-0000-4000-8000-000000000000");
+    const uuidA = modelServiceReadableId(serviceUuidA, "gpt-model");
+    const uuidB = modelServiceReadableId(serviceUuidB, "gpt-model");
+    expect(uuidA).toMatch(/^gpt-model~[0-9a-f]{10}$/);
+    expect(uuidB).toMatch(/^gpt-model~[0-9a-f]{10}$/);
+    expect(uuidA).not.toBe(uuidB);
+    expect(uuidA).toBe(modelServiceReadableId(serviceUuidA, "gpt-model"));
+  });
+
+  it("moves generated ids to a full digest or old hash when an alias collides", () => {
+    const collisionServiceId = ModelServiceId.make("collision");
+    const readme = (models: ReadonlyArray<string>) =>
+      decodeModelServiceConfig({
+        name: "Collision",
+        baseUrl: "https://collision.test/v1",
+        protocol: "openai-chat",
+        models: models.map((id) => ({ id })),
+      });
+    const collisionService = readme(["one", "two"]);
+    const refOne = { serviceId: collisionServiceId, modelId: "one" };
+    const refTwo = { serviceId: collisionServiceId, modelId: "two" };
+    const generatedTwo = modelServiceReadableId(collisionServiceId, "two");
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: collisionServiceId, modelIds: [] }],
+      legacyAliases: [{ id: generatedTwo, model: refOne }],
+    };
+    const targets = modelServiceTargets({ [collisionServiceId]: collisionService }, binding);
+    expect(targets.map((target) => target.id)).toEqual([
+      generatedTwo,
+      expect.stringMatching(/^two~[0-9a-f]{64}$/),
+    ]);
+    expect(new Set(targets.map((target) => target.id.toLowerCase())).size).toBe(2);
+    const fullTwo = targets[1]!.id;
+    expect(resolveModelServiceTarget(targets, generatedTwo)?.ref).toEqual(refOne);
+    expect(resolveModelServiceTarget(targets, fullTwo)?.ref).toEqual(refTwo);
+    const derivedOne = targets[0]!.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+    const derivedTwo = targets[1]!.legacyIds.find((id) => id.startsWith("cox-ms-"))!;
+    expect(resolveModelServiceTarget(targets, derivedOne)?.ref).toEqual(refOne);
+    expect(resolveModelServiceTarget(targets, derivedTwo)?.ref).toEqual(refTwo);
+    expect(modelServiceRuntimeId(binding, refOne)).toBe(generatedTwo);
+    expect(modelServiceRuntimeId(binding, refTwo)).toBe(fullTwo);
+
+    const upperBinding: ModelServiceBinding = {
+      ...binding,
+      legacyAliases: [{ id: generatedTwo.toUpperCase(), model: refOne }],
+    };
+    const upperTargets = modelServiceTargets(
+      { [collisionServiceId]: collisionService },
+      upperBinding,
+    );
+    expect(upperTargets.map((target) => target.id)).toEqual([
+      generatedTwo.toUpperCase(),
+      expect.stringMatching(/^two~[0-9a-f]{64}$/),
+    ]);
+    expect(new Set(upperTargets.map((target) => target.id.toLowerCase())).size).toBe(2);
+
+    const threeService = readme(["alpha", "beta", "gamma"]);
+    const refAlpha = { serviceId: collisionServiceId, modelId: "alpha" };
+    const refBeta = { serviceId: collisionServiceId, modelId: "beta" };
+    const refGamma = { serviceId: collisionServiceId, modelId: "gamma" };
+    const shortBeta = modelServiceReadableId(collisionServiceId, "beta");
+    const fullBeta = `beta~${Hex.encode(
+      sha256(new TextEncoder().encode(JSON.stringify([collisionServiceId, "beta"]))),
+    ).toLowerCase()}`;
+    const oldBeta = `cox-ms-${Hex.encode(
+      sha256(new TextEncoder().encode(JSON.stringify([collisionServiceId, "beta"]))).subarray(
+        0,
+        24,
+      ),
+    )}`;
+    const fullBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: collisionServiceId, modelIds: [] }],
+      legacyAliases: [
+        { id: shortBeta, model: refAlpha },
+        { id: fullBeta, model: refGamma },
+      ],
+    };
+    const fullTargets = modelServiceTargets({ [collisionServiceId]: threeService }, fullBinding);
+    const betaTarget = fullTargets.find((target) => target.ref.modelId === "beta")!;
+    expect(betaTarget.id).toBe(oldBeta);
+    expect(resolveModelServiceTarget(fullTargets, oldBeta)?.ref).toEqual(refBeta);
+    expect(modelServiceRuntimeId(fullBinding, refBeta)).toBe(oldBeta);
+  });
+
+  it("leaves an ambiguous legacy id unresolved", () => {
+    const ambiguousServiceId = ModelServiceId.make("ambiguous");
+    const ambiguousService = decodeModelServiceConfig({
+      name: "Ambiguous",
+      baseUrl: "https://ambiguous.test/v1",
+      protocol: "openai-chat",
+      models: [{ id: "one" }, { id: "two" }],
+    });
+    const refOne = { serviceId: ambiguousServiceId, modelId: "one" };
+    const refTwo = { serviceId: ambiguousServiceId, modelId: "two" };
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: ambiguousServiceId, modelIds: [] }],
+      legacyAliases: [
+        { id: "cox-ms-ambiguous", model: refOne },
+        { id: "cox-ms-ambiguous", model: refTwo },
+      ],
+    };
+    const targets = modelServiceTargets({ [ambiguousServiceId]: ambiguousService }, binding);
+    expect(targets).toHaveLength(2);
+    expect(resolveModelServiceTarget(targets, "cox-ms-ambiguous")).toBeUndefined();
+    expect(resolveModelServiceTarget(targets, targets[0]!.id)?.ref).toEqual(refOne);
+    expect(resolveModelServiceTarget(targets, targets[1]!.id)?.ref).toEqual(refTwo);
+  });
+
+  it("recognizes generated ids by shape independently of bound sources", () => {
+    const legacyHash = `cox-ms-${"a".repeat(48)}`;
+    const generated = modelServiceReadableId(id, "Vendor/Exact");
+    for (const [driver, slug] of [
+      ["codex", legacyHash],
+      ["omp", `cox/${legacyHash}:high`],
+      ["codex", generated],
+      ["omo", `cox/${generated}`],
+      ["pi", generated],
+    ] as const)
+      expect(isModelServiceSelection(undefined, driver, slug)).toBe(true);
+    expect(isModelServiceSelection(undefined, "codex", "gpt-5")).toBe(false);
+    expect(isModelServiceSelection(undefined, "codex", "cox-ms-not-a-hash")).toBe(false);
+    expect(isModelServiceSelection(undefined, "codex", "model~short")).toBe(false);
+  });
+
+  it("keeps readable legacy aliases canonical and treats hash aliases as historical", () => {
+    const ref = { serviceId: id, modelId: "Vendor/Exact" };
+    const legacyHash = `cox-ms-${Hex.encode(
+      sha256(new TextEncoder().encode(JSON.stringify([ref.serviceId, ref.modelId]))).subarray(
+        0,
+        24,
+      ),
+    )}`;
+    const readableBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: id, modelIds: [] }],
+      legacyAliases: [{ id: "Vendor/Exact", model: ref }],
+    };
+    const readableTargets = modelServiceTargets({ [id]: service }, readableBinding);
+    expect(readableTargets[0]?.id).toBe("Vendor/Exact");
+    expect(readableTargets[0]?.legacyIds).not.toContain("Vendor/Exact");
+    expect(modelServiceRuntimeId(readableBinding, ref)).toBe("Vendor/Exact");
+
+    const hashedBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: id, modelIds: [] }],
+      legacyAliases: [{ id: legacyHash, model: ref }],
+    };
+    const hashedTargets = modelServiceTargets({ [id]: service }, hashedBinding);
+    const expectedId = modelServiceReadableId(id, "Vendor/Exact");
+    expect(hashedTargets[0]?.id).toBe(expectedId);
+    expect(hashedTargets[0]?.legacyIds).toContain(legacyHash);
+    expect(modelServiceRuntimeId(hashedBinding, ref)).toBe(expectedId);
+    expect(resolveModelServiceTarget(hashedTargets, legacyHash)?.id).toBe(expectedId);
+    expect(resolveModelServiceTarget(hashedTargets, expectedId)?.id).toBe(expectedId);
+  });
+
+  it("resolves derived hashes and split aliases only within the binding", () => {
+    const ref = { serviceId: id, modelId: "Vendor/Exact" };
+    const otherRef = { serviceId: other, modelId: "Vendor/Exact" };
+    const derivedHash = `cox-ms-${Hex.encode(
+      sha256(new TextEncoder().encode(JSON.stringify([ref.serviceId, ref.modelId]))).subarray(
+        0,
+        24,
+      ),
+    )}`;
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: id, modelIds: [] }],
+    };
+    const targets = modelServiceTargets({ [id]: service }, binding);
+    expect(targets[0]?.id).toBe(modelServiceReadableId(id, "Vendor/Exact"));
+    expect(targets[0]?.legacyIds).toContain(derivedHash);
+    expect(resolveModelServiceTarget(targets, derivedHash)?.ref).toEqual(ref);
+    expect(resolveModelServiceTarget(targets, "unknown")).toBeUndefined();
+    expect(canonicalModelServiceRuntimeId({ [id]: service }, binding, derivedHash)).toBe(
+      modelServiceReadableId(id, "Vendor/Exact"),
+    );
+
+    const splitHash = "cox-ms-split-original";
+    const splitBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: other, modelIds: [] }],
+      legacyAliases: [
+        { id: "older-readable", model: otherRef },
+        { id: splitHash, model: otherRef },
+      ],
+    };
+    const splitTargets = modelServiceTargets({ [other]: service }, splitBinding);
+    expect(splitTargets[0]?.id).toBe("older-readable");
+    expect(splitTargets[0]?.ref).toEqual(otherRef);
+    expect(resolveModelServiceTarget(splitTargets, splitHash)?.ref).toEqual(otherRef);
+    expect(canonicalModelServiceRuntimeId({ [other]: service }, splitBinding, splitHash)).toBe(
+      "older-readable",
+    );
+    expect(resolveModelServiceTarget(splitTargets, "unknown")).toBeUndefined();
+    expect(canonicalModelServiceRuntimeId({ [id]: service }, binding, "unknown")).toBeUndefined();
+  });
+
+  it("normalizes legacy selections to canonical slugs while preserving options and OMP suffixes", () => {
+    const ref = { serviceId: id, modelId: "Vendor/Exact" };
+    const legacyHash = "cox-ms-historical";
+    const ompId = ProviderInstanceId.make("omp-instance");
+    const omoId = ProviderInstanceId.make("omo-instance");
+    const canonicalId = modelServiceReadableId(id, "Vendor/Exact");
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: id, modelIds: [] }],
+      legacyAliases: [{ id: legacyHash, model: ref }],
+    };
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      modelServices: { [id]: service },
+      providerInstances: {
+        [ompId]: { driver: ProviderDriverKind.make("omp"), modelService: binding },
+        [omoId]: { driver: ProviderDriverKind.make("omo"), modelService: binding },
+      },
+    };
+    const ompSelection: ModelSelection = {
+      instanceId: ompId,
+      model: `cox/${legacyHash}:high`,
+      options: [{ id: "thinking", value: "high" }],
+    };
+    const normalized = normalizeModelServiceSelection(settings, ompSelection);
+    expect(normalized).toEqual({
+      instanceId: ompId,
+      model: `cox/${canonicalId}:high`,
+      options: ompSelection.options,
+    });
+    expect(normalized.options).toBe(ompSelection.options);
+    expect(normalizeModelServiceSelection(settings, normalized)).toBe(normalized);
+    expect(
+      normalizeModelServiceSelection(settings, {
+        instanceId: omoId,
+        model: `cox/${legacyHash}`,
+        options: [{ id: "thinking", value: "low" }],
+      }),
+    ).toMatchObject({ model: `cox/${canonicalId}` });
+    const canonicalOmp: ModelSelection = {
+      instanceId: ompId,
+      model: `cox/${canonicalId}:high`,
+    };
+    expect(normalizeModelServiceSelection(settings, canonicalOmp)).toBe(canonicalOmp);
+    const unresolved: ModelSelection = {
+      instanceId: ompId,
+      model: "cox/unknown",
+      options: [{ id: "thinking", value: "low" }],
+    };
+    expect(normalizeModelServiceSelection(settings, unresolved)).toBe(unresolved);
+    const unresolvedGenerated: ModelSelection = {
+      instanceId: ompId,
+      model: `cox/vendor-model~${"b".repeat(10)}:high`,
+      options: [{ id: "thinking", value: "low" }],
+    };
+    expect(normalizeModelServiceSelection(settings, unresolvedGenerated)).toBe(unresolvedGenerated);
+    expect(modelServiceQualifiedId(ref)).toBe(canonicalId);
   });
 });

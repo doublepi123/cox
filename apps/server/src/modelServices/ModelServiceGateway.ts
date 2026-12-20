@@ -21,6 +21,7 @@ import {
   modelServiceSources,
   modelServiceTargetName,
   modelServiceTargets,
+  resolveModelServiceTarget,
 } from "@t3tools/shared/modelServices";
 import { resolveOmpAutoRoles } from "@t3tools/shared/ompAutoRoles";
 import { updateOmpConfigFile } from "./ompConfig.ts";
@@ -332,16 +333,15 @@ export const make = Effect.gen(function* () {
             return;
           }
           const showSource = sources.length > 1;
-          const models = modelServiceTargets(current.modelServices, binding)
-            .filter(isModelServiceTargetCompatible)
-            .map((target) => ({
-              ...target.model,
-              id: target.id,
-              name: modelServiceTargetName(target, showSource),
-              serviceId: target.ref.serviceId,
-              service: target.service,
-              upstreamModel: target.model,
-            }));
+          const targets = modelServiceTargets(current.modelServices, binding);
+          const models = targets.filter(isModelServiceTargetCompatible).map((target) => ({
+            ...target.model,
+            id: target.id,
+            name: modelServiceTargetName(target, showSource),
+            serviceId: target.ref.serviceId,
+            service: target.service,
+            upstreamModel: target.model,
+          }));
           const activeModels = models.filter((model) => model.available !== false);
           const unavailableRoles =
             instance.driver === "omo"
@@ -773,6 +773,11 @@ export const make = Effect.gen(function* () {
                 ? yield* fs.readFileString(settingsPath)
                 : "{}";
               const existing = record(yield* decode(runtimeSettingsText));
+              const canonicalDefaultModel =
+                typeof existing.defaultModel === "string" &&
+                (existing.defaultProvider === undefined || existing.defaultProvider === "cox")
+                  ? resolveModelServiceTarget(targets, existing.defaultModel)?.id
+                  : undefined;
               const { maxRetries, ...retry } = record(existing.retry);
               if (instance.driver === "omo")
                 environment.push({
@@ -782,6 +787,10 @@ export const make = Effect.gen(function* () {
                 });
               yield* write(settingsPath, {
                 ...existing,
+                ...(canonicalDefaultModel !== undefined &&
+                canonicalDefaultModel !== existing.defaultModel
+                  ? { defaultModel: canonicalDefaultModel }
+                  : {}),
                 ...(instance.driver === "omo"
                   ? { todo: { ...record(existing.todo), firstTurnPlan: "off" } }
                   : {}),
@@ -1365,9 +1374,10 @@ export const make = Effect.gen(function* () {
     const requested =
       googleId ?? (typeof requestedBody.model === "string" ? requestedBody.model : "");
     const target =
-      targets.find((entry) => entry.id === requested) ??
+      resolveModelServiceTarget(targets, requested) ??
       (incoming === "gemini"
-        ? targets.find((entry) => entry.id === `models/${requested}`)
+        ? (resolveModelServiceTarget(targets, `models/${requested}`) ??
+          resolveModelServiceTarget(targets, requested.replace(/^models\//, "")))
         : undefined);
     if (!target || target.model.supportsTools === false)
       return gatewayErrorResponse(incoming, 403, {

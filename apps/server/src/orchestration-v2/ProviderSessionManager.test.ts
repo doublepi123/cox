@@ -21,6 +21,7 @@ import {
   type Project,
   ProjectId,
   ProviderDriverKind,
+  ModelServiceId,
   ProviderInstanceId,
   type ProviderSessionId,
   NodeId,
@@ -58,6 +59,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ServerSettings as ServerSettingsType } from "@t3tools/contracts";
+import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import { codexViewedIdlePolicy, CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -257,6 +259,8 @@ interface TestProviderRuntimeState {
     string,
     Queue.Queue<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>
   >;
+  readonly openModelSelections: ReadonlyArray<ModelSelection>;
+  readonly resumedModelSelections: ReadonlyArray<ModelSelection | undefined>;
 }
 
 const emptyState: TestProviderRuntimeState = {
@@ -266,6 +270,8 @@ const emptyState: TestProviderRuntimeState = {
   resumeCount: 0,
   unloadedNativeThreadIds: [],
   eventQueues: new Map(),
+  openModelSelections: [],
+  resumedModelSelections: [],
 };
 
 const modelSelection = {
@@ -594,6 +600,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           return {
             ...current,
             openCount: current.openCount + 1,
+            openModelSelections: [...current.openModelSelections, input.modelSelection],
             eventQueues,
           };
         });
@@ -651,6 +658,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             Ref.update(state, (current) => ({
               ...current,
               resumeCount: current.resumeCount + 1,
+              resumedModelSelections: [
+                ...current.resumedModelSelections,
+                threadInput.modelSelection,
+              ],
             })).pipe(Effect.as(threadInput.providerThread)),
           startTurn: () => options.startTurn ?? Effect.void,
           compactThread: () => options.startTurn ?? Effect.void,
@@ -3421,8 +3432,8 @@ it.effect(
         projectOverride: true,
         createThread: false,
         disabledAgentMcpServers: ["figma"],
-        // A settings reload can fail after the first read; the list it already had must stay.
-        settingsReadsBeforeFailure: 1,
+        // A settings reload can fail after the initial reads; the list it already had must stay.
+        settingsReadsBeforeFailure: 2,
       });
       assert.equal(captured?.browserToolsAvailable, false);
       assert.deepEqual(captured?.tools?.disabledAgentMcpServers, ["figma"]);
@@ -7624,4 +7635,85 @@ it.effect(
         Effect.scoped,
       );
     }),
+);
+
+it.effect("normalizes a legacy model-service selection on open and Codex resume", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const serviceId = ModelServiceId.make("service-norm");
+    const legacySelection = {
+      ...modelSelection,
+      model: "cox-ms-d911cafd95636279836651ed3a891a4e6f86a3d94079dd56",
+    } satisfies ModelSelection;
+    const canonicalSelection = {
+      ...legacySelection,
+      model: modelServiceReadableId(serviceId, "gpt-6.2-sol"),
+    } satisfies ModelSelection;
+    const settingsLayer = ServerSettings.layerTest({
+      modelServices: {
+        [serviceId]: {
+          name: "Normalization",
+          revision: 0,
+          baseUrl: "https://normalization.test",
+          headers: {},
+          protocols: ["openai-chat"],
+          models: [{ id: "gpt-6.2-sol", capabilities: null }],
+          enabled: true,
+        },
+      },
+      providerInstances: {
+        [modelSelection.instanceId]: {
+          driver: CODEX_DRIVER,
+          enabled: true,
+          modelService: {
+            modelIds: [],
+            sources: [{ serviceId, modelIds: [] }],
+            defaultModelRef: { serviceId, modelId: "gpt-6.2-sol" },
+          },
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-normalize-selection");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection: legacySelection,
+        runtimePolicy,
+      });
+      const providerThread = makeProviderThread({
+        idAllocator,
+        threadId,
+        providerSessionId,
+        now,
+      });
+      yield* runtime.resumeThread({
+        providerThread,
+        threadId,
+        modelSelection: legacySelection,
+        runtimePolicy,
+      });
+      const current = yield* Ref.get(state);
+      assert.deepEqual(current.openModelSelections, [canonicalSelection]);
+      assert.deepEqual(current.resumedModelSelections, [canonicalSelection]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer: settingsLayer,
+        }),
+      ),
+    );
+  }),
 );

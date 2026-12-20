@@ -13,6 +13,11 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  isModelServiceSelection,
+  normalizeModelServiceSelection,
+  resolveModelServiceSelectionTarget,
+} from "@t3tools/shared/modelServices";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   latestExecutedRun,
@@ -24,6 +29,7 @@ import {
   latestProviderTurnForAttempt,
   type CheckpointId,
   type MessageId,
+  type ModelSelection,
   type NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -394,6 +400,11 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const normalizeSelection = (selection: ModelSelection) =>
+      serverSettings.getSettings.pipe(
+        Effect.map((settings) => normalizeModelServiceSelection(settings, selection)),
+        Effect.orElseSucceed(() => selection),
+      );
     const eventSink = yield* EventSink.EventSinkV2;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -736,11 +747,12 @@ export const layer: Layer.Layer<
       let committed = false;
       const applyTaken = Effect.gen(function* () {
         if (reason === null || reason === "does_not_fit") return "unused" as const;
+        const modelSelection = yield* normalizeSelection(compaction.modelSelection);
         const applied = yield* input
           .applyPreparedCompaction({
             providerThread,
             prepared: compaction.prepared,
-            modelSelection: compaction.modelSelection,
+            modelSelection,
           })
           .pipe(
             Effect.catchCauseIf(
@@ -853,6 +865,29 @@ export const layer: Layer.Layer<
       if (run.status !== "starting") {
         return;
       }
+      const modelServiceSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const canonicalSelection = (selection: ModelSelection) =>
+        modelServiceSettings === undefined || selection === undefined
+          ? selection
+          : normalizeModelServiceSelection(modelServiceSettings, selection);
+      const runSelection = canonicalSelection(run.modelSelection);
+      const selectionInstance =
+        runSelection !== undefined &&
+        modelServiceSettings !== undefined &&
+        Object.hasOwn(modelServiceSettings.providerInstances, runSelection.instanceId)
+          ? modelServiceSettings.providerInstances[runSelection.instanceId]
+          : undefined;
+      const unavailableModelServiceSelection =
+        runSelection !== undefined &&
+        modelServiceSettings !== undefined &&
+        resolveModelServiceSelectionTarget(modelServiceSettings, runSelection) === undefined &&
+        isModelServiceSelection(
+          selectionInstance?.modelService,
+          selectionInstance?.driver ?? "",
+          runSelection.model,
+        );
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1061,6 +1096,40 @@ export const layer: Layer.Layer<
           });
         },
       );
+      if (unavailableModelServiceSelection) {
+        const now = yield* DateTime.now;
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "model-service-selection-unavailable",
+          status: "failed",
+          now,
+          startedAt: now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "Model selection unavailable",
+            failure: makeProviderFailure({
+              class: "validation_error",
+              message: `The selected model '${runSelection.model}' is not available in this agent's model service binding. Choose another model and retry.`,
+            }),
+          },
+          providerThreadUpdate: {
+            ...providerThread,
+            status:
+              providerThread.status === "error"
+                ? "error"
+                : providerThread.nativeThreadRef === null
+                  ? "not_loaded"
+                  : "idle",
+            updatedAt: now,
+          },
+        });
+        return;
+      }
       if (message.attachments.length === 0 && message.text.trimStart().startsWith("/")) {
         const isEmptyCompaction =
           message.text.trim().toLowerCase() === "/compact" && !projection.hasConversation;
@@ -1298,7 +1367,7 @@ export const layer: Layer.Layer<
           : projection.thread;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: { ...projection.thread, runtimeMode: permissionsThread.runtimeMode },
-        modelSelection: run.modelSelection,
+        modelSelection: runSelection,
       });
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
@@ -1389,7 +1458,7 @@ export const layer: Layer.Layer<
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
-          modelSelection: run.modelSelection,
+          modelSelection: runSelection,
           runtimePolicy: resolvedRuntimePolicy,
           ...(existingSessionProjection === undefined
             ? {}
@@ -1733,9 +1802,11 @@ export const layer: Layer.Layer<
               source.startedAt !== null &&
               source.providerThreadId === providerThread.id,
           )?.modelSelection;
+        const canonicalPreviousSelection =
+          previousSelection === undefined ? undefined : canonicalSelection(previousSelection);
         const sameSelection =
-          previousSelection === undefined ||
-          modelSelectionsEqual(previousSelection, run.modelSelection);
+          canonicalPreviousSelection === undefined ||
+          modelSelectionsEqual(canonicalPreviousSelection, runSelection);
         const sameNativeThread =
           loadedProviderThread.nativeThreadRef?.nativeId ===
           providerThread.nativeThreadRef?.nativeId;
@@ -1745,10 +1816,10 @@ export const layer: Layer.Layer<
           : threadUsage;
         const reuseTelemetry =
           sameSelection ||
-          (previousSelection !== undefined &&
-            session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
+          (canonicalPreviousSelection !== undefined &&
+            session.canReuseContextUsage?.(canonicalPreviousSelection, runSelection) === true);
         const knownModelWindow = session.getModelContextWindow?.(
-          run.modelSelection,
+          runSelection,
           resolvedRuntimePolicy.cwd,
         );
         const handoffUsage = contextUsageForHandoff({
@@ -2052,8 +2123,9 @@ export const layer: Layer.Layer<
           toProviderThreadId: handoff.toProviderThreadId,
           fromProviderInstanceIds: [providerThread.providerInstanceId],
           toProviderInstanceId: run.providerInstanceId,
-          fromModelSelections: previousRun === undefined ? [] : [previousRun.modelSelection],
-          toModel: run.modelSelection.model,
+          fromModelSelections:
+            previousRun === undefined ? [] : [canonicalSelection(previousRun.modelSelection)],
+          toModel: runSelection.model,
           strategy: handoff.strategy,
           summary: handoff.summaryText,
         };
@@ -2183,7 +2255,7 @@ export const layer: Layer.Layer<
                     ),
                 ),
                 targetThreadId: projection.thread.id,
-                modelSelection: run.modelSelection,
+                modelSelection: runSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 ...(sourceProviderTurn === undefined
                   ? {}
@@ -2224,7 +2296,7 @@ export const layer: Layer.Layer<
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
-              modelSelection: run.modelSelection,
+              modelSelection: runSelection,
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: nativeForkFailed
@@ -2273,7 +2345,7 @@ export const layer: Layer.Layer<
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
-              modelSelection: run.modelSelection,
+              modelSelection: runSelection,
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
@@ -2418,7 +2490,7 @@ export const layer: Layer.Layer<
                   : { restartContinuationRunId: run.id }),
                 providerThread,
                 threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
+                modelSelection: runSelection,
                 runtimePolicy: resolvedRuntimePolicy,
               }),
         );
@@ -2518,7 +2590,7 @@ export const layer: Layer.Layer<
           session.ensureThread({
             threadId: projection.thread.id,
             title: projection.thread.title,
-            modelSelection: run.modelSelection,
+            modelSelection: runSelection,
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
@@ -2759,7 +2831,7 @@ export const layer: Layer.Layer<
               nodeId: rootNode.id,
               providerThreadId: providerThread.id,
               toProviderThreadId: providerThread.id,
-              toModel: run.modelSelection.model,
+              toModel: runSelection.model,
               ordinal: yield* turnItemPositions.allocate({
                 threadId,
                 turnItemId: prior.id,
@@ -3020,7 +3092,7 @@ export const layer: Layer.Layer<
           const replacement = yield* session.ensureThread({
             threadId: projection.thread.id,
             title: projection.thread.title,
-            modelSelection: run.modelSelection,
+            modelSelection: runSelection,
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             existingProviderThread: { ...providerThread, nativeThreadRef: null },
@@ -3133,9 +3205,9 @@ export const layer: Layer.Layer<
       const turnModelSelection =
         message.createdBy === "agent" &&
         message.creationSource === "provider" &&
-        projection.thread.modelSelection.instanceId === run.modelSelection.instanceId
-          ? projection.thread.modelSelection
-          : run.modelSelection;
+        projection.thread.modelSelection.instanceId === runSelection.instanceId
+          ? canonicalSelection(projection.thread.modelSelection)
+          : runSelection;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

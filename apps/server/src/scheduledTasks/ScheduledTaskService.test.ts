@@ -4,7 +4,9 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ModelServiceId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -34,6 +36,8 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { modelServiceReadableId } from "@t3tools/shared/modelServices";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 
@@ -1721,4 +1725,81 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("normalizes a task's legacy model selection before launching a thread", () =>
+  Effect.gen(function* () {
+    const serviceId = ModelServiceId.make("service-norm");
+    const legacyModel = "cox-ms-d911cafd95636279836651ed3a891a4e6f86a3d94079dd56";
+    const canonicalModel = modelServiceReadableId(serviceId, "gpt-6.2-sol");
+    const launchModels = yield* Ref.make<ReadonlyArray<string>>([]);
+    const launched = ThreadId.make("thread:legacy-model-task");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Ref.update(launchModels, (all) => [...all, input.modelSelection.model]).pipe(
+                Effect.as({ threadId: launched, resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ServerSettings.layerTest({
+            modelServices: {
+              [serviceId]: {
+                name: "Normalization",
+                revision: 0,
+                baseUrl: "https://normalization.test",
+                headers: {},
+                protocols: ["openai-chat"],
+                models: [{ id: "gpt-6.2-sol", capabilities: null }],
+                enabled: true,
+              },
+            },
+            providerInstances: {
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                modelService: {
+                  modelIds: [],
+                  sources: [{ serviceId, modelIds: [] }],
+                  defaultModelRef: { serviceId, modelId: "gpt-6.2-sol" },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:legacy-model");
+      yield* service.upsert({
+        id,
+        title: "Legacy model task",
+        prompt: "Run with the canonical model",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: legacyModel,
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "new_thread",
+      });
+      yield* service.runNow({ id });
+
+      assert.deepEqual(yield* Ref.get(launchModels), [canonicalModel]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

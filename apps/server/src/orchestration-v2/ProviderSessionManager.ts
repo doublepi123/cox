@@ -1,6 +1,7 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { normalizeModelServiceSelection } from "@t3tools/shared/modelServices";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -493,6 +494,13 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const normalizeSelection = (selection: ModelSelection) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(selection)
+          : serverSettings.value.getSettings.pipe(
+              Effect.map((settings) => normalizeModelServiceSelection(settings, selection)),
+              Effect.orElseSucceed(() => selection),
+            );
       // Labs flag, read live: Codex picks it up when a thread loads.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
@@ -2898,102 +2906,126 @@ export const layerWithOptions = (
               ),
             ),
           ),
-          ensureThread: (input) =>
-            observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId: input.threadId,
-                providerInstanceId: runtime.instanceId,
-              }),
-            ).pipe(
-              Effect.andThen(runtime.ensureThread(input)),
-              Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
+          ensureThread: (rawInput) =>
+            normalizeSelection(rawInput.modelSelection).pipe(
+              Effect.map((modelSelection) => ({ ...rawInput, modelSelection })),
+              Effect.flatMap((input) =>
+                observeActivity(
                   providerSessionId,
-                  threadId: input.threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    providerThread,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
+                  ensureThreadAttached({
+                    providerSessionId,
+                    threadId: input.threadId,
+                    providerInstanceId: runtime.instanceId,
                   }),
-                }),
+                ).pipe(
+                  Effect.andThen(runtime.ensureThread(input)),
+                  Effect.tap((providerThread) =>
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId: input.threadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        providerThread,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy: input.runtimePolicy,
+                      }),
+                    }),
+                  ),
+                ),
               ),
             ),
-          resumeThread: (input) => {
-            const threadId = input.threadId ?? input.providerThread.appThreadId;
-            if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
-            }
-            const providerThreadKey = providerThreadLoadKey({
-              providerThread: input.providerThread,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
-            });
-            return observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId,
-                providerInstanceId: runtime.instanceId,
-              }),
+          resumeThread: (rawInput) =>
+            (rawInput.modelSelection === undefined
+              ? Effect.succeed(rawInput)
+              : normalizeSelection(rawInput.modelSelection).pipe(
+                  Effect.map((modelSelection) => ({ ...rawInput, modelSelection })),
+                )
             ).pipe(
-              Effect.andThen(
-                holdThreadLoaded({
-                  providerSessionId,
-                  threadId,
+              Effect.flatMap((input) => {
+                const threadId = input.threadId ?? input.providerThread.appThreadId;
+                if (threadId === null || threadId === undefined) {
+                  return runtime.resumeThread(input);
+                }
+                const providerThreadKey = providerThreadLoadKey({
                   providerThread: input.providerThread,
-                }),
-              ),
-              Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
-              ),
-              Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
-              ),
-              Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
+                  ...(input.modelSelection === undefined
+                    ? {}
+                    : { modelSelection: input.modelSelection }),
+                  ...(input.runtimePolicy === undefined
+                    ? {}
+                    : { runtimePolicy: input.runtimePolicy }),
+                });
+                return observeActivity(
                   providerSessionId,
-                  threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
+                  ensureThreadAttached({
+                    providerSessionId,
+                    threadId,
+                    providerInstanceId: runtime.instanceId,
                   }),
-                }),
-              ),
-            );
-          },
-          forkThread: (input) =>
-            observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId: input.targetThreadId,
-                providerInstanceId: runtime.instanceId,
+                ).pipe(
+                  Effect.andThen(
+                    holdThreadLoaded({
+                      providerSessionId,
+                      threadId,
+                      providerThread: input.providerThread,
+                    }),
+                  ),
+                  Effect.andThen(
+                    isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
+                  ),
+                  Effect.flatMap((loaded) =>
+                    loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                  ),
+                  Effect.tap((providerThread) =>
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        providerThread,
+                        ...(input.modelSelection === undefined
+                          ? {}
+                          : { modelSelection: input.modelSelection }),
+                        ...(input.runtimePolicy === undefined
+                          ? {}
+                          : { runtimePolicy: input.runtimePolicy }),
+                      }),
+                    }),
+                  ),
+                );
               }),
+            ),
+          forkThread: (rawInput) =>
+            (rawInput.modelSelection === undefined
+              ? Effect.succeed(rawInput)
+              : normalizeSelection(rawInput.modelSelection).pipe(
+                  Effect.map((modelSelection) => ({ ...rawInput, modelSelection })),
+                )
             ).pipe(
-              Effect.andThen(runtime.forkThread(input)),
-              Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
+              Effect.flatMap((input) =>
+                observeActivity(
                   providerSessionId,
-                  threadId: input.targetThreadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
+                  ensureThreadAttached({
+                    providerSessionId,
+                    threadId: input.targetThreadId,
+                    providerInstanceId: runtime.instanceId,
                   }),
-                }),
+                ).pipe(
+                  Effect.andThen(runtime.forkThread(input)),
+                  Effect.tap((providerThread) =>
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId: input.targetThreadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        providerThread,
+                        ...(input.modelSelection === undefined
+                          ? {}
+                          : { modelSelection: input.modelSelection }),
+                        ...(input.runtimePolicy === undefined
+                          ? {}
+                          : { runtimePolicy: input.runtimePolicy }),
+                      }),
+                    }),
+                  ),
+                ),
               ),
             ),
           startTurn: (input) =>
@@ -3769,6 +3801,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const modelSelection = yield* normalizeSelection(input.modelSelection);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3788,14 +3821,14 @@ export const layerWithOptions = (
               const currentCredentialGeneration =
                 registry.getCredentialGeneration === undefined
                   ? undefined
-                  : yield* registry.getCredentialGeneration(input.modelSelection.instanceId);
+                  : yield* registry.getCredentialGeneration(modelSelection.instanceId);
               const key = sessionKey(input.providerSessionId);
               const existing = (yield* Ref.get(sessions)).get(key);
-              const lookupAdapter = registry.get(input.modelSelection.instanceId).pipe(
+              const lookupAdapter = registry.get(modelSelection.instanceId).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
+                      instanceId: modelSelection.instanceId,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),
@@ -3803,23 +3836,22 @@ export const layerWithOptions = (
               );
               const configuredAdapter =
                 existing?.runtime.driver === "codex" &&
-                existing.runtime.instanceId === input.modelSelection.instanceId
+                existing.runtime.instanceId === modelSelection.instanceId
                   ? yield* lookupAdapter
                   : undefined;
               const desiredWindow = configuredAdapter?.configuredModelContextWindow?.(
-                input.modelSelection.model,
+                modelSelection.model,
               );
               const settingsChanged =
                 existing !== undefined &&
                 configuredAdapter !== undefined &&
-                (desiredWindow !==
-                  existing.configuredModelContextWindow?.(input.modelSelection.model) ||
+                (desiredWindow !== existing.configuredModelContextWindow?.(modelSelection.model) ||
                   (existing.contextWindowByThread.has(input.threadId) &&
                     desiredWindow !== existing.contextWindowByThread.get(input.threadId)));
               let hadPendingWake = false;
               if (existing !== undefined) {
                 const reusable =
-                  existing.runtime.instanceId === input.modelSelection.instanceId &&
+                  existing.runtime.instanceId === modelSelection.instanceId &&
                   existing.credentialGeneration === currentCredentialGeneration &&
                   !existing.retired &&
                   !settingsChanged;
@@ -3827,7 +3859,7 @@ export const layerWithOptions = (
                   const attached = existing.attachedThreadIds.has(input.threadId);
                   if (!attached && !existing.supportsMultipleProviderThreads) {
                     return yield* new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
+                      instanceId: modelSelection.instanceId,
                       providerSessionId: input.providerSessionId,
                       cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
                     });
@@ -3865,7 +3897,7 @@ export const layerWithOptions = (
                       );
                 const deferConfigurationChange = () =>
                   new ProviderSessionOpenError({
-                    instanceId: input.modelSelection.instanceId,
+                    instanceId: modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause:
                       "Codex context settings changed. Wait for work in this session to finish, then retry.",
@@ -3875,7 +3907,7 @@ export const layerWithOptions = (
                 }
                 if (existing.retired && existing.busyTurns.size > 0) {
                   return yield* new ProviderSessionOpenError({
-                    instanceId: input.modelSelection.instanceId,
+                    instanceId: modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause: `Provider instance ${existing.runtime.instanceId} was reconfigured. Wait for the running turn in this session to finish, then retry.`,
                   });
@@ -3897,10 +3929,7 @@ export const layerWithOptions = (
               }
 
               const adapter = configuredAdapter ?? (yield* lookupAdapter);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              );
+              const prepared = yield* prepareMcpSession(input.threadId, modelSelection.instanceId);
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
@@ -3928,11 +3957,11 @@ export const layerWithOptions = (
                 : undefined;
               const runtime = yield* installationGate
                 .execute(
-                  input.modelSelection.instanceId,
+                  modelSelection.instanceId,
                   adapter.openSession({
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
-                    modelSelection: input.modelSelection,
+                    modelSelection: modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
@@ -3976,7 +4005,7 @@ export const layerWithOptions = (
                   Effect.mapError(
                     (cause) =>
                       new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
+                        instanceId: modelSelection.instanceId,
                         providerSessionId: input.providerSessionId,
                         cause,
                       }),
@@ -4027,7 +4056,7 @@ export const layerWithOptions = (
                     : [
                         [
                           input.threadId,
-                          adapter.configuredModelContextWindow(input.modelSelection.model),
+                          adapter.configuredModelContextWindow(modelSelection.model),
                         ],
                       ],
                 ),

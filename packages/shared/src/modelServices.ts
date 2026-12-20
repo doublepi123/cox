@@ -9,6 +9,7 @@ import type {
   ModelServiceModelRef,
   ModelServiceProtocol,
   ModelServiceSource,
+  ModelSelection,
   ProviderOptionDescriptor,
   ServerProviderModel,
   ProviderInstanceConfig,
@@ -195,11 +196,76 @@ export function sameModelServiceRef(
 
 const modelServiceRefKey = (model: ModelServiceModelRef) =>
   JSON.stringify([model.serviceId, model.modelId]);
+const modelServiceDigest = (key: string) =>
+  Hex.encode(sha256(new TextEncoder().encode(key)).subarray(0, 5)).toLowerCase();
+const modelServiceFullDigest = (key: string) =>
+  Hex.encode(sha256(new TextEncoder().encode(key))).toLowerCase();
 const managedModelId = (key: string) =>
   `cox-ms-${Hex.encode(sha256(new TextEncoder().encode(key)).subarray(0, 24))}`;
+const MODEL_SERVICE_GENERATED_ID_PATTERNS = [
+  /^cox-ms-[0-9a-f]{48}$/,
+  /^[A-Za-z0-9._-]{1,64}~[0-9a-f]{10}(?:[0-9a-f]{54})?$/,
+] as const;
+
+function isGeneratedModelServiceId(id: string): boolean {
+  return MODEL_SERVICE_GENERATED_ID_PATTERNS.some((pattern) => pattern.test(id));
+}
+
+function modelServiceSlugSegment(value: string, fallback: string): string {
+  const slug = value
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  const bounded = slug.slice(0, 64).replace(/^[-.]+|[-.]+$/g, "");
+  return bounded || fallback;
+}
+
+function modelServiceReadableIdFor(serviceId: string, modelId: string, digest: string): string {
+  return `${modelServiceSlugSegment(modelId, "model")}~${digest}`;
+}
+
+export function modelServiceReadableId(serviceId: string, modelId: string): string {
+  return modelServiceReadableIdFor(
+    serviceId,
+    modelId,
+    modelServiceDigest(JSON.stringify([serviceId, modelId])),
+  );
+}
+
+function modelServiceFullReadableId(serviceId: string, modelId: string): string {
+  return modelServiceReadableIdFor(
+    serviceId,
+    modelId,
+    modelServiceFullDigest(JSON.stringify([serviceId, modelId])),
+  );
+}
+
+export function isModelServiceCollisionFallbackId(
+  model: ModelServiceModelRef,
+  id: string,
+): boolean {
+  const key = modelServiceRefKey(model);
+  if (id === modelServiceReadableId(model.serviceId, model.modelId)) return false;
+  return (
+    id === modelServiceFullReadableId(model.serviceId, model.modelId) || id === managedModelId(key)
+  );
+}
+
+function generatedRuntimeId(
+  serviceId: string,
+  modelId: string,
+  collides: (candidate: string) => boolean,
+): string {
+  const key = JSON.stringify([serviceId, modelId]);
+  const short = modelServiceReadableId(serviceId, modelId);
+  if (!collides(short)) return short;
+  const full = modelServiceFullReadableId(serviceId, modelId);
+  if (!collides(full)) return full;
+  return managedModelId(key);
+}
 
 export function modelServiceQualifiedId(model: ModelServiceModelRef): string {
-  return managedModelId(modelServiceRefKey(model));
+  return modelServiceReadableId(model.serviceId, model.modelId);
 }
 
 export function modelServiceRuntimeId(
@@ -207,9 +273,18 @@ export function modelServiceRuntimeId(
   model: ModelServiceModelRef,
 ): string {
   if (!binding.sources) return model.modelId;
-  const legacy = binding.legacyAliases?.find((entry) => sameModelServiceRef(entry.model, model));
+  const legacy = binding.legacyAliases?.find(
+    (entry) => sameModelServiceRef(entry.model, model) && !entry.id.startsWith("cox-ms-"),
+  );
   if (legacy) return legacy.id;
-  return modelServiceQualifiedId(model);
+  const otherAliasIds = new Set(
+    (binding.legacyAliases ?? [])
+      .filter((entry) => !sameModelServiceRef(entry.model, model))
+      .map((entry) => entry.id.toLowerCase()),
+  );
+  return generatedRuntimeId(model.serviceId, model.modelId, (candidate) =>
+    otherAliasIds.has(candidate.toLowerCase()),
+  );
 }
 
 export function modelServiceDefaultRuntimeId(binding: ModelServiceBinding): string | undefined {
@@ -218,33 +293,116 @@ export function modelServiceDefaultRuntimeId(binding: ModelServiceBinding): stri
 }
 
 export function isModelServiceSelection(
-  binding: ModelServiceBinding,
+  binding: ModelServiceBinding | undefined,
   driver: string,
   slug: string,
 ): boolean {
-  return (
-    binding.sources !== undefined &&
-    (slug.startsWith(modelServiceModelSlug(driver, "cox-ms-")) ||
-      binding.legacyAliases?.some((entry) => modelServiceModelSlug(driver, entry.id) === slug) ===
-        true)
-  );
+  const candidates = new Set<string>();
+  const addCandidate = (value: string) => {
+    candidates.add(value);
+    if (value.startsWith("cox/")) candidates.add(value.slice(4));
+  };
+  addCandidate(slug);
+  const prefix = modelServiceModelSlug(driver, "");
+  if (prefix !== "" && slug.startsWith(prefix)) addCandidate(slug.slice(prefix.length));
+  const matches = (id: string) =>
+    isGeneratedModelServiceId(id) ||
+    binding?.legacyAliases?.some((entry) => entry.id === id) === true;
+  for (const candidate of candidates) {
+    if (matches(candidate)) return true;
+  }
+  if (driver === "omp") {
+    for (const candidate of candidates) {
+      const separator = candidate.lastIndexOf(":");
+      if (
+        separator > 0 &&
+        separator < candidate.length - 1 &&
+        matches(candidate.slice(0, separator))
+      )
+        return true;
+    }
+  }
+  return false;
 }
 
 export interface ModelServiceTarget {
   readonly ref: ModelServiceModelRef;
   readonly id: string;
+  readonly legacyIds: ReadonlyArray<string>;
   readonly model: ModelServiceModel;
   readonly service: ModelServiceConfig;
+}
+
+export function resolveModelServiceTarget(
+  targets: ReadonlyArray<ModelServiceTarget>,
+  requestedId: string,
+): ModelServiceTarget | undefined {
+  const canonical = targets.filter((target) => target.id === requestedId);
+  if (canonical.length > 1) return undefined;
+  if (canonical.length === 1) return canonical[0];
+  const legacy = targets.filter((target) => target.legacyIds.includes(requestedId));
+  return legacy.length === 1 ? legacy[0] : undefined;
+}
+
+export function canonicalModelServiceRuntimeId(
+  services: ServerSettings["modelServices"],
+  binding: ModelServiceBinding,
+  requestedId: string,
+): string | undefined {
+  return resolveModelServiceTarget(modelServiceTargets(services, binding), requestedId)?.id;
+}
+
+function modelServiceSelectionResolution(
+  settings: ServerSettings,
+  selection: ModelSelection,
+):
+  | {
+      readonly target: ModelServiceTarget;
+      readonly suffix: string;
+      readonly driver: string;
+    }
+  | undefined {
+  const instance = Object.hasOwn(settings.providerInstances, selection.instanceId)
+    ? settings.providerInstances[selection.instanceId]
+    : undefined;
+  const binding = instance?.modelService;
+  if (!instance || !binding) return undefined;
+  const prefix = modelServiceModelSlug(instance.driver, "");
+  if (!selection.model.startsWith(prefix)) return undefined;
+  const rest = selection.model.slice(prefix.length);
+  const targets = modelServiceTargets(settings.modelServices, binding);
+  const direct = resolveModelServiceTarget(targets, rest);
+  if (direct) return { target: direct, suffix: "", driver: instance.driver };
+  if (instance.driver !== "omp") return undefined;
+  const separator = rest.lastIndexOf(":");
+  if (separator <= 0 || separator >= rest.length - 1) return undefined;
+  const target = resolveModelServiceTarget(targets, rest.slice(0, separator));
+  if (target === undefined) return undefined;
+  return { target, suffix: rest.slice(separator), driver: instance.driver };
+}
+
+export function resolveModelServiceSelectionTarget(
+  settings: ServerSettings,
+  selection: ModelSelection,
+): ModelServiceTarget | undefined {
+  return modelServiceSelectionResolution(settings, selection)?.target;
+}
+
+export function normalizeModelServiceSelection(
+  settings: ServerSettings,
+  selection: ModelSelection,
+): ModelSelection {
+  const resolved = modelServiceSelectionResolution(settings, selection);
+  if (!resolved) return selection;
+  const model = modelServiceModelSlug(resolved.driver, resolved.target.id) + resolved.suffix;
+  return model === selection.model ? selection : { ...selection, model };
 }
 
 export function modelServiceTargets(
   services: ServerSettings["modelServices"],
   binding: ModelServiceBinding,
 ): ReadonlyArray<ModelServiceTarget> {
-  const aliases = new Map(
-    binding.legacyAliases?.map((entry) => [modelServiceRefKey(entry.model), entry.id] as const),
-  );
-  return modelServiceSources(binding).flatMap((source) => {
+  const rawTargets = modelServiceSources(binding).flatMap((source) => {
     if (!Object.hasOwn(services, source.serviceId)) return [];
     const service = services[source.serviceId];
     if (!service) return [];
@@ -252,10 +410,58 @@ export function modelServiceTargets(
       if (source.modelIds.length && !source.modelIds.includes(model.id)) return [];
       const ref = { serviceId: source.serviceId, modelId: model.id };
       const key = modelServiceRefKey(ref);
-      const id = binding.sources ? (aliases.get(key) ?? managedModelId(key)) : model.id;
-      return [{ ref, id, model, service }];
+      const aliases =
+        binding.legacyAliases?.filter((entry) => sameModelServiceRef(entry.model, ref)) ?? [];
+      const readable = aliases.find((entry) => !entry.id.startsWith("cox-ms-"));
+      const legacyIds = new Set([...aliases.map((entry) => entry.id), managedModelId(key)]);
+      return [{ ref, key, aliases, readable, legacyIds, model, service, id: "" }];
     });
   });
+  if (!binding.sources) {
+    return rawTargets.map((target) => ({
+      ref: target.ref,
+      id: target.model.id,
+      legacyIds: [],
+      model: target.model,
+      service: target.service,
+    }));
+  }
+  const claimedCanonical = new Set<string>();
+  const legacyOwners = new Map<string, Set<number>>();
+  rawTargets.forEach((target, index) => {
+    for (const legacyId of target.legacyIds) {
+      const lower = legacyId.toLowerCase();
+      const owners = legacyOwners.get(lower);
+      if (owners === undefined) legacyOwners.set(lower, new Set([index]));
+      else owners.add(index);
+    }
+  });
+  const collides = (candidate: string, index: number) => {
+    const lower = candidate.toLowerCase();
+    if (claimedCanonical.has(lower)) return true;
+    const owners = legacyOwners.get(lower);
+    return owners !== undefined && [...owners].some((owner) => owner !== index);
+  };
+  rawTargets.forEach((target) => {
+    if (target.readable) {
+      target.id = target.readable.id;
+      claimedCanonical.add(target.id.toLowerCase());
+    }
+  });
+  rawTargets.forEach((target, index) => {
+    if (target.id !== "") return;
+    target.id = generatedRuntimeId(target.ref.serviceId, target.ref.modelId, (candidate) =>
+      collides(candidate, index),
+    );
+    claimedCanonical.add(target.id.toLowerCase());
+  });
+  return rawTargets.map((target) => ({
+    ref: target.ref,
+    id: target.id,
+    legacyIds: [...target.legacyIds].filter((candidate) => candidate !== target.id),
+    model: target.model,
+    service: target.service,
+  }));
 }
 
 export function isModelServiceTargetAvailable(target: ModelServiceTarget): boolean {

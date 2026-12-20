@@ -19,6 +19,7 @@ import {
   modelServiceRoleReferences,
   modelServiceSources,
   modelServiceTargets,
+  type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
 
 export interface ModelRemovalChanges {
@@ -240,15 +241,20 @@ function instanceWithoutModels(
   );
   const { modelService: _removed, ...unbound } = instance;
   const rebound = nextBinding ? { ...unbound, modelService: nextBinding } : unbound;
-  const kept = new Set(
-    nextBinding ? modelServiceTargets(nextServices, nextBinding).map((target) => target.id) : [],
+  const nextRefs = new Set(
+    nextBinding
+      ? modelServiceTargets(nextServices, nextBinding).map((target) => JSON.stringify(target.ref))
+      : [],
   );
+  const oldTargets = modelServiceTargets(services, binding);
   const catalogSlugs = new Set(
-    modelServiceTargets(services, binding).map((target) => `cox/${target.id}`),
+    oldTargets.flatMap((target) => [target.id, ...target.legacyIds].map((id) => `cox/${id}`)),
   );
   const removedSlugs = new Set(
-    modelServiceTargets(services, binding).flatMap((target) =>
-      kept.has(target.id) ? [] : [`cox/${target.id}`],
+    oldTargets.flatMap((target) =>
+      nextRefs.has(JSON.stringify(target.ref))
+        ? []
+        : [target.id, ...target.legacyIds].map((id) => `cox/${id}`),
     ),
   );
   if (
@@ -361,6 +367,9 @@ function bindingWithoutModels(
     : withoutReasoning;
 }
 
+const modelServiceTargetSlugs = (target: ModelServiceTarget): ReadonlyArray<string> =>
+  [target.id, ...target.legacyIds].map((id) => `cox/${id}`);
+
 function modelsRemovalBlockingAgents(
   serviceId: ModelServiceId,
   service: ModelServiceConfig,
@@ -387,7 +396,9 @@ function modelsRemovalBlockingAgents(
     if (
       source.modelIds.some((modelId) => modelIds.has(modelId)) ||
       (defaultModel?.serviceId === serviceId && modelIds.has(defaultModel.modelId)) ||
-      removed.some((target) => roles.includes(`cox/${target.id}`)) ||
+      removed.some((target) =>
+        modelServiceTargetSlugs(target).some((slug) => roles.includes(slug)),
+      ) ||
       remainingTargets.length === 0 ||
       (removed.some(isModelServiceTargetAvailable) &&
         !remainingTargets.some(isModelServiceTargetAvailable))
@@ -433,7 +444,8 @@ export function modelRemovalPlan(
         ...source.modelIds,
         ...(defaultModel?.serviceId === serviceId ? [defaultModel.modelId] : []),
         ...modelServiceTargets(services, binding).flatMap((target) =>
-          target.ref.serviceId === serviceId && roles.includes(`cox/${target.id}`)
+          target.ref.serviceId === serviceId &&
+          modelServiceTargetSlugs(target).some((slug) => roles.includes(slug))
             ? [target.ref.modelId]
             : [],
         ),

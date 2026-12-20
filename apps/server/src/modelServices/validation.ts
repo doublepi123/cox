@@ -58,20 +58,37 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
     const models = modelServiceTargets(settings.modelServices, binding);
     if (!models.length) return "The agent binding needs at least one compatible model.";
     const aliases = binding.legacyAliases ?? [];
-    if (
-      new Set(aliases.map((entry) => entry.id)).size !== aliases.length ||
-      new Set(aliases.map((entry) => JSON.stringify(entry.model))).size !== aliases.length ||
-      new Set(models.map((model) => model.id)).size !== models.length ||
-      models.some((model) =>
-        aliases.some(
-          (alias) => alias.id === model.id && !sameModelServiceRef(alias.model, model.ref),
-        ),
-      )
-    )
-      return "The agent binding contains conflicting model identifiers.";
+    const aliasIds = new Set<string>();
+    for (const alias of aliases) {
+      if (aliasIds.has(alias.id))
+        return "The agent binding contains conflicting model identifiers.";
+      aliasIds.add(alias.id);
+    }
+    const owners = new Map<string, string>();
+    const claim = (id: string, refKey: string) => {
+      const existing = owners.get(id);
+      if (existing !== undefined && existing !== refKey) return false;
+      owners.set(id, refKey);
+      return true;
+    };
+    for (const model of models) {
+      const refKey = JSON.stringify(model.ref);
+      if (!claim(model.id, refKey))
+        return "The agent binding contains conflicting model identifiers.";
+      for (const legacyId of model.legacyIds) {
+        if (!claim(legacyId, refKey))
+          return "The agent binding contains conflicting model identifiers.";
+      }
+    }
+    for (const alias of aliases) {
+      if (!claim(alias.id, JSON.stringify(alias.model)))
+        return "The agent binding contains conflicting model identifiers.";
+    }
     const defaultModel = modelServiceDefaultRef(binding);
     if (defaultModel && !models.some((model) => sameModelServiceRef(model.ref, defaultModel)))
       return "The default model must be included in the agent binding.";
+    const matchesBounds = (slug: string) =>
+      models.some((model) => [model.id, ...model.legacyIds].some((id) => `cox/${id}` === slug));
     if (instance.driver === "omo") {
       const decoded = decodeOmoSettingsOption(instance.config);
       const fallbackSlugs = Option.isSome(decoded)
@@ -83,10 +100,8 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
           )
         : [];
       if (
-        modelServiceRoleReferences(instance).some(
-          (slug) => !models.some((model) => `cox/${model.id}` === slug),
-        ) ||
-        fallbackSlugs.some((slug) => !models.some((model) => `cox/${model.id}` === slug))
+        modelServiceRoleReferences(instance).some((slug) => !matchesBounds(slug)) ||
+        fallbackSlugs.some((slug) => !matchesBounds(slug))
       )
         return "OMO role models must exist in the bound model service. Clear or reassign roles before removing their models.";
     }

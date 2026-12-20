@@ -6,6 +6,7 @@ import {
   type ChatAttachment,
   EventId,
   MessageId,
+  ModelServiceId,
   type ModelSelection,
   NodeId,
   type OrchestrationV2Command,
@@ -60,6 +61,7 @@ import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
@@ -6431,6 +6433,153 @@ describe("orchestration v2 provider switching", () => {
               },
             },
             layerRegistry,
+          ),
+        ),
+      );
+    }),
+  );
+  it.effect("normalizes legacy selections on thread creation and a stale queued turn", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("legacy-selection-normalization");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const holdFirstTurn = yield* Deferred.make<void>();
+      const releaseFirstTurn = yield* Deferred.make<void>();
+      const serviceId = ModelServiceId.make("service-norm");
+      const legacyModel = "cox-ms-d911cafd95636279836651ed3a891a4e6f86a3d94079dd56";
+      const canonicalModel = modelServiceReadableId(serviceId, "gpt-6.2-sol");
+      const instanceId = CODEX_MODEL_SELECTION.instanceId;
+      const legacySelection = { instanceId, model: legacyModel } satisfies ModelSelection;
+      const canonicalSelection = { instanceId, model: canonicalModel } satisfies ModelSelection;
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: canonicalSelection,
+          responseByRunOrdinal: { 1: "First response.", 2: "Second response." },
+          capturedTurns,
+          holdFirstTurn,
+          releaseFirstTurn,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const testThreadId = ThreadId.make("thread:legacy-selection-normalization");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("legacy-selection:create"),
+          threadId: testThreadId,
+          projectId,
+          title: "Legacy selection normalization",
+          modelSelection: legacySelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        const created = yield* orchestrator.getThreadProjection(testThreadId);
+        assert.equal(created.thread.modelSelection.model, canonicalModel);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("legacy-selection:first"),
+          threadId: testThreadId,
+          messageId: MessageId.make("legacy-selection:first"),
+          text: "First request",
+          attachments: [],
+          modelSelection: legacySelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* Deferred.await(holdFirstTurn);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("legacy-selection:second"),
+          threadId: testThreadId,
+          messageId: MessageId.make("legacy-selection:second"),
+          text: "Second request",
+          attachments: [],
+          modelSelection: legacySelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* worker.drain();
+        const queuedProjection = yield* orchestrator.getThreadProjection(testThreadId);
+        const queued = queuedProjection.runs.find((run) => run.status === "queued");
+        assert.isDefined(queued);
+        assert.equal(queued.modelSelection.model, canonicalModel);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("legacy-selection:queued-run"),
+              type: "run.updated",
+              threadId: testThreadId,
+              runId: queued.id,
+              occurredAt: yield* DateTime.now,
+              providerInstanceId: queued.providerInstanceId,
+              payload: { ...queued, modelSelection: legacySelection },
+            },
+          ],
+        });
+        yield* Deferred.succeed(releaseFirstTurn, undefined);
+        yield* waitForIdle(testThreadId);
+        yield* worker.drain();
+        const finalProjection = yield* orchestrator.getThreadProjection(testThreadId);
+        assert.equal(finalProjection.thread.modelSelection.model, canonicalModel);
+        assert.isTrue(
+          finalProjection.runs.every((run) => run.modelSelection.model === canonicalModel),
+        );
+        assert.deepEqual(
+          (yield* Ref.get(capturedTurns)).map((turn) => turn.modelSelection),
+          [canonicalSelection, canonicalSelection],
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: "legacy-selection-normalization",
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: {
+                  type: "readOnly",
+                  access: { type: "fullAccess" },
+                  networkAccess: false,
+                },
+              },
+            },
+            layerRegistry,
+            {
+              settings: {
+                modelServices: {
+                  [serviceId]: {
+                    name: "Normalization",
+                    revision: 0,
+                    baseUrl: "https://normalization.test",
+                    headers: {},
+                    protocols: ["openai-chat"],
+                    models: [{ id: "gpt-6.2-sol", capabilities: null }],
+                    enabled: true,
+                  },
+                },
+                providerInstances: {
+                  [instanceId]: {
+                    driver: CODEX_DRIVER,
+                    enabled: true,
+                    modelService: {
+                      modelIds: [],
+                      sources: [{ serviceId, modelIds: [] }],
+                      defaultModelRef: { serviceId, modelId: "gpt-6.2-sol" },
+                    },
+                  },
+                },
+              },
+            },
           ),
         ),
       );

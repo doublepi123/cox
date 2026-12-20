@@ -26,6 +26,7 @@ import {
   ContextTransferId,
   EventId,
   MessageId,
+  ModelServiceId,
   NodeId,
   RuntimeRequestId,
   TurnItemId,
@@ -72,6 +73,7 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -9347,6 +9349,94 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         reply:
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
       });
+    }),
+  );
+
+  it.effect("normalizes a legacy model selection before launching an agent thread", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("workflow-legacy-model");
+      yield* projects.create({
+        commandId: CommandId.make("workflow-legacy-model:project"),
+        projectId,
+        title: "Workflow legacy model",
+        workspaceRoot: "/tmp/workflow-legacy-model",
+      });
+      const serviceId = ModelServiceId.make("service-norm");
+      const legacyModel = "cox-ms-d911cafd95636279836651ed3a891a4e6f86a3d94079dd56";
+      const canonicalModel = modelServiceReadableId(serviceId, "gpt-6.2-sol");
+      const launchSelections = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+      const layer = WorkflowAgentThreads.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: (input) =>
+                Ref.update(launchSelections, (all) => [...all, input.modelSelection]).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("workflow-legacy-model-thread"),
+                    resumed: false,
+                    projection: {
+                      runs: [
+                        {
+                          id: RunId.make("workflow-legacy-model-run"),
+                          userMessageId: input.initialMessage?.messageId,
+                        },
+                      ],
+                    },
+                  } as never),
+                ),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironment)({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
+            }),
+            NodeCrypto.layer,
+            ServerSettings.layerTest({
+              modelServices: {
+                [serviceId]: {
+                  name: "Normalization",
+                  revision: 0,
+                  baseUrl: "https://normalization.test",
+                  headers: {},
+                  protocols: ["openai-chat"],
+                  models: [{ id: "gpt-6.2-sol", capabilities: null }],
+                  enabled: true,
+                },
+              },
+              providerInstances: {
+                [ProviderInstanceId.make("codex")]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  enabled: true,
+                  modelService: {
+                    modelIds: [],
+                    sources: [{ serviceId, modelIds: [] }],
+                    defaultModelRef: { serviceId, modelId: "gpt-6.2-sol" },
+                  },
+                },
+              },
+            }),
+            Layer.succeed(WorkflowForge, unavailableForge),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        const turn = yield* agents.start({
+          key: "workflow-legacy-model-step",
+          origin: { runId: "run", workflow: "workflow", step: "step" },
+          title: "Legacy model step",
+          prompt: "Reply with done",
+          outputSchema: undefined,
+          model: { instanceId: "codex", model: legacyModel },
+          project: projectId,
+          environment: undefined,
+          thread: undefined,
+        });
+        assert.deepEqual(yield* Ref.get(launchSelections), [
+          { instanceId: ProviderInstanceId.make("codex"), model: canonicalModel },
+        ]);
+        assert.equal(turn.threadId, "workflow-legacy-model-thread");
+      }).pipe(Effect.provide(layer));
     }),
   );
 });

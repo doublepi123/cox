@@ -52,6 +52,7 @@ import type {
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   createModelServiceUsagePricing,
+  isQualifiedModelServiceIdentity,
   type ModelServiceUsagePrice,
 } from "./modelServicePricing.ts";
 import {
@@ -1073,7 +1074,7 @@ export const make = Effect.gen(function* () {
           : Option.none();
       if (Option.isSome(savedIdentities)) {
         for (const [id, identity] of Object.entries(savedIdentities.value)) {
-          if (!id.startsWith("cox-ms-")) continue;
+          if (!isQualifiedModelServiceIdentity(id)) continue;
           historicalModelIdentities.set(id, { ...identity, pricing: identity.pricing });
         }
       }
@@ -2124,10 +2125,11 @@ export const make = Effect.gen(function* () {
     const modelServicePrice = (model: string, sourcePath?: string) => {
       const current = configuredPrice(model, sourcePath);
       const id = model.startsWith("cox/") ? model.slice(4) : model;
-      if (!id.startsWith("cox-ms-")) return current;
-      const previous = historicalModelIdentities.get(id);
+      const ambiguous = configuredPrice.isAmbiguousIdentity(model);
+      const qualified = !ambiguous && isQualifiedModelServiceIdentity(id);
+      const previous = qualified ? historicalModelIdentities.get(id) : undefined;
       if (!current) return previous;
-      if (!Equal.equals(previous, current)) {
+      if (qualified && !Equal.equals(previous, current)) {
         historicalModelIdentities.set(id, current);
         cacheDirty = true;
       }

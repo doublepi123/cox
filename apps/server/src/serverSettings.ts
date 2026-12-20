@@ -90,6 +90,7 @@ import {
 } from "./modelServices/validation.ts";
 import {
   migrateIgnoredModelServiceModels,
+  migrateReadableModelServiceIds,
   migrateSingleModelServices,
   splitModelService,
 } from "./modelServices/migration.ts";
@@ -188,6 +189,7 @@ const normalizeServerSettings = (
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
     Effect.map(migrateSingleModelServices),
+    Effect.map(migrateReadableModelServiceIds),
     Effect.flatMap((next) => {
       const problem = validateModelServiceBindings(next);
       return problem
@@ -1242,9 +1244,11 @@ const make = Effect.gen(function* () {
     );
     const folded = settingsFileTrusted
       ? recordCursorCliDisplayNameMigration(
-          migrateIgnoredModelServiceModels(
-            migrateSingleModelServices(foldLegacyProjectSettings(loaded, legacyProjectRows)),
-            legacyModelServices ?? {},
+          migrateReadableModelServiceIds(
+            migrateIgnoredModelServiceModels(
+              migrateSingleModelServices(foldLegacyProjectSettings(loaded, legacyProjectRows)),
+              legacyModelServices ?? {},
+            ),
           ),
           true,
         )

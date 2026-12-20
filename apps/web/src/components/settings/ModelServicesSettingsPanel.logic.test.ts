@@ -7,7 +7,12 @@ import {
   type ModelServiceModel,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
-import { MODEL_SERVICE_AGENT_DRIVERS } from "@t3tools/shared/modelServices";
+import {
+  MODEL_SERVICE_AGENT_DRIVERS,
+  modelServiceReadableId,
+  modelServiceTargets,
+  resolveModelServiceTarget,
+} from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { modelRemovalChanges, unlistedModelRemovalPlan } from "./ModelServicesSettingsPanel.logic";
@@ -25,6 +30,15 @@ const collisionService = Schema.decodeSync(ModelServiceConfig)({
   baseUrl: "https://models.test/v1",
   protocols: ["openai-chat"],
   models: [{ id: "x" }, { id: "x:max" }],
+});
+const collisionPinService = Schema.decodeSync(ModelServiceConfig)({
+  name: "Collision",
+  baseUrl: "https://models.test/v1",
+  protocols: ["openai-chat"],
+  models: [
+    { id: "one", capabilities: null },
+    { id: "two", capabilities: null },
+  ],
 });
 const instance = (binding: Partial<ModelServiceBinding> = {}): ProviderInstanceConfig => ({
   driver: ProviderDriverKind.make("codex"),
@@ -393,5 +407,169 @@ describe("model removal binding updates", () => {
       undefined,
     );
     expect({ service, instances }).toEqual(original);
+  });
+
+  it("removes canonical and legacy references while keeping aliases of remaining models", () => {
+    const omoId = ProviderInstanceId.make("omo-work");
+    const ompId = ProviderInstanceId.make("omp-work");
+    const removeRef = { serviceId, modelId: "remove" };
+    const keepRef = { serviceId, modelId: "keep" };
+    const removeCanonical = `cox/${modelServiceReadableId(serviceId, "remove")}`;
+    const keepCanonical = `cox/${modelServiceReadableId(serviceId, "keep")}`;
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [
+        { id: "cox-ms-legacy-remove", model: removeRef },
+        { id: "cox-ms-legacy-keep", model: keepRef },
+      ],
+    };
+    const instances = {
+      [omoId]: {
+        driver: ProviderDriverKind.make("omo"),
+        displayName: "OMO Agent",
+        modelService: binding,
+        config: {
+          agentModels: {
+            oracle: removeCanonical,
+            librarian: "cox/cox-ms-legacy-remove",
+            explore: keepCanonical,
+          },
+          categoryModels: { quick: "cox/cox-ms-legacy-remove" },
+          agentFallbacks: {
+            oracle: ["cox/cox-ms-legacy-remove", "cox/cox-ms-legacy-keep"],
+          },
+          categoryFallbacks: { quick: [removeCanonical] },
+        },
+      },
+      [ompId]: {
+        driver: ProviderDriverKind.make("omp"),
+        displayName: "OMP Agent",
+        modelService: binding,
+        config: {
+          roleModels: {
+            default: "cox/cox-ms-legacy-remove:high",
+            smol: keepCanonical,
+            custom: "cox/cox-ms-legacy-keep:low",
+            plan: "@smol",
+          },
+          roleFallbacks: {
+            "cox/cox-ms-legacy-remove:high": [keepCanonical, "cox/cox-ms-legacy-keep:low"],
+            [keepCanonical]: ["cox/cox-ms-legacy-keep"],
+          },
+          agentModels: { scout: removeCanonical, oracle: "cox/cox-ms-legacy-keep:max" },
+          modelPresets: {
+            fast: { modelRoles: { default: "cox/cox-ms-legacy-remove", smol: keepCanonical } },
+          },
+        },
+      },
+    };
+    const changes = modelRemovalChanges(serviceId, service, remove, instances, {
+      [serviceId]: service,
+    });
+    expect(changes.providerInstances?.[omoId]?.modelService).toEqual({
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: "cox-ms-legacy-keep", model: keepRef }],
+    });
+    expect(changes.providerInstances?.[omoId]?.config).toEqual({
+      agentModels: { explore: keepCanonical },
+      categoryModels: {},
+      agentFallbacks: { oracle: ["cox/cox-ms-legacy-keep"] },
+      categoryFallbacks: {},
+    });
+    expect(changes.providerInstances?.[ompId]?.modelService).toEqual({
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: "cox-ms-legacy-keep", model: keepRef }],
+    });
+    expect(changes.providerInstances?.[ompId]?.config).toEqual({
+      roleModels: {
+        smol: keepCanonical,
+        custom: "cox/cox-ms-legacy-keep:low",
+        plan: "@smol",
+      },
+      roleFallbacks: {
+        [keepCanonical]: ["cox/cox-ms-legacy-keep"],
+      },
+      agentModels: { oracle: "cox/cox-ms-legacy-keep:max" },
+      modelPresets: { fast: { modelRoles: { smol: keepCanonical } } },
+    });
+  });
+
+  it("protects models referenced through legacy aliases", () => {
+    const stale = {
+      id: "remove",
+      source: "discovered" as const,
+      available: false,
+      capabilities: null,
+    };
+    const active = { id: "keep", available: true, capabilities: null };
+    const serviceWithModels = { ...service, models: [stale, active] };
+    const removeRef = { serviceId, modelId: "remove" };
+    const plan = unlistedModelRemovalPlan(
+      serviceId,
+      serviceWithModels,
+      {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("omo"),
+          modelService: {
+            modelIds: [],
+            sources: [{ serviceId, modelIds: [] }],
+            legacyAliases: [{ id: "cox-ms-legacy-remove", model: removeRef }],
+          },
+          config: { agentModels: { oracle: "cox/cox-ms-legacy-remove" } },
+        },
+      },
+      { [serviceId]: serviceWithModels },
+    );
+    expect(plan.removable).toEqual([]);
+    expect(plan.protected.map((model) => model.id)).toEqual(["remove"]);
+  });
+
+  it("keeps collision fallback pins for remaining models when another model is removed", () => {
+    const refOne = { serviceId, modelId: "one" };
+    const refTwo = { serviceId, modelId: "two" };
+    const generatedTwo = modelServiceReadableId(serviceId, "two");
+    const collisionBinding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: generatedTwo, model: refOne }],
+    };
+    const fullTwo = modelServiceTargets({ [serviceId]: collisionPinService }, collisionBinding)[1]!
+      .id;
+    const pinnedBinding: ModelServiceBinding = {
+      ...collisionBinding,
+      legacyAliases: [
+        { id: generatedTwo, model: refOne },
+        { id: fullTwo, model: refTwo },
+      ],
+    };
+    const changes = modelRemovalChanges(
+      serviceId,
+      collisionPinService,
+      new Set(["one"]),
+      {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("codex"),
+          modelService: pinnedBinding,
+        },
+      },
+      { [serviceId]: collisionPinService },
+    );
+    expect(changes.service.models.map((model) => model.id)).toEqual(["two"]);
+    const remainingBinding = {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: fullTwo, model: refTwo }],
+    } satisfies ModelServiceBinding;
+    expect(changes.providerInstances?.[instanceId]?.modelService).toEqual(remainingBinding);
+    const remainingTargets = modelServiceTargets(
+      { [serviceId]: changes.service },
+      remainingBinding,
+    );
+    expect(remainingTargets.map((target) => target.id)).toEqual([fullTwo]);
+    expect(resolveModelServiceTarget(remainingTargets, generatedTwo)).toBeUndefined();
+    expect(resolveModelServiceTarget(remainingTargets, fullTwo)?.ref).toEqual(refTwo);
   });
 });

@@ -92,6 +92,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { normalizeModelServiceSelection } from "@t3tools/shared/modelServices";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -1429,6 +1430,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const normalizeSelection = (selection: ModelSelection) =>
+    serverSettings.getSettings.pipe(
+      Effect.orDie,
+      Effect.map((settings) => normalizeModelServiceSelection(settings, selection)),
+    );
+  const normalizeCommandSelection = (command: DispatchCommand): Effect.Effect<DispatchCommand> => {
+    switch (command.type) {
+      case "thread.create":
+      case "thread.model-selection.set":
+      case "provider.switch":
+      case "delegated_task.request":
+        return normalizeSelection(command.modelSelection).pipe(
+          Effect.map((modelSelection) => ({ ...command, modelSelection })),
+        );
+      case "message.dispatch":
+      case "queued-run.edit":
+      case "runtime-request.respond":
+        return command.modelSelection === undefined
+          ? Effect.succeed(command)
+          : normalizeSelection(command.modelSelection).pipe(
+              Effect.map((modelSelection) => ({ ...command, modelSelection })),
+            );
+      default:
+        return Effect.succeed(command);
+    }
+  };
   const runtimePolicy = yield* RuntimePolicyV2;
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
     runtimePolicy
@@ -2378,7 +2405,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const modelSelection = yield* normalizeSelection(
+        queuedRunModelSelection(projection, storedQueuedRun),
+      );
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -2553,8 +2582,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
         updatedAt: now,
       };
+      const threadModelSelection = yield* normalizeSelection(projection.thread.modelSelection);
       const selectionChanged = !modelSelectionsEqual(
-        projection.thread.modelSelection,
+        threadModelSelection,
         queuedRun.modelSelection,
       );
       const activeProviderDiffers =
@@ -2566,27 +2596,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // reads the whole history before planning the handoff.
       if (
         activeProviderDiffers ||
-        (selectionChanged &&
-          projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
+        (selectionChanged && threadModelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
         projection = yield* readCommandProjection(threadId);
       }
+      const threadSelection = yield* normalizeSelection(projection.thread.modelSelection);
+      const selectionProjection =
+        projection.thread.modelSelection === threadSelection
+          ? projection
+          : {
+              ...projection,
+              thread: { ...projection.thread, modelSelection: threadSelection },
+            };
       const switchPlan =
         selectionChanged || switchFromActiveProvider
           ? yield* providerSwitchService
               .plan({
                 projection: switchFromActiveProvider
                   ? {
-                      ...projection,
+                      ...selectionProjection,
                       thread: {
-                        ...projection.thread,
+                        ...selectionProjection.thread,
                         modelSelection: {
-                          ...projection.thread.modelSelection,
+                          ...threadSelection,
                           instanceId: activeProviderThread.providerInstanceId,
                         },
                       },
                     }
-                  : projection,
+                  : selectionProjection,
                 targetModelSelection: queuedRun.modelSelection,
               })
               .pipe(
@@ -2932,7 +2969,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: now,
         completedAt: now,
         updatedAt: now,
-        ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
+        ...(activeHandoff === null
+          ? modelSwitchSince(selectionProjection, queuedRun.modelSelection)
+          : {}),
       };
       const handoffTurnItem: OrchestrationV2TurnItem | null =
         activeHandoff === null
@@ -4013,6 +4052,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
+    const modelSelection = yield* normalizeSelection(command.modelSelection);
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
@@ -4021,8 +4061,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projectId: command.projectId,
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
-      providerInstanceId: command.modelSelection.instanceId,
-      modelSelection: command.modelSelection,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -4892,23 +4932,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
           .pipe(mapDispatchError(command))
       : null;
+    const requestedModelSelection =
+      command.type === "thread.model-selection.set" || command.type === "provider.switch"
+        ? yield* normalizeSelection(command.modelSelection)
+        : undefined;
     const providerSwitchPlan =
       command.type === "thread.model-selection.set" || command.type === "provider.switch"
         ? yield* Effect.gen(function* () {
-            yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+            const target = requestedModelSelection ?? command.modelSelection;
+            yield* providerAdapters.get(target.instanceId).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestratorProviderAdapterError({
                     commandId: command.commandId,
-                    providerInstanceId: command.modelSelection.instanceId,
+                    providerInstanceId: target.instanceId,
                     cause,
                   }),
               ),
             );
+            const context = providerContext!;
+            const threadSelection = yield* normalizeSelection(context.thread.modelSelection);
             return yield* providerSwitchService
               .plan({
-                projection: providerContext!,
-                targetModelSelection: command.modelSelection,
+                projection:
+                  threadSelection === context.thread.modelSelection
+                    ? context
+                    : {
+                        ...context,
+                        thread: { ...context.thread, modelSelection: threadSelection },
+                      },
+                targetModelSelection: target,
               })
               .pipe(mapDispatchError(command));
           })
@@ -5605,8 +5658,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "provider.switch":
           return {
             ...thread,
-            providerInstanceId: command.modelSelection.instanceId,
-            modelSelection: command.modelSelection,
+            providerInstanceId: (requestedModelSelection ?? command.modelSelection).instanceId,
+            modelSelection: requestedModelSelection ?? command.modelSelection,
             updatedAt: now,
           };
       }
@@ -6660,7 +6713,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const session = sessionOption.value;
     const now = yield* DateTime.now;
     const emitEvent = emit(input.events, input.command);
-    const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
+    const targetSelection = yield* normalizeSelection(targetRun.modelSelection);
+    const selectionChanged = !modelSelectionsEqual(targetSelection, input.modelSelection);
     const providerInstanceChanged =
       targetRun.providerInstanceId !== input.modelSelection.instanceId;
     const selectionTransition =
@@ -6668,7 +6722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? yield* providerAdapters.get(targetRun.providerInstanceId).pipe(
             Effect.flatMap((adapter) =>
               adapter.planSelectionTransition({
-                current: targetRun.modelSelection,
+                current: targetSelection,
                 target: input.modelSelection,
                 sessionCapabilities: session.providerSession.capabilities,
               }),
@@ -6834,11 +6888,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
+      const threadSelection = yield* normalizeSelection(input.projection.thread.modelSelection);
       if (
         input.delegatedCompletion === undefined &&
         input.notification === undefined &&
-        (instanceChanged ||
-          !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection))
+        (instanceChanged || !modelSelectionsEqual(threadSelection, input.modelSelection))
       ) {
         yield* emitEvent({
           type: instanceChanged ? "thread.provider-switched" : "thread.model-selection-updated",
@@ -6932,7 +6986,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .plan({
           projection: {
             ...input.projection,
-            thread: { ...input.projection.thread, modelSelection: targetRun.modelSelection },
+            thread: { ...input.projection.thread, modelSelection: targetSelection },
           },
           targetModelSelection: input.modelSelection,
         })
@@ -7689,7 +7743,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    let modelSelection = yield* normalizeSelection(
+      command.modelSelection ?? projection.thread.modelSelection,
+    );
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -8046,16 +8102,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+      const steerSelection =
+        delegatedCompletion === undefined && command.notification === undefined
+          ? modelSelection
+          : yield* normalizeSelection(
+              projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
+                modelSelection,
+            );
       yield* dispatchSteerIntoRun({
         command,
         events,
         effects,
         projection,
-        modelSelection:
-          delegatedCompletion === undefined && command.notification === undefined
-            ? modelSelection
-            : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
-              modelSelection),
+        modelSelection: steerSelection,
         delegatedCompletion,
         ...(command.notification === undefined ? {} : { notification: command.notification }),
         targetRunId: dispatchMode.targetRunId,
@@ -8075,9 +8134,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const destination = command.modelSelection ?? projection.thread.modelSelection;
+    const destination = modelSelection;
     const queuedDestination =
-      command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+      command.modelSelection === undefined
+        ? yield* normalizeSelection(queueTailModelSelection(projection))
+        : destination;
+    const activeRunSelectionDiffers =
+      command.notification === undefined &&
+      command.delegatedCompletion === undefined &&
+      (yield* Effect.forEach(projection.runs.filter(isActiveRun), (run) =>
+        normalizeSelection(run.modelSelection),
+      )).some((selection) => !modelSelectionsEqual(selection, destination));
     if (
       command.idleCompaction === undefined &&
       (projection.contextTransfers.some(
@@ -8094,11 +8161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (provider.providerInstanceId !== destination.instanceId ||
               provider.providerInstanceId !== queuedDestination.instanceId),
         ) ||
-        (command.notification === undefined &&
-          command.delegatedCompletion === undefined &&
-          projection.runs.some(
-            (run) => isActiveRun(run) && !modelSelectionsEqual(run.modelSelection, destination),
-          )))
+        activeRunSelectionDiffers)
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
@@ -8163,11 +8226,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      const tail = queueTailModelSelection(projection);
+      const tail = yield* normalizeSelection(queueTailModelSelection(projection));
       // A queued run can name an instance removed from settings since; it fails when it starts.
-      modelSelection = (yield* providerAdapters.list()).includes(tail.instanceId)
-        ? tail
-        : projection.thread.modelSelection;
+      if ((yield* providerAdapters.list()).includes(tail.instanceId)) modelSelection = tail;
+      else modelSelection = yield* normalizeSelection(projection.thread.modelSelection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
@@ -8636,8 +8698,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const currentThreadSelection = yield* normalizeSelection(projection.thread.modelSelection);
     if (
-      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+      !modelSelectionsEqual(currentThreadSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
     ) {
       yield* emit(
@@ -8696,7 +8759,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               thread: {
                 ...projection.thread,
                 modelSelection: {
-                  ...projection.thread.modelSelection,
+                  ...currentThreadSelection,
                   instanceId: activeProviderThread.providerInstanceId,
                 },
               },
@@ -11880,6 +11943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
+    const queuedModelSelection = yield* normalizeSelection(queuedRun.modelSelection);
     const emitEvent = emit(events, command);
     const parsedGoalCommand = parseGoalCommand(queuedMessage);
     const goalCommand =
@@ -11903,7 +11967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !unattendedSteerAllowed(
           projection,
           command.targetRunId,
-          queuedRun.modelSelection,
+          queuedModelSelection,
           queuedMessage.attachments.length > 0,
         ))
     ) {
@@ -12067,7 +12131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events,
       effects,
       projection,
-      modelSelection: queuedRun.modelSelection,
+      modelSelection: queuedModelSelection,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
       text: queuedMessage.text,
@@ -12360,7 +12424,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A guest's message cannot be edited. Cancel it instead.",
       });
     }
-    const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    const modelSelection = yield* normalizeSelection(
+      command.modelSelection ?? queuedRunModelSelection(projection, queuedRun),
+    );
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
@@ -16191,6 +16257,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
     OrchestratorV2Error
   > {
+    command = yield* normalizeCommandSelection(command);
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
       "orchestration_v2.command_type": command.type,
@@ -16482,7 +16549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             effects,
             projection,
-            modelSelection: projection.thread.modelSelection,
+            modelSelection: yield* normalizeSelection(projection.thread.modelSelection),
             targetRunId: command.runId,
             messageId: MessageId.make(`${command.commandId}:continuation`),
             text: command.continuationPrompt,

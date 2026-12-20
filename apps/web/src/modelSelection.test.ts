@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ModelServiceId,
   ModelServiceConfig,
+  type ModelServiceBinding,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -14,6 +15,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import {
   modelServiceAgentCapabilities,
   modelServiceQualifiedId,
+  modelServiceReadableId,
 } from "@t3tools/shared/modelServices";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Schema from "effect/Schema";
@@ -1537,5 +1539,178 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(resolved).toEqual(
       createModelSelection(omoInstance, "cox/gpt-6.2-sol", [{ id: "thinking", value: "xhigh" }]),
     );
+  });
+
+  it("resolves legacy model-service ids to canonical ids for display and selection", () => {
+    const codexId = ProviderInstanceId.make("codex-legacy");
+    const omoId = ProviderInstanceId.make("omo-legacy");
+    const serviceId = ModelServiceId.make("shared");
+    const legacyId = "cox-ms-historical";
+    const canonical = modelServiceReadableId(serviceId, "Vendor/Exact");
+    const service = decodeModelService({
+      name: "Shared",
+      baseUrl: "https://models.test/v1",
+      protocol: "openai-responses",
+      models: [{ id: "Vendor/Exact", name: "Exact" }],
+    });
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: legacyId, model: { serviceId, modelId: "Vendor/Exact" } }],
+    };
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      modelServices: { [serviceId]: service },
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          modelService: binding,
+        },
+        [omoId]: {
+          driver: ProviderDriverKind.make("omo"),
+          modelService: binding,
+        },
+      },
+    };
+    const codexSnapshot: ServerProvider = {
+      ...provider({ instanceId: codexId, models: [] }),
+      modelCatalogSource: "model-service",
+      models: [{ slug: canonical, name: "Exact", isCustom: false, capabilities: {} }],
+    };
+    const omoSnapshot: ServerProvider = {
+      ...provider({
+        provider: ProviderDriverKind.make("omo"),
+        instanceId: omoId,
+        models: [`cox/${canonical}`],
+      }),
+      modelCatalogSource: "model-service",
+    };
+    const entry = deriveProviderInstanceEntries([codexSnapshot])[0]!;
+    expect(getAppModelOptionsForInstance(settings, entry, legacyId)).toEqual([
+      expect.objectContaining({ slug: canonical, name: "Exact" }),
+    ]);
+    expect(resolveAppModelSelectionForInstance(codexId, settings, [codexSnapshot], legacyId)).toBe(
+      canonical,
+    );
+    expect(
+      resolveAppModelSelectionForInstance(omoId, settings, [omoSnapshot], `cox/${legacyId}`),
+    ).toBe(`cox/${canonical}`);
+    const options = [{ id: "thinking", value: "high" }];
+    expect(
+      resolveEffectiveDefaultModelSelection(settings, [codexSnapshot], {
+        instanceId: codexId,
+        model: legacyId,
+        options,
+      }),
+    ).toEqual({ instanceId: codexId, model: canonical, options });
+  });
+
+  it("keeps unresolvable generated selections unavailable instead of choosing another model", () => {
+    const codexId = ProviderInstanceId.make("codex-removed-source");
+    const omoId = ProviderInstanceId.make("omo-removed-source");
+    const ompId = ProviderInstanceId.make("omp-removed-source");
+    const removedServiceId = ModelServiceId.make("removed-service");
+    const keptServiceId = ModelServiceId.make("kept-service");
+    const removedModel = decodeModelService({
+      name: "Removed",
+      baseUrl: "https://removed.test/v1",
+      protocol: "openai-responses",
+      models: [{ id: "paid-model", name: "Paid" }],
+    });
+    const keptModel = decodeModelService({
+      name: "Kept",
+      baseUrl: "https://kept.test/v1",
+      protocol: "openai-chat",
+      models: [{ id: "default-model", name: "Default" }],
+    });
+    const binding: ModelServiceBinding = {
+      modelIds: [],
+      sources: [{ serviceId: keptServiceId, modelIds: [] }],
+    };
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      modelServices: {
+        [removedServiceId]: removedModel,
+        [keptServiceId]: keptModel,
+      },
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), modelService: binding },
+        [omoId]: { driver: ProviderDriverKind.make("omo"), modelService: binding },
+        [ompId]: { driver: ProviderDriverKind.make("omp"), modelService: binding },
+      },
+    };
+    const removedId = modelServiceReadableId(removedServiceId, "paid-model");
+    const keptId = modelServiceReadableId(keptServiceId, "default-model");
+    const codexSnapshot: ServerProvider = {
+      ...provider({ instanceId: codexId, models: [] }),
+      modelCatalogSource: "model-service",
+      models: [
+        { slug: keptId, name: "Default", isCustom: false, isDefault: true, capabilities: {} },
+      ],
+    };
+    const omoSnapshot: ServerProvider = {
+      ...provider({
+        provider: ProviderDriverKind.make("omo"),
+        instanceId: omoId,
+        models: [],
+      }),
+      modelCatalogSource: "model-service",
+      models: [
+        {
+          slug: `cox/${keptId}`,
+          name: "Default",
+          isCustom: false,
+          isDefault: true,
+          capabilities: {},
+        },
+      ],
+    };
+    const ompSnapshot: ServerProvider = {
+      ...provider({
+        provider: ProviderDriverKind.make("omp"),
+        instanceId: ompId,
+        models: [],
+      }),
+      modelCatalogSource: "model-service",
+      models: [
+        {
+          slug: `cox/${keptId}`,
+          name: "Default",
+          isCustom: false,
+          isDefault: true,
+          capabilities: {},
+        },
+      ],
+    };
+    const codexEntry = deriveProviderInstanceEntries([codexSnapshot])[0]!;
+    expect(getAppModelOptionsForInstance(settings, codexEntry, removedId)).toEqual([
+      expect.objectContaining({ slug: keptId }),
+      expect.objectContaining({ slug: removedId, isUnavailable: true }),
+    ]);
+    expect(resolveAppModelSelectionForInstance(codexId, settings, [codexSnapshot], removedId)).toBe(
+      removedId,
+    );
+    expect(
+      resolveAppModelSelectionForInstance(codexId, settings, [codexSnapshot], removedId, {
+        preserveUnavailableSelection: true,
+      }),
+    ).toBe(removedId);
+    expect(
+      resolveAppModelSelectionForInstance(omoId, settings, [omoSnapshot], `cox/${removedId}`),
+    ).toBe(`cox/${removedId}`);
+    expect(
+      resolveAppModelSelectionForInstance(ompId, settings, [ompSnapshot], `cox/${removedId}:high`),
+    ).toBe(`cox/${removedId}:high`);
+    const composerState = deriveEffectiveComposerModelState({
+      draft: null,
+      providers: [codexSnapshot],
+      selectedProvider: ProviderDriverKind.make("codex"),
+      selectedInstanceId: codexId,
+      requestedInstanceId: codexId,
+      threadModelSelection: null,
+      projectModelSelection: { instanceId: codexId, model: removedId },
+      settings,
+    });
+    expect(composerState.selectedModel).toBe(removedId);
   });
 });

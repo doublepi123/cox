@@ -15,6 +15,7 @@ import {
   GitCommandError,
   MessageId,
   NodeId,
+  ModelServiceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -62,6 +63,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -88,7 +90,10 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  settings?: Parameters<typeof ServerSettings.layerTest>[0],
+) =>
   Layer.mergeAll(
     Path.layer,
     NodeCrypto.layer,
@@ -96,7 +101,7 @@ const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
       worktreesDir,
       stateDir: "/tmp/provider-turn-start-state",
     } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest(settings),
   );
 
 function startWithMissingWorktree(
@@ -763,6 +768,8 @@ function makeLocalCommandHarness(input: {
   readonly writeFailure?: unknown;
   readonly failReadsAfterRunning?: boolean;
   readonly recoveryReadFailure?: string;
+  readonly knownModelContextWindow?: number;
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
     readonly turnStatus: "running" | "completed" | "interrupted";
@@ -1456,6 +1463,11 @@ function makeLocalCommandHarness(input: {
                     providerSession,
                     ensureThread: () => Effect.succeed(providerThread),
                     resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                    ...(input.knownModelContextWindow === undefined
+                      ? {}
+                      : {
+                          getModelContextWindow: () => input.knownModelContextWindow,
+                        }),
                   } as never)
                 : Effect.die("A local command must not open a native session."),
   );
@@ -1629,7 +1641,7 @@ function makeLocalCommandHarness(input: {
         }),
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(input.worktreesDir, input.settings),
         layerNoTaskFolders,
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
@@ -3258,3 +3270,169 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
       }),
   );
 }
+
+const normalizationServiceId = ModelServiceId.make("service-norm");
+const normalizationModelId = "gpt-6.2-sol";
+const normalizationLegacyModel = "cox-ms-d911cafd95636279836651ed3a891a4e6f86a3d94079dd56";
+const normalizationInstanceId = ProviderInstanceId.make("codex-personal");
+const normalizationCanonicalModel = modelServiceReadableId(
+  normalizationServiceId,
+  normalizationModelId,
+);
+const normalizationSettings = (): Parameters<typeof ServerSettings.layerTest>[0] => ({
+  modelServices: {
+    [normalizationServiceId]: {
+      name: "Normalization",
+      revision: 0,
+      baseUrl: "https://normalization.test",
+      headers: {},
+      protocols: ["openai-chat"],
+      models: [{ id: normalizationModelId, capabilities: null }],
+      enabled: true,
+    },
+  },
+  providerInstances: {
+    [normalizationInstanceId]: {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      modelService: {
+        modelIds: [],
+        sources: [{ serviceId: normalizationServiceId, modelIds: [] }],
+        defaultModelRef: { serviceId: normalizationServiceId, modelId: normalizationModelId },
+      },
+    },
+  },
+});
+const normalizationSelections = {
+  legacy: { instanceId: normalizationInstanceId, model: normalizationLegacyModel },
+  canonical: { instanceId: normalizationInstanceId, model: normalizationCanonicalModel },
+} satisfies Record<string, { instanceId: ProviderInstanceId; model: string }>;
+
+effectIt.effect("delivers the canonical selection for a run started with an old hash id", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      settings: normalizationSettings(),
+    });
+    const projection = harness.projection();
+    harness.setProjection({
+      ...projection,
+      thread: { ...projection.thread, modelSelection: normalizationSelections.legacy },
+      runs: projection.runs.map((run, index) =>
+        index === projection.runs.length - 1
+          ? { ...run, modelSelection: normalizationSelections.legacy }
+          : run,
+      ),
+    });
+
+    yield* harness.start;
+
+    expect(harness.startRootRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: normalizationSelections.canonical }),
+    );
+    expect(harness.open).toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: normalizationSelections.canonical }),
+    );
+  }),
+);
+
+effectIt.effect(
+  "treats old and new hash ids as the same selection when deciding context reuse",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        knownModelContextWindow: 5_000,
+        settings: normalizationSettings(),
+      });
+      const projection = harness.projection();
+      const previousRun = projection.runs[0]!;
+      harness.setProjection({
+        ...projection,
+        thread: { ...projection.thread, modelSelection: normalizationSelections.canonical },
+        runs: projection.runs.map((run, index) =>
+          index === 0
+            ? {
+                ...run,
+                modelSelection: normalizationSelections.legacy,
+                startedAt: previousRun.completedAt ?? previousRun.requestedAt,
+              }
+            : { ...run, modelSelection: normalizationSelections.canonical },
+        ),
+        providerThreads: projection.providerThreads.map((thread) => ({
+          ...thread,
+          contextUsage: { usedTokens: 100, maxTokens: 1_000 },
+        })),
+      });
+
+      yield* harness.start;
+
+      expect(harness.projection().providerThreads[0]?.contextUsage).toMatchObject({
+        usedTokens: 100,
+        maxTokens: 1_000,
+      });
+    }),
+);
+
+const unavailableModelServiceSettings = (): Parameters<typeof ServerSettings.layerTest>[0] => ({
+  modelServices: {
+    [normalizationServiceId]: {
+      name: "Normalization",
+      revision: 0,
+      baseUrl: "https://normalization.test",
+      headers: {},
+      protocols: ["openai-chat"],
+      models: [{ id: normalizationModelId, capabilities: null }],
+      enabled: true,
+    },
+  },
+  providerInstances: {
+    [normalizationInstanceId]: {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      modelService: {
+        modelIds: [],
+        sources: [{ serviceId: normalizationServiceId, modelIds: [] }],
+      },
+    },
+  },
+});
+
+effectIt.effect.each([
+  `cox-ms-${"d".repeat(48)}`,
+  modelServiceReadableId(ModelServiceId.make("removed-service"), "paid-model"),
+])("fails turn start when a generated model-service selection no longer resolves: %s", (model) =>
+  Effect.gen(function* () {
+    const selection = { instanceId: normalizationInstanceId, model };
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      settings: unavailableModelServiceSettings(),
+    });
+    const projection = harness.projection();
+    harness.setProjection({
+      ...projection,
+      thread: { ...projection.thread, modelSelection: selection },
+      runs: projection.runs.map((run, index) =>
+        index === projection.runs.length - 1 ? { ...run, modelSelection: selection } : run,
+      ),
+    });
+
+    yield* harness.start;
+
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toContainEqual(
+      expect.objectContaining({
+        type: "error",
+        failure: expect.objectContaining({
+          class: "validation_error",
+          message: expect.stringContaining("model service"),
+        }),
+      }),
+    );
+  }),
+);

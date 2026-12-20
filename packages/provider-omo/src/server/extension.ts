@@ -55,6 +55,8 @@ export default async function coxOmo(pi) {
   const fixed = JSON.parse(process.env.COX_OMO_FIXED_ROLES || "{}");
   const managed = process.env.COX_OMO_MANAGED_MODELS === "1";
   const allowed = new Set(JSON.parse(process.env.COX_OMO_ALLOWED_MODELS || "[]"));
+  const legacyModelSlug = slug =>
+    slug.startsWith("cox/cox-ms-") && /^[0-9a-f]{48}$/.test(slug.slice("cox/cox-ms-".length));
   let selectionError;
   let selectionBaseline;
   let profileContext;
@@ -137,7 +139,10 @@ export default async function coxOmo(pi) {
   const registries = new WeakMap();
   const childContract = ${JSON.stringify(OMO_CHILD_COMPLETION_CONTRACT)};
   let nativeTaskRegistered = false;
-  const permit = model => model && allowed.has(model.provider + "/" + model.id);
+  const permit = model => {
+    const slug = model?.provider + "/" + model?.id;
+    return Boolean(model) && (allowed.has(slug) || legacyModelSlug(slug));
+  };
   const scopedRegistry = registry => {
     if (!managed || !registry) return registry;
     let scoped = registries.get(registry);

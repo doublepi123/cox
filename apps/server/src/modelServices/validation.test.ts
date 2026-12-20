@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
+import { modelServiceReadableId, modelServiceTargets } from "@t3tools/shared/modelServices";
 import {
   modelServiceFingerprint,
   resolveModelServiceImport,
@@ -184,6 +185,62 @@ describe("OMO model service validation", () => {
       models: [{ id: "new", capabilities: null }],
       discoveredAt: "2026-11-09T00:00:00Z",
     });
+  });
+
+  it("accepts multiple legacy aliases per model and rejects conflicting ids", () => {
+    const current = settings();
+    const instance = current.providerInstances[instanceId]!;
+    const exactRef = { serviceId, modelId: "Vendor/Exact" };
+    const otherRef = { serviceId, modelId: "other" };
+    const validateAliases = (
+      legacyAliases: ReadonlyArray<{
+        readonly id: string;
+        readonly model: { readonly serviceId: typeof serviceId; readonly modelId: string };
+      }>,
+    ) =>
+      validateModelServiceBindings({
+        ...current,
+        providerInstances: {
+          [instanceId]: {
+            ...instance,
+            modelService: {
+              modelIds: [],
+              sources: [{ serviceId, modelIds: [] }],
+              legacyAliases,
+            },
+          },
+        },
+      });
+    expect(
+      validateAliases([
+        { id: "cox-ms-first", model: exactRef },
+        { id: "cox-ms-second", model: exactRef },
+        { id: "cox-ms-third", model: otherRef },
+      ]),
+    ).toBeNull();
+    expect(
+      validateAliases([
+        { id: "cox-ms-first", model: exactRef },
+        { id: "cox-ms-first", model: otherRef },
+      ]),
+    ).toContain("conflicting model identifiers");
+    expect(
+      validateAliases([{ id: modelServiceReadableId(serviceId, "other"), model: exactRef }]),
+    ).toBeNull();
+    const collisionTargets = modelServiceTargets(current.modelServices, {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+      legacyAliases: [{ id: modelServiceReadableId(serviceId, "other"), model: exactRef }],
+    });
+    expect(new Set(collisionTargets.map((target) => target.id)).size).toBe(collisionTargets.length);
+    const targets = modelServiceTargets(current.modelServices, {
+      modelIds: [],
+      sources: [{ serviceId, modelIds: [] }],
+    });
+    const otherDerived = targets.find((target) => target.ref.modelId === "other")!.legacyIds[0]!;
+    expect(validateAliases([{ id: otherDerived, model: exactRef }])).toContain(
+      "conflicting model identifiers",
+    );
   });
 
   it("preserves unavailable explicit main models for OMO and other providers", () => {

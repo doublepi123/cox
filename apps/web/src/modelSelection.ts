@@ -23,6 +23,9 @@ import {
   modelServiceSources,
   modelServiceTargetName,
   modelServiceTargets,
+  normalizeModelServiceSelection,
+  resolveModelServiceSelectionTarget,
+  type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { UnifiedSettings } from "@t3tools/contracts/settings";
@@ -211,6 +214,23 @@ function getAppModelOptions(
   );
 }
 
+function findModelServiceTargetForSlug(
+  targets: ReadonlyMap<string, ModelServiceTarget> | undefined,
+  driver: ProviderDriverKind,
+  slug: string | null | undefined,
+): ModelServiceTarget | undefined {
+  if (!targets || !slug) return undefined;
+  const direct = targets.get(slug);
+  if (direct) return direct;
+  if (driver !== "omp") return undefined;
+  const prefix = modelServiceModelSlug(driver, "");
+  if (!slug.startsWith(prefix)) return undefined;
+  const rest = slug.slice(prefix.length);
+  const separator = rest.lastIndexOf(":");
+  if (separator <= 0 || separator >= rest.length - 1) return undefined;
+  return targets.get(prefix + rest.slice(0, separator));
+}
+
 export function getAppModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
@@ -223,18 +243,31 @@ export function getAppModelOptionsForInstance(
   const sourceLabels = mixed ? modelServiceSourceLabels(settings.modelServices) : undefined;
   const targets = binding
     ? new Map(
-        modelServiceTargets(settings.modelServices, binding).map(
-          (target) => [modelServiceModelSlug(entry.driverKind, target.id), target] as const,
+        modelServiceTargets(settings.modelServices, binding).flatMap((target) =>
+          [target.id, ...target.legacyIds].map(
+            (id) => [modelServiceModelSlug(entry.driverKind, id), target] as const,
+          ),
         ),
       )
     : undefined;
+  const normalizedSelectedModel =
+    typeof selectedModel === "string" && selectedModel
+      ? normalizeModelServiceSelection(settings, {
+          instanceId: entry.instanceId,
+          model: selectedModel,
+        }).model
+      : selectedModel;
+  const targetValues = targets ? [...new Set(targets.values())] : [];
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom || bound)
     .map((model) => {
-      const target = targets?.get(model.slug);
+      const target = findModelServiceTargetForSlug(targets, entry.driverKind, model.slug);
+      const canonicalSlug = target
+        ? modelServiceModelSlug(entry.driverKind, target.id)
+        : model.slug;
       const profileTarget =
         sourceLabels && !target && targets
-          ? [...targets.values()].find((candidate) =>
+          ? targetValues.find((candidate) =>
               model.name.endsWith(` → ${modelServiceTargetName(candidate, true)}`),
             )
           : undefined;
@@ -245,7 +278,7 @@ export function getAppModelOptionsForInstance(
           : model.name;
       return {
         ...toAppModelOption(
-          { ...model, name, ...(bound ? { isCustom: false } : {}) },
+          { ...model, slug: canonicalSlug, name, ...(bound ? { isCustom: false } : {}) },
           entry.driverKind,
         ),
         ...(sourceLabels && target
@@ -260,21 +293,27 @@ export function getAppModelOptionsForInstance(
   if (
     bound &&
     entry.driverKind === "omo" &&
-    selectedModel === "default" &&
+    normalizedSelectedModel === "default" &&
     !options.some((option) => option.slug === "default")
   ) {
     options.push({ slug: "default", name: "OMO default", isCustom: false });
   }
-  const selectedTarget = selectedModel ? targets?.get(selectedModel) : undefined;
+  const selectedTarget = findModelServiceTargetForSlug(
+    targets,
+    entry.driverKind,
+    normalizedSelectedModel,
+  );
   if (
-    binding &&
-    selectedModel &&
-    (selectedTarget || isModelServiceSelection(binding, entry.driverKind, selectedModel)) &&
-    !options.some((option) => option.slug === selectedModel)
+    normalizedSelectedModel &&
+    (selectedTarget !== undefined ||
+      isModelServiceSelection(binding, entry.driverKind, normalizedSelectedModel)) &&
+    !options.some((option) => option.slug === normalizedSelectedModel)
   ) {
     options.push({
-      slug: selectedModel,
-      name: selectedTarget ? modelServiceTargetName(selectedTarget, false) : selectedModel,
+      slug: normalizedSelectedModel,
+      name: selectedTarget
+        ? modelServiceTargetName(selectedTarget, false)
+        : normalizedSelectedModel,
       ...(sourceLabels && selectedTarget
         ? {
             subProvider:
@@ -314,11 +353,13 @@ export function getAppModelOptionsForInstance(
   const ordered = applyInstanceModelPreferences(options, preferences);
   if (
     modelSelectionOptions?.keepHiddenSelection &&
-    selectedModel !== undefined &&
-    selectedModel !== null &&
-    preferences.hiddenModels.includes(selectedModel)
+    normalizedSelectedModel !== undefined &&
+    normalizedSelectedModel !== null &&
+    preferences.hiddenModels.includes(normalizedSelectedModel)
   ) {
-    const selectedHiddenModel = entry.models.find((model) => model.slug === selectedModel);
+    const selectedHiddenModel = entry.models.find(
+      (model) => model.slug === normalizedSelectedModel,
+    );
     if (selectedHiddenModel) ordered.push(toAppModelOption(selectedHiddenModel, entry.driverKind));
   }
   if (mixed) {
@@ -326,14 +367,16 @@ export function getAppModelOptionsForInstance(
       modelServiceSources(binding).map((source, index) => [source.serviceId, index] as const),
     );
     const rank = (option: AppModelOption) =>
-      sourceOrder.get(targets!.get(option.slug)?.ref.serviceId ?? "") ?? sourceOrder.size;
+      sourceOrder.get(
+        findModelServiceTargetForSlug(targets, entry.driverKind, option.slug)?.ref.serviceId ?? "",
+      ) ?? sourceOrder.size;
     ordered.sort((left, right) => rank(left) - rank(right));
   }
   return appendUnavailableDynamicModelSelection(
     ordered,
     entry.models,
     entry.driverKind,
-    selectedModel,
+    normalizedSelectedModel,
     preferences.hiddenModels,
   );
 }
@@ -366,16 +409,40 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  const normalizedSelectedModel =
+    typeof selectedModel === "string" && selectedModel
+      ? normalizeModelServiceSelection(settings, { instanceId, model: selectedModel }).model
+      : selectedModel;
   const keepHiddenSelection = resolutionOptions?.preserveHiddenSelection === true;
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection || keepHiddenSelection ? selectedModel : null,
+    resolutionOptions?.preserveUnavailableSelection || keepHiddenSelection
+      ? normalizedSelectedModel
+      : null,
     { keepHiddenSelection },
   );
-  const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
+  const resolvedSelection = resolveSelectableModel(
+    entry.driverKind,
+    normalizedSelectedModel,
+    options,
+  );
   if (resolvedSelection) {
     return resolvedSelection;
+  }
+  if (
+    normalizedSelectedModel &&
+    resolveModelServiceSelectionTarget(settings, {
+      instanceId,
+      model: normalizedSelectedModel,
+    }) === undefined &&
+    isModelServiceSelection(
+      settings.providerInstances?.[instanceId]?.modelService,
+      entry.driverKind,
+      normalizedSelectedModel,
+    )
+  ) {
+    return normalizedSelectedModel;
   }
   if (
     resolutionOptions?.preserveUnavailableSelection &&
@@ -383,12 +450,12 @@ export function resolveAppModelSelectionForInstance(
       entry.driverKind === "opencode" ||
       entry.driverKind === "antigravity")
   ) {
-    const unavailableSelection = normalizeCustomModelSlug(selectedModel);
+    const unavailableSelection = normalizeCustomModelSlug(normalizedSelectedModel);
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
       !hiddenModels.includes(unavailableSelection) &&
-      resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
+      resolveSelectableModel(entry.driverKind, normalizedSelectedModel, entry.models) === null &&
       (entry.driverKind !== "antigravity" || unavailableSelection !== ANTIGRAVITY_DEFAULT_MODEL)
     ) {
       return unavailableSelection;
@@ -447,7 +514,7 @@ export function resolveAppModelSelectionState(
       textGenerationModelSelectionForInstance(settings, provider.instanceId, provider.driver) !==
         null,
   );
-  const selection = resolveTextGenerationModelSelection(settings, (instanceId) =>
+  const rawSelection = resolveTextGenerationModelSelection(settings, (instanceId) =>
     supportedProviders.some(
       (provider) =>
         provider.instanceId === instanceId &&
@@ -459,6 +526,7 @@ export function resolveAppModelSelectionState(
       instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
       model: DEFAULT_TEXT_GENERATION_MODEL,
     };
+  const selection = normalizeModelServiceSelection(settings, rawSelection);
   const entries = deriveProviderInstanceEntries(supportedProviders);
   const selectedEntry = entries.find(
     (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,

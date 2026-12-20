@@ -268,6 +268,8 @@ export const makeOmoRpcConnection = Effect.fn("makeOmoRpcConnection")(
         Effect.mapError((cause) => new PiRpcError({ operation: "startup", cause })),
       ),
     );
+    const legacyModelSlug = (slug: string) =>
+      slug.startsWith("cox/cox-ms-") && /^[0-9a-f]{48}$/.test(slug.slice("cox/cox-ms-".length));
     const connection = yield* makePiRpcConnection(options);
     const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
     const ephemeral = options.env.COX_OMO_EPHEMERAL === "1";
@@ -762,10 +764,12 @@ export const makeOmoRpcConnection = Effect.fn("makeOmoRpcConnection")(
       request: Effect.fn("OmoRpc.request")(function* (input: PiRpcRecord, timeoutMs?: number) {
         const cleared = observeBtwInput(input);
         if (cleared !== undefined) yield* Queue.offer(events, cleared);
+        const requestedModelSlug = `${String(input.provider)}/${String(input.modelId)}`;
         if (
           managed &&
           input.type === "set_model" &&
-          !allowed.has(`${String(input.provider)}/${String(input.modelId)}`)
+          !allowed.has(requestedModelSlug) &&
+          !legacyModelSlug(requestedModelSlug)
         )
           return yield* new PiRpcError({
             operation: "set_model",

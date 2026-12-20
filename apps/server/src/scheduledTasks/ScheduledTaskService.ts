@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  type ModelSelection,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -37,6 +38,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { normalizeModelServiceSelection } from "@t3tools/shared/modelServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ProcessRunner from "../processRunner.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -59,6 +61,7 @@ import { hasAndroidWakeLink, holdAndroidWake } from "../AndroidWakeLink.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -512,6 +515,14 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const normalizeSelection = (selection: ModelSelection) =>
+      Option.isNone(serverSettings)
+        ? Effect.succeed(selection)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => normalizeModelServiceSelection(settings, selection)),
+            Effect.orElseSucceed(() => selection),
+          );
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
@@ -1597,6 +1608,7 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
+        const modelSelection = yield* normalizeSelection(active.modelSelection);
         const result =
           boundThreadId === null
             ? yield* Effect.exit(
@@ -1607,7 +1619,7 @@ export const layer = Layer.effect(
                       projectId: active.projectId,
                       title: active.title,
                       titleRenamed: true,
-                      modelSelection: active.modelSelection,
+                      modelSelection,
                       runtimeMode: active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,

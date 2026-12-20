@@ -1690,6 +1690,378 @@ describe("UsageService", () => {
   );
 
   it.live(
+    "keeps bare model-service aliases per instance and out of unmanaged usage across restarts",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        const prefix = "usage-bare-model-aliases";
+        const runtime = NodePath.join(home, prefix, "model-services", "runtime");
+        const modelId = "gpt-6.2-sol";
+        const preSplitHash = `cox-ms-${"0123456789abcdef".repeat(3)}`;
+        const primary = ModelServiceId.make("alias-primary");
+        const secondary = ModelServiceId.make("alias-secondary");
+        const split = ModelServiceId.make("split-service");
+        const agentDir = (instanceId: string) => NodePath.join(runtime, instanceId, "pi");
+        const piSession = (instanceId: string) =>
+          NodePath.join(agentDir(instanceId), "sessions", "project", "session.jsonl");
+        const piTranscript = (session: string, model: string, input: number, output: number) =>
+          [
+            { type: "session", id: session },
+            {
+              type: "message",
+              id: `${session}-assistant`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "cox",
+                model,
+                usage: { input, output },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+        yield* Effect.promise(async () => {
+          for (const [instanceId, model, input, output] of [
+            ["pi-primary", modelId, 100, 20],
+            ["pi-secondary", modelId, 10, 5],
+            ["pi-split", preSplitHash, 100, 20],
+          ] as const) {
+            const file = piSession(instanceId);
+            await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+            await NodeFSP.writeFile(file, piTranscript(instanceId, model, input, output));
+          }
+          await NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, modelId) + claudeLine(2, 7, preSplitHash),
+          );
+        });
+        const configuredSettings = {
+          ...settings,
+          modelServices: {
+            [primary]: {
+              name: "Primary Service",
+              baseUrl: "https://primary.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: modelId,
+                  name: "Primary Model",
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 2_000_000,
+                    outputCostPerMillionTokens: 4_000_000,
+                  },
+                },
+              ],
+            },
+            [secondary]: {
+              name: "Secondary Service",
+              baseUrl: "https://secondary.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: modelId,
+                  name: "Secondary Model",
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 10_000_000,
+                    outputCostPerMillionTokens: 20_000_000,
+                  },
+                },
+              ],
+            },
+            [split]: {
+              name: "Split Service",
+              baseUrl: "https://split.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: "split-model",
+                  name: "Split Model",
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 3_000_000,
+                    outputCostPerMillionTokens: 6_000_000,
+                  },
+                },
+              ],
+            },
+          },
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("pi-primary")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: { serviceId: primary, modelIds: [modelId] },
+              config: {
+                agentDir: agentDir("pi-primary"),
+                sessionDir: NodePath.join(agentDir("pi-primary"), "sessions"),
+              },
+            },
+            [ProviderInstanceId.make("pi-secondary")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: { serviceId: secondary, modelIds: [modelId] },
+              config: {
+                agentDir: agentDir("pi-secondary"),
+                sessionDir: NodePath.join(agentDir("pi-secondary"), "sessions"),
+              },
+            },
+            [ProviderInstanceId.make("pi-split")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: {
+                modelIds: [],
+                sources: [{ serviceId: split, modelIds: ["split-model"] }],
+                legacyAliases: [
+                  {
+                    id: preSplitHash,
+                    model: { serviceId: split, modelId: "split-model" },
+                  },
+                ],
+              },
+              config: {
+                agentDir: agentDir("pi-split"),
+                sessionDir: NodePath.join(agentDir("pi-split"), "sessions"),
+              },
+            },
+          },
+        };
+        const view = (summary: UsageSummary) =>
+          summary.buckets
+            .map((bucket) => ({
+              provider: bucket.provider,
+              model: bucket.model,
+              tokens: totalTokens(bucket.totals),
+              costUsd: bucket.costUsd,
+              costSource: bucket.costSource,
+            }))
+            .sort((left, right) =>
+              `${left.provider}\0${left.model}`.localeCompare(`${right.provider}\0${right.model}`),
+            );
+        const expected = [
+          {
+            provider: "claude",
+            model: "gpt-6.2-sol",
+            tokens: 15,
+            costUsd: 0,
+            costSource: "unpriced",
+          },
+          {
+            provider: "claude",
+            model: "Split Model · Split Service",
+            tokens: 17,
+            costUsd: 10 * 3 + 7 * 6,
+            costSource: "modelPriced",
+          },
+          {
+            provider: "pi",
+            model: "Primary Model · Primary Service",
+            tokens: 120,
+            costUsd: 100 * 2 + 20 * 4,
+            costSource: "modelPriced",
+          },
+          {
+            provider: "pi",
+            model: "Secondary Model · Secondary Service",
+            tokens: 15,
+            costUsd: 10 * 10 + 5 * 20,
+            costSource: "modelPriced",
+          },
+          {
+            provider: "pi",
+            model: "Split Model · Split Service",
+            tokens: 120,
+            costUsd: 100 * 3 + 20 * 6,
+            costSource: "modelPriced",
+          },
+        ];
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* service.readSummary(WINDOW)), expected);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: configuredSettings })),
+        );
+
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* restarted.readSummary(WINDOW)), expected);
+          yield* restarted.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: configuredSettings })),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "prices split aliases by provenance and leaves ambiguous ids unpriced across restarts",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        const prefix = "usage-ambiguous-model-aliases";
+        const runtime = NodePath.join(home, prefix, "model-services", "runtime");
+        const modelId = "gpt-6.2-sol";
+        const primary = ModelServiceId.make("rediscovered-a");
+        const secondary = ModelServiceId.make("split-b");
+        const originalId = modelServiceQualifiedId({ serviceId: primary, modelId });
+        const agentDir = (instanceId: string) => NodePath.join(runtime, instanceId, "pi");
+        const piSession = (instanceId: string) =>
+          NodePath.join(agentDir(instanceId), "sessions", "project", "session.jsonl");
+        const piTranscript = (session: string, input: number, output: number) =>
+          [
+            { type: "session", id: session },
+            {
+              type: "message",
+              id: `${session}-assistant`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "cox",
+                model: originalId,
+                usage: { input, output },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+        yield* Effect.promise(async () => {
+          for (const [instanceId, input, output] of [
+            ["pi-a", 100, 20],
+            ["pi-b", 10, 5],
+          ] as const) {
+            const file = piSession(instanceId);
+            await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+            await NodeFSP.writeFile(file, piTranscript(instanceId, input, output));
+          }
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5, originalId));
+        });
+        const configuredSettings = {
+          ...settings,
+          modelServices: {
+            [primary]: {
+              name: "Service A",
+              baseUrl: "https://a.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: modelId,
+                  name: "Model A",
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 2_000_000,
+                    outputCostPerMillionTokens: 4_000_000,
+                  },
+                },
+              ],
+            },
+            [secondary]: {
+              name: "Service B",
+              baseUrl: "https://b.test",
+              protocols: ["openai-chat" as const],
+              models: [
+                {
+                  id: modelId,
+                  name: "Model B",
+                  capabilities: null,
+                  price: {
+                    inputCostPerMillionTokens: 5_000_000,
+                    outputCostPerMillionTokens: 10_000_000,
+                  },
+                },
+              ],
+            },
+          },
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("pi-a")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: {
+                modelIds: [],
+                sources: [{ serviceId: primary, modelIds: [modelId] }],
+              },
+              config: {
+                agentDir: agentDir("pi-a"),
+                sessionDir: NodePath.join(agentDir("pi-a"), "sessions"),
+              },
+            },
+            [ProviderInstanceId.make("pi-b")]: {
+              driver: ProviderDriverKind.make("pi"),
+              modelService: {
+                modelIds: [],
+                sources: [{ serviceId: secondary, modelIds: [modelId] }],
+                legacyAliases: [
+                  {
+                    id: originalId,
+                    model: { serviceId: secondary, modelId },
+                  },
+                ],
+              },
+              config: {
+                agentDir: agentDir("pi-b"),
+                sessionDir: NodePath.join(agentDir("pi-b"), "sessions"),
+              },
+            },
+          },
+        };
+        const view = (summary: UsageSummary) =>
+          summary.buckets
+            .map((bucket) => ({
+              provider: bucket.provider,
+              model: bucket.model,
+              tokens: totalTokens(bucket.totals),
+              costUsd: bucket.costUsd,
+              costSource: bucket.costSource,
+            }))
+            .sort((left, right) =>
+              `${left.provider}\0${left.model}`.localeCompare(`${right.provider}\0${right.model}`),
+            );
+        const expected = [
+          {
+            provider: "claude",
+            model: originalId,
+            tokens: 15,
+            costUsd: 0,
+            costSource: "unpriced",
+          },
+          {
+            provider: "pi",
+            model: "Model A · Service A",
+            tokens: 120,
+            costUsd: 100 * 2 + 20 * 4,
+            costSource: "modelPriced",
+          },
+          {
+            provider: "pi",
+            model: "Model B · Service B",
+            tokens: 15,
+            costUsd: 10 * 5 + 5 * 10,
+            costSource: "modelPriced",
+          },
+        ];
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* service.readSummary(WINDOW)), expected);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: configuredSettings })),
+        );
+
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          assert.deepStrictEqual(view(yield* restarted.readSummary(WINDOW)), expected);
+          yield* restarted.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: configuredSettings })),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
     "reads OMO and Pi history from model-service runtime directories with empty configs",
     () =>
       Effect.gen(function* () {
