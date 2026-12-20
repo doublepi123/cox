@@ -360,7 +360,11 @@ export async function syncDesktopLatest(
   if (reference === null) {
     await api("git/refs", "POST", { ref: `refs/tags/${desktopLatestTag}`, sha: commit });
   } else {
-    await api(`git/refs/tags/${desktopLatestTag}`, "PATCH", { sha: commit, force: true });
+    const current = record(record(reference).object);
+    if (typeof current.sha !== "string" || !/^[a-f0-9]{40}$/.test(current.sha))
+      throw new Error("Invalid rolling desktop tag reference.");
+    if (current.sha !== commit)
+      await api(`git/refs/tags/${desktopLatestTag}`, "PATCH", { sha: commit, force: true });
   }
   const release = {
     tag_name: desktopLatestTag,

@@ -8,6 +8,7 @@ import {
 import { parseClientUpdateFeed } from "../src/client-updates.ts";
 
 const commit = "1234567890abcdef1234567890abcdef12345678";
+const previousCommit = "abcdef1234567890abcdef1234567890abcdef12";
 const release = (version = "0.2.3", backend = "0.1.42", clientOnly = true) => {
   const names = [
     `DESKTOP-SHA256SUMS-client-${version}-cox-${backend}.txt`,
@@ -69,7 +70,7 @@ function fixture(existing = false) {
       if (path === `releases/tags/${source.tag_name}`) return source;
       if (path === `commits/${source.tag_name}`) return { sha: commit };
       if (path === `git/ref/tags/${desktopLatestTag}`)
-        return existing ? { object: { sha: "old" } } : null;
+        return existing ? { object: { sha: previousCommit } } : null;
       if (path === `releases/tags/${desktopLatestTag}`) return existing ? { id: 99 } : null;
       throw new Error("Unexpected request: " + path);
     },
@@ -101,7 +102,7 @@ describe("rolling desktop download release", () => {
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.95**",
             assets: [{ name: "desktop-update.json" }],
           };
-        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: "old" } };
+        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: previousCommit } };
         throw new Error("Unexpected request: " + path);
       },
     );
@@ -171,7 +172,7 @@ describe("rolling desktop download release", () => {
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.94**",
             assets: [{ name: "desktop-update.json" }],
           };
-        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: "old" } };
+        if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: previousCommit } };
         throw new Error("Unexpected request: " + path);
       },
     );
@@ -224,6 +225,126 @@ describe("rolling desktop download release", () => {
       "Automatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
     );
     expect(body).not.toContain("publish a new complete `desktop-v*` client release");
+  });
+
+  it("keeps updating downloads when the rolling tag already resolves to the latest desktop commit", async () => {
+    const targetCommit = "a8bd41dafde02dc53b8a126fb59eed067a0ccdd6";
+    const source = release("0.2.53", "0.2.95");
+    const coxRelease = coxCombinationRelease("0.2.53", "0.2.96");
+    const currentFeed = feed(source);
+    let tagPatchAttempts = 0;
+    const api = vi.fn(
+      async (path: string, method = "GET", _body?: Readonly<Record<string, unknown>>) => {
+        if (method === "PATCH" && path === `git/refs/tags/${desktopLatestTag}`) {
+          tagPatchAttempts += 1;
+          throw new Error(`GitHub PATCH ${path} failed: HTTP 403`);
+        }
+        if (method !== "GET") return { id: 99 };
+        if (path.startsWith("releases?"))
+          return [source, coxRelease, { tag_name: desktopLatestTag }];
+        if (path === `releases/tags/${source.tag_name}`) return source;
+        if (path === `commits/${source.tag_name}`) return { sha: targetCommit };
+        if (path === `releases/tags/${desktopLatestTag}`)
+          return {
+            id: 99,
+            body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.53\n\nClient / 客户端: **0.2.53** · Bundled Cox / 内置后端: **0.2.95**\n\nAutomatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
+            assets: [{ name: "desktop-update.json" }],
+          };
+        if (path === `git/ref/tags/${desktopLatestTag}`)
+          return {
+            ref: `refs/tags/${desktopLatestTag}`,
+            object: { sha: targetCommit, type: "commit" },
+          };
+        throw new Error("Unexpected request: " + path);
+      },
+    );
+    const options = {
+      readFeed: vi.fn(async () => currentFeed),
+      publishFeed: vi.fn(async () => {}),
+      publishRollingAssets: vi.fn(async () => {}),
+    };
+    await expect(syncDesktopLatest(api, options)).resolves.toBe("desktop-v0.2.53");
+    expect(tagPatchAttempts).toBe(0);
+    expect(api).not.toHaveBeenCalledWith(
+      `git/refs/tags/${desktopLatestTag}`,
+      "PATCH",
+      expect.anything(),
+    );
+    const body = api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body as string;
+    expect(body).toContain("releases/download/v0.2.96/cox-desktop-0.2.53-cox-0.2.96-mac-arm64.dmg");
+    expect(body).toContain(
+      "Automatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
+    );
+    expect(body).toContain("publish a new complete `desktop-v*` client release");
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(options.publishRollingAssets).toHaveBeenCalledWith([
+      {
+        releaseTag: "v0.2.96",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.96-mac-arm64.dmg",
+        targetName: "Cox-Desktop-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "v0.2.96",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.96-mac-x64.dmg",
+        targetName: "Cox-Desktop-mac-x64.dmg",
+      },
+      {
+        releaseTag: "v0.2.96",
+        sourceName: "cox-desktop-0.2.53-cox-0.2.96-win-x64.exe",
+        targetName: "Cox-Desktop-win-x64.exe",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-mac-arm64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-arm64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-mac-x64.dmg",
+        targetName: "Cox-Desktop-client-only-mac-x64.dmg",
+      },
+      {
+        releaseTag: "desktop-v0.2.53",
+        sourceName: "cox-desktop-0.2.53-client-only-win-x64.exe",
+        targetName: "Cox-Desktop-client-only-win-x64.exe",
+      },
+    ]);
+  });
+
+  it("surfaces a rolling tag update failure when the tag points at a different commit", async () => {
+    const { api, options: fixtureOptions } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) => {
+      if (method === "PATCH" && path === `git/refs/tags/${desktopLatestTag}`)
+        throw new Error(`GitHub PATCH ${path} failed: HTTP 403`);
+      return original(path, method, body);
+    });
+    const options = { ...fixtureOptions, publishRollingAssets: vi.fn(async () => {}) };
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow(
+      `GitHub PATCH git/refs/tags/${desktopLatestTag} failed: HTTP 403`,
+    );
+    expect(api).toHaveBeenCalledWith(`git/refs/tags/${desktopLatestTag}`, "PATCH", {
+      sha: commit,
+      force: true,
+    });
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(options.publishRollingAssets).not.toHaveBeenCalled();
+    expect(api.mock.calls.filter(([path]) => path === "releases/99")).toHaveLength(0);
+  });
+
+  it("rejects an invalid rolling tag reference before mutating the release", async () => {
+    const { api, options } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path === `git/ref/tags/${desktopLatestTag}`
+        ? { ref: `refs/tags/${desktopLatestTag}`, object: { sha: "not-a-commit" } }
+        : original(path, method, body),
+    );
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow(
+      "Invalid rolling desktop tag reference.",
+    );
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(api.mock.calls.filter(([, method]) => method && method !== "GET")).toHaveLength(0);
   });
 
   it("rejects a newer bundled backend that is not from an independent Cox v* release", async () => {

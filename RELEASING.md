@@ -124,7 +124,12 @@ matching independent `v<cox-version>` release, the rolling sync keeps updating t
 fixed aliases and checksum list, reuses the existing equivalent `desktop-update.json` without
 overwriting it, and marks on the rolling page that automatic updates remain bound to the released
 client version and need a new complete desktop client release. Mismatched, non-independent,
-incomplete or downgrade combinations fail before mutation. A complete new
+incomplete or downgrade combinations fail before mutation. If `cox-desktop-latest` already resolves
+to the selected source commit, the sync skips the redundant tag update, still refreshes the rolling
+release page, six fixed download aliases and checksum list, and never rewrites an equivalent
+`desktop-update.json`. When the rolling tag points at another commit or is missing, the sync still
+validates and creates or force-updates the tag, and tag update failures such as HTTP 403 remain
+fatal instead of being ignored. A complete new
 `desktop-v<client-version>` release with a matching verified feed advances both channels; never
 rewrite old release assets or invent a client version. Advancing automatic updates therefore
 requires a real `apps/desktop/package.json` version bump, a matching `desktop-v<version>` tag, all
