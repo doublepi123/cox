@@ -20,6 +20,14 @@
       "types": "./src/omoRoles.ts",
       "import": "./src/omoRoles.ts"
     },
+    "./ompRoles": {
+      "types": "./src/ompRoles.ts",
+      "import": "./src/ompRoles.ts"
+    },
+    "./ompAutoRoles": {
+      "types": "./src/ompAutoRoles.ts",
+      "import": "./src/ompAutoRoles.ts"
+    },
     "./modelServices": {
       "types": "./src/modelServices.ts",
       "import": "./src/modelServices.ts"

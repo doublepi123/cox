@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  applyOmpRoleRecommendations,
   applyOmpSettings,
   compareOmpVersions,
+  concreteOmpRoleRecommendation,
   createsOmpRoleCycle,
   emptyOmpSettings,
   formatOmpSelector,
   inheritedOmpRecursionDepth,
+  ompAutomaticRoleRecommendations,
   ompBooleanFromTriState,
+  ompRecommendationCatalog,
+  ompRoleInheritancePath,
+  ompRoleRecommendations,
   ompRoleReferenceCycles,
   ompTriState,
   ompVersionGate,
   parseOmpSelector,
   readOmpSettings,
+  resolveOmpInheritedRoleModel,
   resolveOmpRoleModel,
   withOmpThinkingLevel,
 } from "./ompSettings.logic";
@@ -161,6 +168,178 @@ describe("OMP draft mapping", () => {
     expect(ompBooleanFromTriState("inherit")).toBeUndefined();
     expect(ompBooleanFromTriState("off")).toBe(false);
     expect(ompBooleanFromTriState("on")).toBe(true);
+  });
+});
+
+describe("OMP official role recommendations", () => {
+  const boundModels = [
+    { slug: "cox/flash", modelId: "deepseek/deepseek-v4.1-flash" },
+    { slug: "cox/fable", modelId: "claude-fable-5-2" },
+    { slug: "cox/judge", modelId: "jev-1.16.0", kind: "image" as const },
+  ];
+
+  it("builds a chat-only bound catalog and splits standalone provider ids", () => {
+    expect(ompRecommendationCatalog(boundModels, true)).toEqual([
+      {
+        slug: "cox/flash",
+        provider: "cox",
+        modelId: "deepseek/deepseek-v4.1-flash",
+        kind: "chat",
+      },
+      { slug: "cox/fable", provider: "cox", modelId: "claude-fable-5-2", kind: "chat" },
+      { slug: "cox/judge", provider: "cox", modelId: "jev-1.16.0", kind: "chat" },
+    ]);
+    expect(
+      ompRecommendationCatalog(
+        [
+          { slug: "openrouter/google/gemini-nano-banana-3" },
+          { slug: "web/parallel" },
+          { slug: "local-model" },
+        ],
+        false,
+      ),
+    ).toEqual([
+      {
+        slug: "openrouter/google/gemini-nano-banana-3",
+        provider: "openrouter",
+        modelId: "google/gemini-nano-banana-3",
+        kind: "image",
+      },
+      { slug: "web/parallel", provider: "web", modelId: "parallel", kind: "search" },
+      { slug: "local-model", modelId: "local-model" },
+    ]);
+  });
+
+  it("applies only selected concrete recommendations without writing follow roles", () => {
+    const recommendations = ompRoleRecommendations(ompRecommendationCatalog(boundModels, true));
+    expect(recommendations.smol?.selector).toBe("cox/flash");
+    expect(recommendations.slow?.selector).toBe("cox/fable");
+    expect(recommendations.judge?.selector).toBe("cox/judge");
+    const draft = {
+      ...emptyOmpSettings(),
+      roleModels: { slow: "cox/main", advisor: "cox/custom" },
+      roleFallbacks: { slow: ["cox/main"] },
+    };
+    const filled = applyOmpRoleRecommendations(draft, recommendations, {
+      mode: "fill-unset",
+      roles: ["smol", "slow", "judge", "advisor", "tiny", "memory", "widget"],
+    });
+    expect(filled.roleModels).toEqual({
+      slow: "cox/main",
+      advisor: "cox/custom",
+      smol: "cox/flash",
+      judge: "cox/judge",
+    });
+    expect(filled.roleFallbacks).toEqual({ slow: ["cox/main"] });
+    expect(draft.roleModels).toEqual({ slow: "cox/main", advisor: "cox/custom" });
+    expect(
+      applyOmpRoleRecommendations(draft, recommendations, {
+        mode: "overwrite",
+        roles: ["smol", "slow", "judge"],
+      }).roleModels,
+    ).toEqual({
+      slow: "cox/fable",
+      advisor: "cox/custom",
+      smol: "cox/flash",
+      judge: "cox/judge",
+    });
+  });
+
+  it("uses the deterministic service preference shared with the server", () => {
+    const catalog = ompRecommendationCatalog(
+      [
+        {
+          slug: "cox/secondary",
+          modelId: "claude-haiku-4-5",
+          serviceId: "secondary",
+          serviceName: "Secondary",
+        },
+        {
+          slug: "cox/primary",
+          modelId: "claude-haiku-4-5",
+          serviceId: "primary",
+          serviceName: "Primary",
+        },
+      ],
+      true,
+    );
+    expect(
+      ompAutomaticRoleRecommendations(catalog, { preferredServiceId: "primary" }).smol,
+    ).toEqual({ selector: "cox/primary", serviceName: "Primary" });
+    expect(ompAutomaticRoleRecommendations(catalog).smol).toEqual({
+      selector: "cox/secondary",
+      serviceName: "Secondary",
+    });
+  });
+
+  it("ignores judge role references when no concrete judge model matches", () => {
+    const recommendations = ompRoleRecommendations(
+      ompRecommendationCatalog(boundModels.slice(0, 2), true),
+    );
+    expect(recommendations.judge?.selector).toBe("@tiny");
+    expect(concreteOmpRoleRecommendation(recommendations.judge)).toBeUndefined();
+    expect(
+      applyOmpRoleRecommendations(emptyOmpSettings(), recommendations, {
+        mode: "overwrite",
+        roles: ["judge"],
+      }).roleModels,
+    ).toEqual({});
+  });
+
+  it("persists only an explicit opt-out from automatic role recommendations", () => {
+    const disabled = { ...emptyOmpSettings(), autoRoleModels: false };
+    expect(applyOmpSettings({ binaryPath: "omp" }, disabled)).toEqual({
+      binaryPath: "omp",
+      autoRoleModels: false,
+    });
+    expect(readOmpSettings({ autoRoleModels: false }).autoRoleModels).toBe(false);
+    expect(applyOmpSettings({ autoRoleModels: false }, emptyOmpSettings())).toEqual({});
+    expect(readOmpSettings({ autoRoleModels: true }).autoRoleModels).toBe(true);
+  });
+});
+
+describe("OMP inherited role display", () => {
+  const recommendations = {
+    smol: { selector: "cox/auto-smol" },
+    slow: { selector: "cox/auto-slow" },
+    judge: { selector: "cox/auto-judge" },
+  };
+
+  it("keeps explicit role choices visible through native inheritance when automatic picks are off", () => {
+    expect(ompRoleInheritancePath("memory")).toEqual(["tiny", "smol"]);
+    for (const role of ["tiny", "memory", "widget"]) {
+      expect(
+        resolveOmpInheritedRoleModel(role, { smol: "cox/paid-smol" }, recommendations, false),
+      ).toEqual({ selector: "cox/paid-smol", recommended: false });
+    }
+    expect(
+      resolveOmpInheritedRoleModel(
+        "memory",
+        { tiny: "@smol", smol: "cox/paid-smol" },
+        recommendations,
+        false,
+      ),
+    ).toEqual({ selector: "cox/paid-smol", recommended: false });
+    expect(
+      resolveOmpInheritedRoleModel("advisor", { slow: "cox/paid-slow" }, recommendations, false),
+    ).toEqual({ selector: "cox/paid-slow", recommended: false });
+  });
+
+  it("uses automatic picks only when enabled and otherwise leaves routing unknown", () => {
+    expect(resolveOmpInheritedRoleModel("widget", {}, recommendations, true)).toEqual({
+      selector: "cox/auto-smol",
+      recommended: true,
+    });
+    expect(resolveOmpInheritedRoleModel("widget", {}, recommendations, false)).toBeUndefined();
+    expect(resolveOmpInheritedRoleModel("smol", {}, recommendations, false)).toBeUndefined();
+    expect(resolveOmpInheritedRoleModel("judge", {}, recommendations, false)).toBeUndefined();
+    expect(resolveOmpInheritedRoleModel("advisor", {}, recommendations, false)).toBeUndefined();
+  });
+
+  it("resolves an explicit default reference without assuming what the default model is", () => {
+    expect(
+      resolveOmpInheritedRoleModel("advisor", { slow: "@default:high" }, recommendations, false),
+    ).toEqual({ selector: "@default", recommended: false });
   });
 });
 

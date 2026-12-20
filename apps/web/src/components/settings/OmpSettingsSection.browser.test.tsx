@@ -14,9 +14,34 @@ import type { ReactNode } from "react";
 import "~/index.css";
 
 const models: readonly OmpRoleModel[] = [
-  { slug: "cox/main", name: "Main model", thinkingLevels: ["low", "high", "max"] },
-  { slug: "cox/fast", name: "Fast model", thinkingLevels: ["off", "low"] },
-  { slug: "cox/review", name: "Review model", thinkingLevels: ["medium", "high"] },
+  {
+    slug: "cox/main",
+    name: "Main model",
+    modelId: "gpt-5.5",
+    serviceName: "Main service",
+    thinkingLevels: ["low", "high", "max"],
+  },
+  {
+    slug: "cox/fast",
+    name: "DeepSeek V4.1 Flash",
+    modelId: "deepseek/deepseek-v4.1-flash",
+    serviceName: "DeepSeek",
+    thinkingLevels: ["off", "low"],
+  },
+  {
+    slug: "cox/review",
+    name: "Claude Fable 5.2",
+    modelId: "claude-fable-5-2",
+    serviceName: "Anthropic",
+    thinkingLevels: ["medium", "high"],
+  },
+  {
+    slug: "cox/judge",
+    name: "JEV 1.16",
+    modelId: "jev-1.16.0",
+    serviceName: "Typesafe",
+    thinkingLevels: ["low"],
+  },
 ];
 
 function renderWithRegistry(ui: ReactNode, options?: RenderOptions) {
@@ -112,6 +137,14 @@ describe("Oh My Pi native settings", () => {
       const rows = Array.from(screen.container.querySelectorAll<HTMLElement>("[data-omp-role]"));
       expect(rows).toHaveLength(14);
       for (const row of rows) expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+      await screen.getByRole("button", { name: "使用 OMP 推荐模型", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "预览 OMP 推荐模型", exact: true });
+      await expect.element(dialog).toBeVisible();
+      const popupBox = dialog.element().getBoundingClientRect();
+      expect(popupBox.left).toBeGreaterThanOrEqual(0);
+      expect(popupBox.right).toBeLessThanOrEqual(390);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      await dialog.getByRole("button", { name: "取消", exact: true }).click();
     } finally {
       document.body.style.padding = "";
     }
@@ -386,6 +419,230 @@ describe("Oh My Pi native settings", () => {
             },
           },
         },
+      }),
+    );
+  });
+
+  it("previews concrete recommendations and applies them only to the draft", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn(async (_next: ProviderInstanceConfig) => true);
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({ roleModels: { slow: "cox/main" } })}
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    await expect
+      .element(roleTrigger(screen, "smol"))
+      .toHaveTextContent("Automatic: DeepSeek V4.1 Flash (DeepSeek) (OMP recommended)");
+    await expect
+      .element(roleTrigger(screen, "advisor"))
+      .toHaveTextContent("Follow Deep reasoning → Main model (Main service)");
+    await expect
+      .element(roleTrigger(screen, "memory"))
+      .toHaveTextContent(
+        "Follow Tiny tasks → Fast model → DeepSeek V4.1 Flash (DeepSeek) (OMP recommended)",
+      );
+    await expect.element(roleTrigger(screen, "image")).toHaveTextContent("Inherit Oh My Pi");
+    await screen.getByRole("button", { name: "Use OMP recommended models", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview OMP recommended models" });
+    await expect.element(dialog).toBeVisible();
+    await expect
+      .element(dialog.getByText(/Without Cox's picks, these roles use Oh My Pi's own inheritance/))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("checkbox", { name: "Use recommendation for Fast model" }))
+      .toBeChecked();
+    await expect
+      .element(dialog.getByRole("checkbox", { name: "Use recommendation for Deep reasoning" }))
+      .toBeChecked();
+    await expect
+      .element(dialog.getByText("Already customized; this mode keeps the current model."))
+      .toBeVisible();
+    expect(dialog.getByText("Image generation", { exact: true })).not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Add recommendations to draft" }).click();
+    expect(save).not.toHaveBeenCalled();
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("DeepSeek V4.1 Flash");
+    await expect.element(roleTrigger(screen, "judge")).toHaveTextContent("JEV 1.16");
+    await expect.element(roleTrigger(screen, "slow")).toHaveTextContent("Main model");
+    await expect
+      .element(roleTrigger(screen, "advisor"))
+      .toHaveTextContent("Follow Deep reasoning → Main model (Main service)");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          roleModels: { slow: "cox/main", smol: "cox/fast", judge: "cox/judge" },
+        }),
+      }),
+    );
+    const saved = save.mock.calls[0]?.[0] as ProviderInstanceConfig | undefined;
+    expect(saved?.config).not.toHaveProperty("roleModels.advisor");
+    expect(saved?.config).not.toHaveProperty("roleModels.tiny");
+    expect(saved?.config).not.toHaveProperty("roleModels.memory");
+    expect(saved?.config).not.toHaveProperty("roleModels.widget");
+  });
+
+  it("overwrites a customized role when that preview mode is selected", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({ roleModels: { slow: "cox/main" } })}
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    await screen.getByRole("button", { name: "Use OMP recommended models", exact: true }).click();
+    await page.getByText("Overwrite all with recommendations", { exact: true }).click();
+    await page.getByRole("button", { name: "Add recommendations to draft" }).click();
+    expect(save).not.toHaveBeenCalled();
+    await expect.element(roleTrigger(screen, "slow")).toHaveTextContent("Claude Fable 5.2");
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("DeepSeek V4.1 Flash");
+    await expect.element(roleTrigger(screen, "judge")).toHaveTextContent("JEV 1.16");
+  });
+
+  it("round-trips the automatic recommendation opt-out and restores unset labels", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn(async () => true);
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance()}
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    const toggle = screen.getByRole("switch", {
+      name: "Use OMP recommended models for unset roles",
+    });
+    await expect.element(toggle).toBeChecked();
+    await toggle.click();
+    await expect.element(toggle).not.toBeChecked();
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("Inherit Oh My Pi");
+    await expect.element(roleTrigger(screen, "advisor")).toHaveTextContent("Inherit Oh My Pi");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: { binaryPath: "custom-omp", autoRoleModels: false },
+      }),
+    );
+    await toggle.click();
+    await expect
+      .element(roleTrigger(screen, "smol"))
+      .toHaveTextContent("Automatic: DeepSeek V4.1 Flash (DeepSeek) (OMP recommended)");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ config: { binaryPath: "custom-omp" } }),
+    );
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps explicit native inheritance visible when automatic picks are off", async () => {
+    setLanguagePreference("en");
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({ roleModels: { smol: "cox/fast" } })}
+        models={models}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    await screen
+      .getByRole("switch", { name: "Use OMP recommended models for unset roles" })
+      .click();
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("DeepSeek V4.1 Flash");
+    await expect
+      .element(roleTrigger(screen, "tiny"))
+      .toHaveTextContent("Follow Fast model → DeepSeek V4.1 Flash (DeepSeek)");
+    await expect
+      .element(roleTrigger(screen, "memory"))
+      .toHaveTextContent("Follow Tiny tasks → Fast model → DeepSeek V4.1 Flash (DeepSeek)");
+    await expect
+      .element(roleTrigger(screen, "widget"))
+      .toHaveTextContent("Follow Fast model → DeepSeek V4.1 Flash (DeepSeek)");
+    await expect.element(roleTrigger(screen, "slow")).toHaveTextContent("Inherit Oh My Pi");
+    await expect.element(roleTrigger(screen, "advisor")).toHaveTextContent("Inherit Oh My Pi");
+    await expect.element(roleTrigger(screen, "judge")).toHaveTextContent("Inherit Oh My Pi");
+  });
+
+  it("leaves missing recommendations to Oh My Pi without promising a main model", async () => {
+    setLanguagePreference("en");
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance()}
+        models={[]}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("Inherit Oh My Pi");
+    await screen.getByRole("button", { name: "Use OMP recommended models", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview OMP recommended models" });
+    await expect
+      .element(dialog.getByText("No suitable model found; inherit Oh My Pi instead.").first())
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Add recommendations to draft" }))
+      .toBeDisabled();
+  });
+
+  it("shows standalone image and web recommendations as information only", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    const instance: ProviderInstanceConfig = {
+      driver: ProviderDriverKind.make("omp"),
+      config: { model: "anthropic/claude-fable-5-2" },
+    };
+    const standaloneModels: readonly OmpRoleModel[] = [
+      { slug: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5" },
+      { slug: "openai/gpt-image-2", name: "GPT Image 2" },
+      { slug: "web/parallel", name: "Parallel" },
+    ];
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={instance}
+        models={standaloneModels}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Role models");
+    await expect
+      .element(
+        screen.getByText("On independent instances, Oh My Pi picks these recommendations itself."),
+      )
+      .toBeVisible();
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("Inherit Oh My Pi");
+    await expect.element(roleTrigger(screen, "image")).toHaveTextContent("Inherit Oh My Pi");
+    await expect.element(roleTrigger(screen, "web")).toHaveTextContent("Inherit Oh My Pi");
+    expect(
+      screen.getByRole("switch", { name: "Use OMP recommended models for unset roles" }),
+    ).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Use OMP recommended models", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview OMP recommended models" });
+    await expect.element(dialog.getByText("GPT Image 2", { exact: true })).toBeVisible();
+    expect(
+      dialog.getByRole("checkbox", { name: "Use recommendation for Image generation" }),
+    ).not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Add recommendations to draft" }).click();
+    expect(save).not.toHaveBeenCalled();
+    await expect.element(roleTrigger(screen, "smol")).toHaveTextContent("Claude Haiku 5.5");
+    await expect.element(roleTrigger(screen, "image")).toHaveTextContent("Inherit Oh My Pi");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          roleModels: { smol: "anthropic/claude-haiku-5-5" },
+        }),
       }),
     );
   });

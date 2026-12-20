@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Oh My Pi role models: a new button fills role models from Oh My Pi's own recommendations after a preview, and on instances bound to Cox model services, roles you have not set now use those recommendations automatically instead of the main model. Exploration subagents such as scout use the recommended fast model and reviewers use the recommended strong model, so charges can change; the settings show each pick with its model service, and a switch turns the automatic picks off. Your own role choices, and roles set in a project's `.omp/config.yml`, always win.
+
 - Service updates: Settings keeps "Check for updates" next to "Download update", and a download checks npm again first, so a release published since the last hourly check is installed instead of the one found earlier.
 
 ## 0.2.97 — 2026-12-20

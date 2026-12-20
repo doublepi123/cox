@@ -5823,4 +5823,44 @@ export const en = {
   "quota exhausted": "quota exhausted",
   paused: "paused",
   "no model": "no model",
+  "Fast model": "Fast model",
+  "Deep reasoning": "Deep reasoning",
+  "Tiny tasks": "Tiny tasks",
+  "{model} ({service})": "{model} ({service})",
+  "Follow {role}": "Follow {role}",
+  "Main model": "Main model",
+  "Automatic: follow {path} → {model}": "Automatic: follow {path} → {model}",
+  "Automatic: {model} (OMP recommended)": "Automatic: {model} (OMP recommended)",
+  "Follow main model": "Follow main model",
+  "Use OMP recommended models": "Use OMP recommended models",
+  "Use OMP recommended models for unset roles": "Use OMP recommended models for unset roles",
+  "Roles such as code exploration switch to a recommended fast model, while roles such as code review switch to a recommended stronger model. Charges may change.":
+    "Roles such as code exploration switch to a recommended fast model, while roles such as code review switch to a recommended stronger model. Charges may change.",
+  "Without these recommendations, Oh My Pi reuses the main model for these roles on bound instances.":
+    "Without these recommendations, Oh My Pi reuses the main model for these roles on bound instances.",
+  "On independent instances, Oh My Pi picks these recommendations itself.":
+    "On independent instances, Oh My Pi picks these recommendations itself.",
+  "Preview OMP recommended models": "Preview OMP recommended models",
+  "How to apply recommendations": "How to apply recommendations",
+  "Only fill roles that are not set": "Only fill roles that are not set",
+  "Overwrite all with recommendations": "Overwrite all with recommendations",
+  "Use recommendation for {role}": "Use recommendation for {role}",
+  "Oh My Pi picks this itself": "Oh My Pi picks this itself",
+  "No suitable model found; keep using the main model.":
+    "No suitable model found; keep using the main model.",
+  "Already customized; this mode keeps the current model.":
+    "Already customized; this mode keeps the current model.",
+  "This only changes the draft. Click Apply Oh My Pi settings afterwards to save it.":
+    "This only changes the draft. Click Apply Oh My Pi settings afterwards to save it.",
+  "{count} role models will change": "{count} role models will change",
+  "No role models will change": "No role models will change",
+  "Add recommendations to draft": "Add recommendations to draft",
+  "Follow {path} → {model}": "Follow {path} → {model}",
+  "{model} (OMP recommended)": "{model} (OMP recommended)",
+  "This adds or removes Cox's automatic recommendations for unset roles; it does not force the main model. Project .omp/config.yml settings still take precedence for inherited roles.":
+    "This adds or removes Cox's automatic recommendations for unset roles; it does not force the main model. Project .omp/config.yml settings still take precedence for inherited roles.",
+  "Without Cox's picks, these roles use Oh My Pi's own inheritance, which usually ends at the main model on bound instances.":
+    "Without Cox's picks, these roles use Oh My Pi's own inheritance, which usually ends at the main model on bound instances.",
+  "No suitable model found; inherit Oh My Pi instead.":
+    "No suitable model found; inherit Oh My Pi instead.",
 } as const;

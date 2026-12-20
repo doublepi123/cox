@@ -1,3 +1,4 @@
+import type { OmpCatalogModel } from "@t3tools/shared/ompRoles";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "../../i18n";
@@ -20,6 +21,10 @@ export interface OmpRoleModel {
   readonly name: string;
   readonly modelId?: string | undefined;
   readonly thinkingLevels?: readonly string[] | undefined;
+  readonly recommendationName?: string | undefined;
+  readonly serviceId?: string | undefined;
+  readonly serviceName?: string | undefined;
+  readonly kind?: OmpCatalogModel["kind"] | undefined;
 }
 
 export const OMP_SELECT_CLASS_NAME =
@@ -303,6 +308,7 @@ export function OmpRoleRow({
   roleSelectors,
   roleNames,
   inheritedModel,
+  automaticLabel,
   managed,
   readOnly,
   onSelectorChange,
@@ -320,6 +326,7 @@ export function OmpRoleRow({
   readonly roleSelectors: Record<string, string>;
   readonly roleNames: readonly string[];
   readonly inheritedModel?: string | undefined;
+  readonly automaticLabel?: string | undefined;
   readonly managed: boolean;
   readonly readOnly: boolean;
   readonly onSelectorChange: (next: string) => void;
@@ -356,9 +363,8 @@ export function OmpRoleRow({
   );
   const customized = Boolean(configured || selector || fallbacks !== undefined);
   const triggerLabel = !parsed
-    ? inheritedModel
-      ? t("Inherit ({model})", { model: inheritedModel })
-      : t("Inherit Oh My Pi")
+    ? (automaticLabel ??
+      (inheritedModel ? t("Inherit ({model})", { model: inheritedModel }) : t("Inherit Oh My Pi")))
     : reference
       ? t("Follow @{role}", { role: reference })
       : (selectedModel?.name ?? selectedTarget);
@@ -378,9 +384,11 @@ export function OmpRoleRow({
           {title}
         </span>
         {description ? <span className="text-xs text-muted-foreground">{description}</span> : null}
-        <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {role} · {selector || t("inherit")}
-        </span>
+        {parsed || !automaticLabel ? (
+          <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {role} · {selector || t("inherit")}
+          </span>
+        ) : null}
         {fallbacks !== undefined ? (
           <span className="text-xs text-muted-foreground">
             {fallbacks.length === 0
@@ -427,15 +435,23 @@ export function OmpRoleRow({
             <PopoverTrigger
               render={
                 <Button
-                  size="sm"
+                  size={!parsed && automaticLabel ? "sm-multiline" : "sm"}
                   variant="ghost"
                   fill
                   align="between"
                   aria-label={t("Model for {role}: {model}", { role, model: triggerLabel })}
                   data-omp-routing-value={parsed ? "custom" : "automatic"}
                 >
-                  <span className="min-w-0 truncate">{triggerLabel}</span>
-                  <ChevronDownIcon aria-hidden />
+                  <span
+                    className={
+                      !parsed && automaticLabel
+                        ? "min-w-0 flex-1 text-left [overflow-wrap:anywhere]"
+                        : "min-w-0 truncate"
+                    }
+                  >
+                    {triggerLabel}
+                  </span>
+                  <ChevronDownIcon className="shrink-0" aria-hidden />
                 </Button>
               }
             />
@@ -471,7 +487,7 @@ export function OmpRoleRow({
                       );
                   }}
                 >
-                  <option value="inherit">{t("Inherit / automatic")}</option>
+                  <option value="inherit">{automaticLabel ?? t("Inherit / automatic")}</option>
                   <option value="model">{t("Specific model")}</option>
                   <option value="role">{t("Follow another role")}</option>
                   <option value="custom">{t("Custom selector")}</option>

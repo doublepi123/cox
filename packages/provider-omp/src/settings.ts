@@ -169,6 +169,9 @@ export const OmpSettings = makeProviderSettingsSchema(
     roleModels: Schema.optionalKey(Schema.Record(Schema.String, TrimmedString)).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    autoRoleModels: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     roleFallbacks: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Array(TrimmedString).check(Schema.isMaxLength(8))),
     ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),

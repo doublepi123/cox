@@ -803,7 +803,7 @@ export const zh = {
   "Inherit Oh My Pi fallbacks": "继承 Oh My Pi 回退设置",
   "Inherit thinking strength": "继承思考强度",
   "JavaScript evaluation": "JavaScript 运行",
-  Judge: "评审",
+  Judge: "判断",
   "Keep delegated work separate from the main workspace when Oh My Pi supports isolation.":
     "在 Oh My Pi 支持隔离时，将委派工作与主工作区分开。",
   "Language server (LSP)": "语言服务器（LSP）",
@@ -906,7 +906,7 @@ export const zh = {
   "Very small edits and formatting jobs.": "非常小的编辑和格式化工作。",
   "Visual understanding": "视觉理解",
   "Web research": "网络检索",
-  Widgets: "界面组件",
+  Widgets: "任务组件",
   inherit: "继承",
   "requires {version}": "需要 {version}",
   "would create a cycle": "会形成循环",
@@ -5610,4 +5610,42 @@ export const zh = {
   "quota exhausted": "配额耗尽",
   paused: "已暂停",
   "no model": "无模型",
+  "Fast model": "快速模型",
+  "Deep reasoning": "深度思考",
+  "Tiny tasks": "微型",
+  "{model} ({service})": "{model}（{service}）",
+  "Follow {role}": "跟随{role}",
+  "Main model": "主模型",
+  "Automatic: follow {path} → {model}": "自动：跟随{path} → {model}",
+  "Automatic: {model} (OMP recommended)": "自动：{model}（OMP 推荐）",
+  "Follow main model": "跟随主模型",
+  "Use OMP recommended models": "使用 OMP 推荐模型",
+  "Use OMP recommended models for unset roles": "没设置的角色使用 OMP 推荐模型",
+  "Roles such as code exploration switch to a recommended fast model, while roles such as code review switch to a recommended stronger model. Charges may change.":
+    "代码探索等角色会改用推荐的快速模型，代码审查等会改用推荐的强模型，费用可能变化。",
+  "Without these recommendations, Oh My Pi reuses the main model for these roles on bound instances.":
+    "不使用推荐模型时，OMP 会让这些角色复用主模型。",
+  "On independent instances, Oh My Pi picks these recommendations itself.":
+    "独立使用 OMP 时，这些推荐由 OMP 自行选择。",
+  "Preview OMP recommended models": "预览 OMP 推荐模型",
+  "How to apply recommendations": "配置方式",
+  "Only fill roles that are not set": "只填还没设置的角色",
+  "Overwrite all with recommendations": "全部按推荐覆盖",
+  "Use recommendation for {role}": "为 {role} 使用推荐模型",
+  "Oh My Pi picks this itself": "由 OMP 自行选择",
+  "No suitable model found; keep using the main model.": "没有找到合适的模型，继续用主模型",
+  "Already customized; this mode keeps the current model.":
+    "此角色已自定义，当前模式会保留现有模型。",
+  "This only changes the draft. Click Apply Oh My Pi settings afterwards to save it.":
+    "这里只修改草稿，之后仍需点击「应用 Oh My Pi 设置」保存。",
+  "{count} role models will change": "将更改 {count} 个角色模型",
+  "No role models will change": "没有会更改的角色模型",
+  "Add recommendations to draft": "将推荐加入草稿",
+  "Follow {path} → {model}": "跟随{path} → {model}",
+  "{model} (OMP recommended)": "{model}（OMP 推荐）",
+  "This adds or removes Cox's automatic recommendations for unset roles; it does not force the main model. Project .omp/config.yml settings still take precedence for inherited roles.":
+    "这里只会添加或移除 Cox 为未设置角色推荐的模型，不会强制使用主模型。项目 .omp/config.yml 中对继承角色的设置仍然优先。",
+  "Without Cox's picks, these roles use Oh My Pi's own inheritance, which usually ends at the main model on bound instances.":
+    "没有 Cox 推荐时，这些角色会沿用 Oh My Pi 自己的继承规则；绑定实例通常最终会使用主模型。",
+  "No suitable model found; inherit Oh My Pi instead.": "没有找到合适的模型，由 Oh My Pi 决定",
 } as const;

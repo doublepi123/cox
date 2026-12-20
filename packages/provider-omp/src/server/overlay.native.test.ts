@@ -190,3 +190,133 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
     }
   },
 );
+
+it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+  "resolves a bound-style agent smol role and lets the project config override it",
+  async () => {
+    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
+    const bun = process.env.COX_OMP_BUN_PATH;
+    assert(launcher && bun, "Both native launcher and Bun must be configured");
+    const home = await mkdtemp(join(tmpdir(), "omp-native-smol-"));
+    let running: OmpRpcProcess | undefined;
+    try {
+      const agent = join(home, "agent");
+      const workspace = join(home, "workspace");
+      await Promise.all(
+        [agent, workspace].map((directory) => mkdir(directory, { recursive: true })),
+      );
+      await writeFile(
+        join(agent, "config.yml"),
+        JSON.stringify({
+          modelRoles: {
+            default: "cox/cox-ms-default",
+            smol: "cox/cox-ms-bound",
+          },
+          coxModelServiceAutoRoles: {
+            smol: "cox/cox-ms-bound",
+          },
+          retry: { enabled: false, maxRetries: 0 },
+        }),
+      );
+      await writeFile(
+        join(agent, "models.yml"),
+        JSON.stringify({
+          providers: {
+            cox: {
+              baseUrl: "http://127.0.0.1:9/v1",
+              api: "openai-completions",
+              apiKey: "offline-fixture",
+              models: [
+                {
+                  id: "cox-ms-default",
+                  name: "Default Slow",
+                  contextWindow: 32000,
+                  maxTokens: 1024,
+                  reasoning: false,
+                },
+                {
+                  id: "cox-ms-bound",
+                  name: "Bound Fast",
+                  contextWindow: 32000,
+                  maxTokens: 1024,
+                  reasoning: false,
+                },
+                {
+                  id: "cox-ms-project",
+                  name: "Project Fast",
+                  contextWindow: 32000,
+                  maxTokens: 1024,
+                  reasoning: false,
+                },
+              ],
+            },
+          },
+        }),
+      );
+      const environment = {
+        HOME: home,
+        USERPROFILE: home,
+        TMPDIR: home,
+        PATH: `${dirname(bun)}${delimiter}${process.env.PATH ?? ""}`,
+        PI_CODING_AGENT_DIR: agent,
+        XDG_CONFIG_HOME: home,
+        XDG_DATA_HOME: home,
+        XDG_CACHE_HOME: join(home, "cache"),
+        CI: "1",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
+      };
+      const resolveSmol = async () => {
+        const launch = buildOmpLaunch({
+          launchArgs: [
+            "--no-skills",
+            "--no-rules",
+            "--no-context-files",
+            "--no-title",
+            "--no-lsp",
+            "--no-pty",
+            "--no-judge",
+            "--no-spotlight",
+            "--no-prewalk",
+            "--model",
+            "@smol",
+          ],
+          environment,
+          mcpSession: undefined,
+          extensionPath: undefined,
+          ephemeral: true,
+          shortLived: true,
+          disableExtensions: true,
+        });
+        running = startOmpRpc(launcher, launch.args, { cwd: workspace, env: launch.env });
+        const state = await rpcRequest(running.child, { type: "get_state" });
+        const model = state.model as
+          | { readonly id?: unknown; readonly provider?: unknown }
+          | undefined;
+        assert.equal(model?.provider, "cox");
+        const id = model?.id;
+        await running.stop();
+        running = undefined;
+        return id;
+      };
+      assert.equal(
+        await resolveSmol(),
+        "cox-ms-bound",
+        "bound agent config modelRoles.smol must resolve for the smol role",
+      );
+      await mkdir(join(workspace, ".omp"), { recursive: true });
+      await writeFile(
+        join(workspace, ".omp", "config.yml"),
+        JSON.stringify({ modelRoles: { smol: "cox/cox-ms-project" } }),
+      );
+      assert.equal(
+        await resolveSmol(),
+        "cox-ms-project",
+        "project .omp/config.yml must override the agent smol role",
+      );
+    } finally {
+      await running?.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);

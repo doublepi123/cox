@@ -48,6 +48,7 @@ import { TestClock } from "effect/testing";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { make } from "./ModelServiceGateway.ts";
+import { updateOmpConfigFile } from "./ompConfig.ts";
 import { resolveClaudeModelServiceCatalog } from "../provider/ClaudeModelCatalog.ts";
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { buildCodexTurnStartParams } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -132,6 +133,28 @@ const layer = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "cox-model-gateway-test-" }),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 const record = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
+const ompRoleService = (name: string, models: ReadonlyArray<string>) =>
+  decodeService({
+    name,
+    baseUrl: "https://upstream.test/v1",
+    apiKey: "private-upstream-key",
+    protocols: ["openai-chat"],
+    models: models.map((id) => ({ id, capabilities: null })),
+  });
+const ompBinding = (
+  sources: readonly [ModelServiceId, ...ModelServiceId[]],
+  defaultRef?: { readonly serviceId: ModelServiceId; readonly modelId: string },
+): ModelServiceBinding => {
+  const [firstSource, ...restSources] = sources;
+  return {
+    modelIds: [],
+    sources: [
+      { serviceId: firstSource, modelIds: [] },
+      ...restSources.map((serviceId) => ({ serviceId, modelIds: [] })),
+    ],
+    ...(defaultRef ? { defaultModelRef: defaultRef } : {}),
+  };
+};
 const recoveryInput = (id: string) => ({
   threadId: ThreadId.make("recovery-thread"),
   runId: RunId.make(`recovery-run-${id}`),
@@ -259,6 +282,8 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
     ) => Response;
     readonly services?: ServerSettings["modelServices"];
     readonly binding?: ModelServiceBinding;
+    readonly config?: Record<string, unknown>;
+    readonly instanceId?: ProviderInstanceId;
   } = {},
 ) {
   const calls: import("effect/http/HttpClientRequest").HttpClientRequest[] = [];
@@ -330,8 +355,9 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
   );
   let gateway = yield* makeGateway;
   const driver = ProviderDriverKind.make(options.driver ?? "codex");
+  const harnessInstanceId = options.instanceId ?? instanceId;
   const instances: ProviderInstanceConfigMap = {
-    [instanceId]: {
+    [harnessInstanceId]: {
       driver,
       enabled: true,
       modelService: options.binding ?? {
@@ -339,16 +365,17 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
         modelIds: [options.modelId ?? "Vendor/Exact"],
         defaultModel: options.modelId ?? "Vendor/Exact",
       },
-      config: { launchArgs: "", retained: true },
+      config: { launchArgs: "", retained: true, ...options.config },
     },
   };
   const materialized = yield* gateway.materialize(yield* settings.getSettings, instances);
-  const config = record(materialized[instanceId]!.config);
+  const config = record(materialized[harnessInstanceId]!.config);
   let token =
     typeof config.apiKey === "string" && config.apiKey
       ? config.apiKey
-      : materialized[instanceId]!.environment?.find((item) => item.name === "COX_MODEL_SERVICE_KEY")
-          ?.value;
+      : materialized[harnessInstanceId]!.environment?.find(
+          (item) => item.name === "COX_MODEL_SERVICE_KEY",
+        )?.value;
   const invoke = Effect.fn("ModelGateway.test.invoke")(function* (
     path: string,
     body?: unknown,
@@ -377,12 +404,13 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
   const restart = Effect.fn("ModelGateway.test.restart")(function* () {
     gateway = yield* makeGateway;
     const current = yield* gateway.materialize(yield* settings.getSettings, instances);
-    const fresh = record(current[instanceId]!.config);
+    const fresh = record(current[harnessInstanceId]!.config);
     token =
       typeof fresh.apiKey === "string" && fresh.apiKey
         ? fresh.apiKey
-        : current[instanceId]!.environment?.find((item) => item.name === "COX_MODEL_SERVICE_KEY")
-            ?.value;
+        : current[harnessInstanceId]!.environment?.find(
+            (item) => item.name === "COX_MODEL_SERVICE_KEY",
+          )?.value;
     return current;
   });
   const context = yield* Effect.context<never>();
@@ -413,6 +441,7 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
     settings,
     restart,
     fetch,
+    instanceId: harnessInstanceId,
   };
 });
 
@@ -1843,6 +1872,438 @@ it.layer(layer)("model service gateway", (it) => {
           messages: [{ role: "user", content: "hello" }],
         });
         expect(response.status).toBe(200);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("writes OMP auto role picks for unset smol and slow without role references", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const binding = ompBinding([serviceId], { serviceId, modelId: fable });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-auto-picks"),
+        services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const config = parseYaml(
+        yield* fs.readFileString(String(h.config.agentDir) + "/config.yml"),
+      ) as {
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      const haikuSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: haiku })}`;
+      const fableSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`;
+      expect(config.modelRoles).toEqual({ smol: haikuSlug, slow: fableSlug });
+      expect(config.coxModelServiceAutoRoles).toEqual({ smol: haikuSlug, slow: fableSlug });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("skips OMP auto roles set in Cox and writes only a concrete judge pick", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const judge = "jev-1.14.0";
+      const binding = ompBinding([serviceId], { serviceId, modelId: haiku });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-user-role"),
+        config: { roleModels: { smol: "cox/user-choice" } },
+        services: { [serviceId]: ompRoleService("Shared test", [haiku, fable, judge]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const config = parseYaml(
+        yield* fs.readFileString(String(h.config.agentDir) + "/config.yml"),
+      ) as {
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      const fableSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`;
+      const judgeSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: judge })}`;
+      expect(config.modelRoles).toEqual({ slow: fableSlug, judge: judgeSlug });
+      expect(config.coxModelServiceAutoRoles).toEqual({ slow: fableSlug, judge: judgeSlug });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "removes only unchanged Cox-owned OMP auto roles when automatic roles are disabled",
+    () =>
+      Effect.gen(function* () {
+        const haiku = "claude-haiku-4-5";
+        const fable = "claude-fable-5-2";
+        const binding = ompBinding([serviceId], { serviceId, modelId: fable });
+        const h = yield* harness({
+          driver: "omp",
+          instanceId: ProviderInstanceId.make("omp-disable-clean"),
+          services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+          binding,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const configPath = String(h.config.agentDir) + "/config.yml";
+        const initial = parseYaml(yield* fs.readFileString(configPath)) as Record<string, unknown>;
+        yield* fs.writeFileString(
+          configPath,
+          JSON.stringify({
+            ...initial,
+            theme: "fixture",
+            modelRoles: { ...record(initial.modelRoles), plan: "cox/plan" },
+          }),
+        );
+        const disabledInstances = {
+          ...h.instances,
+          [h.instanceId]: {
+            ...h.instances[h.instanceId]!,
+            config: {
+              ...record(h.instances[h.instanceId]!.config),
+              autoRoleModels: false,
+            },
+          },
+        };
+        const result = yield* h.gateway.materialize(
+          yield* h.settings.getSettings,
+          disabledInstances,
+        );
+        expect(result[h.instanceId]?.enabled).toBe(true);
+        const updated = parseYaml(yield* fs.readFileString(configPath)) as Record<string, unknown>;
+        expect(updated.theme).toBe("fixture");
+        expect(updated.modelRoles).toEqual({ plan: "cox/plan" });
+        expect(Object.hasOwn(updated, "coxModelServiceAutoRoles")).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("relinquishes a user-edited OMP auto role and leaves fresh picks for absent keys", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const binding = ompBinding([serviceId], { serviceId, modelId: fable });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-relinquish"),
+        services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const configPath = String(h.config.agentDir) + "/config.yml";
+      const initial = parseYaml(yield* fs.readFileString(configPath)) as Record<string, unknown>;
+      const fableSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`;
+      const editedSlug = "cox/user-edited";
+      yield* fs.writeFileString(
+        configPath,
+        JSON.stringify({
+          ...initial,
+          modelRoles: { ...record(initial.modelRoles), smol: editedSlug },
+        }),
+      );
+      yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+      const reconciled = parseYaml(yield* fs.readFileString(configPath)) as {
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      expect(reconciled.modelRoles).toEqual({ smol: editedSlug, slow: fableSlug });
+      expect(reconciled.coxModelServiceAutoRoles).toEqual({ slow: fableSlug });
+      const disabledInstances = {
+        ...h.instances,
+        [h.instanceId]: {
+          ...h.instances[h.instanceId]!,
+          config: {
+            ...record(h.instances[h.instanceId]!.config),
+            autoRoleModels: false,
+          },
+        },
+      };
+      yield* h.gateway.materialize(yield* h.settings.getSettings, disabledInstances);
+      const disabled = parseYaml(yield* fs.readFileString(configPath)) as Record<string, unknown>;
+      expect(disabled.modelRoles).toEqual({ smol: editedSlug });
+      expect(Object.hasOwn(disabled, "coxModelServiceAutoRoles")).toBe(false);
+      yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+      const restored = parseYaml(yield* fs.readFileString(configPath)) as {
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      expect(restored.modelRoles).toEqual({ slow: fableSlug, smol: editedSlug });
+      expect(restored.coxModelServiceAutoRoles).toEqual({ slow: fableSlug });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("replaces or removes OMP auto roles when bound models disappear", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const opus = "claude-opus-4-8";
+      const binding = ompBinding([serviceId]);
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-disappeared"),
+        services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const configPath = String(h.config.agentDir) + "/config.yml";
+      const initial = parseYaml(yield* fs.readFileString(configPath)) as {
+        modelRoles?: Record<string, string>;
+      };
+      expect(initial.modelRoles).toEqual({
+        smol: `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: haiku })}`,
+        slow: `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`,
+      });
+      const currentService = (yield* h.settings.getSettings).modelServices[serviceId]!;
+      yield* h.settings.updateSettings({
+        modelServices: {
+          [serviceId]: { ...currentService, models: [{ id: opus, capabilities: null }] },
+        },
+      });
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+      expect(result[h.instanceId]?.enabled).toBe(true);
+      const updated = parseYaml(yield* fs.readFileString(configPath)) as {
+        modelRoles?: Record<string, string>;
+        coxModelServiceAutoRoles?: Record<string, string>;
+      };
+      const opusSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: opus })}`;
+      expect(updated.modelRoles).toEqual({ slow: opusSlug });
+      expect(updated.coxModelServiceAutoRoles).toEqual({ slow: opusSlug });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("prefers the selected service for duplicate downstream upstream ids", () =>
+    Effect.gen(function* () {
+      const primary = ModelServiceId.make("primary-omp");
+      const secondary = ModelServiceId.make("secondary-omp");
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const binding = ompBinding([secondary, primary], { serviceId: primary, modelId: haiku });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-duplicate-preferred"),
+        services: {
+          [primary]: ompRoleService("Primary", [haiku, fable]),
+          [secondary]: ompRoleService("Secondary", [haiku, fable]),
+        },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const config = parseYaml(
+        yield* fs.readFileString(String(h.config.agentDir) + "/config.yml"),
+      ) as { modelRoles?: Record<string, string> };
+      expect(config.modelRoles).toEqual({
+        smol: `cox/${modelServiceRuntimeId(binding, { serviceId: primary, modelId: haiku })}`,
+        slow: `cox/${modelServiceRuntimeId(binding, { serviceId: primary, modelId: fable })}`,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("falls back to binding order for duplicate upstream ids", () =>
+    Effect.gen(function* () {
+      const primary = ModelServiceId.make("primary-omp");
+      const secondary = ModelServiceId.make("secondary-omp");
+      const selected = ModelServiceId.make("selected-omp");
+      const haiku = "claude-haiku-4-5";
+      const fable = "claude-fable-5-2";
+      const binding = ompBinding([secondary, primary, selected], {
+        serviceId: selected,
+        modelId: "Vendor/Exact",
+      });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-duplicate-order"),
+        services: {
+          [primary]: ompRoleService("Primary", [haiku, fable]),
+          [secondary]: ompRoleService("Secondary", [haiku, fable]),
+          [selected]: ompRoleService("Selected", ["Vendor/Exact"]),
+        },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const config = parseYaml(
+        yield* fs.readFileString(String(h.config.agentDir) + "/config.yml"),
+      ) as { modelRoles?: Record<string, string> };
+      expect(config.modelRoles).toEqual({
+        smol: `cox/${modelServiceRuntimeId(binding, { serviceId: secondary, modelId: haiku })}`,
+        slow: `cox/${modelServiceRuntimeId(binding, { serviceId: secondary, modelId: fable })}`,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("writes OMP models.yml before config.yml role references", () =>
+    Effect.gen(function* () {
+      const haiku = "claude-haiku-4-5";
+      const binding = ompBinding([serviceId], { serviceId, modelId: haiku });
+      const h = yield* harness({
+        driver: "omp",
+        instanceId: ProviderInstanceId.make("omp-write-order"),
+        services: { [serviceId]: ompRoleService("Shared test", [haiku]) },
+        binding,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const agentDir = String(h.config.agentDir);
+      yield* fs.remove(agentDir + "/config.yml");
+      yield* fs.remove(agentDir + "/models.yml");
+      yield* fs.makeDirectory(agentDir + "/models.yml");
+      const result = yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+      expect(result[h.instanceId]?.enabled).toBe(false);
+      expect(yield* fs.exists(agentDir + "/config.yml")).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves OMP config comments and unrelated keys while updating managed settings",
+    () =>
+      Effect.gen(function* () {
+        const haiku = "claude-haiku-4-5";
+        const fable = "claude-fable-5-2";
+        const binding = ompBinding([serviceId], { serviceId, modelId: fable });
+        const h = yield* harness({
+          driver: "omp",
+          instanceId: ProviderInstanceId.make("omp-preserve-yaml"),
+          services: { [serviceId]: ompRoleService("Shared test", [haiku, fable]) },
+          binding,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const configPath = String(h.config.agentDir) + "/config.yml";
+        const fixture = [
+          "# top comment",
+          "theme: fixture # keep theme",
+          "modelRoles:",
+          "  # user role comment",
+          "  plan: cox/plan # keep user role",
+          "providers:",
+          "  webSearchTimeoutSeconds: 42 # provider setting",
+          "  streamIdleTimeoutSeconds: 12",
+          "retry:",
+          "  enabled: false # retry comment",
+          "  maxRetries: 7",
+          "  baseDelayMs: 123",
+          "unrelated:",
+          "  nested: true # keep nested",
+          "",
+        ].join("\n");
+        yield* fs.writeFileString(configPath, fixture);
+        yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+        const text = yield* fs.readFileString(configPath);
+        expect(text).toContain("# top comment");
+        expect(text).toContain("# keep theme");
+        expect(text).toContain("# user role comment");
+        expect(text).toContain("# provider setting");
+        expect(text).toContain("# retry comment");
+        expect(text).toContain("# keep nested");
+        expect(text.indexOf("theme:")).toBeLessThan(text.indexOf("modelRoles:"));
+        expect(text.indexOf("modelRoles:")).toBeLessThan(text.indexOf("providers:"));
+        expect(text.indexOf("providers:")).toBeLessThan(text.indexOf("retry:"));
+        expect(text.indexOf("retry:")).toBeLessThan(text.indexOf("unrelated:"));
+        expect(text.indexOf("unrelated:")).toBeLessThan(text.indexOf("coxModelServiceAutoRoles:"));
+        expect(text.indexOf("plan:")).toBeLessThan(text.indexOf("smol:"));
+        const parsed = parseYaml(text) as {
+          theme: string;
+          modelRoles: Record<string, string>;
+          providers: Record<string, unknown>;
+          retry: Record<string, unknown>;
+          unrelated: { nested: boolean };
+        };
+        const haikuSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: haiku })}`;
+        const fableSlug = `cox/${modelServiceRuntimeId(binding, { serviceId, modelId: fable })}`;
+        expect(parsed.theme).toBe("fixture");
+        expect(parsed.unrelated).toEqual({ nested: true });
+        expect(parsed.modelRoles).toEqual({
+          plan: "cox/plan",
+          smol: haikuSlug,
+          slow: fableSlug,
+        });
+        expect(parsed.providers).toMatchObject({
+          webSearchTimeoutSeconds: 42,
+          streamIdleTimeoutSeconds: parsed.providers.streamFirstEventTimeoutSeconds,
+        });
+        expect(parsed.retry).toMatchObject({ enabled: true, maxRetries: 7, baseDelayMs: 123 });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { slug: "root", fixture: "- modelRoles\n", expected: "root" },
+    { slug: "model-roles", fixture: "modelRoles: not-a-mapping\n", expected: "modelRoles" },
+    { slug: "providers", fixture: "providers: []\n", expected: "providers" },
+    { slug: "retry", fixture: "retry: true\n", expected: "retry" },
+    {
+      slug: "ownership",
+      fixture: "coxModelServiceAutoRoles: not-a-mapping\n",
+      expected: "coxModelServiceAutoRoles",
+    },
+  ])(
+    "leaves OMP config.yml untouched when $slug has an unexpected shape",
+    ({ slug, fixture, expected }) =>
+      Effect.gen(function* () {
+        const haiku = "claude-haiku-4-5";
+        const binding = ompBinding([serviceId], { serviceId, modelId: haiku });
+        const h = yield* harness({
+          driver: "omp",
+          instanceId: ProviderInstanceId.make(`omp-bad-shape-${slug}`),
+          services: { [serviceId]: ompRoleService("Shared test", [haiku]) },
+          binding,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const configPath = String(h.config.agentDir) + "/config.yml";
+        yield* fs.writeFileString(configPath, fixture);
+        const result = yield* h.gateway.materialize(yield* h.settings.getSettings, h.instances);
+        expect(yield* fs.readFileString(configPath)).toBe(fixture);
+        expect(result[h.instanceId]?.enabled).toBe(false);
+        expect(record(result[h.instanceId]?.config).modelServiceWarning).toContain(
+          "omp config.yml",
+        );
+        expect(record(result[h.instanceId]?.config).modelServiceWarning).toContain(expected);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves a concurrent OMP config.yml modification instead of overwriting a stale snapshot",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "omp-config-cas-" });
+        const configPath = path.join(directory, "config.yml");
+        yield* fs.writeFileString(
+          configPath,
+          "theme: fixture\nmodelRoles:\n  smol: cox/old\ncoxModelServiceAutoRoles:\n  smol: cox/old\n",
+        );
+        let injected = false;
+        let readCount = 0;
+        let tempIndex = 0;
+        yield* updateOmpConfigFile({
+          configPath,
+          reconcile: { desiredRoles: { smol: "cox/new" }, timeoutSeconds: 30 },
+          ops: {
+            read: Effect.fn("test.readOmpConfig")(function* (file: string) {
+              readCount += 1;
+              const exists = yield* fs.exists(file);
+              if (!exists) return undefined;
+              const text = yield* fs.readFileString(file);
+              if (!injected) {
+                injected = true;
+                yield* fs.writeFileString(file, `${text}unrelated: preserved\n`);
+              }
+              return text;
+            }, Effect.orDie),
+            stage: Effect.fn("test.stageOmpConfig")(function* (file: string, text: string) {
+              tempIndex += 1;
+              const temporary = `${file}.${tempIndex}.tmp`;
+              yield* fs.writeFileString(temporary, text, { mode: 0o600 });
+              return temporary;
+            }, Effect.orDie),
+            remove: (file) => fs.remove(file, { force: true }).pipe(Effect.ignore),
+            commit: (temporary, target) => fs.rename(temporary, target).pipe(Effect.orDie),
+          },
+        });
+        expect(injected).toBe(true);
+        expect(readCount).toBeGreaterThanOrEqual(3);
+        const parsed = parseYaml(yield* fs.readFileString(configPath)) as {
+          theme?: string;
+          unrelated?: string;
+          modelRoles?: Record<string, string>;
+          coxModelServiceAutoRoles?: Record<string, string>;
+        };
+        expect(parsed.theme).toBe("fixture");
+        expect(parsed.unrelated).toBe("preserved");
+        expect(parsed.modelRoles).toEqual({ smol: "cox/new" });
+        expect(parsed.coxModelServiceAutoRoles).toEqual({ smol: "cox/new" });
       }).pipe(Effect.scoped),
   );
 

@@ -11,10 +11,12 @@ import {
   modelServiceTargetName,
   type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
+import { WandSparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import {
   OmpGroup,
@@ -24,6 +26,7 @@ import {
   OmpVersionGateNote,
 } from "./OmpSettingControls";
 import { OmpPresetEditor } from "./OmpPresetEditor";
+import { OmpRecommendationDialog } from "./OmpRecommendationDialog";
 import {
   OmpFallbackEditor,
   OmpRoleRow,
@@ -31,6 +34,7 @@ import {
   type OmpRoleModel,
 } from "./OmpRoleRow";
 import {
+  applyOmpRoleRecommendations,
   applyOmpSettings,
   changedOmpSettingsCount,
   emptyOmpSettings,
@@ -40,12 +44,17 @@ import {
   OMP_MEMORY_BACKENDS,
   OMP_MODEL_ROLES,
   OMP_VERSION_GATED_SETTINGS,
+  ompAutomaticRoleRecommendations,
   ompConfigurationKey,
+  ompRecommendationCatalog,
+  ompRoleInheritancePath,
   ompRoleReferenceCycles,
+  ompRoleRecommendations,
   ompSelectorModel,
   ompVersionGate,
   parseOmpSelector,
   readOmpSettings,
+  resolveOmpInheritedRoleModel,
   withoutOmpKey,
   type OmpSettingsDraft,
 } from "./ompSettings.logic";
@@ -60,14 +69,14 @@ const ROLE_INFO: Record<string, { readonly title: string; readonly description: 
     title: "Main responses",
     description: "Coordinates the work and writes most replies.",
   },
-  smol: { title: "Quick helper", description: "Small jobs that benefit from a fast model." },
-  slow: { title: "Careful reasoning", description: "Difficult work that can take longer." },
+  smol: { title: "Fast model", description: "Small jobs that benefit from a fast model." },
+  slow: { title: "Deep reasoning", description: "Difficult work that can take longer." },
   plan: { title: "Planning", description: "Breaks down work before implementation." },
   task: { title: "Delegated tasks", description: "Handles coding work passed to subagents." },
   vision: { title: "Visual understanding", description: "Reads screenshots and other images." },
   advisor: { title: "Advisor", description: "Provides second-opinion guidance." },
   commit: { title: "Commit messages", description: "Summarizes changes for version control." },
-  tiny: { title: "Tiny transformations", description: "Very small edits and formatting jobs." },
+  tiny: { title: "Tiny tasks", description: "Very small edits and formatting jobs." },
   memory: {
     title: "Memory maintenance",
     description: "Organizes information kept between sessions.",
@@ -150,6 +159,7 @@ export function OmpSettingsSection({
   const [conflict, setConflict] = useState(false);
   const [roleName, setRoleName] = useState("");
   const [agentName, setAgentName] = useState("");
+  const [recommendationPreviewOpen, setRecommendationPreviewOpen] = useState(false);
   const savedDraft = readOmpSettings(savedInstance.config);
   const sourceKey = ompConfigurationKey(savedInstance.modelService, savedDraft);
   const [baseline, setBaseline] = useState(sourceKey);
@@ -185,9 +195,16 @@ export function OmpSettingsSection({
   const defaultId = instance.modelService
     ? modelServiceDefaultRuntimeId(instance.modelService)
     : undefined;
-  const inheritedModel = managed
-    ? models.find((model) => model.slug === `cox/${defaultId}`)?.name
-    : readDefaultModel(instance);
+  const inheritedRoleModel = managed
+    ? (models.find((model) => model.slug === `cox/${defaultId}`) ?? models[0])
+    : undefined;
+  const inheritedModel = managed ? inheritedRoleModel?.name : readDefaultModel(instance);
+  const catalog = ompRecommendationCatalog(models, managed);
+  const recommendations = managed
+    ? ompAutomaticRoleRecommendations(catalog, {
+        preferredServiceId: inheritedRoleModel?.serviceId,
+      })
+    : ompRoleRecommendations(catalog);
   const snapshotDraft = readOmpSettings(snapshot.config);
   const bindingChanged =
     JSON.stringify(instance.modelService ?? null) !== JSON.stringify(snapshot.modelService ?? null);
@@ -195,7 +212,9 @@ export function OmpSettingsSection({
   const hasCustomization = changedOmpSettingsCount(emptyOmpSettings(), draft) > 0;
   const summary = (count: number) =>
     count > 0 ? t("{count} customized", { count }) : t("Using Oh My Pi defaults");
-  const roleCount = Object.values(draft.roleModels).filter(Boolean).length;
+  const roleCount =
+    Object.values(draft.roleModels).filter(Boolean).length +
+    configuredCount(draft, ["autoRoleModels"]);
   const subagentCount =
     Object.values(draft.agentModels).filter(Boolean).length +
     configuredCount(draft, ["taskMaxConcurrency", "taskMaxRecursionDepth", "taskIsolation"]);
@@ -230,6 +249,44 @@ export function OmpSettingsSection({
     const info = ROLE_INFO[role];
     return info ? t(info.title) : role;
   };
+  const modelLabel = (model: OmpRoleModel | undefined, fallback: string) => {
+    if (!model) return fallback;
+    const name = model.recommendationName ?? model.name;
+    return model.serviceName
+      ? t("{model} ({service})", { model: name, service: model.serviceName })
+      : name;
+  };
+  const mainModelLabel =
+    inheritedRoleModel || inheritedModel
+      ? modelLabel(inheritedRoleModel, inheritedModel ?? "")
+      : undefined;
+  const automaticRoleLabel = (role: string) => {
+    const resolved = resolveOmpInheritedRoleModel(
+      role,
+      draft.roleModels,
+      recommendations,
+      managed && draft.autoRoleModels !== false,
+    );
+    if (!resolved) return t("Inherit Oh My Pi");
+    const model =
+      resolved.selector === "@default"
+        ? mainModelLabel
+        : modelLabel(
+            models.find((model) => model.slug === resolved.selector),
+            resolved.selector,
+          );
+    if (!model) return t("Inherit Oh My Pi");
+    const followPath = ompRoleInheritancePath(role);
+    if (followPath.length > 0) {
+      return t("Follow {path} → {model}", {
+        path: followPath.map(roleTitle).join(" → "),
+        model: resolved.recommended ? t("{model} (OMP recommended)", { model }) : model,
+      });
+    }
+    return resolved.recommended
+      ? t("Automatic: {model} (OMP recommended)", { model })
+      : t("Inherit ({model})", { model });
+  };
   const renderRole = (role: string) => {
     const info = ROLE_INFO[role];
     return (
@@ -246,6 +303,7 @@ export function OmpSettingsSection({
         roleSelectors={draft.roleModels}
         roleNames={roleNames}
         inheritedModel={inheritedModel}
+        automaticLabel={automaticRoleLabel(role)}
         managed={managed}
         readOnly={disabled}
         onSelectorChange={(selector) => setRoleSelector(role, selector)}
@@ -291,7 +349,53 @@ export function OmpSettingsSection({
         )}
         summary={summary(roleCount)}
         attention={cycleRoles.size > 0}
+        action={
+          !readOnly ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => setRecommendationPreviewOpen(true)}
+            >
+              <WandSparklesIcon aria-hidden />
+              {t("Use OMP recommended models")}
+            </Button>
+          ) : undefined
+        }
       >
+        {managed ? (
+          <SettingsRow
+            title={t("Use OMP recommended models for unset roles")}
+            description={
+              <span className="grid gap-1">
+                <span>
+                  {t(
+                    "Roles such as code exploration switch to a recommended fast model, while roles such as code review switch to a recommended stronger model. Charges may change.",
+                  )}
+                </span>
+                <span>
+                  {t(
+                    "This adds or removes Cox's automatic recommendations for unset roles; it does not force the main model. Project .omp/config.yml settings still take precedence for inherited roles.",
+                  )}
+                </span>
+              </span>
+            }
+            control={
+              <Switch
+                aria-label={t("Use OMP recommended models for unset roles")}
+                checked={draft.autoRoleModels !== false}
+                disabled={disabled}
+                onCheckedChange={(checked) =>
+                  patchDraft({ autoRoleModels: checked ? undefined : false })
+                }
+              />
+            }
+          />
+        ) : (
+          <p className="rounded-lg bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            {t("On independent instances, Oh My Pi picks these recommendations itself.")}
+          </p>
+        )}
         <OmpSubheading title={t("Common roles")} />
         <div className="@container">{COMMON_ROLES.map(renderRole)}</div>
         <OmpSubheading title={t("Secondary roles")} />
@@ -339,6 +443,19 @@ export function OmpSettingsSection({
           </div>
         ) : null}
       </OmpGroup>
+      {recommendationPreviewOpen ? (
+        <OmpRecommendationDialog
+          managed={managed}
+          models={models}
+          draft={draft}
+          recommendations={recommendations}
+          roleTitle={roleTitle}
+          onClose={() => setRecommendationPreviewOpen(false)}
+          onConfirm={(mode, roles) =>
+            updateDraft(applyOmpRoleRecommendations(draft, recommendations, { mode, roles }))
+          }
+        />
+      ) : null}
       <OmpGroup
         title={t("Subagents")}
         description={t("Assign agent models and control concurrency, nesting and isolation.")}
@@ -850,7 +967,11 @@ export function ompBoundRoleModels(
     return {
       slug: `cox/${target.id}`,
       name: showSource && source ? `${source} · ${name}` : name,
-      modelId: target.ref.modelId,
+      recommendationName: name,
+      serviceId: target.ref.serviceId,
+      serviceName: source,
+      modelId: target.model.id,
+      kind: "chat",
       thinkingLevels: thinkingLevels("omp", target.model.capabilities),
     };
   });

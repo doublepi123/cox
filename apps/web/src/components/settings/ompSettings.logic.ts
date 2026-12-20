@@ -7,6 +7,17 @@ import {
   parseOmpSelector,
   type ParsedOmpSelector,
 } from "@t3tools/provider-omp/settings";
+import {
+  recommendOmpRoleModel,
+  recommendOmpRoleModels,
+  type OmpCatalogModel,
+  type OmpRoleRecommendation,
+} from "@t3tools/shared/ompRoles";
+import {
+  resolveOmpAutoRoles,
+  type OmpAutoRoleCatalogModel,
+  type OmpAutoRoleOptions,
+} from "@t3tools/shared/ompAutoRoles";
 
 export {
   OMP_BUNDLED_AGENTS,
@@ -21,6 +32,21 @@ export {
 export type OmpEditMode = (typeof OMP_EDIT_MODES)[number];
 export type OmpMemoryBackend = (typeof OMP_MEMORY_BACKENDS)[number];
 export type OmpTriState = "inherit" | "on" | "off";
+export type OmpRecommendationMode = "fill-unset" | "overwrite";
+
+export const OMP_CONFIGURABLE_RECOMMENDATION_ROLES = ["smol", "slow", "judge"] as const;
+
+export interface OmpRecommendationSource {
+  readonly slug: string;
+  readonly modelId?: string | undefined;
+  readonly kind?: OmpCatalogModel["kind"] | undefined;
+  readonly serviceId?: string | undefined;
+  readonly serviceName?: string | undefined;
+}
+
+export interface OmpRecommendedSelector {
+  readonly selector: string;
+}
 
 export interface OmpModelPreset {
   readonly modelRoles: Record<string, string>;
@@ -47,6 +73,7 @@ export interface OmpSettingsDraft {
   readonly evalPython?: boolean | undefined;
   readonly evalJavaScript?: boolean | undefined;
   readonly mcpNamespaceThreshold?: number | undefined;
+  readonly autoRoleModels?: boolean | undefined;
 }
 
 const OMP_RECORD_KEYS = ["roleModels", "roleFallbacks", "agentModels", "modelPresets"] as const;
@@ -66,6 +93,7 @@ const OMP_SCALAR_KEYS = [
   "evalPython",
   "evalJavaScript",
   "mcpNamespaceThreshold",
+  "autoRoleModels",
 ] as const;
 
 function objectValue(value: unknown): Record<string, unknown> | undefined {
@@ -166,6 +194,7 @@ export function readOmpSettings(value: unknown): OmpSettingsDraft {
     evalPython: optionalBoolean(config, "evalPython"),
     evalJavaScript: optionalBoolean(config, "evalJavaScript"),
     mcpNamespaceThreshold: optionalNumber(config, "mcpNamespaceThreshold"),
+    autoRoleModels: optionalBoolean(config, "autoRoleModels"),
   };
 }
 
@@ -256,6 +285,133 @@ export function ompSelectorModel(
 ): string | undefined {
   const target = selector ? parseOmpSelector(selector, modelSlugs)?.target : undefined;
   return target && !target.startsWith("@") ? target : undefined;
+}
+
+export function ompRecommendationCatalog(
+  models: readonly OmpRecommendationSource[],
+  bound: boolean,
+): readonly OmpAutoRoleCatalogModel[] {
+  return models.map((model) => {
+    if (bound) {
+      return {
+        slug: model.slug,
+        provider: "cox",
+        modelId: model.modelId ?? model.slug.replace(/^cox\//, ""),
+        kind: "chat",
+        ...(model.serviceId ? { serviceId: model.serviceId } : {}),
+        ...(model.serviceName ? { serviceName: model.serviceName } : {}),
+      };
+    }
+    const separator = model.slug.indexOf("/");
+    const provider = separator > 0 ? model.slug.slice(0, separator) : undefined;
+    const modelId = separator > 0 ? model.slug.slice(separator + 1) : model.slug;
+    const base = {
+      slug: model.slug,
+      ...(provider ? { provider } : {}),
+      ...(modelId ? { modelId } : {}),
+    };
+    const kind =
+      model.kind ??
+      (recommendOmpRoleModel("web", [{ ...base, kind: "search" }])
+        ? "search"
+        : recommendOmpRoleModel("image", [{ ...base, kind: "image" }])
+          ? "image"
+          : undefined);
+    return { ...base, ...(kind ? { kind } : {}) };
+  });
+}
+
+export function ompRoleRecommendations(
+  catalog: readonly OmpCatalogModel[],
+): Readonly<Record<string, OmpRoleRecommendation>> {
+  return recommendOmpRoleModels(catalog);
+}
+
+export function ompAutomaticRoleRecommendations(
+  catalog: readonly OmpAutoRoleCatalogModel[],
+  options: OmpAutoRoleOptions = {},
+): ReturnType<typeof resolveOmpAutoRoles> {
+  return resolveOmpAutoRoles(catalog, options);
+}
+
+export function concreteOmpRoleRecommendation<Recommendation extends OmpRecommendedSelector>(
+  recommendation: Recommendation | undefined,
+): Recommendation | undefined {
+  return recommendation && !recommendation.selector.trim().startsWith("@")
+    ? recommendation
+    : undefined;
+}
+
+const OMP_NATIVE_ROLE_FOLLOW: Readonly<Record<string, string>> = {
+  advisor: "slow",
+  tiny: "smol",
+  memory: "tiny",
+  widget: "smol",
+};
+
+export interface OmpInheritedRoleModel {
+  readonly selector: string;
+  readonly recommended: boolean;
+}
+
+export function ompRoleInheritancePath(role: string): readonly string[] {
+  const path: string[] = [];
+  let current = OMP_NATIVE_ROLE_FOLLOW[role];
+  while (current && !path.includes(current)) {
+    path.push(current);
+    current = OMP_NATIVE_ROLE_FOLLOW[current];
+  }
+  return path;
+}
+
+export function resolveOmpInheritedRoleModel(
+  role: string,
+  roleModels: Readonly<Record<string, string | undefined>>,
+  recommendations: Readonly<Record<string, OmpRecommendedSelector>>,
+  automaticRoleModels: boolean,
+): OmpInheritedRoleModel | undefined {
+  const visited = new Set<string>();
+  let current: string | undefined = role;
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    const configured: string | undefined = roleModels[current]?.trim();
+    if (configured) {
+      const target: string | undefined = parseOmpSelector(configured)?.target;
+      if (!target) return undefined;
+      if (target === "@default") return { selector: target, recommended: false };
+      if (target.startsWith("@")) {
+        current = target.slice(1);
+        continue;
+      }
+      return { selector: target, recommended: false };
+    }
+    if (automaticRoleModels) {
+      const recommendation = concreteOmpRoleRecommendation(recommendations[current]);
+      if (recommendation) return { selector: recommendation.selector, recommended: true };
+    }
+    current = OMP_NATIVE_ROLE_FOLLOW[current];
+  }
+  return undefined;
+}
+
+export function applyOmpRoleRecommendations(
+  draft: OmpSettingsDraft,
+  recommendations: Readonly<Record<string, OmpRecommendedSelector>>,
+  options: {
+    readonly mode: OmpRecommendationMode;
+    readonly roles: readonly string[];
+  },
+): OmpSettingsDraft {
+  const selected = new Set(options.roles);
+  const roleModels = { ...draft.roleModels };
+  for (const role of OMP_CONFIGURABLE_RECOMMENDATION_ROLES) {
+    if (!selected.has(role)) continue;
+    const recommendation = concreteOmpRoleRecommendation(recommendations[role]);
+    if (!recommendation) continue;
+    if (options.mode === "fill-unset" && roleModels[role]?.trim()) continue;
+    roleModels[role] = recommendation.selector;
+  }
+  return { ...draft, roleModels };
 }
 
 export function withOmpThinkingLevel(

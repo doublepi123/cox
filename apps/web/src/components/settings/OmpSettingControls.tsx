@@ -12,12 +12,14 @@ export function OmpGroup({
   description,
   summary,
   attention,
+  action,
   children,
 }: {
   readonly title: string;
   readonly description: string;
   readonly summary: string;
   readonly attention?: boolean | undefined;
+  readonly action?: ReactNode | undefined;
   readonly children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -33,17 +35,20 @@ export function OmpGroup({
         </span>
       }
       control={
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={t("Toggle {group}", { group: title })}
-          aria-expanded={show}
-          disabled={attention}
-          onClick={() => setOpen(!show)}
-        >
-          {show ? t("Hide") : t("Customize")}
-          <ChevronDownIcon className={show ? "rotate-180" : undefined} aria-hidden />
-        </Button>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {action}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={t("Toggle {group}", { group: title })}
+            aria-expanded={show}
+            disabled={attention}
+            onClick={() => setOpen(!show)}
+          >
+            {show ? t("Hide") : t("Customize")}
+            <ChevronDownIcon className={show ? "rotate-180" : undefined} aria-hidden />
+          </Button>
+        </div>
       }
     >
       {show ? <div className="min-w-0 space-y-4 pb-3 pt-2">{children}</div> : null}

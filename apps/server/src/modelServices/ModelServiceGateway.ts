@@ -17,10 +17,13 @@ import {
   modelServiceModelSlug,
   modelServiceProtocols,
   modelServiceReasoningDescriptor,
+  modelServiceSourceLabels,
   modelServiceSources,
   modelServiceTargetName,
   modelServiceTargets,
 } from "@t3tools/shared/modelServices";
+import { resolveOmpAutoRoles } from "@t3tools/shared/ompAutoRoles";
+import { updateOmpConfigFile } from "./ompConfig.ts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -278,9 +281,12 @@ export const make = Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     const previous = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
     if (text === previous) return;
-    const temporary = file + ".next";
-    yield* fs.writeFileString(temporary, text, { mode: 0o600 });
-    yield* fs.rename(temporary, file);
+    const id = yield* crypto.uuidV4();
+    const temporary = `${file}.${id}.tmp`;
+    yield* Effect.gen(function* () {
+      yield* fs.writeFileString(temporary, text, { mode: 0o600 });
+      yield* fs.rename(temporary, file);
+    }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
   });
   const write = Effect.fn("ModelServiceGateway.writeRuntimeJsonFile")(function* (
     file: string,
@@ -332,6 +338,7 @@ export const make = Effect.gen(function* () {
               ...target.model,
               id: target.id,
               name: modelServiceTargetName(target, showSource),
+              serviceId: target.ref.serviceId,
               service: target.service,
               upstreamModel: target.model,
             }));
@@ -925,36 +932,14 @@ export const make = Effect.gen(function* () {
             const agentDir = path.join(directory, "omp");
             const configPath = path.join(agentDir, "config.yml");
             const timeoutSeconds = Math.ceil(timeoutMs / 1000);
-            {
-              const existingText = (yield* fs.exists(configPath))
-                ? yield* fs.readFileString(configPath)
-                : "{}";
-              const { parse: parseYamlText } = yield* Effect.promise(() => import("yaml"));
-              const existing = record(
-                yield* Effect.try({
-                  try: () => parseYamlText(existingText) as unknown,
-                  catch: () =>
-                    new ModelServiceError({
-                      detail: "Could not parse the existing omp config.yml.",
-                    }),
-                }),
+            const emittedModels = activeModels.flatMap((model) => {
+              const resolvedProtocol = modelServiceUpstreamProtocol(
+                model.service,
+                model.upstreamModel,
+                protocol,
               );
-              const providers = record(existing.providers);
-              const { maxRetries, ...retry } = record(existing.retry);
-              yield* writeYaml(configPath, {
-                ...existing,
-                providers: {
-                  ...providers,
-                  streamFirstEventTimeoutSeconds: timeoutSeconds,
-                  streamIdleTimeoutSeconds: timeoutSeconds,
-                },
-                retry: {
-                  ...retry,
-                  ...(maxRetries === undefined || maxRetries === 0 ? {} : { maxRetries }),
-                  enabled: true,
-                },
-              });
-            }
+              return resolvedProtocol === undefined ? [] : [{ model, resolvedProtocol }];
+            });
             yield* writeYaml(path.join(agentDir, "models.yml"), {
               providers: {
                 cox: {
@@ -967,13 +952,7 @@ export const make = Effect.gen(function* () {
                   ...(protocol === "openai-responses" && !multiProtocol
                     ? { compat: { supportsStrictMode: true } }
                     : {}),
-                  models: activeModels.flatMap((model) => {
-                    const resolvedProtocol = modelServiceUpstreamProtocol(
-                      model.service,
-                      model.upstreamModel,
-                      protocol,
-                    );
-                    if (!resolvedProtocol) return [];
+                  models: emittedModels.map(({ model, resolvedProtocol }) => {
                     const nativeProtocol = multiProtocol ? resolvedProtocol : protocol;
                     const thinking = modelServiceAgentCapabilities("omp", model.capabilities)
                       ?.optionDescriptors?.[0];
@@ -981,39 +960,116 @@ export const make = Effect.gen(function* () {
                     const efforts = levels.flatMap((option) =>
                       option.id === "off" ? [] : [option.id],
                     );
-                    return [
-                      {
-                        id: model.id,
-                        name: model.name ?? model.id,
-                        ...(multiProtocol
-                          ? {
-                              api: API_NAMES[nativeProtocol],
-                              baseUrl:
-                                nativeProtocol === "anthropic-messages"
-                                  ? baseUrl
-                                  : baseUrl + (nativeProtocol === "gemini" ? "/v1beta" : "/v1"),
-                            }
+                    return {
+                      id: model.id,
+                      name: model.name ?? model.id,
+                      ...(multiProtocol
+                        ? {
+                            api: API_NAMES[nativeProtocol],
+                            baseUrl:
+                              nativeProtocol === "anthropic-messages"
+                                ? baseUrl
+                                : baseUrl + (nativeProtocol === "gemini" ? "/v1beta" : "/v1"),
+                          }
+                        : {}),
+                      ...(efforts.length
+                        ? { reasoning: true, thinking: { mode: "effort", efforts } }
+                        : {}),
+                      ...(model.capabilities?.contextWindow
+                        ? { contextWindow: model.capabilities.contextWindow }
+                        : {}),
+                      ...(model.maxOutputTokens ? { maxTokens: model.maxOutputTokens } : {}),
+                      ...(model.capabilities?.supportsImages ? { input: ["text", "image"] } : {}),
+                      ...(nativeProtocol === "openai-responses" && multiProtocol
+                        ? { compat: { supportsStrictMode: true } }
+                        : nativeProtocol !== "gemini" &&
+                            FORCED_TOOL_CHOICE_REJECTING_MODEL_ID.test(
+                              model.upstreamModel.id.split("/").at(-1)!,
+                            )
+                          ? { compat: { supportsForcedToolChoice: false } }
                           : {}),
-                        ...(efforts.length
-                          ? { reasoning: true, thinking: { mode: "effort", efforts } }
-                          : {}),
-                        ...(model.capabilities?.contextWindow
-                          ? { contextWindow: model.capabilities.contextWindow }
-                          : {}),
-                        ...(model.maxOutputTokens ? { maxTokens: model.maxOutputTokens } : {}),
-                        ...(model.capabilities?.supportsImages ? { input: ["text", "image"] } : {}),
-                        ...(nativeProtocol === "openai-responses" && multiProtocol
-                          ? { compat: { supportsStrictMode: true } }
-                          : nativeProtocol !== "gemini" &&
-                              FORCED_TOOL_CHOICE_REJECTING_MODEL_ID.test(
-                                model.upstreamModel.id.split("/").at(-1)!,
-                              )
-                            ? { compat: { supportsForcedToolChoice: false } }
-                            : {}),
-                      },
-                    ];
+                    };
                   }),
                 },
+              },
+            });
+            const sourceLabels = modelServiceSourceLabels(current.modelServices);
+            const autoCatalog = emittedModels.map(({ model }) => ({
+              slug: `cox/${model.id}`,
+              provider: "cox",
+              modelId: model.upstreamModel.id,
+              kind: "chat" as const,
+              serviceId: model.serviceId,
+              serviceName: sourceLabels.get(model.serviceId) ?? model.service.name,
+            }));
+            const autoPicks = resolveOmpAutoRoles(autoCatalog, {
+              preferredServiceId: selectedModel.serviceId,
+              roleModels: Object.fromEntries(
+                Object.entries(record(native.roleModels)).filter(
+                  (entry): entry is [string, string] => typeof entry[1] === "string",
+                ),
+              ),
+              autoRoleModels: native.autoRoleModels !== false,
+            });
+            const desiredRoles = Object.fromEntries(
+              Object.entries(autoPicks).map(([role, pick]) => [role, pick.selector]),
+            );
+            const readOmpConfig = Effect.fn("ModelServiceGateway.readOmpConfig")(
+              function* (file: string) {
+                const exists = yield* fs.exists(file);
+                if (!exists) return undefined;
+                const text = yield* fs.readFileString(file).pipe(
+                  Effect.catchIf(
+                    (error) => error.reason._tag === "NotFound",
+                    () => Effect.void,
+                  ),
+                );
+                return typeof text === "string" ? text : undefined;
+              },
+              Effect.mapError(
+                (error) =>
+                  new ModelServiceError({
+                    detail: "Could not read the existing omp config.yml.",
+                    cause: error,
+                  }),
+              ),
+            );
+            const stageOmpConfig = Effect.fn("ModelServiceGateway.stageOmpConfig")(
+              function* (file: string, text: string) {
+                yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+                const id = yield* crypto.uuidV4();
+                const temporary = `${file}.${id}.tmp`;
+                return yield* fs.writeFileString(temporary, text, { mode: 0o600 }).pipe(
+                  Effect.as(temporary),
+                  Effect.tapError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
+                );
+              },
+              Effect.mapError(
+                (error) =>
+                  new ModelServiceError({
+                    detail: "Could not update the existing omp config.yml.",
+                    cause: error,
+                  }),
+              ),
+            );
+            yield* updateOmpConfigFile({
+              configPath,
+              reconcile: { desiredRoles, timeoutSeconds },
+              ops: {
+                read: readOmpConfig,
+                stage: stageOmpConfig,
+                remove: (file) => fs.remove(file, { force: true }).pipe(Effect.ignore),
+                commit: (temporary, target) =>
+                  fs.rename(temporary, target).pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new ModelServiceError({
+                          detail: "Could not update the existing omp config.yml.",
+                          cause: error,
+                        }),
+                    ),
+                    Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
+                  ),
               },
             });
             Object.assign(additions, {

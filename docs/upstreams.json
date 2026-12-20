@@ -194,7 +194,8 @@
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
-        "pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts (native-omp, both matrix versions)"
+        "pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts (native-omp, both matrix versions)",
+        "pnpm --filter @t3tools/shared exec vp test run --config ../../vite.config.ts src/ompRoles.test.ts"
       ],
       "open": [
         {
@@ -206,6 +207,22 @@
           "summary": "The native-omp matrix and this round native suites ran on Linux x64 only. macOS, Windows, Linux arm64, the musl standalone binary and authenticated model turns were not run in this round."
         }
       ]
+    },
+    {
+      "name": "omp-role-chains",
+      "title": "OMP official role model chains",
+      "kind": "data",
+      "upstream": "omp",
+      "file": "packages/shared/src/ompRoles.ts",
+      "from": "export const OMP_OFFICIAL_ROLE_CHAINS",
+      "to": "export const OMP_ROLE_CHAIN_ALIASES",
+      "sha256": "634e60bb3d679d893dd120bbc25691605eca665f3f9711fd7d29724a00378bfd",
+      "upstreamRef": "19.8.6 (release 8bc21414-6d75-40d0-8bb7-a1b9e7c1bcde) @oh-my-pi/pi-catalog/src/compat/rules/runtime/behavior.kdl role-defaults smol/slow/image/web/judge, @oh-my-pi/pi-coding-agent/src/config/model-resolver.ts ROLE_PRIORITY_ALIAS (advisor→slow, memory/tiny/widget→smol) and matchExactModel/matchPartialModel, @oh-my-pi/pi-catalog/src/identity/priority.ts DEFAULT_MODEL_PROVIDER_ORDER; 18.20.2 (release 2664ad00-9a42-476e-9b4b-3ce3c7cb2343) differs: smol starts claude-haiku-5-5 with google-antigravity/gemini-3.8-flash and no stencil deepseek or google-ai-ultra entry; slow lacks stencil gpt-6.3-astra and zai glm-5.4; image uses gemini-3-pro-image and factory-droid gpt-image-2.5 entries; speech/dictation differ (kokoro, parakeet); judge lacks stencil jev-1.16.0, opencode-go/jev-1.13-free, opencode-zen/jev-1.13-free, openrouter/typesafe/jev-1.16 and opencode-zen/jev-1.14; provider priority lacks kimi-code-global and coralbricks-subscription and includes google-gemini-cli and google-antigravity",
+      "claimedRef": null,
+      "syncedOn": "2026-12-20",
+      "lastCoxChange": "627d3b000e1c0ea7cfc39d286a4871276142f02a",
+      "test": "packages/shared/src/ompRoles.test.ts",
+      "open": []
     },
     {
       "name": "pi",
