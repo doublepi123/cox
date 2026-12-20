@@ -23,6 +23,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { usePromptStashStore } from "~/promptStashStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import stylesheet from "~/index.css?inline";
 import { getRouter } from "~/router";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
@@ -1284,6 +1285,10 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
   const thread = threadWithHistory("thread-touch-suggestion", 1);
   const runId = thread.runs[0]!.id;
   using _environment = installFakeEnvironment([thread], {
